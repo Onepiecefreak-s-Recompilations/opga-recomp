@@ -13,7 +13,7 @@ Done in the scaffold:
 
 - **Identity.** Names, ids, the launcher (`OpgaRecomp.Setup.*`), the CMake target (`opga_recomp` → `opga-recomp.exe`),
   environment variables (`OPGA_*`), the log tag (`[opga]`), `.recomp.json` (system GameCube, serial `GOQEAF`) and the
-  version (`launcher/Directory.Build.props`, 1.0.2). Region facts in `runtime/include/guest_abi/guest_region.h`: game
+  version (`launcher/Directory.Build.props`, 1.0.3). Region facts in `runtime/include/guest_abi/guest_region.h`: game
   code `GOQE`, NTSC; MEM1 arena lo `0x8040E4A0` is derived from the stack top and **not confirmed**.
 - **Project inputs** `projects/opga/`: `recomp.yml` (DOL SHA-256, 24 MiB MEM1, r13 `0x803FFDA0`, r2 `0x80400FC0`, entry
   `0x80003154`), `ghidra_functions.txt` (9,209 functions, headless export of Ghidra project `opga`), `dsy_matches.txt`
@@ -69,10 +69,10 @@ two Xbox pads; window sizes between 854x480 and 1920x1017, and from run 3804 on 
 | I1 | Bug 1: stereo turns into mono when saving | fixed in 1.0.2 | cause and fix below | `m8-gate` passes with the unchanged-save checks |
 | I2 | Bug 2: loading delays, visual and audio stutter | two causes fixed in 1.0.2; a new player log is needed | causes and fixes below. The player's logs show bursts of freezes (0.2-1.4 s in total, several within 2-4 s) in dialogue, at scene starts and in battle, with sound missing. Found and fixed: waiting for shaders (picture only), and writing the settings file after a window change (picture and sound). Whether these are all of the player's freezes is not known: the old logs do not name a cause | a player log of a build with the freeze log names the cause of every freeze with `audio-lost` above 0, and it is gone or masked |
 | I3 | Bug 2: ADX audio corrupts, all BGM stops | fixed in 1.0.2 (e9ac40e) | "BGM lost after One Piece Heat" below; run 12276 is the log it was fixed from | the player confirms on the next release |
-| I4 | Bug 2: "sometimes causing the game to break" | open | Run 3828, just after t=1625: a character picture failed to load, 2,601 invalid-texture warnings to the end of the run. Lead: right before the first one, unmapped guest reads at 0x474F5167 and 0x41460008 with lr=0x802DE058; these are the disc ID bytes at address 0 plus small offsets, so probably a null pointer was followed. No log ends in a crash message. `heap_watch.cpp` is in the next release | cause of the failed load known and fixed; needs a log from a build with `heap_watch` |
+| I4 | Bug 2: "sometimes causing the game to break" | the break is fixed in 1.0.3; what triggers it is unknown | Run 3828, just after t=1625: five of the six character pictures in the Battle submenu were never unpacked, and the game drew their empty records every frame (2,601 warnings). The menu now checks, loads again and logs; see "Missing character pictures" below. No log ends in a crash message | a player log with a `[opga] menu pictures:` line names the trigger, or none shows up in the next logs |
 | I5 | From the logs, not reported: long stretches at 14-49 FPS | open | Run 3804: 300 seconds below 50 FPS, first at t=50; 118 of them at 45-49, 182 at 14-44. Averages: t=50-62 47, t=151-168 48, t=179-250 46, t=306-407 34, t=420-452 41, t=629-672 23. Lead: it is the only log that shows `frame_interpolation_fps=120`, with `resolution_multiplier=4`; the five runs at 4x with interpolation 0 have 0-20 such seconds each. So interpolation on this GPU is the first thing to test. Run 11960, without it, has one slow stretch at t=2331-2348. Whether loads were running is unknown (most disc reads are not logged) | the scene is known, and the time per frame is split into CPU and GPU |
 | I6 | Request 1: keyboard, mouse and controller mapping, port choice | open | F10 rebinds only the mute shortcut; it shows the game's keyboard and mouse controls as a fixed table (`settings_overlay.cpp`), although `README.md` promises rebinding (correct it with this item). It lists the pads per port, and the setup wizard (`controller_mapping_wizard.cpp`) maps pad buttons only for unrecognised or incompletely mapped pads. Missing: mapping of keys, mouse buttons and the buttons of a recognised pad; whether a pad can be moved to another port is not checked | keys, mouse buttons, pad buttons and ports can be set in F10, are saved, and reach the game |
-| I7 | Request 3: skippable credits | open | nothing researched | a button ends the credits and the game goes on as after a full run, unlocks and save included |
+| I7 | Request 3: skippable credits | done in 1.0.3 | A click of the left mouse button ends them; see "Skipping the credits" below. A pad has no skip button | the player confirms on the next release |
 | I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings and `[paths] overlay_roots` already serves mod folders; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
 
 **Freezes while shaders are built (I2, 2026-12-22).** A copy of the screen into a texture waits until every shader its
@@ -134,9 +134,34 @@ pauses the stage BGM again in one call. `hle/opga/stream_stop.cpp` waits first a
 (`OS_HLE_DeliverDueInterrupts`); off with `OPGA_HLE_STREAM_STOP=0`. `OPGA_TEST_BGM_BOUNCE=55,65` replays the sequence on
 slot 0: without the fix the music stays silent, with it the callback comes after 20-40 ms and the music returns.
 Not yet replayed with two players and the Heat item itself.  M7 gate that day: 23/24 in each of two passes (one host-rate check, a
-different run each time); an A/B of that run with the new code off and on gave 31,997-32,003 Hz both ways. The same player's logs show a second fault: empty
-character pictures in the Battle submenu (null texture in `802DDE70`), cause open; `hle/opga/heap_watch.cpp` now logs
-failed game-heap allocations and the free space every 30 s (`OPGA_HLE_HEAP_WATCH=0` turns it off).
+different run each time); an A/B of that run with the new code off and on gave 31,997-32,003 Hz both ways. The same player's logs show a second fault, the missing
+character pictures (next paragraph); `hle/opga/heap_watch.cpp` logs failed game-heap allocations and the free space every
+30 s (`OPGA_HLE_HEAP_WATCH=0` turns it off).
+
+**Missing character pictures (I4, 2026-12-22).** The Battle submenu loads six pictures and draws them when their jobs have
+ended, without checking that each one was unpacked. In run 3828 records 1-5 stayed empty in both openings, so the game read
+a texture header at address 0. Removing the unpack callback (type 0x2A) after the first picture gives the same two bad
+reads, the same warnings and the same screen. Why the callback did not run for the player is **not known**: low memory, used-up
+heap handles, a wrong current heap, a scheduler count off by one, all characters unlocked, and backing out during a load were each
+forced or replayed and do not give that log. `hle/opga/menu_pictures.cpp` checks the records when loading ends, loads
+again up to three times, skips the drawing while one is empty, and logs per job the file data, its magic and the callback, so
+the next log names the trigger. Off with `OPGA_HLE_MENU_PICTURES=0`. `OPGA_TEST_PICTURE_FAULT=<n>` breaks the first n loads:
+1 = all six pictures back after one reload; 99 = clean menu without pictures; 99 with the module off = the player's fault.
+Open beside it: `SelectThread` in `os_scheduler.cpp` compares the scheduler-disable count unsigned (the game's `801FC7C4`
+tests it signed), and `os_alarm.cpp` does not lower a count at or below 0. An unpack job runs with the count at -1, so an
+alarm there could leave it too high and hang the game. No player log shows it; not changed.
+M9 gate that day: 21/23. Both misses are in the checks' timing, not from this module: the 64 s title shot caught the logo still
+sliding in (also over the limit with the module off), and the win line and the victory jingle were logged in the other
+order (in order in a second run with the module on, and in two runs with it off).
+
+**Skipping the credits (I7, 2026-12-22).** The credits are mode 4 of the top menu; their scroll `801CE2D4` counts 10,800
+frames (three minutes) and the game offers no way out. `hle/opga/credits.cpp` sets that counter to its last frame when the left
+mouse button is pressed, so the music fade, the unlock notices and the way to the main menu are the game's own. The other
+mouse buttons, keys and pad buttons do not skip, nor does a click while F10 is open. Off with `OPGA_HLE_CREDITS_SKIP=0`.
+`OPGA_TEST_CREDITS=1` opens the credits at the first top menu, `=2` with an unlock notice pending. Skipped at frame 796 and played in
+full, the save record and its copy (17,456 bytes) are identical in both modes, and the main menu comes up about 5 s after the click
+(about 12 s with the notice). A memory-card save made afterwards is the same file, byte for byte, after skipped and after full credits when it is written at the
+same time. Not tested: the credits reached by finishing the story (it needs a save just before the end).
 
 **Movies, title and a battle (M9, 2026-12-13).** `node tools/m9-check.mjs` (two windowed runs, empty card,
 `OPGA_PAD_ISOLATE=1` so only the scripted input reaches the game), then `node tools/m9-gate.mjs`:
@@ -556,26 +581,28 @@ None.
 <!-- metrics:begin (tools/status.mjs) -->
 ```json
 {
-  "measured": "2026-12-12T13:00:10.642Z",
+  "measured": "2026-12-22T20:17:34.340Z",
   "mapStarts": 10963,
-  "mapNamed": 564,
+  "mapNamed": 691,
   "mapSdkNamed": 505,
-  "rebindMappedDistinct": 154,
-  "rebindUnbound": 243,
-  "rebindTodoDistinct": 60,
+  "rebindMappedDistinct": 250,
+  "rebindUnbound": 0,
+  "rebindTodoDistinct": 0,
   "translatedFunctions": 11061,
   "translateOk": true,
   "compileErrors": 0,
-  "compileLastLine": "[15/18] Linking CXX executable opga-recomp.exe",
+  "compileLastLine": "[2/3] Linking CXX executable opga-recomp.exe",
   "executables": [
     "opga-recomp.exe"
   ],
   "runMilestones": [
     "M2 guest code ran OSInit",
     "M2 reached main",
-    "M3 first GXCopyDisp (not yet a presented frame)"
+    "M3 first GX draw",
+    "M3 first GXCopyDisp (not yet a presented frame)",
+    "M4 disc file read"
   ],
-  "runFatal": "FATAL: Memory access violation at 0xF0386608 (+0x4) :: no mapped region :: OPGA_TODO poison = unported MKWii 0x80386608 (see projects/opga/rebind_report.md)"
+  "runFatal": null
 }
 ```
 <!-- metrics:end -->
