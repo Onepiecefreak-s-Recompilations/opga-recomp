@@ -29,10 +29,14 @@
 #include <vector>
 
 #include <SDL3/SDL_iostream.h>
+#include <SDL3/SDL_thread.h>
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
 #include <fmt/format.h>
 #include <tracy/Tracy.hpp>
+#if defined(AURORA_CACHE_USE_ZSTD)
+#include <zstd.h>
+#endif
 
 namespace aurora::gx {
 void clear_shader_module_cache();
@@ -92,6 +96,7 @@ constexpr size_t BuildPipelinesPerFrame = 1;
 static std::vector<std::thread> g_pipelineThreads;
 static std::atomic_bool g_pipelineThreadEnd = false;
 static std::condition_variable g_pipelineQueueCv;
+static std::condition_variable g_backgroundPipelineCv;
 static std::condition_variable g_pipelineReadyCv;
 static absl::flat_hash_map<PipelineRef, CompiledPipeline> g_pipelines;
 static absl::flat_hash_set<PipelineRef> g_requiredPipelines;
@@ -561,7 +566,7 @@ static PipelineRef find_pipeline_impl(PipelineRef runtimeKey, HashType cacheKey,
   }
 
   if (notifyWorker) {
-    g_pipelineQueueCv.notify_one();
+    (priority == PipelinePriority::Background ? g_backgroundPipelineCv : g_pipelineQueueCv).notify_one();
   }
 
   // Queue the whole recorded pass before waiting. Encoding still waits for
@@ -662,6 +667,10 @@ static sqlite3* open_pipeline_cache_seed_db(const std::string& path) {
 
 static void seed_pipeline_cache() {
   if (g_pipelineCacheBroken || g_pipelineCacheDb == nullptr || g_pipelineCacheUpsertStmt == nullptr) {
+    return;
+  }
+
+  if (g_config.initialPipelinesSize != 0) {
     return;
   }
 
@@ -1003,6 +1012,44 @@ static void pipeline_cache_writer() {
   }
 }
 
+static void build_pending_pipeline(PendingPipeline& pending) {
+  auto result = pending.create();
+  const auto pipelineCount = result.pipeline_count();
+  {
+    std::lock_guard lock{g_pipelineMutex};
+    store_pipeline_locked(pending.hash, pending.cacheKey, std::move(result));
+    g_pendingPipelines.erase(pending.hash);
+  }
+  if (!g_hasPipelineThread) {
+    g_pipelinesPerFrame += std::max(1u, pipelineCount);
+  }
+  notify_pipeline_ready(true, pipelineCount);
+}
+
+// Warmup jobs have low-priority threads of their own: a first start can queue many hundred of them, and they must not
+// take processor time from the running game or hold up a pipeline that a draw needs now (which is moved to
+// g_pipelineQueue, or already being built here).
+static void background_pipeline_worker() {
+#ifdef TRACY_ENABLE
+  tracy::SetThreadName("Background pipeline compilation thread");
+#endif
+  SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+
+  while (true) {
+    PendingPipeline pending;
+    {
+      std::unique_lock lock{g_pipelineMutex};
+      g_backgroundPipelineCv.wait(lock, [] { return !g_backgroundPipelineQueue.empty() || g_pipelineThreadEnd; });
+      if (g_pipelineThreadEnd) {
+        return;
+      }
+      pending = std::move(g_backgroundPipelineQueue.front());
+      g_backgroundPipelineQueue.pop_front();
+    }
+    build_pending_pipeline(pending);
+  }
+}
+
 static void pipeline_worker() {
 #ifdef TRACY_ENABLE
   tracy::SetThreadName("Pipeline compilation thread");
@@ -1014,9 +1061,7 @@ static void pipeline_worker() {
       std::unique_lock lock{g_pipelineMutex};
       if (g_hasPipelineThread) {
         // Another worker may have consumed the remaining jobs since our last iteration.
-        g_pipelineQueueCv.wait(lock, [] {
-          return !g_pipelineQueue.empty() || !g_backgroundPipelineQueue.empty() || g_pipelineThreadEnd;
-        });
+        g_pipelineQueueCv.wait(lock, [] { return !g_pipelineQueue.empty() || g_pipelineThreadEnd; });
       } else if (g_pipelineQueue.empty() && g_backgroundPipelineQueue.empty()) {
         return;
       }
@@ -1027,17 +1072,7 @@ static void pipeline_worker() {
       pending = std::move(source.front());
       source.pop_front();
     }
-    auto result = pending.create();
-    const auto pipelineCount = result.pipeline_count();
-    {
-      std::lock_guard lock{g_pipelineMutex};
-      store_pipeline_locked(pending.hash, pending.cacheKey, std::move(result));
-      g_pendingPipelines.erase(pending.hash);
-    }
-    if (!g_hasPipelineThread) {
-      g_pipelinesPerFrame += std::max(1u, pipelineCount);
-    }
-    notify_pipeline_ready(true, pipelineCount);
+    build_pending_pipeline(pending);
   }
 }
 
@@ -1087,6 +1122,72 @@ static size_t load_pipeline_cache_entries(ShaderType type, uint32_t configVersio
   sqlite3_reset(g_pipelineCacheLoadStmt);
   sqlite3_clear_bindings(g_pipelineCacheLoadStmt);
   return acceptedRows;
+}
+
+template <typename PipelineConfig>
+static bool remember_embedded_pipeline(ShaderType type, uint32_t currentVersion, uint32_t version, uint32_t firstFrame,
+                                       const uint8_t* data, uint32_t size) {
+  PipelineConfig config;
+  if (version != currentVersion || size != sizeof(config)) {
+    return false;
+  }
+  std::memcpy(&config, data, sizeof(config));
+  // Counts as persisted: every start reads it from here again, so the database only gets what is new.
+  remember_pipeline_config(type, config, firstFrame, true);
+  return true;
+}
+
+// g_config.initialPipelines: setups known before the first run (AuroraConfig describes the format).
+static size_t load_embedded_pipelines() {
+  size_t accepted = 0;
+#if defined(AURORA_CACHE_USE_ZSTD)
+  const auto* packed = g_config.initialPipelines;
+  const size_t packedSize = g_config.initialPipelinesSize;
+  if (packed == nullptr || packedSize == 0) {
+    return 0;
+  }
+  const auto rawSize = ZSTD_getFrameContentSize(packed, packedSize);
+  if (rawSize == ZSTD_CONTENTSIZE_ERROR || rawSize == ZSTD_CONTENTSIZE_UNKNOWN || rawSize > 256u * 1024u * 1024u) {
+    Log.warn("Ignoring the built-in pipeline list: bad header");
+    return 0;
+  }
+  std::vector<uint8_t> raw(static_cast<size_t>(rawSize));
+  if (ZSTD_decompress(raw.data(), raw.size(), packed, packedSize) != raw.size()) {
+    Log.warn("Ignoring the built-in pipeline list: damaged data");
+    return 0;
+  }
+
+  struct Record {
+    uint32_t type;
+    uint32_t version;
+    uint64_t hash;
+    uint32_t firstFrame;
+    uint32_t size;
+  };
+  static_assert(sizeof(Record) == 24);
+  size_t skipped = 0;
+  for (size_t at = 0; raw.size() - at >= sizeof(Record);) {
+    Record record;
+    std::memcpy(&record, raw.data() + at, sizeof(record));
+    at += sizeof(record);
+    if (record.size > raw.size() - at) {
+      break;
+    }
+    const auto* data = raw.data() + at;
+    at += record.size;
+    bool known = false;
+    if (record.type == underlying(ShaderType::GX)) {
+      known = remember_embedded_pipeline<gx::PipelineConfig>(ShaderType::GX, gx::GXPipelineConfigVersion,
+                                                             record.version, record.firstFrame, data, record.size);
+    } else if (record.type == underlying(ShaderType::Clear)) {
+      known = remember_embedded_pipeline<clear::PipelineConfig>(ShaderType::Clear, clear::ClearPipelineConfigVersion,
+                                                                record.version, record.firstFrame, data, record.size);
+    }
+    ++(known ? accepted : skipped);
+  }
+  Log.info("Built-in pipeline list: {} setups, {} skipped", accepted, skipped);
+#endif
+  return accepted;
 }
 
 static size_t load_pipeline_cache() {
@@ -1196,9 +1297,13 @@ void initialize_pipeline_cache() {
     for (unsigned int i = 0; i < workerCount; ++i) {
       g_pipelineThreads.emplace_back(pipeline_worker);
     }
+    const auto backgroundCount = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
+    for (unsigned int i = 0; i < backgroundCount; ++i) {
+      g_pipelineThreads.emplace_back(background_pipeline_worker);
+    }
   }
 
-  const size_t loadedCount = load_pipeline_cache();
+  const size_t loadedCount = load_embedded_pipelines() + load_pipeline_cache();
   rebuild_pipeline_cache();
   if (!g_pipelineCacheBroken && loadedCount > 0) {
     g_gpuCachePrunePending = true;
@@ -1216,6 +1321,7 @@ void shutdown_pipeline_cache() {
       g_pipelineThreadEnd = true;
     }
     g_pipelineQueueCv.notify_all();
+    g_backgroundPipelineCv.notify_all();
     g_pipelineReadyCv.notify_all();
 
     for (auto& worker : g_pipelineThreads) {

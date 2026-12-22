@@ -67,13 +67,51 @@ two Xbox pads; window sizes between 854x480 and 1920x1017, and from run 3804 on 
 | # | Issue item | Status | What is known | Done when |
 |---|---|---|---|---|
 | I1 | Bug 1: stereo turns into mono when saving | fixed, not released | cause and fix below | `m8-gate` passes with the unchanged-save checks |
-| I2 | Bug 2: loading delays, visual and audio stutter | open | Lead: audio stalls of 0.7-1.4 s (runs 10184 t=5-10 and 375-380, 3828 t=170-175 and 1441-1446, 3580 t=590-595, 6956 t=946-951, 3804 t=285-290), with the frame rate dipping to 13-29 FPS. `starved` stays 0 through all of them, so that counter misses the gap. After the first 64 disc reads the log lists only every 256th, a file's first and those at offset 0, so what loads there is unknown. About 95 ms of audio also goes missing every few minutes (mostly 150-190 s) in most runs, without a dip. Seen here too, on 2026-12-22, all with `starved=0`: `build/logs/issue1/m7_run1_stall_t26.log` (t=26, 16 frames that second, about 0.65 s of audio missing, silent, no disc read logged), `build/logs/bgmfix/before.log` (t=41, 14 frames, 0.86 s) and `build/logs/bgmfix/m7_run1_rerun.log` (0.30 s by t=80, 0.61 s by t=95) | the stall is logged with its cause, reproduced here, and gone or masked; audio frames pushed keep up with 32 kHz through a load |
+| I2 | Bug 2: loading delays, visual and audio stutter | two causes fixed, not released; a new player log is needed | causes and fixes below. The player's logs show bursts of freezes (0.2-1.4 s in total, several within 2-4 s) in dialogue, at scene starts and in battle, with sound missing. Found and fixed: waiting for shaders (picture only), and writing the settings file after a window change (picture and sound). Whether these are all of the player's freezes is not known: the old logs do not name a cause | a player log of a build with the freeze log names the cause of every freeze with `audio-lost` above 0, and it is gone or masked |
 | I3 | Bug 2: ADX audio corrupts, all BGM stops | fixed in e9ac40e, not released | "BGM lost after One Piece Heat" below; run 12276 is the log it was fixed from | the player confirms on the next release |
 | I4 | Bug 2: "sometimes causing the game to break" | open | Run 3828, just after t=1625: a character picture failed to load, 2,601 invalid-texture warnings to the end of the run. Lead: right before the first one, unmapped guest reads at 0x474F5167 and 0x41460008 with lr=0x802DE058; these are the disc ID bytes at address 0 plus small offsets, so probably a null pointer was followed. No log ends in a crash message. `heap_watch.cpp` is in the next release | cause of the failed load known and fixed; needs a log from a build with `heap_watch` |
 | I5 | From the logs, not reported: long stretches at 14-49 FPS | open | Run 3804: 300 seconds below 50 FPS, first at t=50; 118 of them at 45-49, 182 at 14-44. Averages: t=50-62 47, t=151-168 48, t=179-250 46, t=306-407 34, t=420-452 41, t=629-672 23. Lead: it is the only log that shows `frame_interpolation_fps=120`, with `resolution_multiplier=4`; the five runs at 4x with interpolation 0 have 0-20 such seconds each. So interpolation on this GPU is the first thing to test. Run 11960, without it, has one slow stretch at t=2331-2348. Whether loads were running is unknown (most disc reads are not logged) | the scene is known, and the time per frame is split into CPU and GPU |
 | I6 | Request 1: keyboard, mouse and controller mapping, port choice | open | F10 rebinds only the mute shortcut; it shows the game's keyboard and mouse controls as a fixed table (`settings_overlay.cpp`), although `README.md` promises rebinding (correct it with this item). It lists the pads per port, and the setup wizard (`controller_mapping_wizard.cpp`) maps pad buttons only for unrecognised or incompletely mapped pads. Missing: mapping of keys, mouse buttons and the buttons of a recognised pad; whether a pad can be moved to another port is not checked | keys, mouse buttons, pad buttons and ports can be set in F10, are saved, and reach the game |
 | I7 | Request 3: skippable credits | open | nothing researched | a button ends the credits and the game goes on as after a full run, unlocks and save included |
 | I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings and `[paths] overlay_roots` already serves mod folders; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
+
+**Freezes while shaders are built (I2, 2026-12-22).** A copy of the screen into a texture waits until every shader its
+pass uses is built (`requireReadyPipelines`: a skipped draw would stay missing in the copy). At the start of a battle the
+render thread therefore waited in `get_pipeline`, the GX worker waited for a free frame, and the game waited in
+`GXDrawDone`. The four builders were held up too: each finished shader was compressed, committed and flushed to
+`dawn_cache.db` under one lock. Fixes: aurora writes that cache on a thread of its own; `runtime/src/initial_pipelines.bin`
+(936 setups, 18 KB, inside the exe) lists the setups seen so far and they are built from the first start on by low-priority
+threads. `tools/make-pipeline-seed.mjs` extends the list from `pipeline_cache.db` files. A setup that is not in the list
+can still freeze the picture briefly. Longest freezes at the battle start (`build/logs/issue1/i2`, m9 battle script,
+empty cache, one run each unless noted; the stage is random, so runs differ):
+
+| | before | after |
+|---|---|---|
+| all processors | 1033 ms (filled cache 450) | none over 100 ms |
+| 4 logical processors | 468 + 517 ms, 400 + 450 ms (2 runs) | none over 100 ms; filled cache none |
+| 4 processors, cache writer only | | 300 + 141 ms |
+| 4 processors, list made only from another play history | | 120 ms |
+| every shader slowed by 120 ms, no list | | 1691 + 649 ms (the size of the player's freezes) |
+
+A first start builds the whole list in about 12 s on 4 logical processors, with the "shaders compiling" notice in the corner.
+The sound kept running in all of these (`audio-lost=0`), because the game's wait for the GX worker keeps serving it.
+
+**Freezes with missing sound: settings written on the game thread (I2, 2026-12-22).** 300 ms after the window was moved or
+resized, and on every change in the F10 bar, the game thread rewrote `Config.toml` and waited for the disk, once per
+value (four times for a resize). Measured here on an NVMe drive (`i2/resize_before1.log`, `resize_before2.log`): each of 8
+resizes froze the game for 166-233 ms and lost 65-108 ms of sound; with the fix none (`resize_recomp1/2.log`), and the
+last size is in the file even when the window is closed 60 ms after the resize. Settings now go to a writer thread
+(`WriteSetting` in `runtime_config.h`), which `FlushSettings` empties before the process ends. The player's window size
+differs from run to run (854x480, 1177x698, 1305x784, 1920x1017), so they did resize; how many of their gaps this
+explains is not known. Not explained: the 0.6-0.8 s stalls seen here on 2026-12-22 (`m7_run1_stall_t26.log`,
+`bgmfix/before.log`, `bgmfix/m7_run1_rerun.log`); three more intro-movie runs had none. The first second after the start, on a
+black screen, still has one or two freezes of 0.1-0.4 s.
+
+To name the cause of any freeze that is left, every present that takes over 100 ms now writes a `[opga] hitch` line
+with the time spent waiting for the GX worker and in disc reads, the shaders built and the sound time lost, and on Windows
+a stack of the game thread when it was not waiting for the renderer (`hle/opga/hitch_watch.cpp`; `OPGA_TRACE_HITCH=1`
+writes all threads). `starved` cannot show such a gap: 28 bytes always stay queued. The "95 ms missing every 150-190 s"
+noted here earlier was a rounding error: the log line comes every 5.005 s and prints `t` to 0.1 s.
 
 **Stereo turned into mono by saving (I1, 2026-12-22).** The game keeps two save records and the boot load fills both. For
 the first, `8007621C` replaces the loaded Sound option with the console's setting from SRAM; the runtime answered the SRAM

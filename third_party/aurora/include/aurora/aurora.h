@@ -91,6 +91,10 @@ typedef struct {
   const char* userPath;
   const char* cachePath;
   const char* resourcesPath;
+  // Pipeline setups to compile in the background from the first start on: a zstd frame of records
+  // { u32 type, u32 configVersion, u64 hash, u32 firstFrameUsed, u32 size, config[size] }. Must outlive aurora.
+  const void* initialPipelines;
+  uint32_t initialPipelinesSize;
   AuroraBackend desiredBackend;
   uint32_t msaa;
   uint16_t maxTextureAnisotropy;

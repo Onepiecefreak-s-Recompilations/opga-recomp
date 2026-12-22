@@ -1,5 +1,8 @@
 #include "gx_worker.h"
 
+#if !defined(MKW_GX_WORKER_TESTING)
+#include "hle/opga/hitch_watch.h"
+#endif
 #include "perf_stats.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
@@ -119,6 +122,9 @@ void WaitForTail(uint64_t minTail, bool service) {
         return;
     }
     Publish();
+#if !defined(MKW_GX_WORKER_TESTING)
+    const OpgaHitch::Scope hitch{OpgaHitch::Cost::GxWorker};
+#endif
     {
         PerfStats::WaitScope wait;
         for (int spin = 0; spin < 256 && g_tail.load(std::memory_order_acquire) < minTail; ++spin) {

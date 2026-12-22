@@ -65,6 +65,11 @@ set_target_properties(aurora_gx PROPERTIES FOLDER "aurora")
 target_link_libraries(aurora_gx PUBLIC aurora::core dawn::webgpu_dawn xxHash::xxhash)
 target_link_libraries(aurora_gx PRIVATE absl::btree absl::flat_hash_map sqlite3 Tracy::TracyClient PNG::PNG)
 target_compile_definitions(aurora_gx PRIVATE WEBGPU_DAWN)
+if (AURORA_CACHE_USE_ZSTD)
+    # The built-in pipeline list (AuroraConfig::initialPipelines) is a zstd frame.
+    target_compile_definitions(aurora_gx PRIVATE AURORA_CACHE_USE_ZSTD)
+    target_link_libraries(aurora_gx PRIVATE zstd::libzstd)
+endif ()
 
 if (AURORA_ENABLE_RMLUI)
     target_sources(aurora_gx PRIVATE

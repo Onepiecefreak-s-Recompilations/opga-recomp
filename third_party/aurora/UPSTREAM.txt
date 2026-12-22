@@ -2,3 +2,9 @@ based on: https://github.com/patchzyy/aurora-wiicompiled @ 5ba1388584fa9dc78f162
 local changes:
 - lib/card/DolphinCardPath.cpp: include <shlobj.h> instead of <shlobj_core.h> under mingw-w64, so aurora::card
   builds with LLVM-MinGW (One Piece: Grand Recompilation enables AURORA_ENABLE_CARD for GameCube saves).
+- lib/webgpu/gpu_cache.cpp: shader blobs are compressed and written (and the cache pruned) on one writer thread with its
+  own database connection. The pipeline workers used to do it under the cache lock, one disk flush after another, while
+  the render thread waited for the pipelines.
+- lib/gfx/pipeline_cache.cpp, include/aurora/aurora.h, cmake/aurora_gx.cmake: AuroraConfig::initialPipelines, a built-in
+  list of pipeline setups compiled in the background from the first start on; warmup runs on low-priority threads of its
+  own.

@@ -8,6 +8,7 @@
 #include "fiber_manager.h"
 #include "platform/host_platform.h"
 #include "runtime_log.h"
+#include "hle/opga/hitch_watch.h"
 #include "perf_stats.h"
 
 #include <dolphin/vi.h>
@@ -545,6 +546,7 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     // loaders' priority-31 "lib file" worker starved). The schedule above still feeds Aurora's pacing.
     settings_overlay::AdvancePresentedFrame();
     PerfStats::OnFramePresented();
+    OpgaHitch::OnFramePresented();
     g_auroraFrameActive.store(false, std::memory_order_release);
     g_auroraFrameHadWork.store(false, std::memory_order_release);
     if (presentedXfb) {

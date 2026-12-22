@@ -66,6 +66,7 @@
 #include "system_bridge.h"
 #include "ppc_runtime.h"
 #include "aurora_events.h"
+#include "pipeline_seed.h"
 #include "discord_presence.h"
 #include "fiber_manager.h"
 #include "gx_worker.h"
@@ -1387,6 +1388,9 @@ int RuntimeMain(int argc, char** argv) {
         const std::string auroraCachePath = RuntimeConfigFile::PathToUtf8(rendererCacheDirectory);
         auroraConfig.userPath = auroraUserPath.c_str();
         auroraConfig.cachePath = auroraCachePath.c_str();
+        const auto initialPipelines = InitialPipelines();
+        auroraConfig.initialPipelines = initialPipelines.data();
+        auroraConfig.initialPipelinesSize = static_cast<uint32_t>(initialPipelines.size());
         auroraConfig.logCallback = &RuntimeAuroraLogCallback;
         auroraConfig.logLevel = LOG_DEBUG;
         RuntimeConfigFile::MigrateLegacyForceAspect();

@@ -1,5 +1,6 @@
 #include "memory.h"
 #include "guest_interrupt_context.h"
+#include "hle/opga/hitch_watch.h"
 #include "hle_stubs.h"
 #include "ppc_runtime.h"
 #include "audio_backend.h"
@@ -477,6 +478,7 @@ int64_t ConsumeAudioPollDeltaMicros()
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(now - lastPoll);
     if (elapsed.count() < 0 || elapsed > kMaxPollDelta) {
         lastPoll = now;
+        if (elapsed > kMaxPollDelta) OpgaHitch::AddAudioLost((elapsed - kMaxPollDelta).count());
         return elapsed.count() < 0 ? 0 : kMaxPollDelta.count();
     }
     // Keep the sub-microsecond remainder for the next poll.

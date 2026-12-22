@@ -3,6 +3,7 @@
 #include "settings_overlay.h"
 #include "runtime_config.h"
 #include "gx_worker.h"
+#include "hle/opga/hitch_watch.h"
 #include "perf_stats.h"
 
 #include <aurora/aurora.h>
@@ -59,6 +60,7 @@ inline void Flush(bool force = false) {
 [[noreturn]] inline void ExitForAuroraWindowClose() noexcept {
     settings_overlay::ReleaseControllers();
     WindowPlacementPersistence::Flush(true);
+    RuntimeConfigFile::FlushSettings();
 #if defined(_WIN32)
     ::ExitProcess(0);
 #else
@@ -139,6 +141,7 @@ inline bool BeginAuroraFrame() {
         bool begun = false;
         {
             PerfStats::WaitScope wait;
+            const OpgaHitch::Scope hitch{OpgaHitch::Cost::FrameBegin};
             begun = aurora_begin_frame_window();
         }
         if (!begun) {

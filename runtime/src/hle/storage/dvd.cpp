@@ -1,3 +1,4 @@
+#include "hle/opga/hitch_watch.h"
 #include "hle/opga/milestones.h"
 #include "hle_stubs.h"
 #include "isa/big_endian.h"
@@ -295,6 +296,7 @@ static bool ReadDisc(uint64_t offset, uint32_t length, std::vector<uint8_t>& out
         if (segment.entryIndex >= 0) {
             const DVDFileEntry& entry = g_fileEntries[static_cast<size_t>(segment.entryIndex)];
             std::vector<uint8_t> piece;
+            const OpgaHitch::Scope hitch{OpgaHitch::Cost::DiscRead};
             DvdReadContract::HostReadFailure failure;
             if (!DvdReadContract::ReadExact(entry.hostPath, segment.fileOffset, segment.length, piece, failure)) {
                 error = {HostPathText(entry.hostPath), segment.fileOffset, segment.length,
