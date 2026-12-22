@@ -482,6 +482,28 @@ PPC_NATIVE_OVERRIDE_VOID(8022DA7C /*mkw:80167E78*/, SetExiInterruptMask_80167e78
 // EXI Transaction Stubs (Imm, Dma, Sync, Unlock)
 // ----------------------------------------------------------------------------
 
+// The console's battery-backed SRAM (EXI channel 0, device 1), as __OSInitSram reads it once at boot: a 4-byte command
+// 0x20000100 and a 64-byte DMA read. Only the stereo flag (+0x13 bit 2, OSGetSoundMode) and its checksum pair (+0x00 /
+// +0x02, as UnlockSram computes them) are set, everything else is 0. All zeros would mean a console set to mono, which
+// games take as the player's choice; a console leaves the factory set to stereo. Nothing is kept between runs.
+// Switch: OPGA_HLE_SRAM=0 leaves the read empty.
+constexpr uint32_t kExiCommandReadSram = 0x20000100, kSramSize = 0x40;
+uint32_t g_exiChannel0Command = 0;
+
+void FillDefaultSram(uint32_t buffer)
+{
+    for (uint32_t i = 0; i < kSramSize; i += 4) Memory::Write32(buffer + i, 0);
+    Memory::Write8(buffer + 0x13, 0x04);
+    uint16_t sum = 0, inverse = 0;
+    for (uint32_t i = 0x0C; i < 0x14; i += 2) {
+        const uint16_t v = Memory::Read16(buffer + i);
+        sum = static_cast<uint16_t>(sum + v);
+        inverse = static_cast<uint16_t>(inverse + static_cast<uint16_t>(~v));
+    }
+    Memory::Write16(buffer + 0x00, sum);
+    Memory::Write16(buffer + 0x02, inverse);
+}
+
 // EXIImm
 // Address: 0x80167f68
 // Behavior: Performs an Immediate transfer (1-4 bytes) over EXI.
@@ -489,6 +511,7 @@ PPC_NATIVE_OVERRIDE_VOID(8022DA7C /*mkw:80167E78*/, SetExiInterruptMask_80167e78
 extern "C" uint32_t EXIImm_80167f68(uint32_t channel, uint32_t buffer, uint32_t length, uint32_t type, uint32_t callback)
 {
     // type: 0=Read, 1=Write, 2=RW
+    if (channel == 0 && type == 1 && length == 4) g_exiChannel0Command = Memory::Read32(buffer);
     // If reading, clear the destination buffer to 0 to be safe.
     if (type == 0 || type == 2) {
         try {
@@ -511,9 +534,13 @@ extern "C" uint32_t EXIImm_80167f68(uint32_t channel, uint32_t buffer, uint32_t 
 // EXIDma
 // Address: 0x80168288
 // Behavior: Performs a DMA transfer over EXI.
-//           Stub: Return 1 (success).
+//           Stub: Return 1 (success). The SRAM read returns a console's defaults.
 extern "C" uint32_t EXIDma_80168288(uint32_t channel, uint32_t buffer, uint32_t length, uint32_t type, uint32_t callback)
 {
+    if (channel == 0 && type == 0 && length == kSramSize && g_exiChannel0Command == kExiCommandReadSram) {
+        const char* v = std::getenv("OPGA_HLE_SRAM");
+        if (!(v && v[0] == '0')) FillDefaultSram(buffer);
+    }
     static int log_count = 0;
     if (log_count++ < 5) {
         RT_LOG(RT_TAG_OS) << "EXIDma_80168288 called: chan=" << channel << " len=" << length << " (stubbed success)" << std::endl;

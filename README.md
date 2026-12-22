@@ -45,8 +45,8 @@ Adventure up to the Sea Map, and Options. Not every mode, stage and character ha
 **Sound.** The GameCube's audio DSP is replaced by a native mixer for the game's own AX microcode, and the game's ARAM
 is a host buffer. The CRI ADX music and voices, the Sofdec movie sound and the sound-bank effects play through the PC's
 audio device at 32 kHz. Measured against independent decodes of the disc data, the opening movie, the title music and a
-spoken clip match (correlation 0.99 or better, no drift, no gaps). The game's own Options > Sound (Mono by default, or
-Stereo) still decides whether it mixes in stereo.
+spoken clip match (correlation 0.99 or better, no drift, no gaps). The game's own Options > Sound (Stereo by default, or
+Mono) still decides whether it mixes in stereo.
 
 **Controls: GameCube controllers, keyboard and mouse.** Gamepads connected through SDL take GameCube controller ports
 1 to 4. The keyboard and mouse also drive port 1:

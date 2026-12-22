@@ -54,9 +54,39 @@ sections below.
 | M5 | First GX frame, VI | done | 2026-12-12 | GX frames at 60 FPS: memory-card prompt, publisher logo | none | `hle/gx/`, `hle/vi.cpp`; `build/logs/pad_*.png` |
 | M6 | GameCube controller through PAD (aurora::pad), keyboard / mouse mapping | done | 2026-12-12 | SDL gamepads; keyboard and mouse scheme on port 1 (left / right mouse = A / B, wheel = D-pad, middle drag = C-stick, WASD, Space = Y ...); F10 page lists it; `m6-gate` 53/53 | - | `hle/opga/pad.cpp`, `tools/m6-gate.mjs` |
 | M7 | Audio: AI / DSP / AX or the game's own mixer, ARAM through aurora AR / ARQ, CRI ADX streams | done | 2026-12-12 | GameCube AX HLE with ITD; movie, title music and a spoken clip match independent disc decodes (corr >= 0.99, no drift, no gaps); 32 kHz host output with no drops; Music / Sound Effects / Voices sliders; `m7-gate` 24/24 | - | `hle/audio/ax_gc.cpp`, `ax_gc_itd.h`, `audio_categories.cpp`, `tools/m7-gate.mjs` |
-| M8 | Memory-card saves through CARD (aurora::card) | done | 2026-12-12 | the game creates, writes and stamps its 3-block save (a valid GCI, `AF-GOQE-ONE PIECE_GRAND ADVENTURE.gci`) and loads it on the next boot; a setting saved in run A (Sound: Stereo) is back in run B | none | `tools/m8-check.mjs`, `tools/m8-gate.mjs`, `build/logs/m8/` |
+| M8 | Memory-card saves through CARD (aurora::card) | done | 2026-12-12 | the game creates, writes and stamps its 3-block save (a valid GCI, `AF-GOQE-ONE PIECE_GRAND ADVENTURE.gci`) and loads it on the next boot; a setting saved in run A (Sound: Mono) is back in run B, and saving again in run B leaves it unchanged | none | `tools/m8-check.mjs`, `tools/m8-gate.mjs`, `build/logs/m8/` |
 | M9 | Sofdec movies (`movie/*.sfd`), title screen, a battle | done | 2026-12-13 | the only movie the game names (`movie/oga2op.sfd`) plays at boot and as the title's attract mode, picture moving, sound = disc decode (0.999); title, menus; a Versus battle vs the CPU from settings through the fight, KO and win jingle back to the character select at 60 FPS, timer at the game's 1 count / 1.5 s; `m9-gate` 23/23 | - | `tools/m9-check.mjs`, `tools/m9-gate.mjs`, `build/logs/m9/` |
 | M10 | Launcher: GameCube disc check and extraction (no partitions), memory card instead of NAND / SYSCONF | done | 2026-12-12 | `tools/m10-gate.mjs` FINISHED (no Wii-era text under launcher/); GameCube-only disc check (nodtool info), extraction byte-identical to `data/extract`; memory card instead of NAND / SYSCONF; icon from `opening.bnr`; Windows self-tests pass | none | `tools/m10-gate.mjs`, `tools/m10_allowlist.tsv`, `build/logs/m10_e2e_install.log` |
+
+### Player feedback: opga-recomp issue 1 (2026-12-22, version 1.0.1)
+
+One player's bug reports and requests, with 13 logs (`Logs.zip`; Windows 10, Ryzen 5 3400G with Vega 11 graphics, D3D12,
+two Xbox pads; window sizes between 854x480 and 1920x1017, and from run 3804 on the config line shows
+`resolution_multiplier=4`). Worked through one milestone at a time, in this order. "Lead" is what the logs show, not a cause.
+
+| # | Issue item | Status | What is known | Done when |
+|---|---|---|---|---|
+| I1 | Bug 1: stereo turns into mono when saving | fixed, not released | cause and fix below | `m8-gate` passes with the unchanged-save checks |
+| I2 | Bug 2: loading delays, visual and audio stutter | open | Lead: audio stalls of 0.7-1.4 s (runs 10184 t=5-10 and 375-380, 3828 t=170-175 and 1441-1446, 3580 t=590-595, 6956 t=946-951, 3804 t=285-290), with the frame rate dipping to 13-29 FPS. `starved` stays 0 through all of them, so that counter misses the gap. After the first 64 disc reads the log lists only every 256th, a file's first and those at offset 0, so what loads there is unknown. About 95 ms of audio also goes missing every few minutes (mostly 150-190 s) in most runs, without a dip. Seen here too, on 2026-12-22, all with `starved=0`: `build/logs/issue1/m7_run1_stall_t26.log` (t=26, 16 frames that second, about 0.65 s of audio missing, silent, no disc read logged), `build/logs/bgmfix/before.log` (t=41, 14 frames, 0.86 s) and `build/logs/bgmfix/m7_run1_rerun.log` (0.30 s by t=80, 0.61 s by t=95) | the stall is logged with its cause, reproduced here, and gone or masked; audio frames pushed keep up with 32 kHz through a load |
+| I3 | Bug 2: ADX audio corrupts, all BGM stops | fixed in e9ac40e, not released | "BGM lost after One Piece Heat" below; run 12276 is the log it was fixed from | the player confirms on the next release |
+| I4 | Bug 2: "sometimes causing the game to break" | open | Run 3828, just after t=1625: a character picture failed to load, 2,601 invalid-texture warnings to the end of the run. Lead: right before the first one, unmapped guest reads at 0x474F5167 and 0x41460008 with lr=0x802DE058; these are the disc ID bytes at address 0 plus small offsets, so probably a null pointer was followed. No log ends in a crash message. `heap_watch.cpp` is in the next release | cause of the failed load known and fixed; needs a log from a build with `heap_watch` |
+| I5 | From the logs, not reported: long stretches at 14-49 FPS | open | Run 3804: 300 seconds below 50 FPS, first at t=50; 118 of them at 45-49, 182 at 14-44. Averages: t=50-62 47, t=151-168 48, t=179-250 46, t=306-407 34, t=420-452 41, t=629-672 23. Lead: it is the only log that shows `frame_interpolation_fps=120`, with `resolution_multiplier=4`; the five runs at 4x with interpolation 0 have 0-20 such seconds each. So interpolation on this GPU is the first thing to test. Run 11960, without it, has one slow stretch at t=2331-2348. Whether loads were running is unknown (most disc reads are not logged) | the scene is known, and the time per frame is split into CPU and GPU |
+| I6 | Request 1: keyboard, mouse and controller mapping, port choice | open | F10 rebinds only the mute shortcut; it shows the game's keyboard and mouse controls as a fixed table (`settings_overlay.cpp`), although `README.md` promises rebinding (correct it with this item). It lists the pads per port, and the setup wizard (`controller_mapping_wizard.cpp`) maps pad buttons only for unrecognised or incompletely mapped pads. Missing: mapping of keys, mouse buttons and the buttons of a recognised pad; whether a pad can be moved to another port is not checked | keys, mouse buttons, pad buttons and ports can be set in F10, are saved, and reach the game |
+| I7 | Request 3: skippable credits | open | nothing researched | a button ends the credits and the game goes on as after a full run, unlocks and save included |
+| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings and `[paths] overlay_roots` already serves mod folders; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
+
+**Stereo turned into mono by saving (I1, 2026-12-22).** The game keeps two save records and the boot load fills both. For
+the first, `8007621C` replaces the loaded Sound option with the console's setting from SRAM; the runtime answered the SRAM
+read with zeros, which means mono. So with a stereo save the game played in stereo while Options showed Mono, and the
+next save wrote Mono; the next load (or a soft reset, B + X + START) was mono. Reproduced: boot on a stereo save, Options >
+Memory Card > Save, no option touched: save byte 0x2783 went 0 -> 1 and the next boot had L = R in every frame.
+Fix: `hle/opga/sound_mode.cpp` keeps the save's option in both records, and the SRAM read in `hle/os/os_interrupt.cpp` returns
+a console set to stereo, so a new game now starts in Stereo instead of Mono. `OPGA_HLE_SOUND_MODE=0` with `OPGA_HLE_SRAM=0`
+brings the old behaviour back. The log now names every sound-mode change and its caller. A save that already says Mono
+stays Mono: the player sets Options > Sound to Stereo once and saves. The auto save after a Grand Adventure
+session was not played, but the code covers it: every card task takes its data from `8007C488` -> `80076554`, a plain copy of
+the current record, and only the loaders, the new-record defaults, Options and the soft reset write the option. In the player's logs no load follows a save in the same run, so there the switch must have come with the next
+start of the game; a switch in the middle of play would be another fault, and the new log line would show it.
 
 **BGM lost after One Piece Heat (2026-12-22).** Player report on 1.0.1: all BGM stops in two-player Versus while voices
 and effects go on. CRI's port stop (`802B6F64`) waits in a bare memory loop for a callback that the AI DMA interrupt
@@ -123,14 +153,15 @@ every binding reaches the guest PADStatus and the game's decoded bits; with the 
 from the memory-card prompt (left mouse retries the card, Left + left mouse cancels) past the movie to the main menu
 (the wheel moves its cursor), into Grand Adventure and the Sea Map, where the drag pans the view.
 
-**Memory-card saves (M8, 2026-12-12).** `node tools/m8-check.mjs` runs the game twice with scripted input on an empty
+**Memory-card saves (M8, 2026-12-12; Sound direction of the test swapped 2026-12-22).** `node tools/m8-check.mjs` runs the game twice with scripted input on an empty
 card folder (the dev `UserData/USA` is moved aside and restored): run A cancels the "no game data" load, opens
-Options, sets Sound to Stereo (the game's default is Mono, which was the "mono audio" seen earlier) and saves through
+Options, sets Sound to Mono (new games start in Stereo since I1 above; they started in Mono before) and saves through
 Options > Memory Card > Save > "Save data?" YES > "OK to save game data on Memory Card in Slot A?" YES; the game shows
 "Saved game data." Run B boots on that card. `node tools/m8-gate.mjs` judges the artifacts in `build/logs/m8/`:
 CARDCreate "ONE PIECE:GRAND ADVENTURE" 24,576 bytes, CARDWrite and CARDSetStatus -> 0; the GCI is valid (GOQE / AF, 3
 blocks, 24,640 bytes, banner and icon, comments "ONE PIECE:GRAND ADVENTURE" / the save time); run B opens (0) and reads
-the save and plays in stereo (99.99 % of frames differ L / R), so the setting came back from the card; the artifacts
+the save and plays in mono (L = R in every frame), so the setting came back from the card, and then saves again with no
+option touched, which must leave the save on Mono; the artifacts
 must be newer than the exe and the CARD sources. With a save present the game shows "Loaded game data." and goes on to
 the logos and the opening movie (no memory-card prompt).
 
@@ -445,7 +476,8 @@ Run (scripted LEFT, A, START, A, START, A; `OPGA_AUDIO_DUMP`): 49 s of 32 kHz st
 (`build/logs/opga_audio.wav`): menu sounds at 8 s and 20 s (ADPCM, peak 9093); the opening movie's audio from about 33 s
 (after START at 30 s) (a PCM16 voice pair, ratio 0x17FA0); after A at 34 s skips the movie, the title music streamed from
 `oga_bgm.afs` (another PCM16 pair, ratio 0x18000; RMS 2700-8200 to the end). L and R are identical in every frame
-(the game's default Sound setting is Mono; with Stereo set, see M8, the output is stereo). `OPGA_TRACE_AX=1` prints each new command-list shape, the running
+(new games started in Mono then; since I1 above they start in Stereo, and `m7-check` / `m9-check` set `OPGA_HLE_SRAM=0`
+to keep Mono for their references). `OPGA_TRACE_AX=1` prints each new command-list shape, the running
 voices and a per-second line (frames, parameter blocks, voice-milliseconds, output peak); there is no "unknown AX
 command" any more.
 

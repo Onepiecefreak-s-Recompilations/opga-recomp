@@ -6,7 +6,8 @@
 //   card.gci: a valid GameCube GCI of that save (game GOQE, maker AF, file name, 3 blocks, 64 + 3 * 8192 bytes, banner /
 //   icon format set, comments inside the file);
 //   run B (same card): CARDOpen returns 0 (never -4 "no file") and CARDRead of the whole save returns 0, and the audio
-//   is stereo (left differs from right in most frames), which only the loaded save turns on (the game's default is Mono);
+//   is mono (left equals right in every frame), which only the loaded save turns on (the default is Stereo);
+//   cardB.gci: run B saved again without touching an option, and the save still says Mono;
 //   freshness: the artifacts are newer than build/native/opga-recomp.exe and the CARD sources, so a rebuild needs a new
 //   check.
 //
@@ -20,7 +21,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'build', 'logs', 'm8');
 const NAME = 'ONE PIECE:GRAND ADVENTURE';
 const SOURCES = ['build/native/opga-recomp.exe', 'runtime/src/hle/storage/card_bridge.cpp', 'runtime/src/hle/opga/card.cpp',
-  'runtime/src/hle/opga/pad.cpp', 'runtime/src/hle/audio/ax_gc.cpp', 'runtime/src/hle/audio/ax_mix.cpp', 'tools/m8-check.mjs'];
+  'runtime/src/hle/opga/pad.cpp', 'runtime/src/hle/opga/sound_mode.cpp', 'runtime/src/hle/audio/ax_gc.cpp', 'runtime/src/hle/audio/ax_mix.cpp', 'tools/m8-check.mjs'];
 
 const checks = [];
 const check = (name, ok, detail = '') => checks.push({ name, ok: !!ok, detail });
@@ -52,9 +53,15 @@ try {
   const openB = [...logB.matchAll(/CARD: open slot A "ONE PIECE:GRAND ADVENTURE" -> (-?\d+)/g)].map((m) => Number(m[1]));
   check('run B opens the save', openB.length > 0 && openB.every((r) => r === 0), `open results ${openB.join(',')}`);
   check('run B reads the whole save', /CARD: read slot A file \d+ length 24576 -> 0/.test(logB));
-  check('run B plays in stereo (setting loaded from the save)',
-    audio && audio.nonSilentFrames > 32000 * 5 && audio.framesLeftDiffersFromRight / audio.nonSilentFrames > 0.9,
+  check('run B plays in mono (setting loaded from the save)',
+    audio && audio.nonSilentFrames > 32000 * 5 && audio.framesLeftDiffersFromRight === 0,
     audio ? `${audio.framesLeftDiffersFromRight}/${audio.nonSilentFrames} frames L != R` : '');
+
+  const gciB = read('cardB.gci');
+  const SOUND = 0x40 + 0x2783;  // the Sound option in the GCI: 0 = Stereo, 1 = Mono
+  check('run A saves Sound: Mono', gci && gci[SOUND] === 1, gci ? `byte ${gci[SOUND]}` : '');
+  check('run B writes the save again', /CARD: write slot A file \d+ length 24576 -> 0/.test(logB));
+  check('an unchanged save keeps Sound: Mono', gciB && gciB[SOUND] === 1, gciB ? `byte ${gciB[SOUND]}` : '');
 
   const art = path.join(OUT, 'summary.json');
   const artTime = fs.existsSync(art) ? fs.statSync(art).mtimeMs : 0;

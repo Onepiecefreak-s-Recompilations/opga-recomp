@@ -58,7 +58,7 @@ function run(r) {
   fs.rmSync(dump, { force: true });
   const p = spawnSync('powershell', ['-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'run.ps1'), '-Seconds', String(r.seconds), '-Headless', '-ConfigExtra', r.config], {
     cwd: ROOT, encoding: 'utf8', windowsHide: true,
-    env: { ...process.env, OPGA_INPUT_SCRIPT: '', OPGA_TEST_ITD: '', OPGA_PAD_ISOLATE: '1', OPGA_PAD_SCRIPT: r.pad, OPGA_AUDIO_DUMP: dump, ...(r.env ?? {}) },
+    env: { ...process.env, OPGA_INPUT_SCRIPT: '', OPGA_TEST_ITD: '', OPGA_HLE_SRAM: '0' /* a mono console: the fidelity references are mono */, OPGA_PAD_ISOLATE: '1', OPGA_PAD_SCRIPT: r.pad, OPGA_AUDIO_DUMP: dump, ...(r.env ?? {}) },
   });
   const log = path.join(ROOT, 'build', 'logs', 'run.log');
   if (p.error || !fs.existsSync(log) || fs.statSync(log).mtimeMs < started) {
