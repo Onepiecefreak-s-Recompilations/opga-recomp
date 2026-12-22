@@ -167,8 +167,10 @@ if(TARGET gx_fifo_tests)
         "${MKW_TEST_RUNTIME_DIR}/tests/gx_fifo_invalidation_tests.cpp"
         "${MKW_TEST_RUNTIME_DIR}/tests/gx_direct_draw_tests.cpp"
         "${MKW_TEST_RUNTIME_DIR}/src/hle/gx/gx_fifo.cpp")
+    # Runtime headers include OPGA hooks as "hle/opga/..." (aurora_events.h: hitch_watch.h).
+    # opga_gx_texture_binding_tests and opga_gx_sync_tests inherit these directories below.
     target_include_directories(gx_fifo_tests PRIVATE
-        "${MKW_AURORA_DIR}/tests" "${MKW_TEST_RUNTIME_DIR}/include"
+        "${MKW_AURORA_DIR}/tests" "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src"
         "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
     target_compile_features(gx_fifo_tests PRIVATE cxx_std_20)
     set_target_properties(gx_fifo_tests PROPERTIES UNITY_BUILD OFF)
@@ -199,8 +201,6 @@ if(TARGET gx_fifo_tests)
         "${MKW_AURORA_DIR}/tests/gx_test_stubs.cpp"
         ${_mkw_gx_encoder_sources})
     target_compile_definitions(opga_gx_sync_tests PRIVATE MKW_GX_COPY_TESTING=1)
-    # gx_copy.cpp includes the OPGA milestone hooks as "hle/opga/milestones.h".
-    target_include_directories(opga_gx_sync_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/src")
     foreach(_mkw_gx_test IN ITEMS opga_gx_texture_binding_tests opga_gx_sync_tests)
         target_include_directories(${_mkw_gx_test} PRIVATE
             ${_mkw_gx_includes} "${MKW_TEST_RUNTIME_DIR}/tests")
@@ -216,6 +216,7 @@ if(TARGET gx_fifo_tests)
     add_executable(opga_gx_dl_cache_tests "${MKW_TEST_RUNTIME_DIR}/tests/gx_dl_cache_tests.cpp")
     target_include_directories(opga_gx_dl_cache_tests PRIVATE
         "${MKW_TEST_RUNTIME_DIR}/include"
+        "${MKW_TEST_RUNTIME_DIR}/src"
         "${MKW_TEST_RUNTIME_DIR}/third_party/toml11"
         "${MKW_AURORA_DIR}/include")
     target_compile_features(opga_gx_dl_cache_tests PRIVATE cxx_std_20)
