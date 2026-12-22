@@ -90,6 +90,7 @@ struct MouseLayer {
     int wheelQueue = 0;       // notches not yet pressed: > 0 up, < 0 down
     int pulseFrames = 0;      // > 0: D-pad held for this many more reads; < 0: gap reads before the next notch
     uint16_t pulseButton = 0;
+    uint32_t leftClicks = 0;  // presses so far (the credits skip, credits.cpp)
 };
 MouseLayer& Mouse() { static MouseLayer layer; return layer; }
 
@@ -335,6 +336,7 @@ extern "C" void PAD_HLE_OnSdlEvent(const SDL_Event* event)
             m.middle = event->button.down;
             m.dragX = m.dragY = 0;
         }
+        if (event->button.button == SDL_BUTTON_LEFT && event->button.down) ++m.leftClicks;
         break;
     case SDL_EVENT_MOUSE_MOTION:
         if (m.middle) {
@@ -361,6 +363,14 @@ extern "C" void PAD_HLE_ResetMouseLayer()
     m.escape = m.middle = false;
     m.dragX = m.dragY = 0;
     m.wheelQueue = 0;
+}
+
+// Left mouse button presses the game was given since the start (none while the overlay holds the input).
+uint32_t PAD_HLE_LeftClicks()
+{
+    MouseLayer& m = Mouse();
+    std::lock_guard<std::mutex> lock(m.mutex);
+    return m.leftClicks;
 }
 
 // Vibration switch set from the settings overlay.

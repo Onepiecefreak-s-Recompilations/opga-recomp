@@ -67,6 +67,8 @@ Mono) still decides whether it mixes in stereo.
 | Mouse wheel | D-pad up / down | Lists and menus, one press per notch |
 | Arrow keys | D-pad | Menus |
 
+A left click also skips the credits.
+
 The middle mouse button alone presses nothing: the game has no lock-on. Esc is START only while the F10 menu is closed;
 with it open, Esc closes it. While the F10 menu is open the game sees an idle controller. Keys rebound there are kept in
 `keyboard_bindings.dat` in the user folder; the wheel, the drag and Esc are fixed. Rumble follows the game's own
