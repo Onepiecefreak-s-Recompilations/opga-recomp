@@ -1,0 +1,88 @@
+// Failed allocations of the game's heaps, which the game itself does not report.
+//
+// 802BC2C4(size, heap, tag) and 802BBEE4(size, heap, tag) return 0 when no free block is large enough. Callers such as
+// the texture unpacker 802CCE24 ("Unpac Tex") then leave an empty record that is drawn anyway (a null texture entry in
+// 802DDE70). These wrappers only log: each failure (the first 32, then every 256th) with size, tag, caller and what the
+// heap has left, and the heap's free space every 30 s. Heap table 0x803E2F08, current heap r13-0x6EE0; blocks form a
+// ring (+0 next) with the size at +8, positive when free.
+// Switch: OPGA_HLE_HEAP_WATCH=0.
+#include "abi_bridge.h"
+#include "guest_function_imports.h"
+#include "hle/opga/opga_hle_switch.h"
+#include "memory.h"
+#include "ppc_runtime.h"
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+
+namespace {
+
+constexpr uint32_t kHeapTable = 0x803E2F08, kCurrentHeap = 0x803FFDA0 - 0x6EE0;
+
+struct HeapState { uint32_t free = 0, largest = 0, freeBlocks = 0, blocks = 0; bool ok = false; };
+
+bool InRam(uint32_t a) { return a >= 0x80000000u && a < 0x81800000u; }
+
+HeapState Walk(uint32_t heap) {
+    HeapState s;
+    uint32_t desc = 0, tail = 0, first = 0;
+    if (!InRam(heap) || !Memory::TryRead32(heap, desc) || !InRam(desc) || !Memory::TryRead32(desc, first)) return s;
+    tail = first;
+    for (uint32_t b = first; s.blocks < 100000;) {
+        uint32_t size = 0, next = 0;
+        if (!InRam(b) || !Memory::TryRead32(b + 8, size) || !Memory::TryRead32(b, next)) return s;  // damaged ring
+        ++s.blocks;
+        if (static_cast<int32_t>(size) > 0) {
+            ++s.freeBlocks;
+            s.free += size;
+            if (size > s.largest) s.largest = size;
+        }
+        b = next;
+        if (b == tail) { s.ok = true; break; }
+    }
+    return s;
+}
+
+std::string Tag(uint32_t address) {
+    std::string t;
+    for (uint32_t i = 0; InRam(address + i) && i < 32; ++i) {
+        const uint8_t c = Memory::Read8(address + i);
+        if (c == 0) break;
+        t.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '?');
+    }
+    return t;
+}
+
+void Allocate(CpuContext* ctx, uint32_t address) {
+    const uint32_t size = ctx->gpr[3], tag = ctx->gpr[5], lr = ctx->lr;
+    int32_t index = static_cast<int32_t>(ctx->gpr[4]);
+    GuestFunctions::NextTranslation(address)(ctx);
+    static const bool enabled = OpgaHleEnabled("OPGA_HLE_HEAP_WATCH");
+    if (!enabled) return;
+    if (index < 0) index = static_cast<int32_t>(Memory::Read32(kCurrentHeap));
+    if (index < 0 || index > 15) return;
+    const bool failed = ctx->gpr[3] == 0 && size != 0;
+    static uint64_t failures = 0;
+    static auto nextReport = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    const bool report = now >= nextReport;
+    if (failed) ++failures;
+    if (!report && !(failed && (failures <= 32 || failures % 256 == 0))) return;
+    const HeapState s = Walk(Memory::Read32(kHeapTable + 4 * static_cast<uint32_t>(index)));
+    if (failed) {
+        std::fprintf(stderr, "[opga] heap %d: allocation #%llu FAILED size=0x%X tag=\"%s\" lr=0x%08X\n", index,
+                     static_cast<unsigned long long>(failures), size, Tag(tag).c_str(), lr);
+    }
+    std::fprintf(stderr, "[opga] heap %d: free=0x%X largest=0x%X free blocks=%u of %u%s\n", index, s.free, s.largest,
+                 s.freeBlocks, s.blocks, s.ok ? "" : " (block ring DAMAGED)");
+    if (report) nextReport = now + std::chrono::seconds(30);
+}
+
+} // namespace
+
+extern "C" void OpgaHeap_AllocTop(CpuContext* ctx) { Allocate(ctx, 0x802BC2C4); }
+extern "C" void OpgaHeap_AllocHandle(CpuContext* ctx) { Allocate(ctx, 0x802BBEE4); }
+REGISTER_NATIVE_WRAPPER_AS(0x802BC2C4, OpgaHeap_AllocTop, "OpgaHeap_AllocTop");
+REGISTER_NATIVE_WRAPPER_AS(0x802BBEE4, OpgaHeap_AllocHandle, "OpgaHeap_AllocHandle");

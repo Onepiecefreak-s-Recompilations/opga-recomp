@@ -206,6 +206,15 @@ extern "C" int32_t OSEnableInterrupts_Guest_801a65c0()
     return prev;
 }
 
+// For a native that stands in for a guest loop polling memory an interrupt handler writes: takes what is due, if the
+// guest has interrupts on. Call it from a guest thread at a point where the console could take the interrupt.
+void OS_HLE_DeliverDueInterrupts()
+{
+    if (g_interrupts_enabled.load(std::memory_order_acquire)) {
+        DeliverDueInterruptsOnEnable();
+    }
+}
+
 bool OS_HLE_InterruptsEnabled() noexcept
 {
     return g_interrupts_enabled.load(std::memory_order_acquire);

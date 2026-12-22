@@ -58,6 +58,18 @@ sections below.
 | M9 | Sofdec movies (`movie/*.sfd`), title screen, a battle | done | 2026-12-13 | the only movie the game names (`movie/oga2op.sfd`) plays at boot and as the title's attract mode, picture moving, sound = disc decode (0.999); title, menus; a Versus battle vs the CPU from settings through the fight, KO and win jingle back to the character select at 60 FPS, timer at the game's 1 count / 1.5 s; `m9-gate` 23/23 | - | `tools/m9-check.mjs`, `tools/m9-gate.mjs`, `build/logs/m9/` |
 | M10 | Launcher: GameCube disc check and extraction (no partitions), memory card instead of NAND / SYSCONF | done | 2026-12-12 | `tools/m10-gate.mjs` FINISHED (no Wii-era text under launcher/); GameCube-only disc check (nodtool info), extraction byte-identical to `data/extract`; memory card instead of NAND / SYSCONF; icon from `opening.bnr`; Windows self-tests pass | none | `tools/m10-gate.mjs`, `tools/m10_allowlist.tsv`, `build/logs/m10_e2e_install.log` |
 
+**BGM lost after One Piece Heat (2026-12-22).** Player report on 1.0.1: all BGM stops in two-player Versus while voices
+and effects go on. CRI's port stop (`802B6F64`) waits in a bare memory loop for a callback that the AI DMA interrupt
+makes; the translated loop never let the interrupt in, timed out (a drop of 6-17 frames), skipped the stream's
+deactivate and left LsStream slot 0 silent until a restart. One Piece Heat triggers it: `80042064` resumes all sound and
+pauses the stage BGM again in one call. `hle/opga/stream_stop.cpp` waits first and delivers interrupts
+(`OS_HLE_DeliverDueInterrupts`); off with `OPGA_HLE_STREAM_STOP=0`. `OPGA_TEST_BGM_BOUNCE=55,65` replays the sequence on
+slot 0: without the fix the music stays silent, with it the callback comes after 20-40 ms and the music returns.
+Not yet replayed with two players and the Heat item itself.  M7 gate that day: 23/24 in each of two passes (one host-rate check, a
+different run each time); an A/B of that run with the new code off and on gave 31,997-32,003 Hz both ways. The same player's logs show a second fault: empty
+character pictures in the Battle submenu (null texture in `802DDE70`), cause open; `hle/opga/heap_watch.cpp` now logs
+failed game-heap allocations and the free space every 30 s (`OPGA_HLE_HEAP_WATCH=0` turns it off).
+
 **Movies, title and a battle (M9, 2026-12-13).** `node tools/m9-check.mjs` (two windowed runs, empty card,
 `OPGA_PAD_ISOLATE=1` so only the scripted input reaches the game), then `node tools/m9-gate.mjs`:
 - Movies: main.dol names one movie, `movie/oga2op.sfd` (`80073688` maps movie ids 0 and 1 to it); `e3demo.sfd` is on the
