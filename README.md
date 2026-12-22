@@ -212,9 +212,9 @@ No. The translated code is derived from the game, so it is never committed or re
 Only the NTSC-U release `GOQEAF`. Translating another executable against this manifest would give a subtly broken game.
 
 **Does it run on Linux or macOS?**
-Both are supported: the Linux AppImages (x86_64, aarch64) and the macOS setup (`.pkg`, `.run`) are built and published
-with each release. So far the game itself has only been built and played on Windows, so reports from Linux and macOS
-are welcome.
+Both are supported: the Linux AppImages (x86_64, aarch64) are published with each release, and the macOS setup (`.pkg`,
+`.run`) is added to it once its build succeeds. So far the game itself has only been built and played on Windows, so
+reports from Linux and macOS are welcome.
 
 **The game crashed or stopped with an error.**
 Errors are loud on purpose. Open an issue with `build/logs/run.log` (or the log in the user data folder) attached.

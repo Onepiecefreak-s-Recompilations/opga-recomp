@@ -244,8 +244,79 @@ jobs:
           if-no-files-found: error
           archive: false
 
+  # Publishes the packaged installers as a GitHub Release whenever a v* tag is pushed: a full
+  # (non-prerelease) release whose tag is v<semver>, carrying the Windows and Linux assets, produced
+  # by setup hosts that report that same version. It must never depend on a macOS job: GitHub's macOS
+  # runners can stay queued for hours, so macOS is built afterwards and added to this release.
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux-appimage, windows-installer, recompilation]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Every setup host reports the version pinned in launcher/Directory.Build.props (--version), so
+      # a tag pushed without bumping that pin would publish installers that report the previous
+      # version. Catch that before anything is published.
+      - name: Verify the tag matches the pinned setup version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          status=0
+          check() {
+            if ! grep -Fq "$2" "$1"; then
+              echo "::error file=$1::expected '$2' for tag $TAG"
+              status=1
+            fi
+          }
+          check launcher/Directory.Build.props "<Version>$version</Version>"
+          exit $status
+
+      # The build jobs upload with `archive: false`, which stores each installer as a raw file
+      # rather than a zip (and names the artifact after the file). Only download-artifact v8 and
+      # later understand such direct uploads; v7 tries to unzip everything and fails on them.
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ls -lR artifacts
+          assets=()
+          for name in opga-recomp-setup.exe opga-recomp-setup-x86_64.AppImage opga-recomp-setup-aarch64.AppImage; do
+            found="$(find artifacts -type f -name "$name" | head -n 1)"
+            [ -n "$found" ] && [ -s "$found" ] || { echo "::error::missing release asset $name"; exit 1; }
+            assets+=("$found")
+          done
+          # A re-run of a tag whose release already exists only refreshes the assets.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$TAG" \
+              --verify-tag \
+              --generate-notes
+          fi
+
   macos-setup-package:
     name: macOS (universal Setup.pkg)
+    # Starts only once the release is out. A run that publishes no release (workflow_dispatch, a tag
+    # that is not v*) skips the release job and still builds the package as an artifact.
+    needs: release
+    if: ${{ !cancelled() && (needs.release.result == 'success' || (needs.release.result == 'skipped' && !startsWith(github.ref, 'refs/tags/v'))) }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -433,68 +504,32 @@ jobs:
           if-no-files-found: error
           archive: false
 
-  # Publishes the packaged installers as a GitHub Release whenever a v* tag is pushed: a full
-  # (non-prerelease) release whose tag is v<semver>, carrying every platform asset, produced by
-  # setup hosts that report that same version.
-  release:
-    name: Publish GitHub Release
+  # Adds the macOS installers to the release the release job created. If the macOS build fails or never
+  # gets a runner, the release simply stays without them; re-running the failed jobs adds them later.
+  release-macos:
+    name: Add macOS to GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux-appimage, windows-installer, macos-setup-package, recompilation]
+    needs: [release, macos-setup-package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      # Every setup host reports the version pinned in launcher/Directory.Build.props (--version), so
-      # a tag pushed without bumping that pin would publish installers that report the previous
-      # version. Catch that before anything is published.
-      - name: Verify the tag matches the pinned setup version
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          version="${TAG#v}"
-          status=0
-          check() {
-            if ! grep -Fq "$2" "$1"; then
-              echo "::error file=$1::expected '$2' for tag $TAG"
-              status=1
-            fi
-          }
-          check launcher/Directory.Build.props "<Version>$version</Version>"
-          exit $status
-
-      # The build jobs upload with `archive: false`, which stores each installer as a raw file
-      # rather than a zip (and names the artifact after the file). Only download-artifact v8 and
-      # later understand such direct uploads; v7 tries to unzip everything and fails on them.
+      # v8 for the same `archive: false` uploads as in the release job.
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
 
-      - name: Publish release
+      - name: Upload macOS assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          ls -lR artifacts
           assets=()
-          for name in opga-recomp-setup.exe opga-recomp-setup-x86_64.AppImage opga-recomp-setup-aarch64.AppImage opga-recomp-setup.pkg opga-recomp-setup-macos.run; do
+          for name in opga-recomp-setup.pkg opga-recomp-setup-macos.run; do
             found="$(find artifacts -type f -name "$name" | head -n 1)"
             [ -n "$found" ] && [ -s "$found" ] || { echo "::error::missing release asset $name"; exit 1; }
             assets+=("$found")
           done
-          # A re-run of a tag whose release already exists only refreshes the assets.
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$TAG" "${assets[@]}" \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "$TAG" \
-              --verify-tag \
-              --generate-notes
-          fi
+          gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
