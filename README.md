@@ -237,6 +237,21 @@ from the game.
 Every milestone in [STATUS.md](STATUS.md) is done; what is left there is clean-up. Not every mode, stage and character
 has been played through yet, so reports from the parts not listed above are welcome.
 
+## Other recompilations of this game
+
+**[Grand Adventure+ Recomp](https://github.com/SGTgopher/Grand-Adventure-Plus-Recomp)** by
+[SGTgopher](https://github.com/SGTgopher): a separate recompilation to C, for Windows. According to its documentation
+(version 0.1.2), it has these things that this project doesn't have yet:
+
+- **The [Grand Adventure+](https://github.com/SGTgopher/Grand-Adventure-Plus) mod**: plays 0.163.0 and the Saving Ace
+  edition 0.163.1 besides the stock game, with Japanese or English voices and a choice of opening movie. These need
+  your own discs of other games in the series as well.
+- **A launcher for settings and saves**: picks the game and the display settings before the start, keeps up to five named
+  save files, and imports Dolphin's raw memory cards.
+- **Anime Colors**: a ready-made recolour of the game's textures, based on the texture mod by Remote_Performer2021.
+- **Edge smoothing** (multisample anti-aliasing).
+- **A quicker start**: loads the save without the memory-card screens, and can leave out the developer logos.
+
 ## AI usage
 
 AI coding tools were used during development of this project. Game behaviour is checked against the original game
