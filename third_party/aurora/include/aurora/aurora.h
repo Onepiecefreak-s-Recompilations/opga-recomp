@@ -155,6 +155,8 @@ typedef struct {
 
 AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config);
 void aurora_shutdown();
+/* Waits until the controller layouts and ports changed so far are on disk. Call it before a way out that skips atexit. */
+void aurora_flush_settings();
 const AuroraEvent* aurora_update();
 bool aurora_begin_frame();
 void aurora_end_frame();

@@ -1,7 +1,13 @@
 #include "io.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <condition_variable>
+#include <cstdlib>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <cstring>
 #include <exception>
 #include <limits>
@@ -290,6 +296,128 @@ AtomicFileWriter open_atomic_file(const std::filesystem::path& path, AtomicFileM
 bool write_file_atomic(const std::filesystem::path& path, std::span<const uint8_t> data) noexcept {
   auto writer = open_atomic_file(path);
   return writer && write_exact(writer.get(), data.data(), data.size()) && writer.commit();
+}
+
+namespace {
+struct MemoryStream {
+  std::vector<uint8_t>& buffer;
+  size_t position = 0;
+};
+
+struct WriteQueue {
+  struct Item {
+    std::filesystem::path path;
+    std::vector<uint8_t> data;
+    void (*onError)(const std::string&);
+  };
+  std::mutex mutex;
+  std::condition_variable changed;
+  std::deque<Item> items; // the front one is being written while the thread works
+  bool started = false;
+};
+
+// Never destroyed: the process may end while the thread waits.
+WriteQueue& write_queue() {
+  static auto* queue = new WriteQueue;
+  return *queue;
+}
+
+void run_write_queue(WriteQueue& queue) {
+  std::unique_lock lock{queue.mutex};
+  for (;;) {
+    queue.changed.wait(lock, [&] { return !queue.items.empty(); });
+    // Only this thread removes items, and a deque keeps references valid while others are added at the end.
+    const auto& item = queue.items.front();
+    lock.unlock();
+    if (!write_file_atomic(item.path, item.data) && item.onError != nullptr) {
+      item.onError(SDL_GetError());
+    }
+    lock.lock();
+    queue.items.pop_front();
+    queue.changed.notify_all();
+  }
+}
+} // namespace
+
+Stream open_memory(std::vector<uint8_t>& buffer) noexcept {
+  SDL_IOStreamInterface io;
+  SDL_INIT_INTERFACE(&io);
+  io.size = [](void* data) { return static_cast<Sint64>(static_cast<MemoryStream*>(data)->buffer.size()); };
+  io.seek = [](void* data, Sint64 offset, SDL_IOWhence whence) -> Sint64 {
+    auto& stream = *static_cast<MemoryStream*>(data);
+    const auto base = whence == SDL_IO_SEEK_SET   ? Sint64{0}
+                      : whence == SDL_IO_SEEK_CUR ? static_cast<Sint64>(stream.position)
+                                                  : static_cast<Sint64>(stream.buffer.size());
+    if (base + offset < 0) {
+      SDL_SetError("Seek before the start of a memory stream");
+      return -1;
+    }
+    stream.position = static_cast<size_t>(base + offset);
+    return base + offset;
+  };
+  io.read = [](void* data, void* dst, size_t size, SDL_IOStatus* status) -> size_t {
+    auto& stream = *static_cast<MemoryStream*>(data);
+    const size_t left = stream.position < stream.buffer.size() ? stream.buffer.size() - stream.position : 0;
+    const size_t count = std::min(size, left);
+    if (count != 0) {
+      std::memcpy(dst, stream.buffer.data() + stream.position, count);
+    }
+    stream.position += count;
+    if (count < size) {
+      *status = SDL_IO_STATUS_EOF;
+    }
+    return count;
+  };
+  io.write = [](void* data, const void* src, size_t size, SDL_IOStatus*) -> size_t {
+    auto& stream = *static_cast<MemoryStream*>(data);
+    if (stream.position + size > stream.buffer.size()) {
+      stream.buffer.resize(stream.position + size);
+    }
+    if (size != 0) {
+      std::memcpy(stream.buffer.data() + stream.position, src, size);
+    }
+    stream.position += size;
+    return size;
+  };
+  io.close = [](void* data) {
+    delete static_cast<MemoryStream*>(data);
+    return true;
+  };
+  auto* state = new MemoryStream{buffer};
+  Stream stream{SDL_OpenIO(&io, state)};
+  if (!stream) {
+    delete state;
+  }
+  return stream;
+}
+
+void flush_background_writes() {
+  auto& queue = write_queue();
+  std::unique_lock lock{queue.mutex};
+  queue.changed.wait(lock, [&] { return queue.items.empty(); });
+}
+
+void write_file_in_background(const std::filesystem::path& path, std::vector<uint8_t> data,
+                              void (*onError)(const std::string& error)) {
+  auto& queue = write_queue();
+  {
+    std::lock_guard lock{queue.mutex};
+    queue.items.push_back({path, std::move(data), onError});
+    if (!queue.started) {
+      queue.started = true;
+      std::atexit(flush_background_writes);
+      std::thread([&queue] { run_write_queue(queue); }).detach();
+    }
+  }
+  queue.changed.notify_all();
+}
+
+std::optional<std::vector<uint8_t>> pending_file(const std::filesystem::path& path) {
+  auto& queue = write_queue();
+  std::lock_guard lock{queue.mutex};
+  const auto item = std::find_if(queue.items.rbegin(), queue.items.rend(),
+                                 [&](const WriteQueue::Item& candidate) { return candidate.path == path; });
+  return item != queue.items.rend() ? std::optional{item->data} : std::nullopt;
 }
 
 } // namespace aurora::io

@@ -20,7 +20,7 @@ internal static class ToolkitFingerprint
     private const string TranslationVersion = "opga-toolkit-translation-v1";
     private const string NativeToolchainVersion = "opga-toolkit-native-toolchain-v1";
     private const string PackageVersion = "opga-toolkit-package-v1";
-    private const string RuntimeAssetsVersion = "opga-product-runtime-assets-v1";
+    private const string RuntimeAssetsVersion = "opga-product-runtime-assets-v2";
     private const string RuntimeAssetsDescription = "The product runtime assets";
 
     private static readonly string[] SourceExtensions =
@@ -205,15 +205,15 @@ internal static class ToolkitFingerprint
         foreach (var (relativePath, productFileName) in ProductRuntimeAssets.Files)
             AddRequiredMappedFile(entries, ProductRuntimeAssets.SourceFile(assets, relativePath),
                 productFileName, cancellationToken);
-        // The keyboard prompts are a generated set: a file the list does not name would be built into every
+        // The button icons are a generated set: a file the list does not name would be built into every
         // product by CMake but never published or verified by setup.
-        var prompts = Path.Combine(assets, ProductRuntimeAssets.KeyboardPromptsDirectory);
-        if (Directory.Exists(prompts))
+        var icons = Path.Combine(assets, ProductRuntimeAssets.ButtonIconsDirectory);
+        if (Directory.Exists(icons))
         {
-            foreach (var file in Directory.EnumerateFiles(prompts, "*", SearchOption.AllDirectories))
+            foreach (var file in Directory.EnumerateFiles(icons, "*", SearchOption.AllDirectories))
             {
-                var productName = ProductRuntimeAssets.KeyboardPromptsDirectory + "/" +
-                                  Path.GetRelativePath(prompts, file).Replace('\\', '/');
+                var productName = ProductRuntimeAssets.ButtonIconsDirectory + "/" +
+                                  Path.GetRelativePath(icons, file).Replace('\\', '/');
                 if (!entries.ContainsKey(productName))
                     throw new InvalidDataException(
                         $"{file} is not listed in ProductRuntimeAssets.Files (InstalledLayout.cs).");

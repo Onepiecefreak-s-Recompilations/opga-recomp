@@ -208,7 +208,8 @@ void save_port_preferences() {
   }
 
   const auto pathString = io::fs_path_to_string(path);
-  auto file = io::open_atomic_file(path);
+  std::vector<uint8_t> data;
+  auto file = io::open_memory(data);
   if (!file) {
     Log.warn("Failed to open controller port preference file '{}': {}", pathString, SDL_GetError());
     return;
@@ -221,9 +222,13 @@ void save_port_preferences() {
   }
   ok = ok && write_value(file.get(), g_devicePreference.rumbleIntensityLow) &&
        write_value(file.get(), g_devicePreference.rumbleIntensityHigh);
-  if (!ok || !file.commit()) {
+  if (!ok) {
     Log.warn("Failed to write controller port preference file '{}': {}", pathString, SDL_GetError());
+    return;
   }
+  file.reset();
+  io::write_file_in_background(
+      path, std::move(data), [](const std::string& error) { Log.warn("Failed to save the controller ports: {}", error); });
 }
 
 // Zero means no match. Higher scores claim ports first: path+slot > GUID > VID/PID.

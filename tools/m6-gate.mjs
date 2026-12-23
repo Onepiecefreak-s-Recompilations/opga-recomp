@@ -17,7 +17,7 @@ const mtime = (p) => (fs.existsSync(p) ? fs.statSync(p).mtimeMs : 0);
 
 // --- freshness -----------------------------------------------------------------------------------------------------
 const summary = fs.existsSync(path.join(OUT, 'summary.json')) ? JSON.parse(read(path.join(OUT, 'summary.json'))) : null;
-const sources = ['runtime/src/hle/opga/pad.cpp', 'runtime/src/settings_overlay.cpp', 'runtime/src/input_bindings.cpp'].map((p) => path.join(ROOT, p));
+const sources = ['runtime/src/hle/opga/pad.cpp', 'runtime/src/input_mapping.cpp', 'runtime/src/settings_overlay.cpp', 'runtime/src/input_bindings.cpp'].map((p) => path.join(ROOT, p));
 check('m6-check artifacts exist', summary && fs.existsSync(path.join(OUT, 'run1.log')) && fs.existsSync(path.join(OUT, 'run2.log')), 'run node tools/m6-check.mjs');
 check('exe is newer than the input sources', sources.every((s) => mtime(EXE) >= mtime(s)), 'rebuild: tools/build.ps1 -Stage compile');
 check('artifacts are from the current exe and check script', summary && summary.exeMtimeMs === mtime(EXE) && mtime(path.join(OUT, 'summary.json')) >= mtime(path.join(ROOT, 'tools', 'm6-check.mjs')),
@@ -142,16 +142,14 @@ check('Sea Map: the middle-button drag pans the view (screenshots 82 s vs 88 s d
 check('main menu: wheel down and wheel up move the cursor (screenshots 52.5 s vs 54.5 s differ)', menu > 1, `diff ${menu.toFixed(2)}`);
 
 // --- sources and docs ----------------------------------------------------------------------------------------------
-const pad = read(path.join(ROOT, 'runtime', 'src', 'hle', 'opga', 'pad.cpp'));
-for (const [k, v] of [['PAD_KEY_MOUSE_LEFT', 'PAD_BUTTON_A'], ['PAD_KEY_MOUSE_RIGHT', 'PAD_BUTTON_B'], ['SDL_SCANCODE_F', 'PAD_BUTTON_X'],
-  ['SDL_SCANCODE_SPACE', 'PAD_BUTTON_Y'], ['SDL_SCANCODE_TAB', 'PAD_TRIGGER_Z'], ['SDL_SCANCODE_Q', 'PAD_TRIGGER_L'], ['SDL_SCANCODE_E', 'PAD_TRIGGER_R'],
-  ['SDL_SCANCODE_RETURN', 'PAD_BUTTON_START']]) {
-  check(`pad.cpp binds ${k} to ${v}`, new RegExp(`\\{${k}, ${v}\\}`).test(pad));
+const mapping = read(path.join(ROOT, 'runtime', 'src', 'input_mapping.cpp'));
+for (const [k, v] of [['Mouse(SDL_BUTTON_LEFT)', 'A'], ['Mouse(SDL_BUTTON_RIGHT)', 'B'], ['Key(SDL_SCANCODE_F)', 'X'], ['Key(SDL_SCANCODE_SPACE)', 'Y'],
+  ['Key(SDL_SCANCODE_TAB)', 'Z'], ['Key(SDL_SCANCODE_Q)', 'L'], ['Key(SDL_SCANCODE_E)', 'R'], ['Key(SDL_SCANCODE_RETURN)', 'Start']]) {
+  check(`input_mapping.cpp: ${v} is ${k} by default`, mapping.includes(`set(Control::${v}, ${k}`));
 }
-check('pad.cpp: no PAD_KEY_MOUSE_MIDDLE binding (the game has no lock-on)', !/\{PAD_KEY_MOUSE_MIDDLE,/.test(pad));
-check('settings overlay feeds the mouse layer and lists the scheme', /PAD_HLE_OnSdlEvent\(&ev->sdl\)/.test(read(path.join(ROOT, 'runtime', 'src', 'settings_overlay.cpp'))) &&
-  /DrawKeyboardMouseTable\(\);/.test(read(path.join(ROOT, 'runtime', 'src', 'settings_overlay.cpp'))));
-check('README has the Controls table', /## Controls[\s\S]*Left mouse button \| A/.test(read(path.join(ROOT, 'README.md'))));
+check('input_mapping.cpp: the middle mouse button is on no control (the game has no lock-on)', !/set\(Control::\w+, [^;]*Mouse\(SDL_BUTTON_MIDDLE\)/.test(mapping));
+check('settings overlay feeds the keyboard and mouse bindings', /InputMapping::OnEvent\(ev->sdl\)/.test(read(path.join(ROOT, 'runtime', 'src', 'settings_overlay.cpp'))));
+check('README has the Controls table', /\*\*Controls: [\s\S]*Left mouse button \| A/.test(read(path.join(ROOT, 'README.md'))));
 const status = read(path.join(ROOT, 'STATUS.md'));
 const m6 = status.split(/\r?\n/).find((l) => /^\|\s*M6\s*\|/.test(l)) || '';
 check('STATUS.md M6 row is done', /\|\s*done\s*\|/.test(m6), m6.slice(0, 120));

@@ -68,11 +68,11 @@ two Xbox pads; window sizes between 854x480 and 1920x1017, and from run 3804 on 
 |---|---|---|---|---|
 | I1 | Bug 1: stereo turns into mono when saving | fixed in 1.0.2 | cause and fix below | `m8-gate` passes with the unchanged-save checks |
 | I2 | Bug 2: loading delays, visual and audio stutter | two causes fixed in 1.0.2; a new player log is needed | causes and fixes below. The player's logs show bursts of freezes (0.2-1.4 s in total, several within 2-4 s) in dialogue, at scene starts and in battle, with sound missing. Found and fixed: waiting for shaders (picture only), and writing the settings file after a window change (picture and sound). Whether these are all of the player's freezes is not known: the old logs do not name a cause | a player log of a build with the freeze log names the cause of every freeze with `audio-lost` above 0, and it is gone or masked |
-| I3 | Bug 2: ADX audio corrupts, all BGM stops | fixed in 1.0.2 (e9ac40e) | "BGM lost after One Piece Heat" below; run 12276 is the log it was fixed from | the player confirms on the next release |
+| I3 | Bug 2: ADX audio corrupts, all BGM stops | fixed in 1.0.2 (e9ac40e) | "BGM lost after One Piece Heat" below; run 12276 is the log it was fixed from | the player confirms on 1.2.0 |
 | I4 | Bug 2: "sometimes causing the game to break" | the break is fixed in 1.0.3; what triggers it is unknown | Run 3828, just after t=1625: five of the six character pictures in the Battle submenu were never unpacked, and the game drew their empty records every frame (2,601 warnings). The menu now checks, loads again and logs; see "Missing character pictures" below. No log ends in a crash message | a player log with a `[opga] menu pictures:` line names the trigger, or none shows up in the next logs |
 | I5 | From the logs, not reported: long stretches at 14-49 FPS | software part fixed in 1.0.4; a new player log is needed | Run 3804: 300 seconds below 50 FPS, all but a few before t=673. It is the only log that starts with `frame_interpolation_fps=120` (at `resolution_multiplier=4`). Likely cause (inferred, the log does not name it): the GPU was asked for more than it can do, and the recompilation did not back off; see "Slow stretches with frame interpolation" below. 4x alone is not too much for this PC: the five runs at 4x without interpolation, all but two in a larger window, hold 60 | a player log of a build with the `[opga] slow` line shows 60 FPS with interpolation on, or names what the slow seconds wait for |
-| I6 | Request 1: keyboard, mouse and controller mapping, port choice | open | F10 rebinds only the mute shortcut; it shows the game's keyboard and mouse controls as a fixed table (`settings_overlay.cpp`), although `README.md` promises rebinding (correct it with this item). It lists the pads per port, and the setup wizard (`controller_mapping_wizard.cpp`) maps pad buttons only for unrecognised or incompletely mapped pads. Missing: mapping of keys, mouse buttons and the buttons of a recognised pad; whether a pad can be moved to another port is not checked | keys, mouse buttons, pad buttons and ports can be set in F10, are saved, and reach the game |
-| I7 | Request 3: skippable credits | done in 1.0.3 | A click of the left mouse button ends them; see "Skipping the credits" below. A pad has no skip button | the player confirms on the next release |
+| I6 | Request 1: keyboard, mouse and controller mapping, port choice | done, released in 1.2.0 | F10 > Controls maps every control for the keyboard, mouse and gamepads and moves devices between ports; the game's prompts show the mapped buttons. Found on the way: in 1.1.0 a gamepad on port 1 did nothing. See "Controls" below | the player confirms on 1.2.0 |
+| I7 | Request 3: skippable credits | done in 1.0.3 | A click of the left mouse button ends them; see "Skipping the credits" below. Since 2026-12-23 also the pad button mapped to the same control as the left mouse button (A by default) | the player confirms on 1.2.0 |
 | I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings and `[paths] overlay_roots` already serves mod folders; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
 
 **Freezes while shaders are built (I2, 2026-12-22).** A copy of the screen into a texture waits until every shader its
@@ -150,6 +150,21 @@ HD Graphics 4600 one from the player logs, which Dawn refuses on Direct3D 12; no
 menus and Versus battles look the same and hold 60 FPS without errors. The integrated Radeon, compatibility mode and a window resize work too.
 Test switches: `OPGA_TEST_NO_BACKENDS=D3D12,Vulkan`, `OPGA_TEST_COMPAT=1`, and `MOVE_<x>_<y>` in `OPGA_INPUT_SCRIPT`.
 
+**Controls (I6, 2026-12-23, released in 1.2.0).** In 1.1.0 `PADInit` put port 1 into aurora's keyboard mode, and a port in that mode ignores its gamepad: an
+emulated Xbox pad on port 1 reached the game with no button, on ports 2 and 3 with all (`build/logs/controls/baseline_port1.log`). So a
+player's first pad was dead, which fits the request for port switching (inferred). Now aurora's keyboard mode is off, and
+`runtime/src/input_mapping.cpp` holds the keyboard and mouse bindings (`[keyboard]` in `Config.toml`) and adds them to the pad of
+their port. `pad_mapping.cpp` sets gamepad bindings and ports through aurora. `button_prompts.cpp` replaces `keyboard_prompts.cpp`: it draws the
+Command Chart glyphs and the clash icons from one icon sheet (`tools/button-icons/gen.cs`, 449 icons, each with a premade cutout) for the mapping in use, live; the rings of the clash wheel take the shape of the button (`prompts-check.mjs wheel`).
+Tests: `tools/controls-check.mjs` (10 cases, headless, side by side: every control with the default layout, after remapping by clicks on the
+F10 page and after a restart, for the keyboard and mouse and for emulated Xbox 360, Xbox One, DualShock 3, DualShock 4, DualSense, GameCube
+Switch (Pro, Switch 2 Pro, Joy-Cons) and Steam (both Steam Controllers, Deck) pads, the last two families with every input bound and pressed in turn; ports; icons of all keys and buttons) and `tools/prompts-check.mjs` (screenshots). The pads are SDL virtual joysticks with the real
+USB ids (`OPGA_VIRTUAL_PADS`, `hle/opga/virtual_pads.h`): everything from SDL up is covered, the Windows drivers below it are not.
+Saving a pad layout or a port froze the game for 116-200 ms (up to 1.6 s under load) with sound lost, because aurora flushed each file to
+disk on the game thread; the settings files are now built in memory and written by a thread of their own (`write_file_in_background`, aurora `lib/io.hpp`), as `Config.toml` already does.
+Closing the window waits for that thread (`aurora_flush_settings`, tested under disk load by `tools/exit-save-check.mjs`). A pad file with
+impossible button entries now falls back to the default buttons. Decisions taken without asking: `docs/controls-questions.md`.
+
 **Stereo turned into mono by saving (I1, 2026-12-22).** The game keeps two save records and the boot load fills both. For
 the first, `8007621C` replaces the loaded Sound option with the console's setting from SRAM; the runtime answered the SRAM
 read with zeros, which means mono. So with a stereo save the game played in stereo while Options showed Mono, and the
@@ -193,8 +208,9 @@ order (in order in a second run with the module on, and in two runs with it off)
 
 **Skipping the credits (I7, 2026-12-22).** The credits are mode 4 of the top menu; their scroll `801CE2D4` counts 10,800
 frames (three minutes) and the game offers no way out. `hle/opga/credits.cpp` sets that counter to its last frame when the left
-mouse button is pressed, so the music fade, the unlock notices and the way to the main menu are the game's own. The other
-mouse buttons, keys and pad buttons do not skip, nor does a click while F10 is open. Off with `OPGA_HLE_CREDITS_SKIP=0`.
+mouse button is pressed, so the music fade, the unlock notices and the way to the main menu are the game's own. The pad
+button mapped to the same GameCube control as the left mouse button does the same (A unless remapped, any port; `tools/credits-check.mjs`
+tries it on 17 emulated pads). The other mouse buttons, keys and pad buttons do not skip, nor does either while F10 is open. Off with `OPGA_HLE_CREDITS_SKIP=0`.
 `OPGA_TEST_CREDITS=1` opens the credits at the first top menu, `=2` with an unlock notice pending. Skipped at frame 796 and played in
 full, the save record and its copy (17,456 bytes) are identical in both modes, and the main menu comes up about 5 s after the click
 (about 12 s with the notice). A memory-card save made afterwards is the same file, byte for byte, after skipped and after full credits when it is written at the
@@ -240,13 +256,11 @@ runs on an empty card with `OPGA_AUDIO_DUMP`, then `node tools/m7-gate.mjs` judg
   `eventeng.afs`; Sound Effects: sound-bank FX. The template's UI slider and external-media ducking are gone (old keys
   are ignored). Runs at Music 0.5 / at 0 / at 1 show the expected peaks.
 
-**Keyboard and mouse (M6, 2026-12-12).** Port 1 takes the keyboard and mouse beside any SDL gamepad
-(`hle/opga/pad.cpp`, README "Controls"). aurora's key bindings carry the buttons and sticks: left / right mouse = A / B,
-F = X, Space = Y (jump), Q = L, E = R (also the analog triggers), Tab = Z, Enter = START, W A S D = control stick,
-I J K L = C-stick, arrows = D-pad. A runtime mouse layer, fed from the overlay's SDL event loop, adds the rest: one D-pad
-up / down press per wheel notch, a middle-button drag as a virtual C-stick (100 px = full tilt, centred on release) and
-Esc as a second START; the middle button alone presses nothing (the game has no lock-on). While the F10 overlay is open
-the game sees an idle controller and Esc only closes the overlay. The controller page shows the table.
+**Keyboard and mouse (M6, 2026-12-12; bindings since 2026-12-23 in `runtime/src/input_mapping.cpp`, see "Controls" under issue 1).**
+Port 1 takes the keyboard and mouse beside a gamepad (README "Controls" has the default layout). Fed from the overlay's SDL event loop:
+one D-pad press per wheel notch, a middle-button drag as a virtual C-stick (100 px = full tilt, centred on release), Enter and Esc as START;
+the middle button alone presses nothing (the game has no lock-on). While the F10 overlay is open the game sees an idle controller and Esc
+only closes the overlay.
 `OPGA_INPUT_SCRIPT` pushes real SDL key / mouse / wheel / motion events for tests, and PADRead logs the game's own
 decoded input word (0x80392430 + 4). `node tools/m6-check.mjs` (two runs, no PAD script) then `node tools/m6-gate.mjs`:
 every binding reaches the guest PADStatus and the game's decoded bits; with the keyboard and mouse alone the game gets

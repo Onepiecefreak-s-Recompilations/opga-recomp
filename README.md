@@ -48,8 +48,10 @@ audio device at 32 kHz. Measured against independent decodes of the disc data, t
 spoken clip match (correlation 0.99 or better, no drift, no gaps). The game's own Options > Sound (Stereo by default, or
 Mono) still decides whether it mixes in stereo.
 
-**Controls: GameCube controllers, keyboard and mouse.** Gamepads connected through SDL take GameCube controller ports
-1 to 4. The keyboard and mouse also drive port 1:
+**Controls: gamepads, keyboard and mouse.** Every button, stick direction and trigger can be remapped on the
+**F10 > Controls** page: to any key, mouse button or wheel direction (two per control), and on a gamepad to any button,
+trigger or stick direction. Gamepads take controller ports 1 to 4, and the page moves each gamepad and the keyboard to
+the port you want; a gamepad and the keyboard can share one. The keyboard and mouse start on port 1 with this layout:
 
 | Key / mouse | GameCube | Used for |
 |---|---|---|
@@ -67,20 +69,25 @@ Mono) still decides whether it mixes in stereo.
 | Mouse wheel | D-pad up / down | Lists and menus, one press per notch |
 | Arrow keys | D-pad | Menus |
 
-A left click also skips the credits.
+A left click also skips the credits, and so does the gamepad button that does the same as the left mouse button: A of the
+GameCube controller, or whatever you mapped there.
 
 The middle mouse button alone presses nothing: the game has no lock-on. Esc is START only while the F10 menu is closed;
-with it open, Esc closes it. While the F10 menu is open the game sees an idle controller. Keys rebound there are kept in
-`keyboard_bindings.dat` in the user folder; the wheel, the drag and Esc are fixed. Rumble follows the game's own
-vibration calls and can be switched off.
+with it open, Esc closes it. While the F10 menu is open the game sees an idle controller. The keyboard layout is saved
+under `[keyboard]` in `Config.toml`; a gamepad's layout is saved per controller model, and the ports in
+`controller_ports.dat`, both beside it. Rumble follows the game's own vibration calls and can be switched off.
 
-**Button prompts for the keyboard and mouse.** The Pause Menu's Command Chart and the Secret Attack clash emblems show
-the keys and mouse buttons of the table above instead of the GameCube buttons (`keyboard_prompts/` beside the game,
-drawn by `programs/ButtonPrompts/gen.cs`). They show the default layout, not keys rebound in the F10 menu. To get the
-GameCube art back, for example when playing on a controller, set `keyboard_prompts = false` under `[video]` in
-`Config.toml`. Replacements of your own in `texture_replacements/` (with `texture_replacements = true`) win over them.
-The clash labels are the game's own textures: the release carries only the new icon for the inside of each ring, and
-the runtime paints it onto the label when the game loads that texture.
+**Button icons that match your controls.** The Pause Menu's Command Chart and the Secret Attack clash show what you
+really press: the key, mouse button or gamepad button that is mapped to each GameCube button. There are icons for every
+key of a QWERTY or QWERTZ keyboard (the letters follow the keyboard layout set in the system), the mouse, and Xbox,
+PlayStation, GameCube, Switch (Pro Controller, Switch 2 Pro, Joy-Cons as a pair or one held sideways) and Steam (both
+Steam Controllers, Steam Deck) controllers. While Steam runs it may hand a Steam Controller to the game as an Xbox pad,
+which then shows Xbox icons. They change at once when you remap a button, and follow the device used last on player 1's
+port. **F10 > Controls > Button icons in the game** fixes one kind instead, or brings the GameCube art back; a GameCube
+controller shows that art by itself. Replacements of your own in `texture_replacements/` (with `texture_replacements =
+true`) win over the icons. They are drawn by `tools/button-icons/gen.cs`, and no game art is shipped: the clash labels
+are the game's own textures, and when the game loads them the runtime redraws the button on them, with the coloured ring
+in the shape of that button.
 
 **A Cheats item in the battle pause menu** (not in the game). Pause during a battle and pick **Cheats** to switch Infinite
 HP, Infinite Gauge, No Knockdown and Always Defense Break for player 1, and Infinite time, which stops a timed battle's
@@ -92,8 +99,8 @@ game's own menu font from its words in memory, so no game art is shipped.
 
 **An in-game settings bar.** Press **F10** in the game window for the runtime settings bar: resolution, graphics
 (display mode, aspect ratio, VSync, FPS counter, and the graphics API: Automatic, Direct3D 12, Direct3D 11 or Vulkan on
-Windows, used from the next start), controller settings (the detected gamepads per port, setting up one SDL
-does not recognise, the key table and rebinding, vibration) and audio (Master, Music for background music, jingles and
+Windows, used from the next start), controls (ports, button mapping, button icons,
+setting up a gamepad SDL does not recognise, vibration) and audio (Master, Music for background music, jingles and
 the movie, Sound Effects for menu, battle and field sounds, Voices for spoken lines, and Mute). Changes go to
 `Config.toml`.
 

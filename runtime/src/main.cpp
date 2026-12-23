@@ -71,10 +71,11 @@
 #include "fiber_manager.h"
 #include "gx_worker.h"
 #include "hle_stubs.h"
-#include "keyboard_prompts.h"
+#include "button_prompts.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "runtime_product.h"
+#include <SDL3/SDL_hints.h>
 #include <aurora/aurora.h>
 #include <aurora/gfx.h>
 #include <dolphin/gx/GXAurora.h>
@@ -1404,6 +1405,8 @@ int RuntimeMain(int argc, char** argv) {
             auroraConfig.windowPosX, auroraConfig.windowPosY);
         auroraConfig.allowJoystickBackgroundEvents = !g_headless;
         auroraConfig.startHidden = g_headless;
+        // A scripted test (hle/opga/pad.cpp) keeps the focus where it is: the F10 page would follow the real pointer.
+        if (std::getenv("OPGA_INPUT_SCRIPT") != nullptr) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
         auroraConfig.disableCopyFilter = RuntimeConfigFile::DisableCopyFilter(true);
         // Dolphin-style custom textures. Aurora indexes <userPath>/texture_replacements
         // once during aurora_initialize, so both knobs only take effect on the next launch.
@@ -1479,7 +1482,7 @@ int RuntimeMain(int argc, char** argv) {
         }
         aurora_set_frame_worker_wait_callback(ServiceGuestTimingDuringAuroraFrameWait);
         GxGuestWrite::InstallAuroraHooks();
-        KeyboardPrompts::Initialize();
+        ButtonPrompts::Initialize();
         UpdateMkwDynamicAspectSurface(auroraInfo.windowSize.native_fb_width,
                                       auroraInfo.windowSize.native_fb_height);
         settings_overlay::InitializeRuntimeSettings();

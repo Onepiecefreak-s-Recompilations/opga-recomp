@@ -138,6 +138,8 @@ Not redistributed in any release artifact.
 | Microsoft.NET.Test.Sdk 17.6.0 | MIT |
 | coverlet.collector 6.0.0 | MIT |
 | .NET 11 SDK | MIT |
+| System.Drawing.Common 9.0.0 (draws the button icons, `tools/button-icons`) | MIT |
+| Roboto Bold (`tools/button-icons/Roboto-Bold.ttf`; its letters are in the pictures of `button_icons/icons.png`) | Apache-2.0 |
 
 ---
 

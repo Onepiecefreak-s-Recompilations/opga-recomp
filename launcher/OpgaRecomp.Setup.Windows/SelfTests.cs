@@ -594,7 +594,7 @@ internal static class SelfTests
     }
 
     /// <summary>
-    /// Setup turns the keyboard prompts and the Cheats item on in Config.toml, but a value the player set stays,
+    /// Setup turns the button prompts and the Cheats item on in Config.toml, but a value the player set stays,
     /// and the rest of the file (other tables, comments) is kept as it was.
     /// </summary>
     private static void TestRuntimeConfigurationFeatureDefaults()
@@ -1563,18 +1563,18 @@ internal static class SelfTests
             var changedRuntimeAssets = ToolkitFingerprint.ComputeRuntimeAssets(root);
             if (changedRuntimeAssets == runtimeAssets)
                 throw new Exception("A copied runtime asset did not change its publication identity.");
-            var unlistedPrompt = Path.Combine(root, "BuildWorkspace", "runtime", "assets",
-                ProductRuntimeAssets.KeyboardPromptsDirectory, "replace", "tex1_8x8_0000000000000000_5.png");
-            File.WriteAllText(unlistedPrompt, "unlisted");
+            var unlistedIcon = Path.Combine(root, "BuildWorkspace", "runtime", "assets",
+                ProductRuntimeAssets.ButtonIconsDirectory, "unlisted.png");
+            File.WriteAllText(unlistedIcon, "unlisted");
             try
             {
                 ToolkitFingerprint.ComputeRuntimeAssets(root);
-                throw new Exception("A keyboard prompt missing from ProductRuntimeAssets.Files was fingerprinted.");
+                throw new Exception("A button icon missing from ProductRuntimeAssets.Files was fingerprinted.");
             }
             catch (InvalidDataException) { }
-            finally { File.Delete(unlistedPrompt); }
+            finally { File.Delete(unlistedIcon); }
             if (ToolkitFingerprint.ComputeRuntimeAssets(root) != changedRuntimeAssets)
-                throw new Exception("Removing an unlisted keyboard prompt did not restore the asset identity.");
+                throw new Exception("Removing an unlisted button icon did not restore the asset identity.");
 
             // Cache-reuse subsets: translator or native registration changes invalidate translation
             // but not toolchain, since CMake/Ninja rebuild exactly the affected objects; a compiler

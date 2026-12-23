@@ -45,9 +45,9 @@ short_version=$(printf '%s' "$version" | sed -nE 's/^([0-9]+(\.[0-9]+){0,2}).*/\
 for tool in codesign ditto install_name_tool lipo otool; do command -v "$tool" >/dev/null || fail "required macOS tool is unavailable: $tool"; done
 [[ -x "$build_dir/$exe_name" ]] || fail "missing compiled game: $build_dir/$exe_name"
 lipo "$build_dir/$exe_name" -verify_arch "$architecture" || fail "compiled game is not $architecture: $build_dir/$exe_name"
-# The runtime assets the game reads beside its executable: the DSP ROM and the keyboard / mouse button prompts
-# (a folder; runtime/src/keyboard_prompts.cpp).
-runtime_assets=(dsp_coef.bin keyboard_prompts)
+# The runtime assets the game reads beside its executable: the DSP ROM and the button icons
+# (a folder; runtime/src/button_prompts.cpp).
+runtime_assets=(dsp_coef.bin button_icons)
 for asset in "${runtime_assets[@]}"; do [[ -e "$build_dir/$asset" ]] || fail "missing runtime asset: $build_dir/$asset"; done
 if [[ -n "$icon_png" ]]; then
     [[ -f "$icon_png" ]] || fail "missing icon PNG: $icon_png"

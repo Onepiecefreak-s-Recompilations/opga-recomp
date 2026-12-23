@@ -401,7 +401,7 @@ log_step compile "Compiling the game locally"
 
 # ---------------------------------------------------------------------------
 # Publish: the Linux build links SDL3/Dawn/etc statically, so beside the binary there is only the
-# runtime's DSP coefficient ROM and keyboard prompts (copied there by the build) and the product icon.
+# runtime's DSP coefficient ROM and button icons (copied there by the build) and the product icon.
 # ---------------------------------------------------------------------------
 
 mkdir -p "$output_dir"
@@ -409,10 +409,10 @@ assert_file "$build/$product" "Locally compiled game executable"
 cp -f "$build/$product" "$output_dir/$product"
 assert_file "$build/dsp_coef.bin" "DSP coefficient ROM"
 cp -f "$build/dsp_coef.bin" "$output_dir/"
-# Keyboard / mouse button prompts (runtime/src/keyboard_prompts.cpp), copied beside the binary by the build.
-[[ -d "$build/keyboard_prompts" ]] || fail "missing keyboard prompts: $build/keyboard_prompts"
-rm -rf "$output_dir/keyboard_prompts"
-cp -R "$build/keyboard_prompts" "$output_dir/"
+# Button icons (runtime/src/button_prompts.cpp), copied beside the binary by the build.
+[[ -d "$build/button_icons" ]] || fail "missing button icons: $build/button_icons"
+rm -rf "$output_dir/button_icons"
+cp -R "$build/button_icons" "$output_dir/"
 if [[ -n "$icon_dir" ]]; then
     cp -f "$icon_dir/opga_recomp.png" "$output_dir/"
 fi

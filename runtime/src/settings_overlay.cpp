@@ -3,11 +3,15 @@
 #include "audio_backend.h"
 #include "aurora_events.h"
 #include "controller_mapping_wizard.h"
+#include "button_prompts.h"
 #include "input_bindings.h"
+#include "input_mapping.h"
+#include "pad_mapping.h"
 #include "audio_categories.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 
+#include <aurora/imgui.h>
 #include <imgui.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
@@ -29,6 +33,7 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 #if defined(_WIN32)
@@ -47,8 +52,6 @@ extern "C" void PAD_HLE_SetRumbleEnabled(bool enabled);
 
 extern "C" int g_gxFrameCount;
 
-extern "C" void PAD_HLE_OnSdlEvent(const SDL_Event* event);  // hle/opga/pad.cpp
-extern "C" void PAD_HLE_ResetMouseLayer();
 
 namespace settings_overlay {
 namespace {
@@ -168,57 +171,78 @@ void SetTopBarVisible(bool visible) {
     g_topBarVisible = visible;
 }
 
-constexpr float kControllerMenuWidth = 460.0f;
+// Named controls for scripted tests (settings_overlay.h). Kept only while a script runs.
+const bool g_testItemsEnabled = std::getenv("OPGA_INPUT_SCRIPT") != nullptr;
+std::unordered_map<std::string, ImVec2> g_testItems;
+std::string g_revealItem;
 
-void PushMenuTextWrap() {
-    ImGui::PushTextWrapPos(0.0f);
+void MarkTestItem(const std::string& name) {
+    if (!g_testItemsEnabled) return;
+    const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+    g_testItems[name] = ImVec2((low.x + high.x) * 0.5f, (low.y + high.y) * 0.5f);
+    if (g_revealItem == name) ImGui::SetScrollFromPosY(low.y - ImGui::GetWindowPos().y);
 }
 
 const char* KeyBindingName(int scancode) {
-    switch (scancode) {
-    case PAD_KEY_MOUSE_LEFT: return "Mouse left";
-    case PAD_KEY_MOUSE_RIGHT: return "Mouse right";
-    case PAD_KEY_MOUSE_MIDDLE: return "Mouse middle";
-    case PAD_KEY_MOUSE_X1: return "Mouse side 1";
-    case PAD_KEY_MOUSE_X2: return "Mouse side 2";
-    case PAD_KEY_INVALID: return "Unmapped";
-    default:
-        return scancode >= 0 && scancode < SDL_SCANCODE_COUNT
-            ? SDL_GetScancodeName(static_cast<SDL_Scancode>(scancode)) : "Unknown";
-    }
+    if (scancode <= SDL_SCANCODE_UNKNOWN || scancode >= SDL_SCANCODE_COUNT) return "Unmapped";
+    return SDL_GetScancodeName(static_cast<SDL_Scancode>(scancode));
 }
 
-// Key capture for keyboard shortcuts (the mute shortcut in the audio menu).
-enum class RebindKind { MuteHotkey };
+// Waiting for the input that a control or the mute shortcut gets. Fed by HandleEvents.
+enum class RebindKind { MuteHotkey, Keyboard, Gamepad };
 struct RebindState {
     bool active = false;
     bool openPopup = false;
     RebindKind kind{};
-    uint16_t target = 0;
+    InputMapping::Control control{};
+    size_t slot = 0;
+    uint32_t port = 0;
     Clock::time_point deadline{};
     std::string label;
-    std::array<bool, SDL_SCANCODE_COUNT> keys{};
 } g_rebind;
 
-void BeginRebind(RebindKind kind, uint16_t target, const char* label) {
-    g_rebind = {};
-    g_rebind.active = true;
-    g_rebind.openPopup = true;
-    g_rebind.kind = kind;
-    g_rebind.target = target;
-    g_rebind.label = label;
-    g_rebind.deadline = Clock::now() + std::chrono::seconds(10);
-    int count = 0;
-    const bool* keys = SDL_GetKeyboardState(&count);
-    std::copy_n(keys, std::min(count, static_cast<int>(g_rebind.keys.size())), g_rebind.keys.begin());
+void BeginRebind(RebindKind kind, std::string label, InputMapping::Control control = {}, size_t slot = 0, uint32_t port = 0) {
+    g_rebind = {.active = true, .openPopup = true, .kind = kind, .control = control, .slot = slot, .port = port,
+                .deadline = Clock::now() + std::chrono::seconds(10), .label = std::move(label)};
 }
 
-void CompleteRebind(uint32_t value) {
-    if (g_rebind.kind == RebindKind::MuteHotkey) {
-        g_muteHotkey = static_cast<int32_t>(value);
-        RuntimeConfigFile::SetMuteHotkey(g_muteHotkey);
+void SetMuteHotkey(int32_t scancode) {
+    g_muteHotkey = scancode;
+    RuntimeConfigFile::SetMuteHotkey(scancode);
+}
+
+// Gives the event to the waiting control. True when it belongs to the capture and must do nothing else.
+bool CaptureRebind(const SDL_Event& event) {
+    if (!g_rebind.active) return false;
+    const bool keyDown = event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat;
+    if (keyDown && event.key.scancode == SDL_SCANCODE_F10) {
+        g_rebind.active = false;
+        return true;
+    }
+    switch (g_rebind.kind) {
+    case RebindKind::MuteHotkey:
+        if (!keyDown) return false;
+        SetMuteHotkey(event.key.scancode == SDL_SCANCODE_BACKSPACE || event.key.scancode == SDL_SCANCODE_DELETE
+                          ? PAD_KEY_INVALID : static_cast<int32_t>(event.key.scancode));
+        break;
+    case RebindKind::Keyboard: {
+        const InputMapping::HostInput input = InputMapping::FromEvent(event);
+        if (!input) return false;
+        InputMapping::Set(g_rebind.control, g_rebind.slot, input);
+        // The click or the wheel was meant for the mapping: it must not close or scroll the menu behind the prompt.
+        if (input.kind != InputMapping::HostInput::Kind::Key) ImGui::GetIO().ClearEventsQueue();
+        if (input.kind == InputMapping::HostInput::Kind::Key && input.code == g_muteHotkey) SetMuteHotkey(PAD_KEY_INVALID);
+        break;
+    }
+    case RebindKind::Gamepad: {
+        const PadMapping::PadInput input = PadMapping::FromEvent(g_rebind.port, event);
+        if (!input) return false;
+        PadMapping::Set(g_rebind.port, g_rebind.control, input);
+        break;
+    }
     }
     g_rebind.active = false;
+    return true;
 }
 
 void DrawRebindPrompt() {
@@ -226,42 +250,159 @@ void DrawRebindPrompt() {
         ImGui::OpenPopup("Rebind input");
         g_rebind.openPopup = false;
     }
-    if (!ImGui::BeginPopupModal("Rebind input", &g_rebind.active, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (!ImGui::BeginPopupModal("Rebind input", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         g_rebind.active = false;
         return;
     }
     if (g_rebind.active) {
-        ImGui::Text("Rebind: %s", g_rebind.label.c_str());
-        ImGui::TextUnformatted("Press a keyboard key.");
-        ImGui::TextUnformatted("Release any held key first. Backspace or Delete clears the shortcut.");
-        ImGui::TextUnformatted("Escape can be bound. F10 is reserved for settings.");
-        const float remaining = std::chrono::duration<float>(g_rebind.deadline - Clock::now()).count();
-        ImGui::Text("Unmapped in %d seconds", std::max(0, static_cast<int>(std::ceil(remaining))));
-        const bool clear = ImGui::Button("Clear mapping");
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) g_rebind.active = false;
-        if (g_rebind.active && (clear || remaining <= 0.0f)) {
-            CompleteRebind(static_cast<uint32_t>(PAD_KEY_INVALID));
-        } else if (g_rebind.active && SDL_GetKeyboardFocus() != nullptr) {
-            int count = 0;
-            const bool* keys = SDL_GetKeyboardState(&count);
-            for (int i = 1; i < std::min(count, static_cast<int>(SDL_SCANCODE_COUNT)) && g_rebind.active; ++i) {
-                if (keys[i] && !g_rebind.keys[i] && i != SDL_SCANCODE_F10) CompleteRebind(i);
-                g_rebind.keys[i] = keys[i];
-            }
+        ImGui::Text("%s", g_rebind.label.c_str());
+        switch (g_rebind.kind) {
+        case RebindKind::MuteHotkey:
+            ImGui::TextUnformatted("Press a key. Backspace or Delete clears the shortcut.");
+            break;
+        case RebindKind::Keyboard:
+            ImGui::TextUnformatted("Press a key or a mouse button, or turn the mouse wheel.");
+            break;
+        case RebindKind::Gamepad:
+            ImGui::TextUnformatted("Press a button or a trigger, or push a stick on the gamepad.");
+            break;
         }
+        const float remaining = std::chrono::duration<float>(g_rebind.deadline - Clock::now()).count();
+        ImGui::TextDisabled("F10 cancels. Nothing changes in %d seconds.", std::max(0, static_cast<int>(std::ceil(remaining))));
+        if (remaining <= 0.0f) g_rebind.active = false;
     }
     if (!g_rebind.active) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
-void DrawKeyBinding(const char* label, int scancode, RebindKind kind, uint16_t target,
-                    float width = 220.0f) {
-    const std::string caption = std::string(KeyBindingName(scancode)) + "##binding";
-    if (ImGui::Button(caption.c_str(), ImVec2(width, 0.0f))) BeginRebind(kind, target, label);
-    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
-    ImGui::TextUnformatted(label);
+// The icon sheet as an ImGui texture, made on first use.
+ImTextureID IconTexture() {
+    static const ImTextureID texture = [] {
+        uint32_t width = 0, height = 0;
+        const auto sheet = ButtonPrompts::Sheet(width, height);
+        return sheet.empty() ? ImTextureID{} : aurora_imgui_add_texture(width, height, sheet.data());
+    }();
+    return texture;
+}
 
+void DrawIconAt(ImVec2 position, float size, const std::string& name) {
+    uint32_t width = 0, height = 0;
+    ButtonPrompts::Sheet(width, height);
+    const ButtonPrompts::Icon* icon = ButtonPrompts::Find(name);
+    if (icon == nullptr || width == 0) return;
+    const float cell = static_cast<float>(ButtonPrompts::kCell);
+    const float x = static_cast<float>(icon->cell % ButtonPrompts::kColumns) * cell;
+    const float y = static_cast<float>(icon->cell / ButtonPrompts::kColumns) * cell;
+    ImGui::GetWindowDrawList()->AddImage(IconTexture(), position, ImVec2(position.x + size, position.y + size),
+                                         ImVec2(x / width, y / height), ImVec2((x + cell) / width, (y + cell) / height));
+}
+
+constexpr float kIconSize = 26.0f;
+
+// A button with an icon and a text. 1 = clicked, -1 = right-clicked, 0 = neither.
+int BindingButton(const std::string& testName, const std::string& icon, const std::string& text, float width) {
+    const ImVec2 position = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::Button(("##" + testName).c_str(), ImVec2(width, kIconSize + 2.0f));
+    const bool cleared = ImGui::IsItemClicked(ImGuiMouseButton_Right);
+    MarkTestItem(testName);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click to change, right-click to clear.");
+    if (!icon.empty()) DrawIconAt(ImVec2(position.x + 3.0f, position.y + 1.0f), kIconSize, icon);
+    ImGui::PushClipRect(position, ImVec2(position.x + width - 3.0f, position.y + kIconSize + 2.0f), true);
+    ImGui::GetWindowDrawList()->AddText(ImVec2(position.x + kIconSize + 8.0f, position.y + (kIconSize + 2.0f - ImGui::GetFontSize()) * 0.5f),
+                                        ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+    ImGui::PopClipRect();
+    return clicked ? 1 : cleared ? -1 : 0;
+}
+
+// The key's name on the active keyboard layout; empty where the overlay's font has no such letter (the icon has it).
+std::string InputText(InputMapping::HostInput input) {
+    if (!input) return "";
+    if (input.kind != InputMapping::HostInput::Kind::Key) return InputMapping::InputName(input);
+    const SDL_Keycode key = SDL_GetKeyFromScancode(static_cast<SDL_Scancode>(input.code), SDL_KMOD_NONE, false);
+    const char* name = SDL_GetKeyName(key);
+    std::string text = name != nullptr && *name != '\0' ? name : InputMapping::InputName(input);
+    return std::all_of(text.begin(), text.end(), [](unsigned char c) { return c < 0x80; }) ? text : "";
+}
+
+std::string InputText(uint32_t port, PadMapping::PadInput input) {
+    if (!input) return "";
+    // Inputs whose name on the pad says more than their place.
+    struct Named { std::string_view style; int code; const char* name; };
+    static constexpr Named kNames[] = {
+        {"switch", SDL_GAMEPAD_BUTTON_BACK, "Minus"}, {"switch", SDL_GAMEPAD_BUTTON_START, "Plus"},
+        {"switch", SDL_GAMEPAD_BUTTON_GUIDE, "Home"}, {"switch", SDL_GAMEPAD_BUTTON_MISC1, "Capture"},
+        {"switch", SDL_GAMEPAD_BUTTON_MISC2, "C"},
+        {"switch2", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "GR"}, {"switch2", SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "GL"},
+        {"switchpair", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "Right SR"}, {"switchpair", SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "Left SL"},
+        {"switchpair", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "Right SL"}, {"switchpair", SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "Left SR"},
+        {"switchleft", SDL_GAMEPAD_BUTTON_SOUTH, "Lower button"}, {"switchleft", SDL_GAMEPAD_BUTTON_EAST, "Right button"},
+        {"switchleft", SDL_GAMEPAD_BUTTON_WEST, "Left button"}, {"switchleft", SDL_GAMEPAD_BUTTON_NORTH, "Upper button"},
+        {"switchleft", SDL_GAMEPAD_BUTTON_START, "Minus"}, {"switchleft", SDL_GAMEPAD_BUTTON_GUIDE, "Capture"},
+        {"switchleft", SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "L"}, {"switchleft", SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "ZL"},
+        {"switchright", SDL_GAMEPAD_BUTTON_SOUTH, "A"}, {"switchright", SDL_GAMEPAD_BUTTON_EAST, "X"},
+        {"switchright", SDL_GAMEPAD_BUTTON_WEST, "B"}, {"switchright", SDL_GAMEPAD_BUTTON_NORTH, "Y"},
+        {"switchright", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "R"}, {"switchright", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "ZR"},
+        {"switchleft", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "SL"}, {"switchleft", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "SR"},
+        {"switchright", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "SL"}, {"switchright", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "SR"},
+        {"switchleft", SDL_GAMEPAD_BUTTON_LEFT_STICK, "Stick press"}, {"switchright", SDL_GAMEPAD_BUTTON_LEFT_STICK, "Stick press"},
+        {"steam", SDL_GAMEPAD_BUTTON_GUIDE, "Steam"},
+        {"steam1", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "Right grip"}, {"steam1", SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "Left grip"},
+        {"steam1", SDL_GAMEPAD_BUTTON_RIGHT_STICK, "Right trackpad press"},
+        {"steam1", SDL_GAMEPAD_BUTTON_DPAD_UP, "Left trackpad up"}, {"steam1", SDL_GAMEPAD_BUTTON_DPAD_DOWN, "Left trackpad down"},
+        {"steam1", SDL_GAMEPAD_BUTTON_DPAD_LEFT, "Left trackpad left"}, {"steam1", SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "Left trackpad right"},
+        {"steam2", SDL_GAMEPAD_BUTTON_BACK, "View"}, {"steam2", SDL_GAMEPAD_BUTTON_START, "Menu"},
+        {"steam2", SDL_GAMEPAD_BUTTON_MISC1, "Quick access"},
+        {"steam2", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "R4"}, {"steam2", SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "L4"},
+        {"steam2", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "R5"}, {"steam2", SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "L5"},
+        {"steam2", SDL_GAMEPAD_BUTTON_TOUCHPAD, "Left trackpad press"}, {"steam2", SDL_GAMEPAD_BUTTON_MISC2, "Right trackpad press"},
+    };
+    const std::string_view style = PadMapping::IconStyle(port);
+    const std::string_view brand = style.substr(0, style.starts_with("switch") ? 6 : style.starts_with("steam") ? 5 : style.size());
+    for (const std::string_view wanted : {style, brand}) {
+        for (const Named& named : kNames) {
+            if (named.style == wanted && input.kind == PadMapping::PadInput::Kind::Button && named.code == input.code) return named.name;
+        }
+    }
+    const bool trackpad = style == "steam1";
+    if (input.kind == PadMapping::PadInput::Kind::Axis) {
+        switch (input.code) {
+        case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: return "Left trigger";
+        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: return "Right trigger";
+        case SDL_GAMEPAD_AXIS_LEFTX: return input.negative ? "Left stick left" : "Left stick right";
+        case SDL_GAMEPAD_AXIS_LEFTY: return input.negative ? "Left stick up" : "Left stick down";
+        case SDL_GAMEPAD_AXIS_RIGHTX: return std::string(trackpad ? "Right trackpad " : "Right stick ") + (input.negative ? "left" : "right");
+        case SDL_GAMEPAD_AXIS_RIGHTY: return std::string(trackpad ? "Right trackpad " : "Right stick ") + (input.negative ? "up" : "down");
+        default: return PadMapping::InputName(input);
+        }
+    }
+    if (SDL_Gamepad* pad = PadMapping::PadOnPort(port)) {
+        switch (SDL_GetGamepadButtonLabel(pad, static_cast<SDL_GamepadButton>(input.code))) {
+        case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
+        case SDL_GAMEPAD_BUTTON_LABEL_B: return "B";
+        case SDL_GAMEPAD_BUTTON_LABEL_X: return "X";
+        case SDL_GAMEPAD_BUTTON_LABEL_Y: return "Y";
+        case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return "Cross";
+        case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return "Circle";
+        case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return "Square";
+        case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return "Triangle";
+        default: break;
+        }
+    }
+    switch (input.code) {
+    case SDL_GAMEPAD_BUTTON_BACK: return "Back";
+    case SDL_GAMEPAD_BUTTON_GUIDE: return "Guide";
+    case SDL_GAMEPAD_BUTTON_START: return "Start";
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return "Left stick press";
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return "Right stick press";
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return "Left shoulder";
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return "Right shoulder";
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return "D-pad up";
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return "D-pad down";
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return "D-pad left";
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return "D-pad right";
+    case SDL_GAMEPAD_BUTTON_TOUCHPAD: return "Touchpad press";
+    default: return PadMapping::InputName(input);
+    }
 }
 
 void DrawRumbleSettings() {
@@ -275,52 +416,148 @@ void DrawRumbleSettings() {
     }
 }
 
-// The game reads GameCube controllers through PAD (hle/opga/pad.cpp on aurora's PAD layer): SDL gamepads take the
-// four controller ports, and the keyboard and mouse also drive port 1 (the scheme is in hle/opga/pad.cpp).
-void DrawKeyboardMouseTable() {
-    static const char* const kRows[][2] = {
-        {"Left mouse", "A: accept, first attack"},  {"Right mouse", "B: back, throw"},
-        {"F", "X: second attack"},                  {"Space", "Y: jump"},
-        {"Q", "L: super / support attacks"},        {"E", "R: range / specialty attacks"},
-        {"Tab", "Z"},                               {"Enter / Esc", "START: pause"},
-        {"W A S D", "Control stick: move"},         {"Middle mouse drag", "C-stick: camera, Sea Map"},
-        {"I J K L", "C-stick"},                     {"Mouse wheel", "D-pad up / down: lists, menus"},
-        {"Arrow keys", "D-pad"},
-    };
-    if (!ImGui::BeginTable("##keyboard_mouse", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+// A combo over choices; returns the index picked, or -1.
+int DrawChoice(const char* testName, const char* label, const std::vector<std::string>& choices, size_t current, float width) {
+    int picked = -1;
+    ImGui::SetNextItemWidth(width);
+    const bool open = ImGui::BeginCombo(label, current < choices.size() ? choices[current].c_str() : "");
+    if (!open) {
+        MarkTestItem(testName);
+        return picked;
+    }
+    for (size_t i = 0; i < choices.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::Selectable(choices[i].c_str(), i == current)) picked = static_cast<int>(i);
+        MarkTestItem("choice." + std::to_string(i));
+        if (i == current) ImGui::SetItemDefaultFocus();
+        ImGui::PopID();
+    }
+    ImGui::EndCombo();
+    return picked;
+}
+
+// Which device drives which GameCube controller port. A gamepad and the keyboard can share one.
+void DrawPortSettings(const std::vector<PadMapping::ConnectedPad>& pads) {
+    ImGui::SeparatorText("Controller ports");
+    std::vector<std::string> choices{"No gamepad"};
+    for (size_t i = 0; i < pads.size(); ++i) {
+        const auto same = [&](const auto& other) { return other.name == pads[i].name; };
+        const auto place = std::count_if(pads.begin(), pads.begin() + static_cast<std::ptrdiff_t>(i) + 1, same);
+        const bool several = std::count_if(pads.begin(), pads.end(), same) > 1;
+        choices.push_back(several ? pads[i].name + " (" + std::to_string(place) + ")" : pads[i].name);
+    }
+    for (int port = 0; port < PAD_CHANMAX; ++port) {
+        const auto here = std::find_if(pads.begin(), pads.end(), [&](const auto& pad) { return pad.port == port; });
+        const size_t current = here == pads.end() ? 0 : static_cast<size_t>(here - pads.begin()) + 1;
+        const std::string number = std::to_string(port + 1);
+        const int picked = DrawChoice(("port." + number).c_str(), ("Port " + number).c_str(), choices, current, 300.0f);
+        if (picked > 0) {
+            PadMapping::MoveToPort(pads[static_cast<size_t>(picked) - 1].index, port);
+        } else if (picked == 0 && here != pads.end()) {
+            PadMapping::MoveToPort(here->index, -1);
+        }
+    }
+    const int picked = DrawChoice("port.keyboard", "Keyboard and mouse", {"Off", "Port 1", "Port 2", "Port 3", "Port 4"},
+                                  static_cast<size_t>(InputMapping::Port() + 1), 300.0f);
+    if (picked >= 0) InputMapping::SetPort(picked - 1);
+    if (pads.empty()) ImGui::TextDisabled("No gamepad detected. If yours is missing, set it up below.");
+}
+
+int g_mappedPort = -1;  // what the mapping table shows: -1 = keyboard and mouse, else the gamepad on this port
+
+void DrawMappingRow(InputMapping::Control control) {
+    const std::string name = std::string("bind.") + InputMapping::ControlConfigKey(control) + ".";
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    const ImVec2 position = ImGui::GetCursorScreenPos();
+    DrawIconAt(position, kIconSize, ButtonPrompts::GameCubeIconName(control));
+    ImGui::Dummy(ImVec2(kIconSize, kIconSize + 2.0f));
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(InputMapping::ControlName(control));
+    if (g_mappedPort < 0) {
+        for (size_t slot = 0; slot < InputMapping::kSlots; ++slot) {
+            ImGui::TableNextColumn();
+            const auto input = InputMapping::Get()[static_cast<size_t>(control)][slot];
+            const int action = BindingButton(name + std::to_string(slot), input ? ButtonPrompts::IconName(input) : "",
+                                             InputText(input), 128.0f);
+            if (action > 0) BeginRebind(RebindKind::Keyboard, InputMapping::ControlName(control), control, slot);
+            if (action < 0) InputMapping::Set(control, slot, {});
+        }
         return;
     }
-    for (const auto& row : kRows) {
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::TextUnformatted(row[0]);
-        ImGui::TableSetColumnIndex(1);
-        ImGui::TextUnformatted(row[1]);
+    const uint32_t port = static_cast<uint32_t>(g_mappedPort);
+    const auto input = PadMapping::Get(port, control);
+    ImGui::TableNextColumn();
+    const int action = BindingButton(name + "0", input ? ButtonPrompts::IconName(PadMapping::IconStyle(port), input) : "",
+                                     InputText(port, input), 190.0f);
+    if (action > 0) BeginRebind(RebindKind::Gamepad, InputMapping::ControlName(control), control, 0, port);
+    if (action < 0) PadMapping::Set(port, control, {});
+}
+
+void DrawMappingSettings(const std::vector<PadMapping::ConnectedPad>& pads) {
+    ImGui::SeparatorText("Button mapping");
+    std::vector<std::string> devices{"Keyboard and mouse"};
+    std::vector<int> ports{-1};
+    for (int port = 0; port < PAD_CHANMAX; ++port) {
+        for (const auto& pad : pads) {
+            if (pad.port != port) continue;
+            devices.push_back("Port " + std::to_string(port + 1) + ": " + pad.name);
+            ports.push_back(port);
+        }
     }
-    ImGui::EndTable();
+    auto current = std::find(ports.begin(), ports.end(), g_mappedPort);
+    if (current == ports.end()) current = ports.begin();
+    g_mappedPort = *current;
+    const int picked = DrawChoice("device", "##device", devices, static_cast<size_t>(current - ports.begin()), 300.0f);
+    if (picked >= 0) g_mappedPort = ports[static_cast<size_t>(picked)];
+    ImGui::SameLine();
+    if (ImGui::Button("Restore defaults")) {
+        if (g_mappedPort < 0) InputMapping::RestoreDefaults();
+        else PadMapping::RestoreDefaults(static_cast<uint32_t>(g_mappedPort));
+    }
+    MarkTestItem("defaults");
+    ImGui::TextDisabled("Click an input and press the new one. An input already in use moves to the new place.");
+
+    // Buttons beside sticks where the window has the room.
+    const bool wide = ImGui::GetMainViewport()->Size.x >= 940.0f;
+    constexpr size_t kButtons = static_cast<size_t>(InputMapping::Control::StickUp);
+    const auto table = [](const char* id, size_t first, size_t last) {
+        if (!ImGui::BeginTable(id, g_mappedPort < 0 ? 3 : 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) return;
+        for (size_t c = first; c < last; ++c) DrawMappingRow(static_cast<InputMapping::Control>(c));
+        ImGui::EndTable();
+    };
+    ImGui::BeginGroup();
+    table("##buttons", 0, kButtons);
+    ImGui::EndGroup();
+    if (wide) ImGui::SameLine(0.0f, 24.0f);
+    ImGui::BeginGroup();
+    table("##sticks", kButtons, InputMapping::kControlCount);
+    if (g_mappedPort < 0) {
+        const int button = DrawChoice("camera", "+ mouse move: C-stick",
+                                      {"Off", "Hold Mouse Left", "Hold Mouse Middle", "Hold Mouse Right", "Hold Mouse Side 1", "Hold Mouse Side 2"},
+                                      static_cast<size_t>(InputMapping::CameraDragButton()), 190.0f);
+        if (button >= 0) InputMapping::SetCameraDragButton(button);
+    }
+    ImGui::EndGroup();
+}
+
+void DrawButtonIconSetting() {
+    ImGui::SeparatorText("Button icons in the game");
+    static constexpr const char* kValues[] = {"auto", "keyboard", "xbox", "playstation", "switch", "steam", "gamecube"};
+    const std::string setting = ButtonPrompts::Setting();
+    const auto current = std::find(std::begin(kValues), std::end(kValues), setting);
+    const int picked = DrawChoice("icons", "##icons",
+                                  {"Automatic (device used last)", "Keyboard and mouse", "Xbox", "PlayStation", "Nintendo Switch", "Steam Controller", "GameCube (original art)"},
+                                  current == std::end(kValues) ? 0 : static_cast<size_t>(current - std::begin(kValues)), 300.0f);
+    if (picked >= 0) ButtonPrompts::SetSetting(kValues[picked]);
 }
 
 void DrawControllerSettings() {
-    ImGui::Dummy(ImVec2(kControllerMenuWidth, 0.0f));
-    PushMenuTextWrap();
-    ImGui::TextUnformatted("The game reads GameCube controllers. Connected gamepads take ports 1 to 4; the keyboard "
-                           "and mouse also drive port 1:");
-    ImGui::PopTextWrapPos();
-    DrawKeyboardMouseTable();
-    ImGui::Spacing();
-    bool anyGamepad = false;
-    for (uint32_t port = 0; port < PAD_CHANMAX; ++port) {
-        const char* name = PADGetName(port);
-        if (name == nullptr) {
-            continue;
-        }
-        anyGamepad = true;
-        ImGui::Text("Port %u: %s", port + 1, *name != '\0' ? name : "Unknown controller");
-    }
-    if (!anyGamepad) {
-        ImGui::TextDisabled("No gamepad detected. If yours is missing, set it up below.");
-    }
-
+    const auto pads = PadMapping::Pads();
+    DrawPortSettings(pads);
+    DrawButtonIconSetting();
+    DrawMappingSettings(pads);
     ImGui::Spacing();
     controller_mapping_wizard::DrawSetupList();
     DrawRumbleSettings();
@@ -358,8 +595,12 @@ void DrawAudioSettings() {
         RuntimeConfigFile::SetAudioMuted(g_audioMuted);
     }
     ImGui::SameLine();
-    DrawKeyBinding("Mute shortcut", g_muteHotkey, RebindKind::MuteHotkey, 0,
-                   std::max(60.0f, labelColumn - ImGui::GetCursorPosX()));
+    const std::string mute = std::string(KeyBindingName(g_muteHotkey)) + "##mute";
+    if (ImGui::Button(mute.c_str(), ImVec2(std::max(60.0f, labelColumn - ImGui::GetCursorPosX()), 0.0f))) {
+        BeginRebind(RebindKind::MuteHotkey, "Mute shortcut");
+    }
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+    ImGui::TextUnformatted("Mute shortcut");
 }
 
 // The [video] graphics_api values of this platform (RuntimeConfigFile::IsSupportedGraphicsApi) with their names.
@@ -735,8 +976,13 @@ void DrawTopBar() {
         ImGui::EndMenu();
     }
 
-    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, viewport->Size.y * 0.75f));
-    if (ImGui::BeginMenu("Controller settings")) {
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, viewport->Size.y - ImGui::GetFrameHeight() - 8.0f));
+    const ImVec2 controlsLabel = ImGui::GetCursorScreenPos();
+    const bool controlsOpen = ImGui::BeginMenu("Controls");
+    if (g_testItemsEnabled) {
+        g_testItems["menu.controls"] = ImVec2(controlsLabel.x + 25.0f, viewport->Pos.y + ImGui::GetFrameHeight() * 0.5f);
+    }
+    if (controlsOpen) {
         DrawControllerSettings();
         // Nest capture under this menu so opening/closing the modal preserves
         // the settings popup and its current port and scroll position.
@@ -860,17 +1106,19 @@ void HandleEvents(const AuroraEvent* events) noexcept {
         if (ev->type != AURORA_SDL_EVENT) {
             continue;
         }
-        // The game's mouse layer (hle/opga/pad.cpp: wheel, middle-button drag, Esc = START) sees the event only while
+        // The keyboard and mouse bindings (input_mapping.h) see the event only while
         // the overlay does not hold the input; checked before this event can open or close the overlay.
         if (!InputBindings::InputBlocked()) {
-            PAD_HLE_OnSdlEvent(&ev->sdl);
+            InputMapping::OnEvent(ev->sdl);
         } else {
-            PAD_HLE_ResetMouseLayer();
+            InputMapping::Release();
         }
         controller_mapping_wizard::HandleSdlEvent(ev->sdl);
-        if (g_rebind.active && (IsToggleKey(ev->sdl, SDL_SCANCODE_BACKSPACE) ||
-                                IsToggleKey(ev->sdl, SDL_SCANCODE_DELETE))) {
-            CompleteRebind(static_cast<uint32_t>(PAD_KEY_INVALID));
+        if (IsMouseActivity(ev->sdl)) {
+            g_lastMouseActivity = Clock::now();
+        }
+        if (CaptureRebind(ev->sdl)) {
+            continue;
         }
         if (!g_rebind.active && IsToggleKey(ev->sdl, SDL_SCANCODE_F10)) {
             SetTopBarVisible(!g_topBarVisible);
@@ -888,14 +1136,25 @@ void HandleEvents(const AuroraEvent* events) noexcept {
             } else if (g_topBarVisible) {
                 SetTopBarVisible(false);
             }
-            // With nothing open, Esc belongs to the game (START on PAD port 1, hle/opga/pad.cpp); the exit prompt stays on
+            // With nothing open, Esc belongs to the game (START by default, input_mapping.cpp); the exit prompt stays on
             // the F10 top bar and the window close button.
             ApplyInputBlockState();
         }
-        if (IsMouseActivity(ev->sdl)) {
-            g_lastMouseActivity = Clock::now();
-        }
     }
+}
+
+void RevealTestItem(const char* name) {
+    g_revealItem = name;
+    g_testItems.erase(name);
+}
+
+bool TestItemPosition(const char* name, float& x, float& y) {
+    g_revealItem.clear();
+    const auto item = g_testItems.find(name);
+    if (item == g_testItems.end()) return false;
+    x = item->second.x;
+    y = item->second.y;
+    return true;
 }
 
 // Stops any rumble the game left running on the GameCube controller ports before the process ends.

@@ -102,5 +102,5 @@ void InvalidateEfbCopyDestinationsForRange(uint32_t address, uint32_t size, int 
     TextureBindingTest::retiredRanges.emplace_back(address, size);
 }
 extern "C" void GxNotifyDisplayListMemoryWrite(uint32_t, uint32_t) {}
-// gx_texture.cpp reports each texture object to the bundled keyboard prompts (keyboard_prompts.cpp, not linked here).
-void KeyboardPrompts::NoteTexture(const void*, uint32_t, uint32_t, uint32_t) {}
+// gx_texture.cpp reports each texture object to the bundled button prompts (button_prompts.cpp, not linked here).
+void ButtonPrompts::NoteTexture(const void*, uint32_t, uint32_t, uint32_t) {}

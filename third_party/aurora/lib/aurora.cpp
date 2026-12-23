@@ -807,6 +807,8 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
 
 void aurora_shutdown() { aurora::shutdown(); }
 
+void aurora_flush_settings() { aurora::io::flush_background_writes(); }
+
 const AuroraEvent* aurora_update() { return aurora::update(); }
 
 bool aurora_begin_frame() { return aurora::begin_frame(); }

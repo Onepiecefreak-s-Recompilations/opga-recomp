@@ -284,13 +284,13 @@ try {
         $dspRom = Join-Path $build 'dsp_coef.bin'
         Assert-File $dspRom 'DSP coefficient ROM beside the executable'
         Copy-Item -LiteralPath $dspRom -Destination (Join-Path $OutputDirectory 'dsp_coef.bin')
-        # The keyboard / mouse button prompts the product target copies beside the executable
-        # (runtime/src/keyboard_prompts.cpp); setup verifies them as product runtime assets.
-        $keyboardPrompts = Join-Path $build 'keyboard_prompts'
-        if (-not (Test-Path -LiteralPath $keyboardPrompts -PathType Container)) {
-            throw "Keyboard prompts beside the executable are missing: $keyboardPrompts"
+        # The button icons the product target copies beside the executable
+        # (runtime/src/button_prompts.cpp); setup verifies them as product runtime assets.
+        $buttonIcons = Join-Path $build 'button_icons'
+        if (-not (Test-Path -LiteralPath $buttonIcons -PathType Container)) {
+            throw "Button icons beside the executable are missing: $buttonIcons"
         }
-        Copy-Item -LiteralPath $keyboardPrompts -Destination (Join-Path $OutputDirectory 'keyboard_prompts') -Recurse
+        Copy-Item -LiteralPath $buttonIcons -Destination (Join-Path $OutputDirectory 'button_icons') -Recurse
         $redist = Join-Path $Toolkit 'Redist'
         if (Test-Path -LiteralPath $redist -PathType Container) {
             Get-ChildItem -LiteralPath $redist -Filter '*.dll' -File |

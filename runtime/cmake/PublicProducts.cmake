@@ -224,16 +224,15 @@ function(mkw_configure_product target)
     add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${MKW_DSP_COEFFICIENT_ROM}" "$<TARGET_FILE_DIR:${target}>/dsp_coef.bin" VERBATIM)
 
-    # Keyboard / mouse button prompts (runtime/src/keyboard_prompts.cpp), written by programs/ButtonPrompts/gen.cs.
-    # Replaced whole, so a texture dropped from the set does not linger beside the executable.
-    set(MKW_KEYBOARD_PROMPTS_DIR "${MKW_RUNTIME_SOURCE_DIR}/assets/keyboard_prompts")
-    if(NOT EXISTS "${MKW_KEYBOARD_PROMPTS_DIR}/replace" OR NOT EXISTS "${MKW_KEYBOARD_PROMPTS_DIR}/patch")
-        message(FATAL_ERROR "Missing keyboard prompts: ${MKW_KEYBOARD_PROMPTS_DIR}/replace and /patch")
+    # Button icons (runtime/src/button_prompts.cpp), written by tools/button-icons/gen.cs.
+    set(MKW_BUTTON_ICONS_DIR "${MKW_RUNTIME_SOURCE_DIR}/assets/button_icons")
+    if(NOT EXISTS "${MKW_BUTTON_ICONS_DIR}/icons.png" OR NOT EXISTS "${MKW_BUTTON_ICONS_DIR}/icons.tsv")
+        message(FATAL_ERROR "Missing button icons: ${MKW_BUTTON_ICONS_DIR}/icons.png and icons.tsv")
     endif()
     add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:${target}>/keyboard_prompts"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${MKW_KEYBOARD_PROMPTS_DIR}"
-            "$<TARGET_FILE_DIR:${target}>/keyboard_prompts" VERBATIM)
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:${target}>/button_icons"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${MKW_BUTTON_ICONS_DIR}"
+            "$<TARGET_FILE_DIR:${target}>/button_icons" VERBATIM)
 
 endfunction()
 

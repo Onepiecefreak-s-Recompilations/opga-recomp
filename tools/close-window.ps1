@@ -1,0 +1,3 @@
+# Posts a close message to every window of a process once a line arrives on stdin (tools/exit-save-check.mjs).
+Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public static class W{public delegate bool P(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumWindows(P p,IntPtr l);[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);[DllImport("user32.dll")]public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);public static void Close(uint id){EnumWindows((h,l)=>{uint p;GetWindowThreadProcessId(h,out p);if(p==id)PostMessage(h,0x10,IntPtr.Zero,IntPtr.Zero);return true;},IntPtr.Zero);}}'
+[void][Console]::In.ReadLine(); [W]::Close([uint32]$args[0])

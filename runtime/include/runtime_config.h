@@ -58,6 +58,13 @@ struct RuntimeUserConfig {
     std::optional<bool> textureReplacements;
     std::optional<bool> textureDumps;
     std::optional<bool> keyboardPrompts;
+    // [video] button_prompts: whose buttons the game's prompts show (button_prompts.h).
+    std::optional<std::string> buttonPrompts;
+    // [keyboard]: the keyboard and mouse bindings by control name (input_mapping.h), the controller port they drive
+    // (1-4, 0 = none) and the mouse button that drags the C-stick.
+    std::map<std::string, std::vector<std::string>> keyboardBindings;
+    std::optional<int32_t> keyboardPort;
+    std::optional<std::string> keyboardCameraDrag;
     std::optional<bool> cheatsMenu;
     std::optional<bool> showFps;
     std::optional<float> audioVolume;
@@ -293,11 +300,13 @@ inline void EnsureConfigFile() {
               "# replacement would need. Both are read once, at startup.\n"
               "texture_replacements = false\n"
               "texture_dumps = false\n"
-              "# Keyboard / mouse button prompts: the Command Chart glyphs and the\n"
-              "# Secret Attack clash icons show the keys and mouse buttons bound to\n"
-              "# the GameCube buttons (keyboard_prompts/ beside the game). Your own\n"
-              "# texture_replacements win over them. Read once, at startup.\n"
-              "keyboard_prompts = true\n\n"
+              "# Button prompts: the Command Chart glyphs and the Secret Attack clash\n"
+              "# icons show what is bound to the GameCube buttons (F10 > Controls).\n"
+              "# button_prompts: auto (the device used last), keyboard, xbox,\n"
+              "# playstation, switch, steam or gamecube. Your own texture_replacements win over them.\n"
+              "# keyboard_prompts = false keeps the game's own art for good.\n"
+              "keyboard_prompts = true\n"
+              "button_prompts = \"auto\"\n\n"
               "[audio]\n"
               "volume = 1.0\n"
               "# Category volumes: music (background music, movies), sound effects, voices (spoken lines).\n"
@@ -445,7 +454,18 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.textureReplacements = FindConfigValue<bool>(document, "video", "texture_replacements");
     config.textureDumps = FindConfigValue<bool>(document, "video", "texture_dumps");
     config.keyboardPrompts = FindConfigValue<bool>(document, "video", "keyboard_prompts");
+    config.buttonPrompts = FindConfigValue<std::string>(document, "video", "button_prompts");
     config.cheatsMenu = FindConfigValue<bool>(document, "game", "cheats_menu");
+
+    config.keyboardPort = FindConfigInt(document, "keyboard", "port");
+    config.keyboardCameraDrag = FindConfigValue<std::string>(document, "keyboard", "camera_drag");
+    if (document.is_table() && document.contains("keyboard") && document.at("keyboard").is_table()) {
+        for (const auto& [key, value] : document.at("keyboard").as_table()) {
+            if (auto names = FindConfigValue<std::vector<std::string>>(document, "keyboard", key)) {
+                config.keyboardBindings[key] = std::move(*names);
+            }
+        }
+    }
 
     auto readVolume = [&](std::string_view key) -> std::optional<float> {
         auto value = FindConfigFloat(document, "audio", key);
@@ -877,10 +897,20 @@ inline bool TextureDumps(bool fallback = false) {
     return Get().textureDumps.value_or(fallback);
 }
 
-// The bundled keyboard / mouse button prompts (runtime/src/keyboard_prompts.cpp). On by default;
-// a player on a controller turns them off to get the GameCube button art back.
+// The master switch of the button prompts (runtime/src/button_prompts.cpp). On by default; off keeps the game's own
+// art and loads no icons.
 inline bool KeyboardPrompts(bool fallback = true) {
     return Get().keyboardPrompts.value_or(fallback);
+}
+
+// auto, keyboard, xbox, playstation, switch, steam or gamecube.
+inline std::string ButtonPrompts() {
+    return Get().buttonPrompts.value_or("auto");
+}
+
+inline bool SetButtonPrompts(std::string value) {
+    Mutable().buttonPrompts = value;
+    return WriteSetting("video", "button_prompts", FormatString(value));
 }
 
 // The Cheats item in the battle pause menu (hle/opga/cheats_menu.cpp). On by default.

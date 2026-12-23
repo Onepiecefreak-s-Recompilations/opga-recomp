@@ -48,8 +48,8 @@ clang "$test_root/main.c" -o "$build_dir/opga-recomp" \
 for asset in dsp_coef.bin; do
     : > "$build_dir/$asset"
 done
-mkdir -p "$build_dir/keyboard_prompts/replace" "$build_dir/keyboard_prompts/patch"
-: > "$build_dir/keyboard_prompts/replace/tex1_8x8_0000000000000000_5.png"
+mkdir -p "$build_dir/button_icons"
+: > "$build_dir/button_icons/icons.png"
 bash "$script_dir/publish-app.command" --build-dir "$build_dir" \
     --output-dir "$output_dir" --architecture "$(uname -m)"
 for name in libA.dylib libB.dylib libC.dylib; do
@@ -61,5 +61,5 @@ mv "$build_dir" "$test_root/hidden build"
 mkdir "$test_root/relocated app"
 mv "$output_dir/$app_name.app" "$test_root/relocated app/$app_name.app"
 [[ $("$test_root/relocated app/$app_name.app/Contents/MacOS/opga-recomp") == 15 ]]
-[[ -f "$test_root/relocated app/$app_name.app/Contents/MacOS/keyboard_prompts/replace/tex1_8x8_0000000000000000_5.png" ]]
+[[ -f "$test_root/relocated app/$app_name.app/Contents/MacOS/button_icons/icons.png" ]]
 printf 'publish-app dependency-chain test passed\n'

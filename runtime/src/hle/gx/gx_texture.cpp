@@ -1,7 +1,7 @@
 ﻿// gx_texture.cpp - Texture Object and TLUT Functions
 #include "gx_internal.h"
 #include "runtime_log.h"
-#include "keyboard_prompts.h"
+#include "button_prompts.h"
 
 // Aurora's source layout supplies the identity carried by GXLoadTexObj.
 #include <../lib/gfx/texture.hpp>
@@ -285,7 +285,7 @@ extern "C" void GX__InitTexObj_801707f8(uint32_t oa, uint32_t da, uint32_t w, ui
         std::lock_guard<std::mutex> guard(g_texObjMutex); GXTexObj* obj = CreateHostTexObj(oa); TexObjMeta& meta = GetTexObjMeta(oa);
         meta.dataAddr=canonicalDataAddr; meta.width=(u16)w; meta.height=(u16)h; meta.format=f; meta.wrapS=ws; meta.wrapT=wt; meta.mipmap=(m!=0); meta.userData=0; meta.needsUpload=true;
         GXInitTexObj(obj, GuestToHostPtr(da), (u16)w, (u16)h, (GXTexFmt)f, (GXTexWrapMode)ws, (GXTexWrapMode)wt, (GXBool)m); MarkHostTexObjConstructed(oa);
-        KeyboardPrompts::NoteTexture(GuestToHostPtr(da), w, h, f);
+        ButtonPrompts::NoteTexture(GuestToHostPtr(da), w, h, f);
     }, [=] {
         WriteGuestTexObj(oa, canonicalDataAddr, (u16)w, (u16)h, f, ws, wt, m != 0, false, 0);
     });
@@ -651,7 +651,7 @@ static void LoadTexObjImpl(uint32_t oa, uint32_t tid) {
                     GXInitTexObj(obj, dp, meta.width, meta.height, (GXTexFmt)meta.format,
                                  wrapS, wrapT,
                                  meta.mipmap ? GX_TRUE : GX_FALSE);
-                    KeyboardPrompts::NoteTexture(dp, meta.width, meta.height, meta.format);
+                    ButtonPrompts::NoteTexture(dp, meta.width, meta.height, meta.format);
                 }
                 ApplyHostTexObjLod(obj, meta, minFilter, magFilter, meta.lodBias, maxAnisoSafe);
                 GXInitTexObjUserData(obj, GuestToHostPtr(meta.userData));

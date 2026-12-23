@@ -61,6 +61,7 @@ inline void Flush(bool force = false) {
     settings_overlay::ReleaseControllers();
     WindowPlacementPersistence::Flush(true);
     RuntimeConfigFile::FlushSettings();
+    aurora_flush_settings();
 #if defined(_WIN32)
     ::ExitProcess(0);
 #else

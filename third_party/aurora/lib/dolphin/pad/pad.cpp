@@ -161,15 +161,17 @@ std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_defaultButtonsProCon{{
     {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, PAD_BUTTON_RIGHT},
 }};
 
+// A Joy-Con on its own is held sideways: SL and SR are its shoulders, and it has no analog triggers. Its L / R button
+// (ZL / ZR is the second paddle) becomes Z.
 std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_defaultButtonsJoyConRight{{
     {SDL_GAMEPAD_BUTTON_SOUTH, PAD_BUTTON_A},
     {SDL_GAMEPAD_BUTTON_EAST, PAD_BUTTON_B},
     {SDL_GAMEPAD_BUTTON_WEST, PAD_BUTTON_X},
     {SDL_GAMEPAD_BUTTON_NORTH, PAD_BUTTON_Y},
     {SDL_GAMEPAD_BUTTON_START, PAD_BUTTON_START},
-    {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, PAD_TRIGGER_Z},
-    {PAD_NATIVE_BUTTON_INVALID, PAD_TRIGGER_L},
-    {PAD_NATIVE_BUTTON_INVALID, PAD_TRIGGER_R},
+    {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, PAD_TRIGGER_Z},
+    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, PAD_TRIGGER_L},
+    {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, PAD_TRIGGER_R},
     {SDL_GAMEPAD_BUTTON_DPAD_UP, PAD_BUTTON_UP},
     {SDL_GAMEPAD_BUTTON_DPAD_DOWN, PAD_BUTTON_DOWN},
     {SDL_GAMEPAD_BUTTON_DPAD_LEFT, PAD_BUTTON_LEFT},
@@ -182,9 +184,9 @@ std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_defaultButtonsJoyConLeft{{
     {SDL_GAMEPAD_BUTTON_WEST, PAD_BUTTON_X},
     {SDL_GAMEPAD_BUTTON_NORTH, PAD_BUTTON_Y},
     {SDL_GAMEPAD_BUTTON_START, PAD_BUTTON_START},
-    {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, PAD_TRIGGER_Z},
-    {PAD_NATIVE_BUTTON_INVALID, PAD_TRIGGER_L},
-    {PAD_NATIVE_BUTTON_INVALID, PAD_TRIGGER_R},
+    {SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, PAD_TRIGGER_Z},
+    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, PAD_TRIGGER_L},
+    {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, PAD_TRIGGER_R},
     {SDL_GAMEPAD_BUTTON_DPAD_UP, PAD_BUTTON_UP},
     {SDL_GAMEPAD_BUTTON_DPAD_DOWN, PAD_BUTTON_DOWN},
     {SDL_GAMEPAD_BUTTON_DPAD_LEFT, PAD_BUTTON_LEFT},
@@ -524,6 +526,8 @@ aurora::pad::detail::default_buttons(const gamepad::GameController& controller) 
     return g_defaultButtonsJoyConRight;
   case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
     return g_defaultButtonsJoyConLeft;
+  case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+    return g_defaultButtonsJoyPair;
   case SDL_GAMEPAD_TYPE_GAMECUBE:
     return g_defaultButtonsGamecube;
   default:
@@ -630,15 +634,19 @@ static std::filesystem::path mapping_path(const std::filesystem::path& base, con
 
 static MappingReadResult read_mapping(const std::filesystem::path& path, int port, const GameController& controller,
                                       ControllerMapping& mapping) {
-  std::error_code error;
-  const auto status = std::filesystem::status(path, error);
-  if (status.type() == std::filesystem::file_type::not_found) {
-    return MappingReadResult::Missing;
+  // A layout saved a moment ago may not have reached the disk yet.
+  auto pending = aurora::io::pending_file(path);
+  if (!pending) {
+    std::error_code error;
+    const auto status = std::filesystem::status(path, error);
+    if (status.type() == std::filesystem::file_type::not_found) {
+      return MappingReadResult::Missing;
+    }
+    if (error || !std::filesystem::is_regular_file(status)) {
+      return MappingReadResult::Retry;
+    }
   }
-  if (error || !std::filesystem::is_regular_file(status)) {
-    return MappingReadResult::Retry;
-  }
-  auto file = aurora::io::open_file(path, "rb");
+  auto file = pending ? aurora::io::open_memory(*pending) : aurora::io::open_file(path, "rb");
   if (!file) {
     return MappingReadResult::Retry;
   }
@@ -737,7 +745,13 @@ static MappingReadResult read_mapping(const std::filesystem::path& path, int por
 
   bool buttonCorrupt = false;
   for (uint32_t i = 0; i < PAD_BUTTON_COUNT; ++i) {
-    if (buttonMapping[i].padButton == 0) {
+    const auto [native, padButton] = buttonMapping[i];
+    const bool nativeValid = native < SDL_GAMEPAD_BUTTON_COUNT || native == PAD_NATIVE_BUTTON_INVALID ||
+                             native == PAD_NATIVE_BUTTON_DISABLED ||
+                             (PADIsAxisButton(native) && PADAxisButtonAxis(native) < SDL_GAMEPAD_AXIS_COUNT);
+    // Every button of the controller once.
+    if (!nativeValid || std::ranges::count(buttonMapping, padButton, &PADButtonMapping::padButton) != 1 ||
+        std::ranges::count(g_defaultButtonsStandard, padButton, &PADButtonMapping::padButton) != 1) {
       buttonCorrupt = true;
       break;
     }
@@ -1344,7 +1358,8 @@ static void save_keyboard_bindings() {
   }
   const auto filePath = aurora::io::fs_path_from_string(aurora::g_config.userPath) / "keyboard_bindings.dat";
   const auto pathString = aurora::io::fs_path_to_string(filePath);
-  auto file = aurora::io::open_atomic_file(filePath);
+  std::vector<uint8_t> data;
+  auto file = aurora::io::open_memory(data);
   if (!file) {
     Log.warn("save_keyboard_bindings: failed to open {} for writing: {}", pathString, SDL_GetError());
     return;
@@ -1359,9 +1374,13 @@ static void save_keyboard_bindings() {
          aurora::io::write_exact(file.get(), buttonMapping.data(), sizeof(buttonMapping)) &&
          aurora::io::write_exact(file.get(), axisMapping.data(), sizeof(axisMapping));
   }
-  if (!ok || !file.commit()) {
+  if (!ok) {
     Log.warn("save_keyboard_bindings: failed to write {}: {}", pathString, SDL_GetError());
+    return;
   }
+  file.reset();
+  aurora::io::write_file_in_background(
+      filePath, std::move(data), [](const std::string& error) { Log.warn("Unable to save the keyboard bindings: {}", error); });
 }
 
 void PADSerializeMappings() {
@@ -1419,9 +1438,24 @@ void PADSerializeMappings() {
     }
 
     const auto filePathStr = aurora::io::fs_path_to_string(filePath);
-    const auto mode =
-        controller.m_isGameCube ? aurora::io::AtomicFileMode::Preserve : aurora::io::AtomicFileMode::Truncate;
-    auto file = aurora::io::open_atomic_file(filePath, mode);
+    std::vector<uint8_t> data;
+    if (controller.m_isGameCube) {
+      // The file also holds the other ports of the adapter.
+      auto pending = aurora::io::pending_file(filePath);
+      if (!pending && result != MappingReadResult::Missing) {
+        pending = aurora::io::read_file(filePath);
+        if (!pending) {
+          Log.warn("Unable to read controller bindings before saving! Path: \"{}\"", filePathStr);
+          continue;
+        }
+      }
+      if (!pending) {
+        // Missing can also mean that only this port has no layout yet.
+        pending = aurora::io::read_file(filePath);
+      }
+      data = std::move(pending).value_or(std::vector<uint8_t>{});
+    }
+    auto file = aurora::io::open_memory(data);
     if (!file) {
       Log.warn("Unable to open controller bindings! Path: \"{}\": {}", filePathStr, SDL_GetError());
       continue;
@@ -1449,10 +1483,13 @@ void PADSerializeMappings() {
            SDL_WriteU16LE(file.get(), mapping.m_rumbleIntensityHigh) &&
            SDL_WriteU8(file.get(), mapping.m_forceDeviceRumble);
     }
-    if (!ok || !file.commit()) {
+    if (!ok) {
       Log.warn("Unable to write controller bindings! Path: \"{}\": {}", filePathStr, SDL_GetError());
       continue;
     }
+    file.reset();
+    aurora::io::write_file_in_background(
+        filePath, std::move(data), [](const std::string& error) { Log.warn("Unable to save controller bindings: {}", error); });
     for (const auto& candidate : candidates) {
       auto& pad = *candidate.controller;
       auto& current = static_cast<ControllerMapping&>(pad);

@@ -26,7 +26,7 @@ It adds a desktop and Start menu shortcut and an Apps & features entry. Running 
 `opga-recomp-setup.exe`, starts the game (its console window stays open while the game runs; closing it ends the
 game); if the installation needs a rebuild it says why and rebuilds first.
 Running a newer downloaded setup updates the installation (the disc image is asked for again).
-Setup turns two features on in `Config.toml`, unless the file already has the key: the keyboard / mouse button prompts
+Setup turns two features on in `Config.toml`, unless the file already has the key: the button prompts
 (`[video] keyboard_prompts = true`) and the Cheats item in the battle pause menu (`[game] cheats_menu = true`). A player
 who set either to `false` keeps it off across updates.
 
@@ -98,7 +98,7 @@ extracts the disc with `macos/extract-disc.command` and builds with `local-build
 ```
 <install>\opga-recomp-setup.exe     the launcher (shortcut target) and uninstaller
 <install>\game\opga-recomp.exe      the compiled game, its DLLs, dsp_coef.bin, build-fingerprint.json
-<install>\game\keyboard_prompts\     keyboard / mouse button prompts (replace\, patch\; runtime/assets/keyboard_prompts)
+<install>\game\button_icons\         button icons for the F10 page and the game's prompts (runtime/assets/button_icons)
 <install>\game\assets\DATA\          the extracted disc (the runtime's dvd_root)
 <install>\Toolkit\                   translator, LLVM-MinGW, CMake, Ninja, nodtool          (only if kept)
 <install>\BuildWorkspace\            runtime and aurora sources, pinned dependencies, caches (only if kept)

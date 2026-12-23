@@ -31,17 +31,7 @@ New-Item -ItemType Directory -Force $userData | Out-Null
 Set-Content -Encoding ascii (Join-Path $native 'portable.txt') 'One Piece: Grand Recompilation portable root (tools/run.ps1)'
 # GOQEAF is a GameCube game: the only user state is Config.toml and the memory card (aurora::card makes USA/Card A).
 $dvd = (Join-Path $data 'extract') -replace '\\', '/'
-# Custom textures stay on (the keyboard / mouse button prompts in UserData/texture_replacements, programs/ButtonPrompts).
-# TOML allows each table once, so the key goes into -ConfigExtra's own [video] table when it has one, else into a
-# [video] table appended after it. A texture_replacements line in -ConfigExtra wins.
 $extra = $ConfigExtra
-if ($extra -notmatch '(?m)^[ \t]*texture_replacements[ \t]*=') {
-    if ($extra -match '(?m)^[ \t]*\[video\][ \t]*\r?$') {
-        $extra = $extra -replace '(?m)^([ \t]*\[video\][ \t]*)\r?$', ('$1' + "`ntexture_replacements = true")
-    } else {
-        $extra = $extra + "`n[video]`ntexture_replacements = true"
-    }
-}
 @"
 # Written by tools/run.ps1
 [paths]

@@ -1,13 +1,14 @@
-// The staff roll, and skipping it with the left mouse button.
+// The staff roll, and skipping it with the left mouse button or the gamepad button that does the same.
 //
 // The credits are mode 4 of the top menu (KSTopMenu, scene starter 801CF608(2, mode), BUFF/staff_roll.pac). They run as
 // a chain of state functions in menu +0x5318: 801CE5CC load, 801CE520 set up (music 0x18), 801CE460 fade in, 801CE2D4
 // scroll, 801CE204 fade out, 801CE1DC pause, 801CDFA8 unlock notices, then mode 6, the main menu (801CE634). The scroll
 // counts frames in +0x30, starts the music fade past 0x2A30 (three minutes) and moves on. The game has no way to skip it.
 //
-// A left click during the scroll sets that counter to its last frame and runs the game's own scroll function, so the
-// music fade, the unlock notices and the way back to the menu are the ones of a full run. Clicks before the scroll
-// starts do not count, nor do clicks while the F10 menu holds the input.
+// A left click, or a press of the gamepad button mapped to the same GameCube control as the left mouse button (A unless
+// remapped, on any port), during the scroll sets that counter to its last frame and runs the game's own scroll function, so the
+// music fade, the unlock notices and the way back to the menu are the ones of a full run. Presses before the scroll
+// starts do not count, nor do presses while the F10 menu holds the input.
 //
 // Switch: OPGA_HLE_CREDITS_SKIP=0 leaves the credits as they are.
 // Test:   OPGA_TEST_CREDITS=1 opens the credits instead of the first top menu; =2 also leaves an unlock notice for them.
@@ -15,14 +16,14 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "hle/opga/opga_hle_switch.h"
+#include "input_mapping.h"
 #include "memory.h"
+#include "pad_mapping.h"
 #include "ppc_runtime.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-
-uint32_t PAD_HLE_LeftClicks();  // hle/opga/pad.cpp
 
 namespace {
 
@@ -49,7 +50,7 @@ extern "C" void OpgaCredits_Scroll(CpuContext* ctx) {
     static const bool enabled = OpgaHleEnabled("OPGA_HLE_CREDITS_SKIP");
     const uint32_t menu = ctx->gpr[3];
     const uint32_t frame = Memory::Read32(menu + kFrame);
-    const uint32_t clicks = PAD_HLE_LeftClicks();
+    const uint32_t clicks = InputMapping::LeftClicks() + PadMapping::LeftClickPresses();
     if (frame == 0) {
         g_clicksBefore = clicks;
         g_creditsRan = true;
