@@ -537,6 +537,7 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
     const auto presentMode = webgpu::g_graphicsConfig.surfaceConfiguration.presentMode;
     const bool blockingPresent = presentMode == wgpu::PresentMode::Fifo || presentMode == wgpu::PresentMode::FifoRelaxed;
     const auto present = [&](wgpu::CommandEncoder& encoder, bool finalPresent, bool show) {
+      gfx::presentation::test_gpu_picture();
       if (show && blockingPresent) {
         const wgpu::CommandBufferDescriptor sceneDescriptor{.label = "Scene command buffer"};
         const auto sceneCommands = encoder.Finish(&sceneDescriptor);
@@ -681,6 +682,7 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
             surfaceWaitNanos += gfx::presentation::now_nanos() - presentStart;
           }
         }
+        gfx::presentation::add_frame_wait(gfx::presentation::FrameWait::Surface, surfaceWaitNanos);
         if (blockingPresent) {
           gfx::presentation::report_display_present_wait(surfaceWaitNanos);
         }
@@ -725,8 +727,11 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
     // Interpolated slots replay the frame with blended transforms and present between frames:
     // slot k of N+1 goes out at base + k * interval / (N + 1), the native frame last.
     // A display no faster than the native frame rate cannot show them, so present native frames right away.
+    // Neither can a frame without a schedule: its slots would all go out at the same moment.
     const uint32_t slots =
-        gfx::presentation::display_shows_interpolation(schedule.intervalNanos) ? replay.slots : 0;
+        schedule.intervalNanos != 0 && gfx::presentation::display_shows_interpolation(schedule.intervalNanos)
+            ? replay.slots
+            : 0;
     const uint32_t groupSize = slots + 1;
     const auto deadline = [&](uint32_t slot) -> uint64_t {
       return slots != 0 && schedule.baseNanos != 0 && schedule.intervalNanos != 0

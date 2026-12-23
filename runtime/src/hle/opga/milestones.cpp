@@ -19,6 +19,10 @@
 #include "memory.h"
 #include "system_bridge.h"
 
+#include <aurora/aurora.h>
+#include <aurora/gfx.h>
+#include <dolphin/gx/GXAurora.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -41,6 +45,7 @@ static void PrintDrawStats();
 
 namespace {
 std::atomic<uint64_t> g_copyDisp{0};
+std::atomic<uint64_t> g_renderSize{0}; // width << 32 | height, read where the window is sure to exist
 std::atomic<bool> g_backchainRequested{false};
 
 // Native-call site histogram (racy by design: diagnostics only).
@@ -60,6 +65,29 @@ void PrintHotSites() {
     }
 }
 
+// A second with fewer than 55 game frames says what they waited for, and what interpolation was doing.
+void PrintSlowSecond(long long t, uint64_t frames) {
+    AuroraFrameWaits waits{};
+    aurora_take_frame_waits(&waits);
+    AuroraFrameInterpolationDiagnostics interpolation{};
+    aurora_get_frame_interpolation_diagnostics(&interpolation);
+    static uint64_t lastDrops = 0;
+    const uint64_t drops = interpolation.lateSealDrops >= lastDrops ? interpolation.lateSealDrops - lastDrops : 0;
+    lastDrops = interpolation.lateSealDrops;
+    if (frames == 0 || frames >= 55 || t < 3) return;
+    const uint64_t size = g_renderSize.load(std::memory_order_relaxed);
+    const uint32_t width = static_cast<uint32_t>(size >> 32), height = static_cast<uint32_t>(size);
+    std::fprintf(stderr,
+                 "[opga] slow t=%llds fps=%llu wait-gpu=%llums wait-render=%llums wait-display=%llums render=%ux%u "
+                 "refresh=%.0f interpolation=%u extra=%u late=%llu\n",
+                 t, static_cast<unsigned long long>(frames), static_cast<unsigned long long>(waits.gpuNanos / 1'000'000),
+                 static_cast<unsigned long long>(waits.renderWorkerNanos / 1'000'000),
+                 static_cast<unsigned long long>(waits.surfaceNanos / 1'000'000), width, height,
+                 aurora_get_display_refresh_rate(), interpolation.targetFps, interpolation.targetSamples,
+                 static_cast<unsigned long long>(drops));
+    std::fflush(stderr);
+}
+
 void StatusThread() {
     const auto start = std::chrono::steady_clock::now();
     uint64_t lastCopies = 0;
@@ -71,6 +99,7 @@ void StatusThread() {
                      static_cast<long long>(t.count()), static_cast<unsigned long long>(copies),
                      static_cast<unsigned long long>(copies - lastCopies));
         std::fflush(stderr);
+        PrintSlowSecond(static_cast<long long>(t.count()), copies - lastCopies);
         static const bool traceBattle = [] { const char* v = std::getenv("OPGA_TRACE_BATTLE"); return v && v[0] == '1'; }();
         if (traceBattle) {
             uint32_t params = 0, retraces = 0, start = 0, remaining = 0, elapsed = 0;
@@ -199,7 +228,13 @@ static void PrintDrawStats() {
                  last & 0xFFFFu);
 }
 
-extern "C" void OpgaCountCopyDisp() { g_copyDisp.fetch_add(1, std::memory_order_relaxed); }
+extern "C" void OpgaCountCopyDisp() {
+    if (g_copyDisp.fetch_add(1, std::memory_order_relaxed) % 30 == 0) {
+        uint32_t width = 0, height = 0;
+        AuroraGetRenderSize(&width, &height);
+        g_renderSize.store(static_cast<uint64_t>(width) << 32 | height, std::memory_order_relaxed);
+    }
+}
 
 extern "C" void OpgaTraceDvdRead(const char* path, uint32_t offset, uint32_t length) {
     static std::mutex mutex;

@@ -8,3 +8,10 @@ local changes:
 - lib/gfx/pipeline_cache.cpp, include/aurora/aurora.h, cmake/aurora_gx.cmake: AuroraConfig::initialPipelines, a built-in
   list of pipeline setups compiled in the background from the first start on; warmup runs on low-priority threads of its
   own.
+- lib/gx/interpolation_load_control.hpp (new), lib/gx/frame_interpolation.*: inserted pictures are taken away after 6 late
+  frames in a second and tried again after a growing pause; no recording work while none are shown.
+- lib/aurora.cpp: a frame without a present schedule shows no inserted pictures.
+- include/aurora/gfx.h, lib/gfx/presentation.*, lib/gfx/frame.cpp: aurora_take_frame_waits (time waited for the GPU, the
+  render worker and the display).
+- Test switches: OPGA_TEST_ADAPTER (webgpu/gpu.cpp), OPGA_TEST_REFRESH_HZ (window.cpp), OPGA_TEST_PICTURE_MS
+  (gfx/presentation.cpp).

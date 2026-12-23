@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -52,9 +53,29 @@ constexpr double AdmitDisplayCredit = 0.75;
 double g_displayCredit = MaxDisplayCredit;
 uint64_t g_displayCreditAt = 0;
 
+uint64_t g_testGpuDoneAt = 0; // render worker only
+
+std::array<std::atomic_uint64_t, static_cast<size_t>(FrameWait::Count)> g_frameWaits{};
+
 std::atomic<AuroraGuestWriteGenerationCallback> g_guestWriteGeneration = nullptr;
 std::atomic<AuroraGuestWriteNotifyCallback> g_guestWriteNotify = nullptr;
 } // namespace
+
+void test_gpu_picture() noexcept {
+  static const uint64_t pictureNanos = [] {
+    const char* value = std::getenv("OPGA_TEST_PICTURE_MS");
+    return value != nullptr ? static_cast<uint64_t>(std::max(std::atoi(value), 0)) * 1'000'000 : 0;
+  }();
+  if (pictureNanos != 0) {
+    g_testGpuDoneAt = std::max(g_testGpuDoneAt, now_nanos()) + pictureNanos;
+  }
+}
+
+uint64_t test_gpu_done_at() noexcept { return g_testGpuDoneAt; }
+
+void add_frame_wait(FrameWait kind, uint64_t nanos) noexcept {
+  g_frameWaits[static_cast<size_t>(kind)].fetch_add(nanos, std::memory_order_relaxed);
+}
 
 void record_present(bool duplicated) noexcept {
   const auto now = PresentClock::now();
@@ -262,6 +283,20 @@ void aurora_report_producer_paced(bool paced) {
 void aurora_get_present_timing(AuroraPresentTiming* timing) {
   if (timing != nullptr) {
     *timing = aurora::gfx::presentation::snapshot_timing();
+  }
+}
+
+void aurora_take_frame_waits(AuroraFrameWaits* waits) {
+  using namespace aurora::gfx::presentation;
+  const auto take = [](FrameWait kind) {
+    return g_frameWaits[static_cast<size_t>(kind)].exchange(0, std::memory_order_relaxed);
+  };
+  if (waits != nullptr) {
+    *waits = {
+        .gpuNanos = take(FrameWait::Gpu),
+        .renderWorkerNanos = take(FrameWait::RenderWorker),
+        .surfaceNanos = take(FrameWait::Surface),
+    };
   }
 }
 

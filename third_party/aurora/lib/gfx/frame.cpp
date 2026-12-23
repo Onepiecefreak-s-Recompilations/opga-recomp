@@ -4,6 +4,7 @@
 #include "frame.hpp"
 
 #include "pipeline_cache.hpp"
+#include "presentation.hpp"
 #include "readback/readback.hpp"
 #include "depth_peek.hpp"
 #include "color_peek.hpp"
@@ -66,6 +67,7 @@ enum class BufferMapState {
 
 std::array<wgpu::Buffer, StagingBufferCount> g_stagingBuffers;
 std::array<std::atomic<BufferMapState>, StagingBufferCount> g_mappingStates;
+std::array<std::atomic_uint64_t, StagingBufferCount> g_testGpuDone{}; // see presentation::test_gpu_picture
 uint32_t g_frameIndex = UINT32_MAX;
 
 std::array<FramePacket, FrameSlotCount> g_framePackets;
@@ -673,6 +675,7 @@ bool wait_for_staging_buffer(size_t slot) {
     const auto mappingState = g_mappingStates[slot].load(std::memory_order_acquire);
 
     if (mappingState == BufferMapState::Mapped) {
+      presentation::wait_until(g_testGpuDone[slot].load(std::memory_order_acquire));
       return true;
     }
 
@@ -720,8 +723,12 @@ std::optional<size_t> acquire_mapped_staging_buffer() {
 bool begin_frame() {
   ZoneScoped;
   // pace_frame_start();
+  const uint64_t waitStart = presentation::now_nanos();
   const size_t frameSlot = acquire_frame_slot();
+  const uint64_t slotReady = presentation::now_nanos();
   const auto stagingSlot = acquire_mapped_staging_buffer();
+  presentation::add_frame_wait(presentation::FrameWait::RenderWorker, slotReady - waitStart);
+  presentation::add_frame_wait(presentation::FrameWait::Gpu, presentation::now_nanos() - slotReady);
   if (!stagingSlot) {
     g_frameSlots.release(frameSlot);
     return false;
@@ -823,6 +830,7 @@ void end_frame(EndFrameCallback callback) {
       callback(encoder, std::move(afterSubmitCallbacks), replay);
     }
     packet = {};
+    g_testGpuDone[stagingSlot].store(presentation::test_gpu_done_at(), std::memory_order_release);
 
     g_frameSlots.release(frameSlot);
     notify_gpu_progress();

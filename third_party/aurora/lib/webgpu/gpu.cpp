@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <span>
 #include <string>
 #include <string_view>
@@ -871,9 +872,12 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
     return false;
   }
   {
+    // Testing: OPGA_TEST_ADAPTER=integrated asks for the slow GPU of a machine that has two.
+    const char* testAdapter = std::getenv("OPGA_TEST_ADAPTER");
+    const bool preferIntegrated = testAdapter != nullptr && std::string_view{testAdapter} == "integrated";
     const wgpu::RequestAdapterOptions options{
         .featureLevel = wgpu::FeatureLevel::Compatibility,
-        .powerPreference = wgpu::PowerPreference::HighPerformance,
+        .powerPreference = preferIntegrated ? wgpu::PowerPreference::LowPower : wgpu::PowerPreference::HighPerformance,
         .backendType = backend,
         .compatibleSurface = g_surface,
     };

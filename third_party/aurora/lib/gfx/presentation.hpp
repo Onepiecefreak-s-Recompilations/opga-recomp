@@ -24,6 +24,14 @@ bool producer_paced() noexcept;
 bool admit_display_present(uint64_t atNanos) noexcept;
 // Reports how long acquiring and presenting the surface blocked.
 void report_display_present_wait(uint64_t waitNanos) noexcept;
+// Testing: with OPGA_TEST_PICTURE_MS=<ms> every picture keeps a pretended GPU busy for that long, one after another.
+// Render worker: queue one picture. Returns when the pretended GPU is done with everything queued (0: switch is off).
+void test_gpu_picture() noexcept;
+uint64_t test_gpu_done_at() noexcept;
+
+enum class FrameWait : uint32_t { Gpu, RenderWorker, Surface, Count };
+void add_frame_wait(FrameWait kind, uint64_t nanos) noexcept;
+
 // Whether the display refreshes fast enough to show frames between native frames `intervalNanos` apart.
 bool display_shows_interpolation(uint64_t intervalNanos) noexcept;
 

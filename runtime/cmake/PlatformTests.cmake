@@ -59,6 +59,12 @@ target_link_libraries(opga_platform_paths_tests PRIVATE opga_platform)
 target_compile_features(opga_platform_paths_tests PRIVATE cxx_std_17)
 add_test(NAME opga_platform_paths_tests COMMAND opga_platform_paths_tests)
 
+add_executable(opga_interpolation_load_control_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/interpolation_load_control_tests.cpp")
+target_include_directories(opga_interpolation_load_control_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/../third_party/aurora/lib")
+target_compile_features(opga_interpolation_load_control_tests PRIVATE cxx_std_20)
+add_test(NAME opga_interpolation_load_control_tests COMMAND opga_interpolation_load_control_tests)
+
 add_executable(opga_runtime_config_tests "${MKW_TEST_RUNTIME_DIR}/tests/runtime_config_tests.cpp")
 target_include_directories(opga_runtime_config_tests PRIVATE
     "${MKW_TEST_RUNTIME_DIR}/include"

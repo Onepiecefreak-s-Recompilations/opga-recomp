@@ -66,6 +66,15 @@ typedef struct {
   uint64_t lateSealDrops;
 } AuroraFrameInterpolationDiagnostics;
 
+// Time spent waiting since the last call, in nanoseconds. gpu: the frame producer waited for a staging buffer the GPU
+// still used. renderWorker: it waited for a free frame slot. surface: the render worker waited for the display queue.
+typedef struct {
+  uint64_t gpuNanos;
+  uint64_t renderWorkerNanos;
+  uint64_t surfaceNanos;
+} AuroraFrameWaits;
+void aurora_take_frame_waits(AuroraFrameWaits* waits);
+
 void aurora_get_frame_interpolation_diagnostics(AuroraFrameInterpolationDiagnostics* diagnostics);
 
 // Generates transform-interpolated perspective frames between consecutive 60 Hz logical frames.

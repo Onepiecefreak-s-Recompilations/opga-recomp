@@ -70,7 +70,7 @@ two Xbox pads; window sizes between 854x480 and 1920x1017, and from run 3804 on 
 | I2 | Bug 2: loading delays, visual and audio stutter | two causes fixed in 1.0.2; a new player log is needed | causes and fixes below. The player's logs show bursts of freezes (0.2-1.4 s in total, several within 2-4 s) in dialogue, at scene starts and in battle, with sound missing. Found and fixed: waiting for shaders (picture only), and writing the settings file after a window change (picture and sound). Whether these are all of the player's freezes is not known: the old logs do not name a cause | a player log of a build with the freeze log names the cause of every freeze with `audio-lost` above 0, and it is gone or masked |
 | I3 | Bug 2: ADX audio corrupts, all BGM stops | fixed in 1.0.2 (e9ac40e) | "BGM lost after One Piece Heat" below; run 12276 is the log it was fixed from | the player confirms on the next release |
 | I4 | Bug 2: "sometimes causing the game to break" | the break is fixed in 1.0.3; what triggers it is unknown | Run 3828, just after t=1625: five of the six character pictures in the Battle submenu were never unpacked, and the game drew their empty records every frame (2,601 warnings). The menu now checks, loads again and logs; see "Missing character pictures" below. No log ends in a crash message | a player log with a `[opga] menu pictures:` line names the trigger, or none shows up in the next logs |
-| I5 | From the logs, not reported: long stretches at 14-49 FPS | open | Run 3804: 300 seconds below 50 FPS, first at t=50; 118 of them at 45-49, 182 at 14-44. Averages: t=50-62 47, t=151-168 48, t=179-250 46, t=306-407 34, t=420-452 41, t=629-672 23. Lead: it is the only log that shows `frame_interpolation_fps=120`, with `resolution_multiplier=4`; the five runs at 4x with interpolation 0 have 0-20 such seconds each. So interpolation on this GPU is the first thing to test. Run 11960, without it, has one slow stretch at t=2331-2348. Whether loads were running is unknown (most disc reads are not logged) | the scene is known, and the time per frame is split into CPU and GPU |
+| I5 | From the logs, not reported: long stretches at 14-49 FPS | software part fixed in 1.0.4; a new player log is needed | Run 3804: 300 seconds below 50 FPS, all but a few before t=673. It is the only log that starts with `frame_interpolation_fps=120` (at `resolution_multiplier=4`). Likely cause (inferred, the log does not name it): the GPU was asked for more than it can do, and the recompilation did not back off; see "Slow stretches with frame interpolation" below. 4x alone is not too much for this PC: the five runs at 4x without interpolation, all but two in a larger window, hold 60 | a player log of a build with the `[opga] slow` line shows 60 FPS with interpolation on, or names what the slow seconds wait for |
 | I6 | Request 1: keyboard, mouse and controller mapping, port choice | open | F10 rebinds only the mute shortcut; it shows the game's keyboard and mouse controls as a fixed table (`settings_overlay.cpp`), although `README.md` promises rebinding (correct it with this item). It lists the pads per port, and the setup wizard (`controller_mapping_wizard.cpp`) maps pad buttons only for unrecognised or incompletely mapped pads. Missing: mapping of keys, mouse buttons and the buttons of a recognised pad; whether a pad can be moved to another port is not checked | keys, mouse buttons, pad buttons and ports can be set in F10, are saved, and reach the game |
 | I7 | Request 3: skippable credits | done in 1.0.3 | A click of the left mouse button ends them; see "Skipping the credits" below. A pad has no skip button | the player confirms on the next release |
 | I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings and `[paths] overlay_roots` already serves mod folders; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
@@ -112,6 +112,37 @@ with the time spent waiting for the GX worker and in disc reads, the shaders bui
 a stack of the game thread when it was not waiting for the renderer (`hle/opga/hitch_watch.cpp`; `OPGA_TRACE_HITCH=1`
 writes all threads). `starved` cannot show such a gap: 28 bytes always stay queued. The "95 ms missing every 150-190 s"
 noted here earlier was a rounding error: the log line comes every 5.005 s and prints `t` to 0.1 s.
+
+**Slow stretches with frame interpolation (I5, 2026-12-23).** Interpolation at 120 FPS draws every game frame twice. When a
+frame was late, aurora left the extra picture out of that one frame and was back at full load on the next, and it lowered the
+load for good only when 75 % of the frames in a second were late. An overloaded GPU settles below that and stays slow for as
+long as the scene lasts, without a log line; run 3804 has none either. Now 6 late frames within a second (54 FPS) take one extra
+picture away at once, and it comes back for a try after 5 quiet seconds, then 10, 20 ... up to 160
+(`lib/gx/interpolation_load_control.hpp`, `opga_interpolation_load_control_tests`). While no extra picture is shown (also on a
+60 Hz display) its per-draw work is skipped. Measured with `tools/i5-check.mjs` (`build/logs/issue1/i5`), each picture made to cost a
+fixed time on a pretended GPU (`OPGA_TEST_PICTURE_MS`), display claimed as 120 Hz (`OPGA_TEST_REFRESH_HZ`):
+
+| cost of a picture | interpolation | before | after |
+|---|---|---|---|
+| 11 ms | off | 60 FPS | |
+| 11 ms | 120 | 51 FPS, never recovers | about 59 FPS (single seconds at 52-55, on tries) |
+| 15 ms | 120 | 43 FPS, never recovers | about 59 FPS |
+| 3 ms | 180 | | 60 game frames, 180 pictures: nothing taken away |
+
+What is inferred: that this is what happened to the player. The log fits (steady 45-49 in menus, the same music at 30 FPS at
+t=332-405 and at 59 at t=492-501, after t=673 only 6 single slow seconds, interpolation off from the next run on), but it does not say
+when a setting was changed or how fast the display is, and the 14-30 FPS stretches may have had another cause on top, such as a second program or a higher
+setting that was tried. Where a GPU cannot draw even the plain frames in time, only a lower resolution helps. The integrated Radeon of a Ryzen 9 9900X held 60 FPS
+in the main menu and in a Versus battle at 4x with interpolation (`I5_BATTLE=1`, `battle_4x_120.log`), so the overload was not reproduced on real hardware.
+A second with fewer than 55 game frames now logs `[opga] slow` with the waits for the GPU, the renderer and the display, the render size, the
+refresh rate and the interpolation state. `OPGA_TEST_ADAPTER=integrated` picks the slower GPU of a PC with two.
+
+**Black screen at boot with interpolation on a fast display (2026-12-23).** Found while testing I5: with interpolation on and a display above
+60 Hz the game stopped before its first picture (5 of 5 boots, both GPUs; never at 60 Hz or with interpolation off). When two frames
+were finished within one retrace, `VI_HLE_PresentFrame` moved the second one's display time a period on, and every later frame with
+it. With two frame slots the game then waited for the renderer across each retrace, never slept in `VIWaitForRetrace`, and the
+priority-31 loader never ran (read from the code; the fix confirms it). Such a frame now goes out at once without extra pictures. Boots at a claimed 75, 120
+and 144 Hz reach the first picture, and at 120 Hz the main menu (75 and 144 were not run further).
 
 **Stereo turned into mono by saving (I1, 2026-12-22).** The game keeps two save records and the boot load fills both. For
 the first, `8007621C` replaces the loaded Sound option with the console's setting from SRAM; the runtime answered the SRAM

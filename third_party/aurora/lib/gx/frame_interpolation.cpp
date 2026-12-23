@@ -1,6 +1,9 @@
 #include "frame_interpolation.hpp"
 
+#include "interpolation_load_control.hpp"
+
 #include "../internal.hpp"
+#include "aurora/aurora.h"
 #include "aurora/gfx.h"
 #include "../gfx/recording.hpp"
 
@@ -27,6 +30,7 @@
 namespace aurora::gx {
 namespace detail {
 std::atomic_uint32_t g_frameInterpolationFps{0};
+std::atomic_bool g_frameInterpolationActive{false};
 } // namespace detail
 
 thread_local int g_interpolationEncodeSlot = -1;
@@ -268,17 +272,12 @@ std::atomic_uint32_t s_activeInterpolationSamples{0};
 // inserted slots for that one frame, which helps the late frame catch back up.
 std::atomic_bool s_dropInterpolationAtSeal{false};
 
-// Windowed backstop for sustained overload. The wide reduce/restore gap is the
-// hysteresis, so a scene that can sustain N slots settles there instead of flapping.
-std::atomic_uint32_t s_pacingWindowFrames{0};
-std::atomic_uint32_t s_pacingWindowMisses{0};
-constexpr uint32_t kPacingWindowFrames = 60; // ~1 second of guest frames
-constexpr uint32_t kPacingReducePercent = 75;
-constexpr uint32_t kPacingRestorePercent = 25;
+// Backstop for sustained overload, see InterpolationLoadControl. Producer thread only.
+InterpolationLoadControl s_loadControl;
 
 uint32_t maximum_interpolation_samples() noexcept {
   const uint32_t targetFps = frame_interpolation_fps();
-  if (targetFps == 0) {
+  if (targetFps == 0 || !aurora_display_shows_interpolation()) {
     return 0;
   }
   return std::min(targetFps / 60 - 1, MaxInterpolatedFrames);
@@ -733,12 +732,9 @@ void set_frame_interpolation_fps(uint32_t targetFps) noexcept {
     targetFps = 0;
   }
   detail::g_frameInterpolationFps.store(targetFps, std::memory_order_release);
-  // Start at the configured quality; the controller only ever backs off from here.
-  s_interpolationSampleTarget.store(targetFps == 0 ? 0u : std::min(targetFps / 60 - 1, MaxInterpolatedFrames),
-                                    std::memory_order_release);
+  // Start at the configured quality. The load control owns the slot count, so the next frame report applies it.
+  s_loadControl.request_reset();
   s_dropInterpolationAtSeal.store(false, std::memory_order_release);
-  s_pacingWindowFrames.store(0, std::memory_order_release);
-  s_pacingWindowMisses.store(0, std::memory_order_release);
   // A reconfiguration starts a fresh diagnostic window.
   s_diagFramesSealed.store(0, std::memory_order_relaxed);
   s_diagFramesLowMatch.store(0, std::memory_order_relaxed);
@@ -749,47 +745,22 @@ void set_frame_interpolation_fps(uint32_t targetFps) noexcept {
 
 void report_producer_paced(bool paced) noexcept {
   const uint32_t maximumSamples = maximum_interpolation_samples();
+  const int change = s_loadControl.update(maximumSamples, paced);
+  s_interpolationSampleTarget.store(s_loadControl.target(), std::memory_order_release);
   if (maximumSamples == 0) {
     s_dropInterpolationAtSeal.store(false, std::memory_order_release);
-    s_pacingWindowFrames.store(0, std::memory_order_release);
-    s_pacingWindowMisses.store(0, std::memory_order_release);
-    s_interpolationSampleTarget.store(0, std::memory_order_release);
     return;
   }
 
-  // Per-frame decision, no streaks: a late frame seals without its inserted slots and
-  // the next one is back at full count. See s_dropInterpolationAtSeal.
+  // A late frame seals without its inserted slots, which helps it catch up. That alone is no answer to a GPU that is
+  // too slow for them: every second frame would be late, so the load control takes the slots away for longer.
   s_dropInterpolationAtSeal.store(!paced, std::memory_order_release);
-
-  const uint32_t frames = s_pacingWindowFrames.load(std::memory_order_acquire) + 1;
-  const uint32_t misses =
-      s_pacingWindowMisses.load(std::memory_order_acquire) + (paced ? 0u : 1u);
-  if (frames < kPacingWindowFrames) {
-    s_pacingWindowFrames.store(frames, std::memory_order_release);
-    s_pacingWindowMisses.store(misses, std::memory_order_release);
-    return;
-  }
-  // Window complete: adjust the target one step at most, then start over. At
-  // one decision per window this cannot spam the log or flap within a second.
-  uint32_t target =
-      std::min(s_interpolationSampleTarget.load(std::memory_order_acquire), maximumSamples);
-  if (misses * 100u >= frames * kPacingReducePercent) {
-    if (target > 0) {
-      --target;
+  if (change != 0) {
+    if (change < 0) {
       s_diagSlotReductions.fetch_add(1, std::memory_order_relaxed);
-      Log.info("interpolation slots reduced to {}: {}/{} frames overran their retrace budget",
-               target, misses, frames);
     }
-  } else if (misses * 100u <= frames * kPacingRestorePercent) {
-    if (target < maximumSamples) {
-      ++target;
-      Log.info("interpolation slots restored to {}: {}/{} frames overran their retrace budget",
-               target, misses, frames);
-    }
+    Log.info("interpolation slots {} to {}", change < 0 ? "reduced" : "restored", s_loadControl.target());
   }
-  s_interpolationSampleTarget.store(target, std::memory_order_release);
-  s_pacingWindowFrames.store(0, std::memory_order_release);
-  s_pacingWindowMisses.store(0, std::memory_order_release);
 }
 
 void begin_frame_interpolation() noexcept {
@@ -800,10 +771,10 @@ void begin_frame_interpolation() noexcept {
   }
   // Latch the slot count for the frame starting here; see s_activeInterpolationSamples
   // for why it cannot move again until the seal.
-  s_activeInterpolationSamples.store(
-      std::min(s_interpolationSampleTarget.load(std::memory_order_acquire),
-               maximum_interpolation_samples()),
-      std::memory_order_release);
+  const uint32_t samples =
+      std::min(s_interpolationSampleTarget.load(std::memory_order_acquire), maximum_interpolation_samples());
+  s_activeInterpolationSamples.store(samples, std::memory_order_release);
+  detail::g_frameInterpolationActive.store(samples != 0, std::memory_order_release);
   // Normally empty (finalize swapped and recycled); an aborted frame can leave
   // entries behind, whose matrix blocks go back to the pool here.
   recycle_transform_entries(s_currentFrameTransforms);
@@ -827,6 +798,13 @@ void begin_frame_interpolation() noexcept {
 }
 
 void finalize_frame_interpolation() noexcept {
+  if (!frame_interpolation_active()) {
+    s_dropInterpolationAtSeal.store(false, std::memory_order_release);
+    s_hasInterpolatedFrame.store(false, std::memory_order_release);
+    s_pendingUniformInterpolations.clear();
+    retire_frame_transforms();
+    return;
+  }
   // A frame reported late seals without inserted slots, so the encode phase renders
   // the native frame only. Its transforms still seed the next frame's matching.
   if (s_dropInterpolationAtSeal.exchange(false, std::memory_order_acq_rel)) {

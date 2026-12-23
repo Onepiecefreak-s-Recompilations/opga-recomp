@@ -42,6 +42,7 @@ extern "C" void Android_UnlockActivityMutex(void);
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <deque>
 #include <string>
 #include <vector>
@@ -261,6 +262,14 @@ void update_refresh_period() noexcept {
              static_cast<uint64_t>(mode->refresh_rate_numerator);
   } else if (mode != nullptr && mode->refresh_rate > 0.f) {
     period = static_cast<uint64_t>(1e9 / mode->refresh_rate);
+  }
+  // Testing: OPGA_TEST_REFRESH_HZ stands in for a display with another refresh rate.
+  static const int testHz = [] {
+    const char* value = std::getenv("OPGA_TEST_REFRESH_HZ");
+    return value != nullptr ? std::atoi(value) : 0;
+  }();
+  if (testHz > 0) {
+    period = 1'000'000'000ull / static_cast<uint64_t>(testHz);
   }
   g_refreshPeriodNanos.store(period, std::memory_order_relaxed);
 }
