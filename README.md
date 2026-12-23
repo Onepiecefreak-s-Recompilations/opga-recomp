@@ -108,7 +108,7 @@ the movie, Sound Effects for menu, battle and field sounds, Voices for spoken li
 internet.
 
 > [!NOTE]
-> Version 1.2.0. Every milestone is done: boot, graphics, the controller, memory-card saves, audio, the movie, the
+> Version 1.2.1. Every milestone is done: boot, graphics, the controller, memory-card saves, audio, the movie, the
 > title, a battle and the setup. What is left in [STATUS.md](STATUS.md) is clean-up, and the known differences below.
 
 Known differences from the original:
