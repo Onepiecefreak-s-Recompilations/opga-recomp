@@ -149,7 +149,26 @@ internal static partial class ShellIntegration
         void GetCurFile(out IntPtr fileName);
     }
 
-    public static void RemoveShortcuts() => RemoveShortcuts(ShortcutPaths());
+    /// <summary>
+    /// Removes the shortcuts that start the installation in <paramref name="installDirectory"/>. A shortcut of another
+    /// installation on the same account (a normal one beside a portable one) stays.
+    /// </summary>
+    public static void RemoveShortcuts(string installDirectory) => RemoveShortcuts(OwnShortcuts(ShortcutPaths(), installDirectory));
+
+    internal static string[] OwnShortcuts(IEnumerable<string> shortcutPaths, string installDirectory) =>
+        [.. shortcutPaths.Where(path => PointsInto(path, installDirectory))];
+
+    private static bool PointsInto(string shortcut, string directory)
+    {
+        try
+        {
+            return File.Exists(shortcut) && FileSystemUtilities.PathContains(directory, ReadShortcut(shortcut).Target);
+        }
+        catch (Exception)
+        {
+            return false;  // unreadable, so not known to be ours; the other shortcuts are still looked at
+        }
+    }
 
     internal static void RemoveShortcuts(IEnumerable<string> shortcutPaths)
     {

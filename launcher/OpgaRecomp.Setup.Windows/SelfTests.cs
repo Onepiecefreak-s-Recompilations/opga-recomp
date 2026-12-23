@@ -947,6 +947,15 @@ internal static class SelfTests
                 throw new Exception($"The shortcut targets '{storedTarget}', expected '{target}'.");
             if (storedArguments != "--launch")
                 throw new Exception($"The shortcut passes '{storedArguments}', expected '--launch'.");
+            // Uninstalling another installation (a portable one) leaves this shortcut alone.
+            if (ShellIntegration.OwnShortcuts([shortcut], Path.Combine(root, "Other")).Length != 0 ||
+                ShellIntegration.OwnShortcuts([shortcut], Path.GetDirectoryName(target)!).Length != 1)
+                throw new Exception("A shortcut was taken for that of another installation.");
+            // A damaged one is not ours to delete and does not keep the others from being found.
+            var damaged = Path.Combine(root, "damaged.lnk");
+            File.WriteAllText(damaged, "not a shortcut");
+            if (!ShellIntegration.OwnShortcuts([damaged, shortcut], Path.GetDirectoryName(target)!).SequenceEqual([shortcut]))
+                throw new Exception("A damaged shortcut hid the installation's own one.");
         }
         finally
         {

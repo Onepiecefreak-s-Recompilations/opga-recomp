@@ -325,7 +325,8 @@ internal sealed class InstallerEngine
             {
                 ShellIntegration.RegisterUninstaller(installDirectory);
             }
-            if (createShortcuts)
+            // Likewise the desktop and Start menu shortcuts: they may be those of a normal installation.
+            if (createShortcuts && PortableRoot.TryFind(installDirectory) is null)
                 ShellIntegration.CreateShortcuts(installDirectory);
         }
         catch (Exception ex)
