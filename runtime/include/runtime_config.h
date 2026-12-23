@@ -139,7 +139,7 @@ inline bool IsSupportedGraphicsApi(std::string_view value) {
 #elif defined(__linux__)
     static constexpr std::array<std::string_view, 2> values{"auto", "vulkan"};
 #elif defined(_WIN32)
-    static constexpr std::array<std::string_view, 3> values{"auto", "d3d12", "vulkan"};
+    static constexpr std::array<std::string_view, 4> values{"auto", "d3d12", "d3d11", "vulkan"};
 #endif
     return std::find(values.begin(), values.end(), value) != values.end();
 }
@@ -672,6 +672,15 @@ inline bool SetFrameInterpolationFps(uint32_t value) {
 inline bool SetMetalFxSpatialUpscaling(bool value) {
     Mutable().metalFxSpatialUpscaling = value;
     return WriteSetting("video", "metalfx_spatial_upscaling", value ? "true" : "false");
+}
+
+// Read at startup only: a change takes effect at the next start.
+inline bool SetGraphicsApi(std::string value) {
+    if (!IsSupportedGraphicsApi(value)) {
+        return false;
+    }
+    Mutable().graphicsApi = value;
+    return WriteSetting("video", "graphics_api", FormatString(value));
 }
 
 inline bool SetDisplayMode(std::string value) {

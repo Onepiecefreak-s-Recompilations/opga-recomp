@@ -35,6 +35,19 @@ bool SetsOffset(const std::string& original, const char* message) {
 } // namespace
 
 int main() {
+#if defined(_WIN32)
+    for (const char* api : {"auto", "d3d12", "d3d11", "vulkan"}) {
+        std::istringstream input("[video]\ngraphics_api = \"" + std::string(api) + "\"\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "graphics_api.toml");
+        if (!Require(config.graphicsApi == std::optional<std::string>{api},
+                     "a supported graphics API was not loaded")) return 1;
+    }
+#endif
+    {
+        std::istringstream input("[video]\ngraphics_api = \"d3d9\"\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "graphics_api.toml");
+        if (!Require(!config.graphicsApi, "an unknown graphics API was accepted")) return 1;
+    }
     {
         std::istringstream input("[video]\nmetalfx_spatial_upscaling = true\n");
         const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "enabled.toml");

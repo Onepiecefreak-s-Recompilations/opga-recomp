@@ -91,7 +91,8 @@ runtime (`runtime/src/hle/opga/cheats_menu.cpp`): the game stays the retail `mai
 game's own menu font from its words in memory, so no game art is shipped.
 
 **An in-game settings bar.** Press **F10** in the game window for the runtime settings bar: resolution, graphics
-(display mode, aspect ratio, VSync, FPS counter), controller settings (the detected gamepads per port, setting up one SDL
+(display mode, aspect ratio, VSync, FPS counter, and the graphics API: Automatic, Direct3D 12, Direct3D 11 or Vulkan on
+Windows, used from the next start), controller settings (the detected gamepads per port, setting up one SDL
 does not recognise, the key table and rebinding, vibration) and audio (Master, Music for background music, jingles and
 the movie, Sound Effects for menu, battle and field sounds, Voices for spoken lines, and Mute). Changes go to
 `Config.toml`.
@@ -112,7 +113,7 @@ Known differences from the original:
 ## Requirements
 
 - One of:
-  - Windows 10 (1903 or newer) or 11, x64, with a GPU that supports Direct3D 12 or Vulkan
+  - Windows 10 (1903 or newer) or 11, x64, with a GPU that supports Vulkan, Direct3D 12 or Direct3D 11 (tried in that order)
   - Linux, x86_64 or aarch64, with a GPU that supports Vulkan or OpenGL
   - macOS 12 or later, Apple silicon (arm64) or Intel (x86_64), with Metal
 - Free disk space: about 20 GB for the setup (it checks before it starts: the extracted disc, the local build and a

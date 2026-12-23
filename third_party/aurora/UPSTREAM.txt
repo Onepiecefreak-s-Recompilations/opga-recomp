@@ -13,5 +13,6 @@ local changes:
 - lib/aurora.cpp: a frame without a present schedule shows no inserted pictures.
 - include/aurora/gfx.h, lib/gfx/presentation.*, lib/gfx/frame.cpp: aurora_take_frame_waits (time waited for the GPU, the
   render worker and the display).
+- lib/aurora.cpp: automatic backend order Vulkan, D3D12, D3D11 (upstream tries D3D12 first).
 - Test switches: OPGA_TEST_ADAPTER (webgpu/gpu.cpp), OPGA_TEST_REFRESH_HZ (window.cpp), OPGA_TEST_PICTURE_MS
-  (gfx/presentation.cpp).
+  (gfx/presentation.cpp), OPGA_TEST_NO_BACKENDS and OPGA_TEST_COMPAT (webgpu/gpu.cpp).

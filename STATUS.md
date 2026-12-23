@@ -144,6 +144,12 @@ it. With two frame slots the game then waited for the renderer across each retra
 priority-31 loader never ran (read from the code; the fix confirms it). Such a frame now goes out at once without extra pictures. Boots at a claimed 75, 120
 and 144 Hz reach the first picture, and at 120 Hz the main menu (75 and 144 were not run further).
 
+**Direct3D 11 (2026-12-23, released in 1.1.0).** Windows builds now include Dawn's Direct3D 11 backend. It is chosen with `graphics_api = "d3d11"` or on
+the F10 Graphics page (used from the next start), and automatically when neither Vulkan nor Direct3D 12 starts (Automatic tries Vulkan, Direct3D 12, Direct3D 11). That is aimed at PCs such as the
+HD Graphics 4600 one from the player logs, which Dawn refuses on Direct3D 12; no such PC has run it yet. Beside Direct3D 12 and Vulkan on an RTX 5070:
+menus and Versus battles look the same and hold 60 FPS without errors. The integrated Radeon, compatibility mode and a window resize work too.
+Test switches: `OPGA_TEST_NO_BACKENDS=D3D12,Vulkan`, `OPGA_TEST_COMPAT=1`, and `MOVE_<x>_<y>` in `OPGA_INPUT_SCRIPT`.
+
 **Stereo turned into mono by saving (I1, 2026-12-22).** The game keeps two save records and the boot load fills both. For
 the first, `8007621C` replaces the loaded Sound option with the console's setting from SRAM; the runtime answered the SRAM
 read with zeros, which means mono. So with a stereo save the game played in stereo while Options showed Mono, and the

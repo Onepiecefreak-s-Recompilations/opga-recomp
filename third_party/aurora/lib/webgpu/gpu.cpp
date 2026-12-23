@@ -871,6 +871,12 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
   if (!create_surface()) {
     return false;
   }
+  // Testing: OPGA_TEST_NO_BACKENDS=D3D12,Vulkan acts like a machine without these, to try the automatic fallback.
+  if (const char* missing = std::getenv("OPGA_TEST_NO_BACKENDS");
+      missing != nullptr && std::string_view{missing}.find(magic_enum::enum_name(backend)) != std::string_view::npos) {
+    Log.warn("{} is switched off by OPGA_TEST_NO_BACKENDS", magic_enum::enum_name(backend));
+    return false;
+  }
   {
     // Testing: OPGA_TEST_ADAPTER=integrated asks for the slow GPU of a machine that has two.
     const char* testAdapter = std::getenv("OPGA_TEST_ADAPTER");
@@ -997,8 +1003,13 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
     g_dualSourceBlendingSupported = false;
     wgpu::SupportedFeatures supportedFeatures;
     g_adapter.GetFeatures(&supportedFeatures);
+    // Testing: OPGA_TEST_COMPAT=1 leaves the core features off, like an adapter that has only WebGPU compatibility mode.
+    const bool compatibilityOnly = std::getenv("OPGA_TEST_COMPAT") != nullptr;
     for (size_t i = 0; i < supportedFeatures.featureCount; ++i) {
       const auto feature = supportedFeatures.features[i];
+      if (compatibilityOnly && feature == wgpu::FeatureName::CoreFeaturesAndLimits) {
+        continue;
+      }
       if (feature == wgpu::FeatureName::CoreFeaturesAndLimits || feature == wgpu::FeatureName::TextureCompressionBC ||
           feature == wgpu::FeatureName::TextureCompressionASTC ||
           feature == wgpu::FeatureName::TextureComponentSwizzle || feature == wgpu::FeatureName::DualSourceBlending) {

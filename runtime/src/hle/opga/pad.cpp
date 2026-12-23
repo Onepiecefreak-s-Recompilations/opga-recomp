@@ -27,7 +27,9 @@
 // OPGA_INPUT_SCRIPT (testing): timed host input pushed as real SDL events, so it takes the same path as a keyboard and
 // mouse (aurora's bindings and MouseLayer), "seconds:INPUT[:duration];...": KEY_<SDL scancode name> (KEY_W, KEY_Space,
 // KEY_Return, KEY_Escape, KEY_Tab, KEY_Up ...), MOUSE_LEFT / MOUSE_RIGHT / MOUSE_MIDDLE, WHEEL_UP / WHEEL_DOWN (one
-// notch), DRAG_<dx>_<dy> (middle button held for the duration, the mouse moving dx, dy pixels per PADRead).
+// notch), DRAG_<dx>_<dy> (middle button held for the duration, the mouse moving dx, dy pixels per PADRead),
+// MOVE_<x>_<y> (pointer to that place in the window; later MOUSE_ clicks land there, for the F10 pages;
+// the window must not have the focus, else the overlay follows the real pointer).
 #include "hle_stubs.h"
 #include "input_bindings.h"
 #include "memory.h"
@@ -37,6 +39,8 @@
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_video.h>
 #include <dolphin/pad.h>
 
 #include <algorithm>
@@ -234,6 +238,29 @@ void PushKey(SDL_Scancode code, bool down)
     SDL_PushEvent(&ev);
 }
 
+// Set by MOVE_<x>_<y>. The settings overlay only takes mouse events that name its window.
+struct ScriptedPointer {
+    SDL_WindowID window = 0;
+    float x = 320;
+    float y = 240;
+} g_scriptedPointer;
+
+void PushPointerMove(const char* position)
+{
+    int count = 0;
+    if (SDL_Window** windows = SDL_GetWindows(&count)) {
+        if (count > 0) g_scriptedPointer.window = SDL_GetWindowID(windows[0]);
+        SDL_free(windows);
+    }
+    std::sscanf(position, "%f_%f", &g_scriptedPointer.x, &g_scriptedPointer.y);
+    SDL_Event ev{};
+    ev.type = SDL_EVENT_MOUSE_MOTION;
+    ev.motion.windowID = g_scriptedPointer.window;
+    ev.motion.x = g_scriptedPointer.x;
+    ev.motion.y = g_scriptedPointer.y;
+    SDL_PushEvent(&ev);
+}
+
 void PushMouseButton(Uint8 button, bool down)
 {
     SDL_Event ev{};
@@ -241,8 +268,9 @@ void PushMouseButton(Uint8 button, bool down)
     ev.button.button = button;
     ev.button.down = down;
     ev.button.clicks = 1;
-    ev.button.x = 320;
-    ev.button.y = 240;
+    ev.button.windowID = g_scriptedPointer.window;
+    ev.button.x = g_scriptedPointer.x;
+    ev.button.y = g_scriptedPointer.y;
     SDL_PushEvent(&ev);
 }
 
@@ -274,6 +302,11 @@ void RunInputScript()
                 ev.wheel.integer_y = in.what == "WHEEL_UP" ? 1 : -1;
                 ev.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
                 SDL_PushEvent(&ev);
+                in.ended = true;
+                continue;
+            }
+            if (in.what.rfind("MOVE_", 0) == 0) {
+                PushPointerMove(in.what.c_str() + 5);
                 in.ended = true;
                 continue;
             }
