@@ -14,7 +14,7 @@ installs one product, and it has a guided mode of its own.
 ## What a player does
 
 First dump your own One Piece Grand Adventure disc (GameCube, NTSC-U, game id `GOQEAF`) with a homebrew disc
-dumper such as CleanRip. The setup reads the image with [nodtool](https://github.com/encounter/nod) and accepts it as
+dumper such as CleanRip. The setup reads the image itself and accepts it as
 ISO / GCM, or in one of the formats Dolphin reads (RVZ, WIA, GCZ, CISO, TGC). Only that release is
 supported, and only an unmodified one: the setup checks that the image is a GameCube disc with the game id `GOQEAF`
 and that `main.dol` has the SHA-256 pinned in `projects/opga/recomp.yml`. Other regions, other discs and patched
@@ -100,7 +100,7 @@ extracts the disc with `macos/extract-disc.command` and builds with `local-build
 <install>\game\opga-recomp.exe      the compiled game, its DLLs, dsp_coef.bin, build-fingerprint.json
 <install>\game\button_icons\         button icons for the F10 page and the game's prompts (runtime/assets/button_icons)
 <install>\game\assets\DATA\          the extracted disc (the runtime's dvd_root)
-<install>\Toolkit\                   translator, LLVM-MinGW, CMake, Ninja, nodtool          (only if kept)
+<install>\Toolkit\                   translator, LLVM-MinGW, CMake, Ninja                   (only if kept)
 <install>\BuildWorkspace\            runtime and aurora sources, pinned dependencies, caches (only if kept)
 <install>\install-state.json, toolkit-state.json, payload-manifest.json, licenses\
 ```
@@ -140,7 +140,7 @@ release gate. It is packed by the host itself (`--pack-payload`) as xz-compresse
 files stored once, which needs `xz.exe` on the build machine (Git for Windows ships one; or pass `-XzPath`). The setup
 decodes xz on its own (`XzDecoderStream.cs`), so players need nothing installed, and the build ends by unpacking the
 finished exe and comparing it with the staged payload byte for byte (`--verify-payload`). Linux: `bash launcher/build-appimage.sh` (also needs `clang` and `zlib1g-dev` for Native AOT).
-The AppImage holds only the setup binary and `payload.tar.xz` (toolchain, precompiled package, translator, nodtool,
+The AppImage holds only the setup binary and `payload.tar.xz` (toolchain, precompiled package, translator,
 workspace sources as one xz stream); AppRun unpacks it once per version with `opga-recomp-setup unpack-payload`
 into `~/.local/share/One Piece Grand Recompilation/workspace`.
 macOS: `launcher/macos/build-setup-pkg.command` (see the script header for the inputs). The setup is packed once as
@@ -175,10 +175,9 @@ list, build step ids).
 
 | Path | What |
 |---|---|
-| `OpgaRecomp.Setup.Common/` | shared by all hosts: runtime Config.toml editing, portable root, progress protocol, nodtool, product icon from the disc banner (`opening.bnr`), names |
+| `OpgaRecomp.Setup.Common/` | shared by all hosts: runtime Config.toml editing, portable root, progress protocol, disc image reader (`Disc/`, ported from [nod](https://github.com/encounter/nod)), product icon from the disc banner (`opening.bnr`), names |
 | `OpgaRecomp.Setup.Windows/` | Windows host: guided setup, install/repair/uninstall transactions, launch, self-tests |
 | `OpgaRecomp.Setup.Linux/` | Linux and macOS host |
-| `OpgaRecomp.Setup.Common.Cli/` | packaging-time helper that fetches the pinned nodtool |
 | `LocalBuild.ps1`, `NativeBuildFlags.ps1` | the translate-and-compile run inside an installation (Windows) |
 | `local-build.sh`, `local-build-macos.command` | the same for Linux and macOS |
 | `Build-Installer.ps1`, `PayloadPruning.ps1`, `build-appimage.sh`, `macos/` | release packaging (`PayloadPruning.ps1`: what the Windows payload leaves out) |

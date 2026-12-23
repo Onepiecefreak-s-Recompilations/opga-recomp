@@ -1,14 +1,15 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using OpgaRecomp.Setup.Common;
+using OpgaRecomp.Setup.Common.Disc;
 
 namespace OpgaRecomp.Setup.Windows;
 
 internal static class InputValidation
 {
     /// <summary>
-    /// The GameCube disc image formats nodtool (encounter/nod) reads: ISO (GCM), CISO, GCZ, WIA / RVZ and TGC. The
-    /// other formats it reads are containers for the other console's discs only.
+    /// The GameCube disc image formats the setup's disc reader (Common/Disc) opens: ISO (GCM), CISO, GCZ, WIA / RVZ
+    /// and TGC.
     /// </summary>
     internal static readonly string[] SupportedDiscImageExtensions =
         [".iso", ".gcm", ".ciso", ".gcz", ".rvz", ".wia", ".tgc"];
@@ -30,16 +31,18 @@ internal static class InputValidation
                 "Select a complete GameCube disc image in ISO, GCM, CISO, GCZ, RVZ, WIA, or TGC format.");
     }
 
-    public static async Task<DiscHeader> ReadDiscHeaderAsync(string nodTool, string gamePath,
-        CancellationToken cancellationToken = default)
+    public static DiscHeader ReadDiscHeader(string gamePath)
     {
         ValidateExtension(gamePath);
-        var result = await ProcessRunner.RunAsync(nodTool,
-            ["info", Path.GetFullPath(gamePath)], null, cancellationToken);
-        if (result.ExitCode != 0)
-            throw new InvalidDataException("nodtool could not read this disc image. " + result.CombinedOutput.Trim());
-
-        var info = NodToolInfoParser.Parse(result.StandardOutput);
+        DiscInfo info;
+        try
+        {
+            info = DiscImage.ReadInfo(Path.GetFullPath(gamePath));
+        }
+        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
+        {
+            throw new InvalidDataException("This disc image could not be read. " + ex.Message, ex);
+        }
         return new DiscHeader
         {
             GameId = info.GameId,

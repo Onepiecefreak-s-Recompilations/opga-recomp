@@ -145,7 +145,7 @@ value_options_of() {
         local-build.sh)
             echo "--workspace --output-dir --icon-dir --parallel --cc --cxx --fuse-ld --cmake --ninja --dotnet --translator-dll --translator-bin --native-prebuilt-dir --sysroot --setup-version --x86-cpu-profile" ;;
         local-build-macos.command)
-            echo "--workspace --output-dir --icon-dir --game --nodtool --parallel --cmake --ninja --dotnet --translator-bin --setup-version" ;;
+            echo "--workspace --output-dir --icon-dir --game --setup-cli --parallel --cmake --ninja --dotnet --translator-bin --setup-version" ;;
     esac
 }
 

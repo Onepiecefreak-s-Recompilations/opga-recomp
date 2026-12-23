@@ -8,6 +8,7 @@
 #include "input_mapping.h"
 #include "pad_mapping.h"
 #include "audio_categories.h"
+#include "hle/audio/ax_dsp.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 
@@ -79,6 +80,7 @@ int g_audioVolumePercent = static_cast<int>(std::lround(RuntimeConfigFile::Audio
 int g_musicVolumePercent = static_cast<int>(std::lround(RuntimeConfigFile::MusicVolume(1.0f) * 100.0f));
 int g_soundEffectsVolumePercent =
     static_cast<int>(std::lround(RuntimeConfigFile::SoundEffectsVolume(1.0f) * 100.0f));
+bool g_audioMixWorker = RuntimeConfigFile::AudioMixWorkerEnabled(true);
 int g_voicesVolumePercent = static_cast<int>(std::lround(RuntimeConfigFile::VoicesVolume(1.0f) * 100.0f));
 bool g_audioMuted = RuntimeConfigFile::AudioMuted(false);
 int32_t g_muteHotkey = RuntimeConfigFile::MuteHotkey(SDL_SCANCODE_BACKSLASH);
@@ -601,6 +603,14 @@ void DrawAudioSettings() {
     }
     ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
     ImGui::TextUnformatted("Mute shortcut");
+    if (ImGui::Checkbox("Mix audio on a worker thread", &g_audioMixWorker)) {
+        // Applies at once: SetMixWorkerEnabled waits for a mix in flight before switching.
+        AxDspHle::SetMixWorkerEnabled(g_audioMixWorker);
+        RuntimeConfigFile::SetAudioMixWorker(g_audioMixWorker);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Mixes the sound beside the game instead of on its thread. Turn this off if you suspect an audio problem.");
+    }
 }
 
 // The [video] graphics_api values of this platform (RuntimeConfigFile::IsSupportedGraphicsApi) with their names.

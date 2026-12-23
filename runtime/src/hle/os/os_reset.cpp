@@ -123,8 +123,9 @@ extern "C" uint32_t OSResetSystem()
 {
     RT_LOGF(RT_TAG_OS, "OSResetSystem: simulating console reset\n");
     std::fflush(stderr);
-    // The GX worker holds resolved host pointers into the guest regions; stop it before those mappings go.
+    // The GX and AX mix workers hold resolved host pointers into the guest regions; stop them before those mappings go.
     GxWorker::Stop();
+    AxDspHle::ShutdownMixWorker();
     Memory::Reset();
     SetRuntimeExitCode(0);
     std::exit(EXIT_SUCCESS);

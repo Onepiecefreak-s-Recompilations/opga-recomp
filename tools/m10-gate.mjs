@@ -6,7 +6,7 @@
 // still assumes a Wii disc or a Wii console: no NAND / SYSCONF seeding, no partitions / tickets / TMD / title keys /
 // WBFS, no Wii / RVL / Wii Remote / Bluetooth wording, no leftovers of the template games (Mario Kart Wii, Unlimited
 // Adventure / Cruise) and no files the GOQEAF disc does not have (files/memcard/banner.tpl: the GameCube banner is
-// opening.bnr). A legitimate hit (e.g. a sentence that nodtool reads GameCube and Wii discs) is listed in
+// opening.bnr). A legitimate hit (e.g. the credit for an upstream project by its real name) is listed in
 // tools/m10_allowlist.tsv ("path<TAB>regex<TAB>reason"). The build-wide CMake prefix MKW_ (MKW_NP_*, MKW_TEST_*) is not a launcher
 // assumption and is not matched.
 //
@@ -19,7 +19,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN = ['launcher'];
-const SKIP_DIR = /(^|\/)(bin|obj|node_modules|\.vs)(\/|$)/;
+// artifacts/ and dist/ are downloads and build output (git-ignored), not launcher sources.
+const SKIP_DIR = /(^|\/)(bin|obj|node_modules|\.vs|artifacts|dist)(\/|$)/;
 const EXT = /\.(cs|csproj|props|targets|ps1|psm1|sh|command|md|txt|json|yml|yaml|cmake|plist|xml|resx|manifest|iss|nsi)$/i;
 const FORBIDDEN_FILES = [/SysconfSeed\.cs$/i, /Nand[A-Za-z]*\.cs$/i];
 

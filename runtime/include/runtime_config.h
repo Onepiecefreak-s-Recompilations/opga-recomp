@@ -71,6 +71,8 @@ struct RuntimeUserConfig {
     std::optional<float> audioMusicVolume;
     std::optional<float> audioSoundEffectsVolume;
     std::optional<float> audioVoicesVolume;
+    // [audio] mix_worker: the AX voice mix runs on a thread of its own (hle/audio/ax_mix.cpp).
+    std::optional<bool> audioMixWorker;
     std::optional<bool> audioMuted;
     std::optional<bool> discordPresenceEnabled;
     // The application ID of the Discord application for Rich Presence; presence stays off without one.
@@ -85,7 +87,7 @@ struct RuntimeUserConfig {
 };
 // Keys an older Config.toml may still carry are ignored on load (ParseConfigDocument only reads the keys
 // above): [controller] wii_remotes, wii_auto_pair, wii_sensor_bar, wii_ir_sensitivity, wii_speaker_volume,
-// wii_rumble; [audio] mix_worker; [paths] nand_root; [game] mouse_camera,
+// wii_rumble; [paths] nand_root; [game] mouse_camera,
 // mouse_camera_sensitivity, mouse_camera_invert_y, pc_button_art, dev_menu. A settings write keeps them in the
 // file untouched (UpdateSettingText only rewrites the key it sets).
 
@@ -313,6 +315,8 @@ inline void EnsureConfigFile() {
               "music_volume = 1.0\n"
               "sound_effects_volume = 1.0\n"
               "voices_volume = 1.0\n"
+              "# Mixes the voices on a thread of their own. false mixes on the game thread.\n"
+              "mix_worker = true\n"
               "muted = false\n"
               "\n"
               "[controller]\n"
@@ -475,6 +479,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.audioMusicVolume = readVolume("music_volume");
     config.audioSoundEffectsVolume = readVolume("sound_effects_volume");
     config.audioVoicesVolume = readVolume("voices_volume");
+    config.audioMixWorker = FindConfigValue<bool>(document, "audio", "mix_worker");
     config.audioMuted = FindConfigValue<bool>(document, "audio", "muted");
     config.discordPresenceEnabled = FindConfigValue<bool>(document, "discord", "enabled");
     config.discordClientId = FindConfigValue<std::string>(document, "discord", "client_id");
@@ -779,6 +784,15 @@ inline bool SetVoicesVolume(float value) {
     std::ostringstream formatted;
     formatted << value;
     return WriteSetting("audio", "voices_volume", formatted.str());
+}
+
+inline bool SetAudioMixWorker(bool value) {
+    Mutable().audioMixWorker = value;
+    return WriteSetting("audio", "mix_worker", value ? "true" : "false");
+}
+
+inline bool AudioMixWorkerEnabled(bool fallback = true) {
+    return Get().audioMixWorker.value_or(fallback);
 }
 
 inline bool SetAudioMuted(bool value) {

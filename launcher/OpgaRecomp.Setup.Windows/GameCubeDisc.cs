@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 namespace OpgaRecomp.Setup.Windows;
 
 /// <summary>
-/// What an extracted GameCube disc (<c>nodtool extract</c>: one <c>sys\</c> and one <c>files\</c> tree) must hold
+/// What an extracted GameCube disc (<c>DiscImage.Extract</c>: one <c>sys\</c> and one <c>files\</c> tree) must hold
 /// before setup builds from it. GOQEAF's own disc: <c>sys\boot.bin</c> starts with <c>GOQEAF</c> and carries the
 /// GameCube disc magic <c>C2339F3D</c> at 0x1C; <c>files\opening.bnr</c> is a 6,496-byte <c>BNR1</c> banner.
 /// </summary>

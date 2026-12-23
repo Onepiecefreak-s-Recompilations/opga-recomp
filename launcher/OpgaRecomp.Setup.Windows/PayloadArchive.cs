@@ -142,15 +142,6 @@ internal sealed class PayloadArchive : IDisposable
     private static bool IsSha256(string value) =>
         value.Length == 64 && value.All(char.IsAsciiHexDigit);
 
-    /// <summary>Extracts nodtool and the runtime DLLs it loads; returns the nodtool path.</summary>
-    public string ExtractDiscTool(string directory)
-    {
-        var tool = Path.Combine(directory, "nodtool.exe");
-        ExtractEntry(InstalledLayout.ToolkitEntryPrefix + "nodtool.exe", tool);
-        ExtractDirectory(InstalledLayout.ToolkitEntryPrefix + "Redist", directory);
-        return tool;
-    }
-
     /// <summary>
     /// Writes the bare setup host: this executable up to the payload. The release file is exactly that
     /// host with the payload and footer appended (Build-Installer.ps1), so the installed copy is the same

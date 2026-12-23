@@ -32,6 +32,8 @@ internal static class SelfTests
                 finally { File.Delete(path); }
             }
         }, failures);
+        Test("Disc image reading (ISO, CISO, GCZ, TGC)", DiscSelfTests.TestSyntheticDisc, failures);
+        Test("Disc junk generator", DiscSelfTests.TestJunkGenerator, failures);
         Test("Disc image dialog filter", TestDiscImageFilter, failures);
         Test("Disc compatibility", TestDiscCompatibility, failures);
         Test("Payload manifest releases", TestPayloadManifestReleases, failures);
@@ -394,7 +396,6 @@ internal static class SelfTests
             var manifest = System.Text.Json.JsonSerializer.Serialize(OpgaManifest(), StateJsonContext.Default.PayloadManifest);
             WriteTestFile(tree, InstalledLayout.PayloadManifestFileName, manifest);
             WriteTestFile(tree, "licenses/LICENSE.txt", "license text");
-            WriteTestFile(tree, "Toolkit/nodtool.exe", "nodtool bytes");
             WriteTestFile(tree, "Toolkit/Redist/vcruntime140.dll", "runtime dll");
             WriteTestFile(tree, "Toolkit/CMake/bin/vcruntime140.dll", "runtime dll");
             WriteTestFile(tree, "Toolkit/Ninja/vcruntime140.dll", "runtime dll");
@@ -413,7 +414,7 @@ internal static class SelfTests
                 throw new Exception("The head part holds a link.");
 
             var count = PayloadPacker.Verify(setup, tree, Path.Combine(root, "verify"));
-            if (count != 11) throw new Exception($"Verification compared {count} files, expected 11.");
+            if (count != 10) throw new Exception($"Verification compared {count} files, expected 10.");
 
             using var payload = PayloadArchive.Open(setup);
             if (payload.ReadManifest().ToolkitFingerprint != "toolkit") throw new Exception("The manifest did not round-trip.");
@@ -539,18 +540,14 @@ internal static class SelfTests
 
     private static void TestToolkitRefreshDecision()
     {
-        if (!InstallerEngine.MustRefreshToolkit(sameToolkit: false, samePackageContent: true,
-                nodToolPresent: true))
+        if (!InstallerEngine.MustRefreshToolkit(sameToolkit: false, samePackageContent: true, toolkitPresent: true))
             throw new Exception("A republished workspace kept the installed toolkit; the shipped " +
                                 "translator and project file could come from different releases.");
-        if (!InstallerEngine.MustRefreshToolkit(sameToolkit: true, samePackageContent: false,
-                nodToolPresent: true))
+        if (!InstallerEngine.MustRefreshToolkit(sameToolkit: true, samePackageContent: false, toolkitPresent: true))
             throw new Exception("Changed toolkit package content was not extracted.");
-        if (!InstallerEngine.MustRefreshToolkit(sameToolkit: true, samePackageContent: true,
-                nodToolPresent: false))
-            throw new Exception("A missing nodtool.exe did not force toolkit extraction.");
-        if (InstallerEngine.MustRefreshToolkit(sameToolkit: true, samePackageContent: true,
-                nodToolPresent: true))
+        if (!InstallerEngine.MustRefreshToolkit(sameToolkit: true, samePackageContent: true, toolkitPresent: false))
+            throw new Exception("A missing toolkit was not extracted again.");
+        if (InstallerEngine.MustRefreshToolkit(sameToolkit: true, samePackageContent: true, toolkitPresent: true))
             throw new Exception("An unchanged toolkit was needlessly re-extracted.");
     }
 
@@ -1509,11 +1506,6 @@ internal static class SelfTests
             if (first != ToolkitFingerprint.Compute(root))
                 throw new Exception("The toolkit fingerprint is not stable.");
 
-            // A file that has nothing to do with generated code must not invalidate every install.
-            File.WriteAllText(Path.Combine(root, "Toolkit", "nodtool.exe"), "irrelevant");
-            if (ToolkitFingerprint.Compute(root) != first)
-                throw new Exception("An unrelated toolkit file changed the fingerprint.");
-
             File.WriteAllText(Path.Combine(root, "Toolkit", "Translator", "Translator.Cli.exe"), "translator-v2");
             var afterTranslator = ToolkitFingerprint.Compute(root);
             if (afterTranslator == first)
@@ -1698,7 +1690,6 @@ internal static class SelfTests
                      "x86_64-w64-mingw32-clang++.exe", "x86_64-w64-mingw32-windres.exe"
                  })
             File.WriteAllText(Path.Combine(root, "Toolkit", "llvm-mingw", "bin", executable), executable);
-        File.WriteAllText(Path.Combine(root, "Toolkit", "nodtool.exe"), "tool");
         File.WriteAllText(Path.Combine(root, "BuildWorkspace", "LocalBuild.ps1"), "# build");
         File.WriteAllText(Path.Combine(root, "BuildWorkspace", "NativeBuildFlags.ps1"), "# flags");
         File.WriteAllText(Path.Combine(root, "BuildWorkspace", InstalledLayout.ProjectRelativePath),

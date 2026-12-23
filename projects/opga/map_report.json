@@ -9,8 +9,8 @@
       "802bbb9c"
     ]
   ],
-  "starts": 10963,
-  "thunkRunSeeds": 258,
+  "starts": 9581,
+  "thunkRunSeeds": 0,
   "named": 691,
   "bySrc": {
     "pattern": 36,
@@ -20,9 +20,22 @@
   },
   "sdkNamed": 505,
   "sdkAmbiguousNames": 21,
-  "notStarts": 11,
-  "dataPointerSeeds": 1284,
-  "codeConstantSeeds": 190,
+  "dataPointerSeeds": 161,
+  "codeConstantSeeds": 189,
+  "switchTableWords": 6661,
+  "excluded": [
+    "802cb314",
+    "802c754c",
+    "802c75a4",
+    "802c7614",
+    "802c7810",
+    "802c78ac",
+    "802c85fc",
+    "802cb0c8",
+    "802cb108",
+    "802cb178",
+    "802dec5c"
+  ],
   "families": {
     "_save_fpr_": "8021e200",
     "_rest_fpr_": "8021e24c"

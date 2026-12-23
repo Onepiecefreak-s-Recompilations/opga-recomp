@@ -11,7 +11,7 @@ param(
 )
 
 # Produces launcher/dist/opga-recomp-setup.exe: the setup host with the game-code-free payload
-# (bundled translator, LLVM-MinGW, CMake, Ninja, nodtool, the runtime and aurora sources, the pinned
+# (bundled translator, LLVM-MinGW, CMake, Ninja, the runtime and aurora sources, the pinned
 # dependency sources and the precompiled aurora/runtime package) appended behind an OPGAPAY2 trailer.
 # The payload is xz-compressed tar parts with repeated files stored once (PayloadArchive.cs).
 # The user's own disc is translated and compiled on their machine; nothing game-derived ships.
@@ -233,14 +233,6 @@ $translator = Join-Path $publish 'translator\Translator.Cli.exe'
 Assert-File $setupHost 'Published setup host'
 Assert-File $translator 'Self-contained translator'
 
-# Resolved via the shared OpgaRecomp.Setup.Common.Cli helper (also used by build-appimage.sh on
-# Linux) rather than a separate download/version-pin copy here: it downloads and caches the same way
-# NodToolProvider.cs always does (launcher/artifacts/nodtool.exe)
-$nodToolCliProject = Join-Path $PSScriptRoot 'OpgaRecomp.Setup.Common.Cli'
-$nodTool = (& dotnet run --project $nodToolCliProject -c Release -- --workspace $repoRoot | Select-Object -Last 1)
-if ($LASTEXITCODE -ne 0) { throw "nodtool resolution failed with exit code $LASTEXITCODE." }
-Assert-File $nodTool 'Resolved nodtool'
-
 Write-Host '[2/6] Staging the explicit, game-code-free payload allowlist...'
 # The staged layout mirrors the installed layout exactly (Toolkit, BuildWorkspace): payload
 # identities hash relative paths, so the names here are part of the fingerprint contract.
@@ -254,12 +246,12 @@ Remove-OpgaUnusedToolkitFiles $toolkit
 Remove-OpgaDebugSections $toolkit
 [IO.Directory]::CreateDirectory((Join-Path $toolkit 'Translator')) | Out-Null
 Copy-Item -LiteralPath $translator -Destination (Join-Path $toolkit 'Translator\Translator.Cli.exe')
-Copy-Item -LiteralPath $nodTool -Destination (Join-Path $toolkit 'nodtool.exe')
 [IO.Directory]::CreateDirectory((Join-Path $toolkit 'Redist')) | Out-Null
 Copy-Item -Path (Join-Path $vcRuntime '*.dll') -Destination (Join-Path $toolkit 'Redist')
 Copy-Item -Path (Join-Path $vcRuntime '*.dll') -Destination (Join-Path $toolkit 'CMake\bin')
 Copy-Item -Path (Join-Path $vcRuntime '*.dll') -Destination (Join-Path $toolkit 'Ninja')
-Copy-Item -Path (Join-Path $vcRuntime '*.dll') -Destination $toolkit
+# No copy in Toolkit\ itself: the one there served nodtool.exe, which the setup replaced with its own disc reader
+# (OpgaRecomp.Setup.Common/Disc).
 
 Copy-Directory (Join-Path $repoRoot 'runtime') (Join-Path $workspace 'runtime')
 $stagedAurora = Join-Path $workspace 'third_party\aurora'
@@ -355,10 +347,12 @@ Copy-Item (Join-Path $auroraSource 'LICENSE') (Join-Path $payloadRoot 'licenses\
 # already shipped under BuildWorkspace\Dependencies and third_party\aurora, so they add
 # no third-party component and therefore no new license obligation.
 @"
-nodtool (disc image extraction)
+nod (disc image reading)
 
+The setup reads the disc image itself (OpgaRecomp.Setup.Common/Disc): its container readers (ISO, CISO, GCZ,
+WIA, RVZ, TGC), FST walk and extraction layout are ported from nod v2.0.0-alpha.10.
 Project: https://github.com/encounter/nod
-Dual-licensed under MIT OR Apache-2.0.
+Dual-licensed under MIT OR Apache-2.0; used here under the MIT license.
 
 MIT License
 
@@ -381,11 +375,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-"@ | Set-Content (Join-Path $payloadRoot 'licenses\nodtool-LICENSE-MIT.txt') -Encoding UTF8
+"@ | Set-Content (Join-Path $payloadRoot 'licenses\nod-LICENSE-MIT.txt') -Encoding UTF8
 @"
 Microsoft Visual C++ Runtime
 
-Redistributable x64 runtime DLLs are included app-locally for nodtool and third-party renderer DLLs.
+Redistributable x64 runtime DLLs are included app-locally for the build tools and third-party renderer DLLs.
 Microsoft license terms: https://visualstudio.microsoft.com/license-terms/
 "@ | Set-Content (Join-Path $payloadRoot 'licenses\Microsoft-VC-Runtime.txt') -Encoding UTF8
 # Compute the payload's content identities once, here, with the same code every installed host

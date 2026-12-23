@@ -32,6 +32,8 @@ const uint32_t kAIDmaCallbackAddr = MKW_GADDR(803F8A2C /*mkw:80386480*/);
 // Max completed DMA blocks delivered per tick. Draining several at once catches up
 // backlog from a long frame without letting a large stall spiral into an unbounded loop.
 constexpr int kMaxBlocksPerTick = 4;
+// Backlog (in blocks) tolerated before a catch-up block waits on an in-flight mix.
+constexpr double kMaxDeferredBlocks = 2.0;
 
 struct AIDmaState {
     std::mutex mutex;
@@ -356,19 +358,24 @@ void Audio_HLE_Tick(CpuContext* ctx, uint32_t deltaMicros)
 
     int blocksCompleted = 0;
     while (true) {
+        // A block due while the previous mix is still running would block on it; leave it for the
+        // next service point unless the backlog is getting long.
+        const bool deferWhileMixing = AxDspHle::MixWorkerBusy();
         // Claim the block in one critical section; sample-then-consume separately gains
         // nothing since the callback below (the only reentrancy point) runs mutex-released.
         {
             std::lock_guard<std::mutex> lock(g_ai.mutex);
-            if (g_ai.accumulatorSeconds < blockDuration) {
+            if (g_ai.accumulatorSeconds < blockDuration ||
+                (deferWhileMixing && g_ai.accumulatorSeconds < blockDuration * kMaxDeferredBlocks)) {
                 break;
             }
             g_ai.accumulatorSeconds -= blockDuration;
             g_ai.bytesLeft = 0;
         }
 
-        // The AX mix that filled this block already ran, synchronously, inside the
-        // DSPSendMailToDSP that delivered its command list (ax_mix.cpp / ax_gc.cpp).
+        // Everything below reads what the AX mix wrote (PushAudioBlock) or runs guest code that does (the AI DMA
+        // callback), so the mix worker must be done with the last command list.
+        AxDspHle::JoinMixWorker();
 
         if (!EnsureAudioBackend(sampleRate)) {
             std::lock_guard<std::mutex> lock(g_ai.mutex);

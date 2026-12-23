@@ -614,22 +614,14 @@ AudioCategories::Category ClassifyStreamFile(uint16_t id) {
     return Category::Music;
 }
 
-VoiceClass ClassifyVoice(uint32_t pbAddr, const AXPBGC& pb) {
+// The voice of record `index` in the voice table; its parameter block is at pbAddr.
+VoiceClass ClassifyVoice(uint32_t table, uint32_t index, uint32_t pbAddr) {
     using AudioCategories::Category;
     VoiceClass c;
-    const uint32_t table = MixRead32(kVoiceTablePtr);
-    const uint32_t count = MixRead16(kVoiceCount - 1) & 0xFFu;
-    int index = -1;
-    for (uint32_t i = 0; table != 0 && i < count && i < 128; ++i) {
-        if ((MixRead32(table + i * kVoiceRecord) & 0x1FFFFFFFu) == (pbAddr & 0x1FFFFFFFu)) { index = static_cast<int>(i); break; }
-    }
-    if (index < 0) {
-        std::snprintf(c.why, sizeof(c.why), "no voice record");
-        return c;
-    }
-    const uint32_t rec = table + static_cast<uint32_t>(index) * kVoiceRecord;
+    const uint32_t rec = table + index * kVoiceRecord;
     if (MixRead16(rec + 0x70) == 0xFFFF) {
-        const uint32_t ring = Hilo(pb.audio_addr.loop_addr_hi, pb.audio_addr.loop_addr_lo) & ~0xFFFu;
+        const uint32_t loop = pbAddr + static_cast<uint32_t>(offsetof(AXPBGC, audio_addr) + offsetof(PBAudioAddr, loop_addr_hi));
+        const uint32_t ring = Hilo(MixRead16(loop), MixRead16(loop + 2)) & ~0xFFFu;
         if (ring == 0x3F6000 || ring == 0x3F7000) {
             c.category = Category::Music;
             std::snprintf(c.why, sizeof(c.why), "stream: movie");
@@ -650,9 +642,26 @@ VoiceClass ClassifyVoice(uint32_t pbAddr, const AXPBGC& pb) {
         return c;
     }
     const uint32_t synth = MixRead32(kSynthTablePtr);
-    const uint8_t fx = synth != 0 ? static_cast<uint8_t>(MixRead16(synth + static_cast<uint32_t>(index) * kSynthRecord + 0x11C) & 0xFF) : 1;
+    const uint8_t fx = synth != 0 ? static_cast<uint8_t>(MixRead16(synth + index * kSynthRecord + 0x11C) & 0xFF) : 1;
     c.category = fx == 0 ? Category::Music : Category::Effects;
-    std::snprintf(c.why, sizeof(c.why), "synth voice %d: %s", index, fx == 0 ? "sequencer" : "fx");
+    std::snprintf(c.why, sizeof(c.why), "synth voice %u: %s", index, fx == 0 ? "sequencer" : "fx");
+    return c;
+}
+
+// The voices GcAxClassifyVoices found playing, for the command list that follows.
+struct ClassifiedVoice {
+    uint32_t pb = 0;  // physical address of the parameter block
+    VoiceClass voice;
+};
+std::array<ClassifiedVoice, 128> g_voices;
+uint32_t g_voiceCount = 0;
+
+VoiceClass FindVoiceClass(uint32_t pbAddr) {
+    for (uint32_t i = 0; i < g_voiceCount; ++i) {
+        if (g_voices[i].pb == (pbAddr & 0x1FFFFFFFu)) return g_voices[i].voice;
+    }
+    VoiceClass c;
+    std::snprintf(c.why, sizeof(c.why), "no voice record");
     return c;
 }
 } // namespace
@@ -772,7 +781,7 @@ void ProcessPBList(uint32_t pbAddr) {
         for (size_t b = 0; b < kBusCount; ++b) buffers[b] = S().bus[b].data();
         const AXMixControl control = ConvertMixerControl(pb.mixer_control);
         // Classify once per frame; log each PB's class when it changes (the evidence for the category sliders).
-        const VoiceClass vclass = pb.running == 1 ? ClassifyVoice(pbAddr, pb) : VoiceClass{};
+        const VoiceClass vclass = pb.running == 1 ? FindVoiceClass(pbAddr) : VoiceClass{};
         if (pb.running == 1) {
             uint64_t& last = S().lastClass[(pbAddr >> 6) & 0xFF];
             uint64_t key = 1469598103934665603ull ^ pbAddr;  // FNV-1a over the PB address and the reason
@@ -1007,6 +1016,18 @@ void GcAxReset() {
     if (!s.traceInit) {
         s.traceInit = true;
         s.traceListsLeft = TraceEnabled() ? 24 : 0;
+    }
+}
+
+void GcAxClassifyVoices() {
+    g_voiceCount = 0;
+    const uint32_t table = MixRead32(kVoiceTablePtr);
+    if (table == 0) return;
+    const uint32_t count = std::min<uint32_t>(MixRead16(kVoiceCount - 1) & 0xFFu, static_cast<uint32_t>(g_voices.size()));
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t pb = MixRead32(table + i * kVoiceRecord);
+        if (pb == 0 || MixRead16(pb + static_cast<uint32_t>(offsetof(AXPBGC, running))) != 1) continue;
+        g_voices[g_voiceCount++] = {pb & 0x1FFFFFFFu, ClassifyVoice(table, i, pb)};
     }
 }
 

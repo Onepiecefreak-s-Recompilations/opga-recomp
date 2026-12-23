@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using OpgaRecomp.Setup.Common.Disc;
 
 namespace OpgaRecomp.Setup.Linux;
 
@@ -57,6 +58,20 @@ internal static class Program
                 case "make-icon":
                     MakeIcon(flags);
                     break;
+                case "disc-info":
+                    // The lines macos/extract-disc.command reads, in the format of `nodtool info`.
+                    var info = DiscImage.ReadInfo(Path.GetFullPath(
+                        NonEmpty(flags, "game") ?? throw new ArgumentException("disc-info requires --game IMAGE.")));
+                    Console.WriteLine($"Title: {info.Title}");
+                    Console.WriteLine($"Game ID: {info.GameId}");
+                    Console.WriteLine($"Disc {info.DiscNumber + 1}, Revision {info.Revision}");
+                    return 0;
+                case "extract-disc":
+                    DiscImage.Extract(
+                        Path.GetFullPath(NonEmpty(flags, "game") ?? throw new ArgumentException("extract-disc requires --game IMAGE.")),
+                        NonEmpty(flags, "out") ?? throw new ArgumentException("extract-disc requires --out DIR."),
+                        cancellationToken: cts.Token);
+                    break;
                 case "unpack-payload":
                     PayloadBundle.Extract(
                         NonEmpty(flags, "payload") ?? throw new ArgumentException("unpack-payload requires --payload FILE."),
@@ -99,8 +114,8 @@ internal static class Program
         reporter.Progress(InstallStages.Validate, "Checking prerequisites", 1);
         if (NonEmpty(flags, "game") is { } isoPath)
         {
-            await DiscTool.ValidateAndExtractAsync(Path.GetFullPath(isoPath), releases, assetsDir, workspace,
-                NonEmpty(flags, "disc-tool-bin"), reporter, token);
+            await DiscTool.ValidateAndExtractAsync(Path.GetFullPath(isoPath), releases, assetsDir,
+                reporter, token);
         }
         else
         {
@@ -376,7 +391,7 @@ internal static class Program
                {ProductNames.SetupBaseName}            (from a terminal: guided install, or start the game when current)
 
           install [--game DISC_IMAGE] [--install-dir DIR] [--force-clean-build]
-                  [--translator-bin PATH] [--disc-tool-bin PATH] [--cc PATH] [--cxx PATH]
+                  [--translator-bin PATH] [--cc PATH] [--cxx PATH]
                   [--fuse-ld NAME_OR_PATH] [--cmake PATH] [--ninja PATH] [--native-prebuilt-dir DIR]
                   [--sysroot PATH] [--progress-json] [--workspace DIR]
                 Verify and extract your own {ProductNames.GameId} GameCube disc image, translate and compile
@@ -385,6 +400,8 @@ internal static class Program
           launch           Start the installed game
           check-products   Report whether the installed game is current
           make-icon --data-root DIR --out DIR    Write the product icon from an extracted disc's DATA root
+          disc-info --game IMAGE                 Print the disc's title, game ID and revision
+          extract-disc --game IMAGE --out DIR    Extract a GameCube disc image into DIR (sys/ and files/)
           unpack-payload --payload FILE --into DIR
                            Unpack a setup payload (.tar.xz) into a new or empty directory (used by the AppImage)
           --version

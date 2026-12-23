@@ -176,7 +176,7 @@ jobs:
           cache="$XDG_DATA_HOME/One Piece Grand Recompilation/workspace"
           ls -la "$cache" "$cache/toolchain/bin" "$cache/tools"
           for tool in toolchain/bin/clang toolchain/bin/clang++ toolchain/bin/ld.lld toolchain/bin/llvm-ar \
-              toolchain/bin/cmake toolchain/bin/ninja tools/translator-cli tools/nodtool; do
+              toolchain/bin/cmake toolchain/bin/ninja tools/translator-cli; do
             test -x "$cache/$tool" || { echo "::error::$tool missing or not executable after unpacking"; exit 1; }
           done
           test -f "$cache/native-prebuilt/provenance.json"
@@ -350,25 +350,6 @@ jobs:
           test "$(uname -m)" = arm64
           xcode-select -p
 
-      - name: Download pinned Nod tools
-        shell: bash
-        run: |
-          mkdir -p launcher/artifacts/macos
-          nodtool_version=v2.0.0-alpha.10
-          nodtool_arm64_asset=nodtool-macos-arm64
-          nodtool_arm64_sha256=e23ca466999b720c55e6d29c9683fce8cc74451ba64ead2e543d50129f24528a
-          nodtool_x86_64_asset=nodtool-macos-x86_64
-          nodtool_x86_64_sha256=f68f504dc2b72694b468ca78b6a24142c7aa5c8800f77564297f4143682e6575
-          curl -fsSL --retry 3 \
-            "https://github.com/encounter/nod/releases/download/${nodtool_version}/${nodtool_arm64_asset}" \
-            -o launcher/artifacts/macos/nodtool-arm64
-          curl -fsSL --retry 3 \
-            "https://github.com/encounter/nod/releases/download/${nodtool_version}/${nodtool_x86_64_asset}" \
-            -o launcher/artifacts/macos/nodtool-x86_64
-          printf '%s  %s\n' "$nodtool_arm64_sha256" launcher/artifacts/macos/nodtool-arm64 | shasum -a 256 -c -
-          printf '%s  %s\n' "$nodtool_x86_64_sha256" launcher/artifacts/macos/nodtool-x86_64 | shasum -a 256 -c -
-          chmod +x launcher/artifacts/macos/nodtool-arm64 launcher/artifacts/macos/nodtool-x86_64
-
       # Native AOT (each csproj sets PublishAot and the size options). The arm64 runner builds the
       # x86_64 binaries too: Native AOT cross-compiles between architectures on macOS with Xcode.
       # Symbols go to a .dSYM beside each binary, which build-setup-pkg.command does not pick up.
@@ -430,8 +411,6 @@ jobs:
           fi
           mkdir -p launcher/dist
           launcher/macos/build-setup-pkg.command \
-            --nodtool-arm64 launcher/artifacts/macos/nodtool-arm64 \
-            --nodtool-x86_64 launcher/artifacts/macos/nodtool-x86_64 \
             --translator-arm64 launcher/artifacts/macos/translator-arm64/Translator.Cli \
             --translator-x86_64 launcher/artifacts/macos/translator-x86_64/Translator.Cli \
             --setup-arm64 launcher/artifacts/macos/setup-arm64/opga-recomp-setup \
@@ -465,7 +444,7 @@ jobs:
           HOME="$RUNNER_TEMP/pkg-home" bash "$app_resources/app-launch.command" --help
           resources="$RUNNER_TEMP/pkg-home/Library/Application Support/One Piece Grand Recompilation/Setup/$expected"
           for arch in arm64 x86_64; do
-            for tool in nodtool Translator.Cli ninja; do
+            for tool in Translator.Cli opga-recomp-setup ninja; do
               lipo "$resources/tools/$arch/$tool" -verify_arch "$arch"
             done
           done

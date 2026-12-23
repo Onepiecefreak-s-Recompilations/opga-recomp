@@ -200,6 +200,14 @@ internal static class JumpTableDetector
             }
 
             var mnemonic = ins.Mnemonic;
+            // A register copy (mr rD,rS = or rD,rS,rS) only renames the base: follow the source. Lost in Shadow's
+            // 8011B190 builds its table base as lis r3 / addi r3 / mr r4,r3 and dispatches with lwzx r4,r4,r0.
+            if (mnemonic == "mr" && ins.Operands.Count >= 2 && ins.Operands[1] is PpcRegisterOperand copySource)
+            {
+                baseRegister = copySource.Name;
+                continue;
+            }
+
             if (!haveOffset && mnemonic == "addi" && ins.Operands.Count >= 3 && ins.Operands[1] is PpcRegisterOperand addBase &&
                 ins.Operands[2] is PpcImmediateOperand addImm)
             {

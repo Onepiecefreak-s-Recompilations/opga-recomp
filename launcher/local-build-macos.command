@@ -17,7 +17,7 @@ Usage: local-build-macos.command --output-dir DIR [options]
 
   --workspace DIR                 Repository root (default: this script's parent directory)
   --output-dir DIR                Directory that receives the game's .app bundle (required)
-  --game IMAGE --nodtool PATH     Extract and verify your own disc image first
+  --game IMAGE --setup-cli PATH   Extract and verify your own disc image first (PATH: the opga-recomp-setup binary)
   --icon-dir DIR                  Product icon directory (opga_recomp.png) for the app icon
   --force-clean-build             Delete local generated and current-architecture native build caches
   --parallel N                    Pin translation and build parallelism
@@ -30,7 +30,7 @@ EOF
 }
 
 workspace="$default_workspace"; output_dir=""; icon_dir=""
-game=""; nodtool=""; force_clean=0
+game=""; setup_cli=""; force_clean=0
 parallel=0; cmake_bin=cmake; ninja_bin=ninja; dotnet_bin=dotnet; translator_bin=""
 setup_version=""
 # Same guard as Prepare-NativePrebuilt.sh: a value-taking option must not swallow a missing,
@@ -50,7 +50,7 @@ while (($#)); do
         --output-dir) require_value "$@"; output_dir=$2; shift 2 ;;
         --icon-dir) require_value "$@"; icon_dir=$2; shift 2 ;;
         --game) require_value "$@"; game=$2; shift 2 ;;
-        --nodtool) require_value "$@"; nodtool=$2; shift 2 ;;
+        --setup-cli) require_value "$@"; setup_cli=$2; shift 2 ;;
         --force-clean-build) force_clean=1; shift ;;
         --parallel) require_value "$@"; parallel=$2; shift 2 ;;
         --cmake) require_value "$@"; cmake_bin=$2; shift 2 ;;
@@ -74,7 +74,7 @@ if [[ -z "$setup_version" && -f "$workspace/launcher/Directory.Build.props" ]]; 
 fi
 [[ "$setup_version" =~ ^[0-9A-Za-z.+-]*$ ]] || fail '--setup-version contains unsupported characters'
 [[ -n "$output_dir" ]] || fail '--output-dir is required'
-if [[ -n "$game" || -n "$nodtool" ]]; then [[ -n "$game" && -n "$nodtool" ]] || fail '--game and --nodtool must be supplied together'; fi
+if [[ -n "$game" || -n "$setup_cli" ]]; then [[ -n "$game" && -n "$setup_cli" ]] || fail '--game and --setup-cli must be supplied together'; fi
 if [[ -n "$icon_dir" ]]; then assert_file "$icon_dir/opga_recomp.png" 'product icon'; icon_dir=$(cd "$icon_dir" && pwd); fi
 # Apple clang must match the SDK headers; another clang earlier on PATH may not.
 cc_bin=$(xcrun -f clang 2>/dev/null) || fail 'Apple clang not found; install the Xcode Command Line Tools (xcode-select --install)'
@@ -98,7 +98,7 @@ if [[ "$macos_arch" == x86_64 ]]; then
         fi
     done
 fi
-if [[ -n "$game" ]]; then "$script_dir/macos/extract-disc.command" --workspace "$workspace" --game "$game" --assets-dir "$assets" --nodtool "$nodtool"; fi
+if [[ -n "$game" ]]; then "$script_dir/macos/extract-disc.command" --workspace "$workspace" --game "$game" --assets-dir "$assets" --setup-cli "$setup_cli"; fi
 assert_file "$assets/main.dol" 'extracted main.dol'
 # The translation project is the one pinned to the extracted main.dol.
 source_project=$(opga_resolve_project "$workspace" "$assets") || fail 'the extracted game cannot be translated'

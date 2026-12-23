@@ -1,4 +1,5 @@
 using OpgaRecomp.Setup.Common;
+using OpgaRecomp.Setup.Common.Disc;
 
 namespace OpgaRecomp.Setup.Windows;
 
@@ -42,8 +43,7 @@ internal sealed class InstallerEngine
         // The disc decides which release's inputs everything below expects, so it is identified before any reuse
         // decision or toolkit extraction.
         _reporter.Progress(InstallStages.Validate, "Checking the GameCube disc image...", 1);
-        var nodTool = payload.ExtractDiscTool(Path.Combine(staging, "disc-tool"));
-        var header = await InputValidation.ReadDiscHeaderAsync(nodTool, options.GamePath, cancellationToken);
+        var header = InputValidation.ReadDiscHeader(options.GamePath);
         var release = InputValidation.EnsureCompatibleDisc(header, manifest);
 
         if (options.Portable)
@@ -78,9 +78,8 @@ internal sealed class InstallerEngine
 
         var runtimeAssetsCurrent = sameToolkit && RuntimeAssetsAreCurrent(existing,
             candidateRuntimeAssetsFingerprint, cancellationToken);
-        var installedNodTool = Path.Combine(existing.ToolkitDirectory, "nodtool.exe");
-        var extractToolkit = !metadataOnly &&
-                             MustRefreshToolkit(sameToolkit, samePackageContent, File.Exists(installedNodTool));
+        var extractToolkit = !metadataOnly && MustRefreshToolkit(sameToolkit, samePackageContent,
+            File.Exists(Path.Combine(existing.ToolkitDirectory, "Translator", "Translator.Cli.exe")));
         var extractWorkspace = !metadataOnly && (!sameToolkit || !runtimeAssetsCurrent);
 
         _reporter.Progress(InstallStages.ExtractToolkit, "Unpacking the local recompilation toolkit...", 4);
@@ -145,7 +144,7 @@ internal sealed class InstallerEngine
         if (reusableGameAssets is null)
         {
             stagedGameAssets = Path.Combine(staging, "game-assets");
-            await ExtractGameAssetsAsync(nodTool, options.GamePath, stagedGameAssets, release, cancellationToken);
+            await ExtractGameAssetsAsync(options.GamePath, stagedGameAssets, release, cancellationToken);
         }
 
         await PublishToolkitAndBuildAsync(existing, staging, workspace, manifest, release, previousState,
@@ -202,8 +201,8 @@ internal sealed class InstallerEngine
         reporter.Progress(InstallStages.Publish, "Installation complete.", 99);
     }
 
-    internal static bool MustRefreshToolkit(bool sameToolkit, bool samePackageContent, bool nodToolPresent) =>
-        !sameToolkit || !samePackageContent || !nodToolPresent;
+    internal static bool MustRefreshToolkit(bool sameToolkit, bool samePackageContent, bool toolkitPresent) =>
+        !sameToolkit || !samePackageContent || !toolkitPresent;
 
     private static void AddComponent(List<InstallTransactionEntry> entries, string staging,
         string installDirectory, string name) =>
@@ -415,21 +414,24 @@ internal sealed class InstallerEngine
         }
     }
 
-    private async Task ExtractGameAssetsAsync(string nodTool, string gamePath, string destination,
+    private async Task ExtractGameAssetsAsync(string gamePath, string destination,
         GameRelease release, CancellationToken cancellationToken)
     {
         _reporter.Progress(InstallStages.ExtractDisc,
             "Extracting the game disc. This is the longest preparation step...", 6);
         // Extracted straight into a "DATA" subfolder so the published game\assets matches what
-        // Installation.GameDataDirectory and the runtime's dvd_root expect - nodtool extracts sys/ and files/
+        // Installation.GameDataDirectory and the runtime's dvd_root expect - the disc reader writes sys/ and files/
         // directly into the directory it is given.
         var dataRoot = Path.Combine(destination, "DATA");
-        var extraction = await ProcessRunner.RunAsync(nodTool,
-            ["extract", Path.GetFullPath(gamePath), dataRoot, "-q"],
-            line => { if (!string.IsNullOrWhiteSpace(line)) _reporter.Diagnostic(line); },
-            cancellationToken);
-        if (extraction.ExitCode != 0)
-            throw new InvalidDataException("Game extraction failed. " + extraction.CombinedOutput.Trim());
+        try
+        {
+            await Task.Run(() => DiscImage.Extract(Path.GetFullPath(gamePath), dataRoot,
+                cancellationToken: cancellationToken), cancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
+        {
+            throw new InvalidDataException("Game extraction failed. " + ex.Message, ex);
+        }
         ValidateExtractedGame(dataRoot, release);
     }
 

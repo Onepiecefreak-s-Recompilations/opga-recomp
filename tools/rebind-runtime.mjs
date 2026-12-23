@@ -70,13 +70,15 @@ const report = { mapped: [], unbound: [], todo: [] };
 // the current map + overrides, so reruns converge:
 //   pristine   MACRO(ADDR            mapped   MACRO(OPGA /*mkw:ADDR*/
 //   unbound    OPGA_UNBOUND(MACRO, ADDR      todo     OPGA_TODO(MACRO, ADDR
+// A native GOQEAF address in a shared file is written MACRO(ADDR /*opga*/ and left alone; without the marker it would be
+// taken for an MKWii address and poisoned.
 const REG = 'PPC_NATIVE_OVERRIDE(?:_VOID)?|REGISTER_NATIVE_(?:FUNCTION(?:_AS)?|WRAPPER_AS|REPLACEMENT_AS)';
 const USE = 'MKW_GUEST_FUNC|MKW_GADDR_CT|MKW_GADDR';
 const H = '[0-9A-Fa-f]{8}';
 const site = new RegExp(
   `OPGA_UNBOUND[(](${REG}), ((?:0x)?)(${H})` +                       // 1 macro, 2 zx, 3 mkw
   `|OPGA_TODO[(](${USE}), (${H})` +                                 // 4 macro, 5 mkw
-  `|(?<![A-Za-z_])(${REG}|${USE})([ ]*[(][ ]*)((?:0x)?)(${H})(?: /[*]mkw:(${H})[*]/)?`, // 6 macro, 7 open, 8 zx, 9 addr, 10 mkw
+  `|(?<![A-Za-z_])(${REG}|${USE})([ ]*[(][ ]*)((?:0x)?)(${H})(?! /[*]opga[*]/)(?: /[*]mkw:(${H})[*]/)?`, // 6 macro, 7 open, 8 zx, 9 addr, 10 mkw
   'g');
 const isReg = m => /^(PPC_NATIVE_OVERRIDE|REGISTER_NATIVE_)/.test(m);
 const boundOpga = new Map(); // OPGA address -> first registration site (a guest address can only have one native)

@@ -46,6 +46,42 @@ public class JumpTableDetectorTests
     }
 
     [Fact]
+    public void FollowsRegisterCopyOfTableBase()
+    {
+        // Lost in Shadow 8011B200..8011B220: cmplwi r0,9 / lis r3 / addi r3,r3,lo / mr r4,r3 / slwi r0,r0,2 /
+        // lwzx r4,r4,r0 / mtctr r4 / bctr. The base reaches lwzx through a register copy.
+        const uint baseAddr = 0x80002000;
+        const uint tableAddr = 0x80002300;
+        var ordered = new List<PpcInstruction>
+        {
+            PpcInstruction.Synthetic(baseAddr + 0x00, 0, "cmplwi", new PpcOperand[] { new PpcRegisterOperand("r0", 0), new PpcImmediateOperand(1) }),
+            PpcInstruction.Synthetic(baseAddr + 0x04, 0, "lis", new PpcOperand[] { new PpcRegisterOperand("r3", 3), new PpcImmediateOperand(unchecked((short)0x8000)) }),
+            PpcInstruction.Synthetic(baseAddr + 0x08, 0, "addi", new PpcOperand[] { new PpcRegisterOperand("r3", 3), new PpcRegisterOperand("r3", 3), new PpcImmediateOperand(0x2300) }),
+            PpcInstruction.Synthetic(baseAddr + 0x0C, 0, "mr", new PpcOperand[] { new PpcRegisterOperand("r4", 4), new PpcRegisterOperand("r3", 3) }),
+            PpcInstruction.Synthetic(baseAddr + 0x10, 0, "slwi", new PpcOperand[] { new PpcRegisterOperand("r0", 0), new PpcRegisterOperand("r0", 0), new PpcImmediateOperand(2) }),
+            PpcInstruction.Synthetic(baseAddr + 0x14, 0, "lwzx", new PpcOperand[] { new PpcRegisterOperand("r4", 4), new PpcRegisterOperand("r4", 4), new PpcRegisterOperand("r0", 0) }),
+            PpcInstruction.Synthetic(baseAddr + 0x18, 0, "mtctr", new PpcOperand[] { new PpcRegisterOperand("r4", 4) }),
+            PpcInstruction.Synthetic(baseAddr + 0x1C, 0, "bctr", System.Array.Empty<PpcOperand>(), isReturn: false, isCall: false, isConditional: false),
+        };
+
+        var image = TranslatorCppTestHarness.CreateImage(
+            (tableAddr + 0x00, baseAddr + 0x40),
+            (tableAddr + 0x04, baseAddr + 0x60));
+
+        var recognized = JumpTableDetector.TryRecognize(
+            ordered,
+            BuildIndex(ordered),
+            baseAddr + 0x1C,
+            baseAddr,
+            baseAddr + 0x100,
+            image,
+            out var targets);
+
+        Assert.True(recognized);
+        Assert.Equal(new uint[] { baseAddr + 0x40, baseAddr + 0x60 }, targets);
+    }
+
+    [Fact]
     public void UsesFallbackUpperBoundWhenCompareUsesLogicalCounter()
     {
         const uint baseAddr = 0x80001000;

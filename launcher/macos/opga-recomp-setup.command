@@ -29,5 +29,5 @@ if [[ "$command_word" == install || -z "$command_word" ]] && [[ " $* " != *" --v
 fi
 
 exec "$tools/opga-recomp-setup" --workspace "$workspace" \
-    --translator-bin "$tools/Translator.Cli" --disc-tool-bin "$tools/nodtool" \
+    --translator-bin "$tools/Translator.Cli" \
     --cmake "$resources/tools/cmake/bin/cmake" --ninja "$tools/ninja" "$@"

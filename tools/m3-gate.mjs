@@ -28,7 +28,7 @@ const TOKEN_RX = new RegExp(
   [
     'NAND', 'Nand', 'nand', 'ISFS', 'Isfs', 'isfs', '\\bIOS\\b', 'IOS_', '\\bIos[A-Z_]', '\\bios_', '\\bIpc[A-Z]', 'IPC_', '\\bipc[A-Z_]',
     'IoVector', 'ioctl', 'Ioctl', 'IOCTL',
-    'Wiimote', 'wiimote', 'WIIMOTE', 'WPAD', 'Wpad', 'wpad', 'KPAD', 'Kpad', 'kpad', 'Bluetooth', 'bluetooth', 'BLUETOOTH',
+    'Wiimote', 'wiimote', 'WIIMOTE', 'WPAD', 'Wpad', 'wpad', 'KPAD', 'Kpad', '(?<!trac)kpad', 'Bluetooth', 'bluetooth', 'BLUETOOTH',
     '\\bBT_', '\\bbt_', 'WC24', 'wc24', '\\bKD_', 'kd_offline',
     'SYSCONF', 'Sysconf', 'sysconf', '\\bSC[A-Z][a-z]', 'Riivolution', 'riivolution', 'RIIVOLUTION', 'Hollywood', 'hollywood',
     'HOLLYWOOD', 'Gpio', 'GPIO', 'gpio', 'MEM2', 'Mem2', 'mem2', 'Broadway', 'BROADWAY', 'AXPBWii', 'AXWii', 'Wii', 'WII',

@@ -240,6 +240,7 @@ extern "C" void SelectThread_801a9c08(CpuContext* ctx)
                 }
                 ProcessAlarmQueue(cpu, 8);
                 Card_HLE_DeliverCallbacks();
+                DVD_HLE_DrainCompletions();
                 if (::Memory::Read32(kSchedulerPendingFlagAddr) != 0) {
                     break;
                 }

@@ -385,3 +385,22 @@ if(MKW_PLATFORM_MACOS)
     add_test(NAME opga_macos_guest_flat_memory_tests COMMAND opga_macos_guest_flat_memory_tests)
 
 endif()
+
+# A test program must start from any shell or by a double click, not only with llvm-mingw's bin folder on PATH: link
+# libc++ and libunwind statically. (SDL3.dll is copied beside the tests that import it, aurora_copy_runtime_dlls.)
+if(MKW_PLATFORM_WINDOWS)
+    get_directory_property(_mkw_test_targets BUILDSYSTEM_TARGETS)
+    if(TARGET gx_fifo_tests)   # aurora's own tests
+        get_target_property(_mkw_aurora_tests_dir gx_fifo_tests SOURCE_DIR)
+        get_property(_mkw_aurora_tests DIRECTORY "${_mkw_aurora_tests_dir}" PROPERTY BUILDSYSTEM_TARGETS)
+        list(APPEND _mkw_test_targets ${_mkw_aurora_tests})
+    endif()
+    foreach(_mkw_test IN LISTS _mkw_test_targets)
+        if(_mkw_test MATCHES "_tests$" AND TARGET ${_mkw_test})
+            get_target_property(_mkw_test_type ${_mkw_test} TYPE)
+            if(_mkw_test_type STREQUAL "EXECUTABLE")
+                target_link_options(${_mkw_test} PRIVATE -static)
+            endif()
+        endif()
+    endforeach()
+endif()

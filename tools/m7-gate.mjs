@@ -84,7 +84,7 @@ check('classification: the eventeng.afs spoken clip is Voices', /-> voices \(str
 
 // --- sources -------------------------------------------------------------------------------------------------------
 const ax = read(src('src/hle/audio/ax_gc.cpp'));
-check('ax_gc.cpp runs the ITD kernel and the category gain', /AxGcItd::Process\(/.test(ax) && /AudioCategories::GainQ15\(/.test(ax) && /ClassifyVoice\(pbAddr, pb\)/.test(ax));
+check('ax_gc.cpp runs the ITD kernel and the category gain', /AxGcItd::Process\(/.test(ax) && /AudioCategories::GainQ15\(/.test(ax) && /ClassifyVoice\(/.test(ax) && /FindVoiceClass\(/.test(ax));
 const leftovers = [];
 for (const dir of ['src', 'include']) {
   const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.(cpp|h|hpp|mm)$/.test(e.name) && /MusicAttenuation|ui_volume|attenuate_music|external_audio/.test(read(f))) leftovers.push(path.relative(ROOT, f)); } };

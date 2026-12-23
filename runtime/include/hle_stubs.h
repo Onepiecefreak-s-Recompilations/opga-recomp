@@ -29,6 +29,8 @@ void Audio_HLE_Poll(CpuContext* ctx);
 void Audio_HLE_PollDeferred();
 // Callbacks of finished CARD operations (hle/opga/card.cpp), delivered like the EXI interrupt.
 extern "C" void Card_HLE_DeliverCallbacks();
+// Finished DVD reads (hle/storage/dvd.cpp), delivered like the drive's interrupt.
+extern "C" void DVD_HLE_DrainCompletions();
 bool OS_HLE_InterruptsEnabled() noexcept;
 extern "C" void OS_HLE_ProcessAlarmsDeferred(int maxToProcess);
 extern "C" void OS_HLE_BeginDeferredGuestCallbacks();

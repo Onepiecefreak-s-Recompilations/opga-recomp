@@ -9,7 +9,7 @@ fail() { printf 'build-setup-pkg.command: error: %s\n' "$*" >&2; exit 1; }
 copy_clean() { DITTONORSRC=1 ditto --norsrc --noqtn "$@"; }
 usage() {
     cat <<'EOF'
-Usage: build-setup-pkg.command --nodtool-arm64 PATH --nodtool-x86_64 PATH --translator-arm64 PATH --translator-x86_64 PATH --setup-arm64 PATH --setup-x86_64 PATH --cmake-root DIR --ninja-arm64 PATH --ninja-x86_64 PATH --output PKG [options]
+Usage: build-setup-pkg.command --translator-arm64 PATH --translator-x86_64 PATH --setup-arm64 PATH --setup-x86_64 PATH --cmake-root DIR --ninja-arm64 PATH --ninja-x86_64 PATH --output PKG [options]
 
 Creates a game-code-free "One Piece Grand Recompilation Setup" .pkg. The supplied tools must be
 maintainer-verified, redistributable macOS artifacts for both arm64 and
@@ -27,13 +27,11 @@ EOF
 }
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-workspace=$(cd "$script_dir/../.." && pwd); nodtool_arm64=""; nodtool_x86_64=""; translator_arm64=""; translator_x86_64=""; setup_arm64=""; setup_x86_64=""; cmake_root=""; ninja_arm64=""; ninja_x86_64=""; output=""; version=0.1.0; identity=""; run_output=""
+workspace=$(cd "$script_dir/../.." && pwd); translator_arm64=""; translator_x86_64=""; setup_arm64=""; setup_x86_64=""; cmake_root=""; ninja_arm64=""; ninja_x86_64=""; output=""; version=0.1.0; identity=""; run_output=""
 version_supplied=false
 while (($#)); do
     case "$1" in
         --workspace) workspace=${2:-}; shift 2 ;;
-        --nodtool-arm64) nodtool_arm64=${2:-}; shift 2 ;;
-        --nodtool-x86_64) nodtool_x86_64=${2:-}; shift 2 ;;
         --translator-arm64) translator_arm64=${2:-}; shift 2 ;;
         --translator-x86_64) translator_x86_64=${2:-}; shift 2 ;;
         --setup-arm64) setup_arm64=${2:-}; shift 2 ;;
@@ -63,13 +61,12 @@ fi
 IFS=. read -r version_major version_minor version_patch <<< "$version"
 short_version="$version_major.${version_minor:-0}.${version_patch:-0}"
 for tool in pkgbuild productbuild ditto codesign lipo; do command -v "$tool" >/dev/null || fail "required macOS tool unavailable: $tool"; done
-for tool_path in "$nodtool_arm64" "$nodtool_x86_64" "$translator_arm64" "$translator_x86_64" "$setup_arm64" "$setup_x86_64" "$ninja_arm64" "$ninja_x86_64"; do [[ -x "$tool_path" ]] || fail 'each architecture-specific tool must name an executable'; done
+for tool_path in "$translator_arm64" "$translator_x86_64" "$setup_arm64" "$setup_x86_64" "$ninja_arm64" "$ninja_x86_64"; do [[ -x "$tool_path" ]] || fail 'each architecture-specific tool must name an executable'; done
 [[ -x "$cmake_root/bin/cmake" ]] || fail '--cmake-root must contain bin/cmake'
 require_arch() {
     local artifact=$1 arch=$2 label=$3
     lipo "$artifact" -verify_arch "$arch" >/dev/null 2>&1 || fail "$label must contain a $arch slice: $artifact"
 }
-require_arch "$nodtool_arm64" arm64 '--nodtool-arm64'; require_arch "$nodtool_x86_64" x86_64 '--nodtool-x86_64'
 require_arch "$translator_arm64" arm64 '--translator-arm64'; require_arch "$translator_x86_64" x86_64 '--translator-x86_64'
 require_arch "$setup_arm64" arm64 '--setup-arm64'; require_arch "$setup_x86_64" x86_64 '--setup-x86_64'
 require_arch "$ninja_arm64" arm64 '--ninja-arm64'; require_arch "$ninja_x86_64" x86_64 '--ninja-x86_64'
@@ -96,11 +93,10 @@ run_for_arch() {
 }
 for arch in arm64 x86_64; do
     if [[ "$arch" == arm64 ]]; then
-        nodtool=$nodtool_arm64; translator=$translator_arm64; setup=$setup_arm64; ninja=$ninja_arm64
+        translator=$translator_arm64; setup=$setup_arm64; ninja=$ninja_arm64
     else
-        nodtool=$nodtool_x86_64; translator=$translator_x86_64; setup=$setup_x86_64; ninja=$ninja_x86_64
+        translator=$translator_x86_64; setup=$setup_x86_64; ninja=$ninja_x86_64
     fi
-    run_for_arch "$arch" "--nodtool-$arch" "$nodtool" --version
     run_for_arch "$arch" "--translator-$arch" "$translator" --help
     run_for_arch "$arch" "--setup-$arch" "$setup" --version
     run_for_arch "$arch" "--ninja-$arch" "$ninja" --version
@@ -154,11 +150,16 @@ copy_clean "$script_dir/setup.command" "$resources/setup.command"; chmod +x "$re
 copy_clean "$script_dir/sync-workspace.command" "$resources/sync-workspace.command"; chmod +x "$resources/sync-workspace.command"
 # Copy only the build inputs. This deliberately avoids a maintainer's ignored
 # output directories, local disc extraction, and developer-only packaging.
-# projects/ carries only the supported release (projects/opga); the reference maps are not inputs.
+# projects/ carries every supported release (each projects/<name> with a recomp.yml); the reference maps are not inputs.
 mkdir -p "$resources/workspace/projects"
 [[ -f "$workspace/third_party/aurora/CMakeLists.txt" ]] ||
     fail "third_party/aurora is empty or missing: $workspace/third_party/aurora"
-for source in third_party runtime translator projects/opga; do
+release_projects=()
+for release_dir in "$workspace"/projects/*/; do
+    [[ -f "$release_dir/recomp.yml" ]] && release_projects+=("projects/$(basename "$release_dir")")
+done
+(( ${#release_projects[@]} > 0 )) || fail "no projects/*/recomp.yml in $workspace"
+for source in third_party runtime translator "${release_projects[@]}"; do
     [[ -d "$workspace/$source" ]] || fail "required workspace directory is missing: $source"
     copy_clean "$workspace/$source" "$resources/workspace/$source"
 done
@@ -186,13 +187,12 @@ printf '%s\n' "$version" > "$resources/workspace/.bundle-version"
 mkdir -p "$resources/tools/cmake" "$resources/tools/arm64" "$resources/tools/x86_64"
 for arch in arm64 x86_64; do
     if [[ "$arch" == arm64 ]]; then
-        nodtool=$nodtool_arm64; translator=$translator_arm64; setup=$setup_arm64; ninja=$ninja_arm64
+        translator=$translator_arm64; setup=$setup_arm64; ninja=$ninja_arm64
     else
-        nodtool=$nodtool_x86_64; translator=$translator_x86_64; setup=$setup_x86_64; ninja=$ninja_x86_64
+        translator=$translator_x86_64; setup=$setup_x86_64; ninja=$ninja_x86_64
     fi
-    copy_clean "$nodtool" "$resources/tools/$arch/nodtool"
     copy_clean "$translator" "$resources/tools/$arch/Translator.Cli"
-    # setup.command uses the CLI for the icon; the .run uses it for everything.
+    # setup.command uses the CLI for the disc (extract-disc.command) and the icon; the .run uses it for everything.
     copy_clean "$setup" "$resources/tools/$arch/opga-recomp-setup"
     copy_clean "$ninja" "$resources/tools/$arch/ninja"
     chmod +x "$resources/tools/$arch/"*

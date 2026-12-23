@@ -1,3 +1,2 @@
 # M10 gate allowlist: launcher text that is legitimate for a GameCube launcher. path<TAB>regex (matched against the line)<TAB>reason
-launcher/OpgaRecomp.Setup.Common/NodToolInfoParser.cs	Wii|[Pp]artition	recognises and rejects Wii discs in nodtool info output ("Partition N" / "Invalid GC/Wii magic" lines of nod info.rs) and tells the user so
 launcher/README.md	\[WiiCompiled\]\(https://github\.com/patchzyy/wiicompiled\)	GPL-3.0 credit for the upstream launcher project, by its real name

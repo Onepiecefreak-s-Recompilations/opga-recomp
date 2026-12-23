@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Packages launcher/OpgaRecomp.Setup.Linux as a self-contained AppImage: a single file anyone can
 # fetch and execute with no git clone, no `dotnet` install, and no system disc tool. The setup and
-# the translator are published as Native AOT binaries, and `nodtool` (a prebuilt MIT/Apache-2.0
-# CLI from encounter/nod, see NodToolProvider.cs) is bundled too - AppRun passes --translator-bin and
-# --disc-tool-bin so local-build.sh/DiscTool.cs skip their from-source/download fallbacks entirely.
+# the translator are published as Native AOT binaries; the setup reads the disc image itself
+# (OpgaRecomp.Setup.Common/Disc, ported from encounter/nod). AppRun passes --translator-bin so
+# local-build.sh skips its from-source fallback entirely.
 # A pruned native clang/lld/cmake/ninja toolchain (see prepare-portable-tools.sh) is bundled the
 # same way - AppRun passes --cc/--cxx/--fuse-ld/--cmake/--ninja so local-build.sh never has to find
 # a system compiler, CMake, or Ninja. It still relies on the host's C/C++ development files
@@ -16,7 +16,7 @@
 # everything except the setup binary is packed into one xz stream, payload.tar.xz, and AppRun
 # (written below) unpacks it with the setup's own decoder (unpack-payload, PayloadBundle.cs) into a
 # writable cache directory on the first run of each AppImage version. The read-only trees
-# (toolchain/, native-prebuilt/, tools/ with translator-cli and nodtool) are replaced whole; the
+# (toolchain/, native-prebuilt/, tools/ with translator-cli) are replaced whole; the
 # workspace sources (runtime/, third_party/, projects/, launcher/) are synced so unchanged files keep
 # their timestamps - generated/, native-build/ and Assets/ live only in that cache and are never
 # touched, so local-build.sh's own incremental caching survives across runs and across AppImage
@@ -42,9 +42,8 @@ elf_machine_lo=$(od -An -t u1 -j 18 -N 1 "$elf_exe" | tr -d ' ')
 elf_machine_hi=$(od -An -t u1 -j 19 -N 1 "$elf_exe" | tr -d ' ')
 elf_machine=$(( elf_machine_hi * 256 + elf_machine_lo ))
 
-# Mirrors the host-architecture detection NodToolProvider.cs does (RuntimeInformation.
-# OSArchitecture) so this script's dotnet RID and appimagetool selection agree with the nodtool
-# binary that code path resolves below.
+# The host architecture (as RuntimeInformation.OSArchitecture sees it) picks the dotnet RID and the
+# appimagetool build, so the setup, translator and toolchain all match the machine they run on.
 case "$elf_class:$elf_machine" in
     2:62)
         dotnet_rid=linux-x64
@@ -120,15 +119,6 @@ dotnet publish "$workspace/translator/src/Translator.Cli" -c Release -r "$dotnet
     -o "$translator_publish_tmp"
 cp "$translator_publish_tmp/Translator.Cli" "$payload_root/tools/translator-cli"
 chmod +x "$payload_root/tools/translator-cli"
-
-# Resolved via the shared OpgaRecomp.Setup.Common.Cli helper (also used by Build-Installer.ps1 on
-# Windows) rather than a second curl/version-pin copy here, so there is exactly one place that
-# knows the nodtool version/URL/platform-asset mapping (launcher/artifacts/nodtool).
-echo "Resolving nodtool..."
-nodtool_path=$(dotnet run --project "$workspace/launcher/OpgaRecomp.Setup.Common.Cli" -c Release -- \
-    --workspace "$workspace" | tail -n1)
-cp "$nodtool_path" "$payload_root/tools/nodtool"
-chmod +x "$payload_root/tools/nodtool"
 
 echo "Preparing the portable clang/lld/cmake/ninja toolchain ($appimagetool_arch)..."
 bash "$script_dir/prepare-portable-tools.sh" --arch "$appimagetool_arch"
@@ -255,7 +245,7 @@ done
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/One Piece Grand Recompilation"
 CACHE="$DATA/workspace"
 mkdir -p "$CACHE"
-# The payload (toolchain, precompiled package, translator, nodtool, workspace sources) is unpacked once
+# The payload (toolchain, precompiled package, translator, workspace sources) is unpacked once
 # per AppImage version. Not safe against two first runs racing; run one setup operation at a time.
 if [ ! -f "$CACHE/.bundle-version" ] || [ "$(cat "$HERE/bundle-version")" != "$(cat "$CACHE/.bundle-version")" ] ||
    [ ! -x "$CACHE/toolchain/bin/clang" ] || [ ! -x "$CACHE/tools/translator-cli" ] || [ ! -d "$CACHE/native-prebuilt" ]; then
@@ -278,7 +268,6 @@ if [ ! -f "$CACHE/.bundle-version" ] || [ "$(cat "$HERE/bundle-version")" != "$(
 fi
 exec "$SETUP" --workspace "$CACHE" \
     --translator-bin "$CACHE/tools/translator-cli" \
-    --disc-tool-bin "$CACHE/tools/nodtool" \
     --cc "$CACHE/toolchain/bin/clang" \
     --cxx "$CACHE/toolchain/bin/clang++" \
     --fuse-ld lld \

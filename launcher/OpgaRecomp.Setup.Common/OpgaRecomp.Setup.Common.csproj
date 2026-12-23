@@ -7,7 +7,7 @@
     <AssemblyName>OpgaRecomp.Setup.Common</AssemblyName>
     <Authors>One Piece: Grand Recompilation contributors</Authors>
     <Product>One Piece: Grand Recompilation</Product>
-    <Description>Shared logic (GameCube disc tool, runtime configuration, memory card location, icon, progress) used by the Windows and Linux/macOS setup hosts</Description>
+    <Description>Shared logic (GameCube disc reader, runtime configuration, memory card location, icon, progress) used by the Windows and Linux/macOS setup hosts</Description>
     <DebugType>embedded</DebugType>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- Linked into the Native AOT setup hosts: the trim/AOT analyzers run on every build. -->

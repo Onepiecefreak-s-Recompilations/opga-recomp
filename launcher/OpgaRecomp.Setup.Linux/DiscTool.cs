@@ -1,10 +1,11 @@
 using System.Security.Cryptography;
+using OpgaRecomp.Setup.Common.Disc;
 
 namespace OpgaRecomp.Setup.Linux;
 
 /// <summary>
-/// Validates and extracts the user's own One Piece Grand Adventure GameCube disc via `nodtool` (see
-/// OpgaRecomp.Setup.Common/NodToolProvider.cs), a prebuilt MIT/Apache-2.0 CLI from encounter/nod.
+/// Validates and extracts the user's own One Piece Grand Adventure GameCube disc with the setup's own disc reader
+/// (OpgaRecomp.Setup.Common/Disc, ported from encounter/nod, which the setup used to run as nodtool).
 /// </summary>
 internal static class DiscTool
 {
@@ -22,20 +23,16 @@ internal static class DiscTool
 
     /// <summary>Validates and extracts the disc, returning the supported release it is.</summary>
     public static async Task<ProjectManifest> ValidateAndExtractAsync(
-        string isoPath, IReadOnlyList<ProjectManifest> releases, string assetsDirectory, string workspace,
-        string? nodToolBin, IInstallReporter reporter, CancellationToken cancellationToken)
+        string isoPath, IReadOnlyList<ProjectManifest> releases, string assetsDirectory,
+        IInstallReporter reporter, CancellationToken cancellationToken)
     {
         if (!File.Exists(isoPath)) throw new FileNotFoundException("The disc image does not exist.", isoPath);
-        // A packaged setup always passes the bundled nodtool. Only a plain git checkout downloads it, and
-        // does so with curl: HttpClient would pull .NET's GSSAPI shim into this Native AOT binary, which
-        // Apple's classic linker refuses to link for x86_64.
-        var nodTool = nodToolBin ?? await NodToolProvider.ResolveAsync(workspace, DownloadWithCurlAsync, cancellationToken);
 
-        // `nodtool info` only decodes the disc header (milliseconds); `nodtool extract` copies the whole GameCube
+        // Reading the info only decodes the disc header (milliseconds); the extraction copies the whole GameCube
         // file system (sys/ and files/). The game id picks the release, so a wrong disc fails fast and an existing
         // extraction is only reused for the same release.
         reporter.Progress(InstallStages.ExtractDisc, "Reading the disc header", 2);
-        var info = NodToolInfoParser.Parse(await RunAsync(nodTool, ["info", isoPath], cancellationToken));
+        var info = DiscImage.ReadInfo(isoPath);
         var manifest = releases.FirstOrDefault(release =>
                            string.Equals(info.GameId, release.GameId, StringComparison.Ordinal))
                        ?? throw new InvalidOperationException(
@@ -55,7 +52,7 @@ internal static class DiscTool
         Directory.CreateDirectory(assetsDirectory);
         File.Delete(Path.Combine(assetsDirectory, ExtractionMarker));
         if (Directory.Exists(dataDir)) Directory.Delete(dataDir, recursive: true);
-        await RunAsync(nodTool, ["extract", isoPath, dataDir, "-q"], cancellationToken);
+        await Task.Run(() => DiscImage.Extract(isoPath, dataDir, cancellationToken: cancellationToken), cancellationToken);
 
         ValidateExtracted(dataDir, manifest);
         File.Copy(Path.Combine(dataDir, "sys", "main.dol"), Path.Combine(assetsDirectory, "main.dol"), overwrite: true);
@@ -150,33 +147,5 @@ internal static class DiscTool
     {
         using var stream = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
-    }
-
-    private static Task DownloadWithCurlAsync(string url, string destination, CancellationToken cancellationToken) =>
-        RunAsync("curl", ["-fsSL", "--retry", "3", "-o", destination, url], cancellationToken, $"curl download of {url}");
-
-    private static async Task<string> RunAsync(string nodTool, string[] arguments, CancellationToken cancellationToken,
-        string? label = null)
-    {
-        var startInfo = new System.Diagnostics.ProcessStartInfo(nodTool)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
-        using var process = System.Diagnostics.Process.Start(startInfo)
-            ?? throw new InvalidOperationException($"Failed to start {nodTool}.");
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
-        if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException(
-                $"{label ?? "nodtool " + arguments[0]} failed (exit {process.ExitCode}): {stderr}{stdout}".Trim());
-        }
-        return stdout;
     }
 }

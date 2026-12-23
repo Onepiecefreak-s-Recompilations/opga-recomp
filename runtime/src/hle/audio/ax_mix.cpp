@@ -4,28 +4,35 @@
 // image identifies the microcode by HashEctorGuest), DSPSendMailToDSP / DSPCheckMailToDSP / DSPCheckMailFromDSP /
 // DSPReadMailFromDSP carry the mails, and __DSPHandler calls the task's init / resume / done callbacks. This file
 // keeps that protocol; a command list mailed to a GameCube AX microcode (GOQEAF's sal driver, hash 0x4e8a8b21) is
-// mixed by ax_gc.cpp at mail time, and the DSP answers with a yield whose resume callback ServiceDeferredCallbacks
-// delivers after the AI DMA callback.
+// mixed by ax_gc.cpp, and the DSP answers with a yield whose resume callback ServiceDeferredCallbacks delivers after the
+// AI DMA callback. The mix runs on a worker thread, beside the game as on the console's DSP ([audio] mix_worker = false
+// mixes on the guest thread instead). The next command list, the next AI DMA block (audio.cpp) and any change of the DSP
+// task wait for it.
 #include "ax_dsp.h"
 
 #include "ax_internal.h"
 #include "ax_gc.h"
 
 #include "memory.h"
+#include "perf_stats.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <thread>
 
 namespace AxDspHle {
 namespace {
@@ -55,9 +62,13 @@ std::filesystem::path FindDspCoefficientRom() {
 
 class DspMailbox {
 public:
+    ~DspMailbox() { ShutdownMixWorker(); }
+
     void Initialize() {
+        JoinMix();
         RefreshMixMemoryMap();
         std::lock_guard<std::mutex> lock(m_mutex);
+        m_mixWorkerEnabled = RuntimeConfigFile::AudioMixWorkerEnabled(true);
         MarkDspInitialized();
         ResetDspTaskGlobals();
         m_mailState = MailState::WaitingForCmdListSize;
@@ -72,6 +83,7 @@ public:
     }
 
     void Stop() {
+        JoinMix();
         std::lock_guard<std::mutex> lock(m_mutex);
         m_mailState = MailState::WaitingForCmdListSize;
         m_cmdListSize = 0;
@@ -83,8 +95,42 @@ public:
     }
 
     void ConfigureFromTask(uint32_t taskPtr) {
+        JoinMix();
         std::lock_guard<std::mutex> lock(m_mutex);
         ConfigureFromTaskLocked(taskPtr);
+    }
+
+    // Guest thread only, like every entry point below; the worker touches nothing but its job.
+    bool MixBusy() const {
+        std::lock_guard<std::mutex> lock(m_mixMutex);
+        return m_mixPending || m_mixBusy;
+    }
+
+    void JoinMix() {
+        std::unique_lock<std::mutex> lock(m_mixMutex);
+        if (!m_mixPending && !m_mixBusy) {
+            return;
+        }
+        PerfStats::WaitScope wait;
+        m_mixIdle.wait(lock, [this] { return !m_mixPending && !m_mixBusy; });
+    }
+
+    void ShutdownMixWorker() {
+        if (!m_mixThread.joinable()) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_mixMutex);
+            m_mixStop = true;
+        }
+        m_mixWake.notify_all();
+        m_mixThread.join();
+    }
+
+    void SetMixWorkerEnabled(bool enabled) {
+        JoinMix();
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_mixWorkerEnabled = enabled;
     }
 
     void SendMail(uint32_t mail) {
@@ -174,8 +220,7 @@ private:
             break;
         case MailState::WaitingForCmdListAddress:
             if (m_gcAx) {
-                // GameCube AX: run the list here, on the guest thread (ax_gc.cpp).
-                GcAxRunCommandList(mail, static_cast<uint16_t>(m_cmdListSize), m_ucodeCrc, BaseCoefficients());
+                MixCommandList({mail, static_cast<uint16_t>(m_cmdListSize), m_ucodeCrc, BaseCoefficients()});
             } else {
                 ReportUnmixedCommandList(mail);
             }
@@ -282,6 +327,84 @@ private:
         }
     }
 
+    // One GameCube AX command list (ax_gc.cpp).
+    struct MixJob {
+        uint32_t address = 0;
+        uint16_t sizeWords = 0;
+        uint32_t ucodeCrc = 0;
+        const int16_t* coeffs = nullptr;
+    };
+
+    void MixCommandList(const MixJob& job) {
+        JoinMix();
+        GcAxClassifyVoices();
+        if (!m_mixWorkerEnabled || !EnsureMixWorker()) {
+            GcAxRunCommandList(job.address, job.sizeWords, job.ucodeCrc, job.coeffs);
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_mixMutex);
+            m_mixJob = job;
+            m_mixPending = true;
+        }
+        m_mixWake.notify_one();
+    }
+
+    bool EnsureMixWorker() {
+        if (m_mixThread.joinable()) {
+            return true;
+        }
+        if (m_mixWorkerFailed) {
+            return false;
+        }
+        m_mixStop = false;
+        try {
+            m_mixThread = std::thread([this] { MixWorkerMain(); });
+        } catch (const std::system_error&) {
+            m_mixWorkerFailed = true;
+            RT_LOGF(RT_TAG_AUDIO, "failed to start the mix worker; mixing on the game thread\n");
+            return false;
+        }
+        RT_LOGF(RT_TAG_AUDIO, "AX: mixing on a worker thread\n");
+        return true;
+    }
+
+    void MixWorkerMain() {
+        for (;;) {
+            MixJob job;
+            {
+                std::unique_lock<std::mutex> lock(m_mixMutex);
+                m_mixWake.wait(lock, [this] { return m_mixStop || m_mixPending; });
+                if (!m_mixPending) {
+                    return;
+                }
+                job = m_mixJob;
+                m_mixPending = false;
+                m_mixBusy = true;
+            }
+            try {
+                GcAxRunCommandList(job.address, job.sizeWords, job.ucodeCrc, job.coeffs);
+            } catch (const std::exception& error) {
+                ReportMixWorkerFailure(error.what());
+            } catch (...) {
+                ReportMixWorkerFailure("unknown exception");
+            }
+            {
+                std::lock_guard<std::mutex> lock(m_mixMutex);
+                m_mixBusy = false;
+            }
+            m_mixIdle.notify_all();
+        }
+    }
+
+    void ReportMixWorkerFailure(const char* what) {
+        if (m_loggedMixWorkerFailure.exchange(true, std::memory_order_relaxed)) {
+            return;
+        }
+        RT_LOGF(RT_TAG_AUDIO, "the mix worker gave up on a command list: %s\n", what);
+        std::fflush(stderr);
+    }
+
     mutable std::mutex m_mutex;
     MailState m_mailState = MailState::WaitingForCmdListSize;
     bool m_toDspBusy = false;
@@ -296,6 +419,18 @@ private:
     bool m_hasCoeffs = false;
     std::array<int16_t, kResamplingCoefficientCount> m_coeffs{};
     std::atomic<bool> m_loggedUnmixedCommandList{false};
+
+    std::thread m_mixThread;
+    mutable std::mutex m_mixMutex;
+    std::condition_variable m_mixWake;  // guest -> worker
+    std::condition_variable m_mixIdle;  // worker -> guest
+    MixJob m_mixJob;
+    bool m_mixStop = false;
+    bool m_mixPending = false;
+    bool m_mixBusy = false;
+    bool m_mixWorkerEnabled = false;
+    bool m_mixWorkerFailed = false;
+    std::atomic<bool> m_loggedMixWorkerFailure{false};
 };
 
 DspMailbox& Instance() {
@@ -371,6 +506,22 @@ uint32_t AssertTask(uint32_t taskPtr) {
 
 void ServiceDeferredCallbacks() {
     Instance().ServiceDeferredCallbacks();
+}
+
+void JoinMixWorker() {
+    Instance().JoinMix();
+}
+
+bool MixWorkerBusy() {
+    return Instance().MixBusy();
+}
+
+void ShutdownMixWorker() {
+    Instance().ShutdownMixWorker();
+}
+
+void SetMixWorkerEnabled(bool enabled) {
+    Instance().SetMixWorkerEnabled(enabled);
 }
 
 

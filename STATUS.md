@@ -316,7 +316,7 @@ a comment stripper that keeps string literals) and the leftovers it found remove
 - DVD: FST offsets are bytes (the old x4 Wii reading dropped `oga_bgm.afs` and `opening.bnr` past 4 GiB); the disc header
   and DVDLowReadDiskID come from the real `boot.bin` (GameCube magic 0xC2339F3D at +0x1C); reads past a file's end
   return the following disc data, as the drive does; `opga_dvd_gamecube_tests`.
-- Host: Wii Remote, NAND root, SC and `[audio] mix_worker` settings and UI removed (old Config.toml keys are ignored);
+- Host: Wii Remote, NAND root, SC and `[audio] mix_worker` settings and UI removed (old Config.toml keys are ignored; `mix_worker` came back on 2026-12-23);
   one `[controller] rumble` switch; the controller page lists the GameCube ports. Also removed: the Unlimited Adventure
   template's Game menu (mouse camera, dev menu, PC button art), which nothing in the runtime read.
 
@@ -377,7 +377,7 @@ image; the call site still lowers to `InvokeDirectCpu<0x00000060u>`, which repor
 0x802CB2F4 retained CpuContext access: InvokeDirectCpu<0x802CB314u>". 802CB2F4 is `b 802CB314`, and 802CB314 is the
 loop test that branches back into 802CB2F8: one bottom-tested loop that Ghidra `opga` splits into a one-instruction
 `thunk_FUN_802cb314` and a function at the test. A scan of all 17 Ghidra thunks found 11 such splits. `map_config.json`
-now lists the 11 loop tests under `notStarts` (with the evidence), and `build-function-map.mjs` drops `notStarts`
+now lists the 11 loop tests under `exclude` (with the evidence; it was called `notStarts` then), and `build-function-map.mjs` drops those
 from the map (10,963 starts). Ghidra itself is unchanged (its inline scripts are disabled, and recreating the function
 by hand gives the same split). With that, `translate` completes: 11,061 functions, data init and build shards written.
 
@@ -610,6 +610,26 @@ back from `0x80392200`: `00 01 00 00 ...` (LEFT) and `01 00 00 00 ...` (A), erro
 starts on NO; A on NO checks the card again ("Checking Memory Card in Slot A ..."), LEFT then A (YES) shows "Cancelled
 ... game data load.", which stays until a later press; after START and A the Bandai Namco Games logo follows
 (`build/logs/pad_prompt.png`, `pad_retry.png`, `pad_cancel.png`, `pad_logo.png`).
+
+### Taken over from the other recompilations (2026-12-23)
+
+- **Function map.** `build-function-map.mjs` no longer takes catch-block labels and other places inside a function for
+  function starts: 9,581 starts instead of 10,963 (1,382 removed, none added). `tools/find-functions.mjs` and
+  `tools/dol-match.mjs` are new; `rebind-runtime.mjs` leaves addresses marked `/*opga*/` in
+  shared files alone (no file needs the mark today). The translator recognises jump tables whose index was copied with `mr`.
+- **Disc reads complete later.** The asynchronous DVD reads queue their callback (`storage/dvd.cpp`,
+  `DVD_HLE_DrainCompletions`): the command block is BUSY when the call returns, as on the console, and the callback runs
+  when interrupts are delivered or the scheduler idles. Cancel and the status functions know the queue (`hle/opga/dvd.cpp`).
+- **Audio mix on its own thread.** `[audio] mix_worker` (default on; F10, "Mix audio on a worker thread") moves the AX
+  command list off the game thread (`ax_mix.cpp`). The voices are classified for the volume sliders on the game thread
+  first (`GcAxClassifyVoices`), because that reads the game's sound tables. On the
+  development PC the game thread spends 6.1 us per 5 ms sound frame on it in a battle instead of 18.2 us (0.24 % of a
+  core saved), and 5.4 instead of 11.7 us over a whole run; movie, music and speech match the disc as before (`m7-gate` 24/24).
+- **Setup reads the disc image itself** (`launcher/OpgaRecomp.Setup.Common/Disc`): ISO / GCM, CISO, GCZ, WIA, RVZ and
+  TGC. nodtool is no longer downloaded, bundled or run. The extracted tree is byte-identical to `nodtool extract` for each
+  of these formats.
+- The fatal-error dialog names the folder the log is really in; the native platform tests link statically, so they start
+  without llvm-mingw on `PATH`.
 
 ## Current blocker
 

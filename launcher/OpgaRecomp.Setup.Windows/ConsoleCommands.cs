@@ -108,9 +108,8 @@ internal static class ConsoleCommands
         {
             using var payload = PayloadArchive.OpenCurrent();
             var manifest = payload.ReadManifest();
-            var tool = payload.ExtractDiscTool(temp);
             reporter?.Progress(InstallStages.Validate, "Checking the GameCube disc image...", 10);
-            var header = InputValidation.ReadDiscHeaderAsync(tool, command.GamePath!).GetAwaiter().GetResult();
+            var header = InputValidation.ReadDiscHeader(command.GamePath!);
             var release = InputValidation.EnsureCompatibleDisc(header, manifest);
             if (reporter is null)
                 Console.Out.WriteLine($"{header.GameId} ({header.InternalName}, {header.Region}, revision " +
