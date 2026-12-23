@@ -13,7 +13,7 @@ Done in the scaffold:
 
 - **Identity.** Names, ids, the launcher (`OpgaRecomp.Setup.*`), the CMake target (`opga_recomp` → `opga-recomp.exe`),
   environment variables (`OPGA_*`), the log tag (`[opga]`), `.recomp.json` (system GameCube, serial `GOQEAF`) and the
-  version (`launcher/Directory.Build.props`, 1.1.0). Region facts in `runtime/include/guest_abi/guest_region.h`: game
+  version (`launcher/Directory.Build.props`, 1.2.0). Region facts in `runtime/include/guest_abi/guest_region.h`: game
   code `GOQE`, NTSC; MEM1 arena lo `0x8040E4A0` is derived from the stack top and **not confirmed**.
 - **Project inputs** `projects/opga/`: `recomp.yml` (DOL SHA-256, 24 MiB MEM1, r13 `0x803FFDA0`, r2 `0x80400FC0`, entry
   `0x80003154`), `ghidra_functions.txt` (9,209 functions, headless export of Ghidra project `opga`), `dsy_matches.txt`
