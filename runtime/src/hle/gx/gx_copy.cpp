@@ -1,6 +1,7 @@
 #include "hle/opga/milestones.h"
 // gx_copy.cpp - Framebuffer Copy Operations
 #include "gx_internal.h"
+#include "widescreen.h"
 
 #include "settings_overlay.h"
 
@@ -76,6 +77,12 @@ void RememberEfbCopyDestination(uint32_t addr, uint32_t size) {
 }
 
 } // namespace
+
+// Whether a texture at this address was written by GXCopyTex (a copy of the screen), for widescreen.cpp.
+bool IsEfbCopyDestination(uint32_t addr) {
+    std::lock_guard<std::mutex> guard(g_efbCopyDestinationsMutex);
+    return g_efbCopyDestinations.count(CanonicalizeGxMainRamAddress(addr)) != 0;
+}
 
 void InvalidateEfbCopyDestinationsForRange(uint32_t addr, uint32_t size, int keepCopiesOfFrame) {
     if (size == 0) {
@@ -245,7 +252,10 @@ extern "C" void GX__CopyTex_8016fd74(uint32_t da, uint32_t c) {
 
     // Keep the source in guest EFB coordinates. Aurora maps it to the scaled
     // EFB exactly once, matching Dolphin's ConvertEFBRectangle path.
-    GXSetTexCopySrc(rawSrcLeft, rawSrcTop, rawSrcWidth, rawSrcHeight);
+    // Native widescreen (widescreen.h): a copy of part of the screen takes that part of the 4:3 layout.
+    uint32_t wideLeft = rawSrcLeft, wideWidth = rawSrcWidth;
+    Widescreen::AdjustCopySrc(wideLeft, wideWidth);
+    GXSetTexCopySrc((u16)wideLeft, rawSrcTop, (u16)wideWidth, rawSrcHeight);
     // EFB copies stay GPU-only except probe-sized ones (e.g. the 4x4 lens-flare depth probe),
     // which Aurora reads back asynchronously via efb_ram::schedule and land in guest RAM a frame
     // later. RISK: copies above the probe threshold, or on the offscreen list, are not

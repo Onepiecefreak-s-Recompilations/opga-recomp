@@ -18,9 +18,11 @@
 #include <windows.h>
 #endif
 
-// Viewport policy for the window: stretch, or a forced 4:3 / 16:9 picture (dynamic_aspect.cpp).
+// Viewport policy for the window and the picture's aspect: native widescreen at the window's shape or 16:9, or the
+// game's 4:3 picture (dynamic_aspect.cpp, widescreen.h).
 void ConfigureMkwDynamicAspect(bool widescreen, bool forceAspect, uint32_t surfaceWidth, uint32_t surfaceHeight);
 void SetMkwForceAspect(bool enabled);
+void SetMkwWidescreen(bool enabled);
 void UpdateMkwDynamicAspectSurface(uint32_t surfaceWidth, uint32_t surfaceHeight);
 inline std::atomic_bool g_mkwDynamicAspectSurfacePending{false};
 

@@ -74,6 +74,10 @@ extern "C" void aurora_wait_for_frame_worker() { ++g_frameJoins; }
 namespace settings_overlay {
 void Draw() noexcept { ++g_overlayDraws; }
 } // namespace settings_overlay
+// Native widescreen (hle/opga/widescreen.cpp) is not linked: copy sources stay as the game gives them.
+namespace Widescreen {
+void AdjustCopySrc(uint32_t&, uint32_t&) {}
+} // namespace Widescreen
 
 namespace {
 namespace stub = aurora::gfx::testing;

@@ -655,6 +655,44 @@ starts on NO; A on NO checks the card again ("Checking Memory Card in Slot A ...
 - `tools/run.ps1` and `tools/instance.mjs` turn the quicker start off for the timed routes of the check tools
   (`run.ps1 -QuickStart`, or a `[game]` table in the extra TOML, keeps it).
 
+### Native widescreen: opga-recomp issue 6 (2026-12-29)
+
+- `runtime/src/hle/opga/widescreen.cpp` (`include/widescreen.h`), on with `[video] widescreen = true` (the default); F10 > Graphics > Aspect ratio "Widescreen" / "4:3" switches at once. `OPGA_HLE_WIDESCREEN=0` keeps the stretched 4:3 picture.
+- `runtime/src/dynamic_aspect.cpp` gives the picture's aspect: the window's shape under the stretch policy, 16:9 with Force aspect ratio, 4:3 when Aspect ratio is 4:3. Its header no longer names OPUA.
+- **Method.** At `GXSetProjection` (`hle/gx/gx_transform.cpp`) row 0 of the projection is multiplied by s = (4/3) / aspect.
+  - Every 3D camera gets a wider view at the same vertical field of view.
+  - The 0-1 2D layout, the sprite camera (menu sprites, the Sofdec movie) and the 9.2-unit menu models land together in a centred 4:3 box.
+  - Scissors and copy sources smaller than the screen move into the box (`gx_copy.cpp`).
+- **Full-width scopes**, inside which nothing is scaled: `BattleShadow::RenderCasters` `800A5C4C` (the receivers' texture projection is built outside GX), `GcGlare::DrawFilter` `8014CE2C`, `GcOutline::Draw` (in `model_outline.cpp`), and full-screen fills drawn by:
+  - `DrawPrim::DrawRectSize` `802DBC64`, `DrawTextureAt` `802DBEB4`, `SnDraw::DrawTiledRect` `80154444`, `SnDraw::DrawGridSprite` `801567F0` (the battle pause menu's dim), `KSSprite::DrawPicture` `801C8488`;
+  - a fill is a rect that spans the 4:3 screen and has no texture, a copy of the screen, or a texture of at most 32 x 32.
+- `KSSprite::Draw` `801C5CE4` cuts menu pictures (type 1) at the box edge. Models are drawn later by the 3D pass, so a scissor there does not reach them ^[inferred].
+- The menu pointer maps the picture to the layout (`Widescreen::PictureToLayoutX`), and `tools/mouse-menus-check.mjs` points in layout fractions.
+- Game facts: vault `entities/menu-framework` "Widescreen: projections, passes and full-screen draws".
+- **Checked** with `node tools/widescreen-check.mjs` (Versus route, 854 x 480 against 4:3 640 x 480, outline on; shots in `build/logs/widescreen/`):
+  - battles fill the 16:9 window (edge eighths covered 1.00 / 1.00) with the HUD in the centred box, shadows at the feet and the outline on the silhouettes;
+  - menus are centred and unstretched, with the sea / fire backgrounds to the edges;
+  - logos, fades and the black loading transition cover the window;
+  - the opening movie is 4:3 with bars (`movie_44.png`);
+  - the 4:3 run gives the old picture;
+  - the log names the scale (`[opga] widescreen: picture aspect 1.779, layout scale 0.749 (native wide)`);
+  - the battle pause menu's dim covers the whole width (`build/logs/mouse/pause_104.png`);
+  - the platform tests pass.
+- **Known differences.**
+  - The title's "Press START" sign stays visible right of the box in the main menu. It is a part of the title layout model (KSTopMenu work +0x25F8, a type 2 sprite in `KSTopMenu::DrawFront` `801CDC90`), and models are not cut at the box. A clip around `DrawFront` was tried and had no effect.
+  - Battle objects the game culls with its 4:3 frustum may appear late at the wide edges (not seen in the runs).
+  - Options > Adjust Screen moves only the VI origin, which aurora never applied, so it still has no visible effect.
+  - HUD parts are not anchored to the screen edges (the issue's optional item).
+  - A window narrower than 4:3 shows the stretched 4:3 picture.
+- Also checked:
+  - The sea map, reached with pad presses (START, A x8) at 1280 x 720, is wide, with the header and help line centred 4:3. Islands beyond the old edge are visible, and the pointer finds nodes inside and outside the 4:3 box (`pointed at item 3` at layout x 0.97-1.05; `build/logs/widescreen/seamap/`).
+  - `runtime/tests/gx_copy_tests.cpp` (CI-only `opga_gx_sync_tests`, with a stub for `Widescreen::AdjustCopySrc`) compiles (`-fsyntax-only` with that target's flags on the live sources).
+  - The Treasure viewer works through the passing treasure / treasurelists mouse cases.
+- Not covered by a run:
+  - Special-attack and support cut-ins (the glare filter, `CharaScene` captures): with Skill Gauge Full, scripted L + (A / B) inputs fired none.
+  - Sea-map events.
+  - A scripted click of the F10 Aspect ratio combo.
+
 ## Current blocker
 
 None that stops the run.
@@ -668,6 +706,7 @@ None that stops the run.
    game. Restart the guest instead (callers 802599A0, 800053E0, 8000312C).
 4. Confirm the map's SDK span ends (801F5438, 80231254, 802B8434, 802BBB9C) and `memcpy` in Ghidra project `opga`.
 5. Confirm the MEM1 arena lo in OPGA's OSInit (`guest_region.h`).
+6. `tools/mouse-menus-check.mjs` cases adventure, seamap, seaport and fighter fail (2026-12-29). They fail the same way with `OPGA_HLE_WIDESCREEN=0` and the check from before issue 6: the left clicks at 34-43 s do not advance Luffy's intro text pages, so the sea map is never reached (`build/logs/mouse-old/seamap_68.png`). The other 12 cases pass with native widescreen. Find what keeps the clicks from the text pages (the pointer capturing the left button after the captain select ^[inferred]), then check the sea map pointer under native widescreen.
 
 ## Temporary debug edits
 

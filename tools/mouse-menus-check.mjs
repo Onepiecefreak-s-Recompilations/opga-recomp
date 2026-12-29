@@ -6,8 +6,9 @@
 // Each case is one windowed run of build/native/opga-recomp.exe through tools/run.ps1 with the quicker start, on a copy
 // of the developer's memory card (build/native/UserData/USA is moved aside and put back afterwards, so the run cannot
 // change it). Input goes in as SDL events (OPGA_INPUT_SCRIPT): MOVE_<x>_<y> moves the mouse to window pixels,
-// MOUSE_LEFT clicks, KEY_<name> presses a key. The window is 1280 x 720 and the game's picture fills it, so a point at
-// fraction (fx, fy) of the picture is window pixel (1280 fx, 720 fy).
+// MOUSE_LEFT clicks, KEY_<name> presses a key. The window is 1280 x 720 and the game's picture fills it. With native
+// widescreen (on, as by default) the game's 0-1 layout is the 4:3 box in the middle (s = (4/3) / (16/9) = 0.75), so a
+// point at layout fraction (fx, fy) is window pixel (1280 (0.5 + (fx - 0.5) s), 720 fy).
 // The runtime logs every menu the pointer meets ("mouse: menu <name> <work> selected <n> items i:x0,y0,x1,y1 ..."), every
 // item pointed at and every click; a case passes when all of its expected log lines appear, in order.
 // Artifacts: build/logs/mouse/<case>.log and <case>_<s>.png.
@@ -21,7 +22,8 @@ const OUT = path.join(ROOT, 'build', 'logs', 'mouse');
 const USA = path.join(ROOT, 'build', 'native', 'UserData', 'USA');
 const BACKUP = `${USA}.mouse-backup`;
 const W = 1280, H = 720;
-const at = (fx, fy) => `MOVE_${Math.round(W * fx)}_${Math.round(H * fy)}`;
+const S = (4 / 3) / (W / H);
+const at = (fx, fy) => `MOVE_${Math.round(W * (0.5 + (fx - 0.5) * S))}_${Math.round(H * fy)}`;
 
 // t: seconds after start. expect: regexes that must match log lines in this order.
 export const CASES = {
@@ -202,7 +204,7 @@ function runCase(name) {
   const script = c.script.map((s) => (s.split(':').length === 2 ? `${s}:0.1` : s)).join(';');
   const p = spawnSync('powershell', ['-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'run.ps1'),
     '-Seconds', String(c.seconds), '-ShotAt', c.shots.join(','), '-QuickStart',
-    '-ConfigExtra', `[video]\nwindow_width = ${W}\nwindow_height = ${H}\nforce_aspect = false\n${c.config ?? ''}`], {
+    '-ConfigExtra', `[video]\nwindow_width = ${W}\nwindow_height = ${H}\nwidescreen = true\nforce_aspect = false\n${c.config ?? ''}`], {
     cwd: ROOT, encoding: 'utf8', windowsHide: true,
     env: { ...process.env, OPGA_INPUT_SCRIPT: script, OPGA_PAD_ISOLATE: '', OPGA_PAD_SCRIPT: '', ...(c.env ?? {}) },
   });

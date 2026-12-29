@@ -1,6 +1,7 @@
 // gx_transform.cpp - Viewport, Projection, and Matrix Functions
 #include "isa/big_endian.h"
 #include "gx_internal.h"
+#include "widescreen.h"
 
 namespace {
     static inline void SwapBeF32ArrayToHost(const uint32_t* srcBe, float* dst, size_t count) {
@@ -38,15 +39,28 @@ namespace {
 // Viewport and scissor go to aurora in guest EFB coordinates, mapped to the active render target
 // exactly once inside gx::map_logical_viewport/map_logical_scissor. A prior VI origin/scale
 // transform double-transformed menu viewports and broke 640x480 overscan, so it was removed.
+// Native widescreen (widescreen.h): the game's values stay in g_viewportState; aurora gets them with the x range
+// moved for the wide picture.
+void GxSendViewport(const float* v) {
+    float l = v[0], w = v[2];
+    Widescreen::AdjustViewport(l, w);
+    const float t = v[1], h = v[3], nz = v[4], fz = v[5];
+    GxWorker::Run([=] { GXSetViewport(l, t, w, h, nz, fz); });
+}
+
 extern "C" void GX__SetViewportJitter_80173378(float l, float t, float w, float h, float nz, float fz, uint32_t f) {
     g_viewportState[0]=l; g_viewportState[1]=t; g_viewportState[2]=w; g_viewportState[3]=h; g_viewportState[4]=nz; g_viewportState[5]=fz;
-    GxWorker::Run([=] { GXSetViewportJitter(l, t, w, h, nz, fz, f); });
+    Widescreen::NoteViewport(g_viewportState);
+    float wl = l, ww = w;
+    Widescreen::AdjustViewport(wl, ww);
+    GxWorker::Run([=] { GXSetViewportJitter(wl, t, ww, h, nz, fz, f); });
 }
 PPC_NATIVE_OVERRIDE_VOID(80216F94 /*mkw:80173378*/, GX__SetViewportJitter_80173378, (float l, float t, float w, float h, float nz, float fz, uint32_t f), (l, t, w, h, nz, fz, f));
 
 extern "C" void GX__SetViewport_801733b4(float l, float t, float w, float h, float nz, float fz) {
     g_viewportState[0]=l; g_viewportState[1]=t; g_viewportState[2]=w; g_viewportState[3]=h; g_viewportState[4]=nz; g_viewportState[5]=fz;
-    GxWorker::Run([=] { GXSetViewport(l, t, w, h, nz, fz); });
+    Widescreen::NoteViewport(g_viewportState);
+    GxSendViewport(g_viewportState);
 }
 PPC_NATIVE_OVERRIDE_VOID(80216FEC /*mkw:801733B4*/, GX__SetViewport_801733b4, (float l, float t, float w, float h, float nz, float fz), (l, t, w, h, nz, fz));
 
@@ -66,6 +80,12 @@ PPC_NATIVE_OVERRIDE_VOID(802170AC /*mkw:801734E0*/, GX__SetScissorBoxOffset_8017
 // Scissor
 // ============================================================================
 
+// The game's scissor with its x range moved for native widescreen (widescreen.h).
+void GxSendScissor(uint32_t l, uint32_t t, uint32_t w, uint32_t h) {
+    Widescreen::AdjustScissor(l, w);
+    GxWorker::Run([l, t, w, h] { GXSetScissor(l, t, w, h); });
+}
+
 extern "C" void GX__SetScissor_80173430(uint32_t l, uint32_t t, uint32_t w, uint32_t h) {
     g_scissorLeft=(int32_t)l; g_scissorTop=(int32_t)t; g_scissorWidth=(int32_t)w; g_scissorHeight=(int32_t)h;
     try { uint32_t gd=Memory::Read32(kGXDataPtrAddr); if(gd){
@@ -78,7 +98,8 @@ extern "C" void GX__SetScissor_80173430(uint32_t l, uint32_t t, uint32_t w, uint
     // No viewport replay here: aurora recomputes viewport and scissor together
     // on every scissor change (set_logical_scissor -> apply_logical_render_state),
     // so re-issuing the current viewport would be duplicate work.
-    GxWorker::Run([l, t, w, h] { GXSetScissor(l, t, w, h); });
+    Widescreen::NoteScissor(l, t, w, h);
+    GxSendScissor(l, t, w, h);
 }
 PPC_NATIVE_OVERRIDE_VOID(80217034 /*mkw:80173430*/, GX__SetScissor_80173430, (uint32_t l, uint32_t t, uint32_t w, uint32_t h), (l, t, w, h));
 
@@ -86,10 +107,19 @@ PPC_NATIVE_OVERRIDE_VOID(80217034 /*mkw:80173430*/, GX__SetScissor_80173430, (ui
 // Projection
 // ============================================================================
 
+// Sends a projection with the widescreen adjustment (widescreen.h); the projection vector keeps the game's own.
+void GxSendProjection(const float* m16, uint32_t pt) {
+    std::array<float, 16> mtx{};
+    std::copy(m16, m16 + 16, mtx.begin());
+    Widescreen::AdjustProjection(mtx.data());
+    GxWorker::Run([mtx, pt]() mutable { GXSetProjection(mtx.data(), (GXProjectionType)pt); });
+}
+
 extern "C" void GX__SetProjection_8017301c(uint32_t ma, uint32_t pt) {
     const uint32_t* raw=(const uint32_t*)GuestToHostPtr(ma, 64); float m[16];
     SwapBeF32ArrayToHost(raw, m, 16);
-    GxWorker::Run([mtx = std::to_array(m), pt]() mutable { GXSetProjection(mtx.data(), (GXProjectionType)pt); });
+    Widescreen::NoteProjection(m, pt);
+    GxSendProjection(m, pt);
     UpdateProjectionVectorFromMatrix(m, (GXProjectionType)pt);
 }
 PPC_NATIVE_OVERRIDE_VOID(80216C4C /*mkw:8017301C*/, GX__SetProjection_8017301c, (uint32_t ma, uint32_t pt), (ma, pt));
@@ -100,7 +130,8 @@ extern "C" void GX__SetProjectionv_80173080(uint32_t pa) {
     GXProjectionType pt=(v[0]!=0.f)?GX_ORTHOGRAPHIC:GX_PERSPECTIVE;
     float m[16]={0.f}; m[0]=v[1]; m[5]=v[3]; m[10]=v[5]; m[11]=v[6];
     if(pt==GX_PERSPECTIVE){ m[2]=v[2]; m[6]=v[4]; m[14]=-1.f; } else { m[3]=v[2]; m[7]=v[4]; m[15]=1.f; }
-    GxWorker::Run([mtx = std::to_array(m), pt]() mutable { GXSetProjection(mtx.data(), pt); });
+    Widescreen::NoteProjection(m, pt);
+    GxSendProjection(m, pt);
     UpdateProjectionVectorFromProjV(v);
 }
 PPC_NATIVE_OVERRIDE_VOID(80216CF0 /*mkw:80173080*/, GX__SetProjectionv_80173080, (uint32_t pa), (pa));

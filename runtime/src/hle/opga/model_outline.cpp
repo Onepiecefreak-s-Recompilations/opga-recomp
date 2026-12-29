@@ -17,6 +17,7 @@
 #include "guest_function_imports.h"
 #include "hle/opga/opga_hle_switch.h"
 #include "runtime_config.h"
+#include "widescreen.h"
 
 #include <atomic>
 
@@ -41,6 +42,9 @@ extern "C" void OpgaModelOutline_Draw(CpuContext* ctx) {
     constexpr uint32_t kAddress = 0x802E13F8;  // MAP.txt g_GcOutline__Draw
     static const bool hle = OpgaHleEnabled("OPGA_HLE_MODEL_OUTLINE");
     if (hle && !ModelOutline::Enabled()) return;
+    // The pass copies the whole screen and draws it back with a 0..512 x 0..448 ortho: under native widescreen both
+    // must span the whole wide picture (widescreen.h).
+    Widescreen::FullWidthScope wide;
     GuestFunctions::NextTranslation(kAddress)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x802E13F8, OpgaModelOutline_Draw, "OpgaModelOutline_Draw");

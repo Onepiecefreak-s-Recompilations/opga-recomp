@@ -140,6 +140,13 @@ green-brown line around characters and other models (a screen pass over the fram
 **F10 > Graphics > Outline around models**, or `model_outline = true` under `[video]`, brings the original look back
 at once (`runtime/src/hle/opga/model_outline.cpp`).
 
+**Native widescreen** (not in the game; on by default). Battles, the sea map, events and the 3D backgrounds of menus
+are drawn at the window's own shape with a wider view to the sides, not as a stretched 4:3 picture. Menus, the battle
+HUD and other flat pictures keep their 4:3 proportions in the middle; full-screen fades, shadows and the outline cover the
+whole window, and the opening movie stays 4:3 with bars. **F10 > Graphics > Aspect ratio** switches between
+Widescreen and 4:3 at once (`widescreen` under `[video]`); with **Force aspect ratio** the picture is kept at 16:9 or
+4:3 with black bars (`runtime/src/hle/opga/widescreen.cpp`; check: `node tools/widescreen-check.mjs`).
+
 **An in-game settings bar.** Press **F10** in the game window for the runtime settings bar: resolution, graphics
 (display mode, aspect ratio, VSync, FPS counter, the outline around models, edge smoothing (4x multisample
 anti-aliasing, on by default, `msaa` under `[video]`), and the graphics API: Automatic, Direct3D 12, Direct3D 11 or Vulkan on Windows; edge smoothing and

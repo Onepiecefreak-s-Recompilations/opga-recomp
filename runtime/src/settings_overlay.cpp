@@ -686,22 +686,29 @@ void DrawEdgeSmoothingSetting() {
 
 void DrawGraphicsSettings() {
     g_displayMode = static_cast<int>(aurora_get_display_mode());
-    if (ImGui::BeginCombo("Aspect ratio (restart required)", g_widescreen ? "16:9" : "4:3")) {
-        if (ImGui::Selectable("16:9", g_widescreen)) {
+    if (ImGui::BeginCombo("Aspect ratio", g_widescreen ? "Widescreen" : "4:3")) {
+        if (ImGui::Selectable("Widescreen", g_widescreen)) {
             g_widescreen = true;
+            SetMkwWidescreen(true);
             RuntimeConfigFile::SetWidescreen(true);
         }
         if (ImGui::Selectable("4:3", !g_widescreen)) {
             g_widescreen = false;
+            SetMkwWidescreen(false);
             RuntimeConfigFile::SetWidescreen(false);
         }
         ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Widescreen: battles and other 3D scenes fill the window; menus and the HUD stay 4:3 in the middle.\n"
+                          "4:3: the game's own picture. The window's starting size follows this at the next start.");
     }
     if (ImGui::Checkbox("Force aspect ratio", &g_forceAspect)) {
         SetMkwForceAspect(g_forceAspect);
         RuntimeConfigFile::SetForceAspect(g_forceAspect);
     }
-    ImGui::TextDisabled("Keep the current aspect ratio with black bars when the window has another shape.");
+    ImGui::TextDisabled(g_widescreen ? "Keep 16:9 with black bars when the window has another shape."
+                                     : "Keep 4:3 with black bars when the window has another shape.");
     ImGui::Separator();
     static constexpr const char* kDisplayModes[] = {
         "Windowed",

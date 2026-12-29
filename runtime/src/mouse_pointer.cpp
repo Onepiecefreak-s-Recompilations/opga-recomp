@@ -12,6 +12,7 @@
 #include "input_mapping.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "widescreen.h"
 
 #include <aurora/aurora.h>
 #include <aurora/imgui.h>
@@ -111,7 +112,10 @@ bool ToPicture(float windowX, float windowY, float& x, float& y) {
     if (width <= 0.0f || height <= 0.0f) return false;
     x = (windowX - g_pictureLeft.load(std::memory_order_relaxed)) / width;
     y = (windowY - g_pictureTop.load(std::memory_order_relaxed)) / height;
-    return x >= 0.0f && x < 1.0f && y >= 0.0f && y < 1.0f;
+    const bool inside = x >= 0.0f && x < 1.0f && y >= 0.0f && y < 1.0f;
+    // Native widescreen draws the game's 0-1 layout in the middle of a wider picture (widescreen.h).
+    x = Widescreen::PictureToLayoutX(x);
+    return inside;
 }
 
 bool MenuRecent() {
