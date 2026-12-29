@@ -43,10 +43,13 @@
 //   The logo scene ends with the clear colour (0, 0, 0, 0) (KSLogo::StateHoldSofdecLogo 8017A5D8 and its per-frame
 //   VideoSys::SetClearColor 8025A0E8); when the logos are skipped this sets the same.
 //
+// The card wrappers also run the adventure auto save's part (adventure_save_hooks.h): one native per address.
+//
 // Addresses: projects/opga/MAP.txt; work offsets read in Ghidra project opga (vault entities/memory-card-dialogs.md
 // and entities/boot-and-title.md). OPGA_TRACE_QUICK_START=1 logs every text, step and card state the flows pass.
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "hle/opga/adventure_save_hooks.h"
 #include "hle/opga/guest_call.h"
 #include "memory.h"
 #include "ppc_runtime.h"
@@ -185,7 +188,11 @@ extern "C" void OpgaQuickStart_CardCreate(CpuContext* ctx) {
     } else if (mode == kSaveMode && g_saveStarting) {
         g_run = CardRun{true, kSaveKind};
         RT_LOG(RT_TAG_HLE) << "quick start: creating a new save without the memory-card window" << std::endl;
+    } else {
+        // Any other card task (the game's own auto saves are mode 3 too): not ours.
+        g_run.active = false;
     }
+    AdventureSaveHooks::CardCreated(mode, ctx->gpr[3]);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8007C488, OpgaQuickStart_CardCreate, "OpgaQuickStart_CardCreate");
 
@@ -193,6 +200,7 @@ extern "C" void OpgaQuickStart_CardUpdate(CpuContext* ctx) {
     constexpr uint32_t kAddress = 0x8007BB60;
     const uint32_t work = ctx->gpr[3];
     const uint32_t mode = work != 0 ? Memory::Read32(work + kCardMode) : 0;
+    AdventureSaveHooks::CardUpdateBefore(work);
     const bool ours = g_run.active && work != 0 && Memory::Read32(kFlowKind) == g_run.kind &&
                       (g_run.kind == kBootKind ? mode == kBootMode && Memory::Read32(work + kCardSlot) == 0
                                                : mode == kSaveMode);
@@ -218,6 +226,7 @@ extern "C" void OpgaQuickStart_CardUpdate(CpuContext* ctx) {
         }
     }
     GuestFunctions::NextTranslation(kAddress)(ctx);
+    AdventureSaveHooks::CardUpdateAfter(work);
     if (!ours || Memory::Read32(kFlowKind) != g_run.kind) return;
     const uint32_t text = Memory::Read32(kFlowText);
     if (text <= 1) {  // finished: 0 without data, 1 with

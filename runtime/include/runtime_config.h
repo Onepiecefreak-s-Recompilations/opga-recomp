@@ -74,6 +74,8 @@ struct RuntimeUserConfig {
     std::optional<bool> autoLoadSave;
     std::optional<bool> skipLogos;
     std::optional<bool> skipOpeningMovie;
+    // [game] adventure_auto_save: saves during Grand Adventure (hle/opga/adventure_save.cpp). Off by default.
+    std::optional<bool> adventureAutoSave;
     std::optional<bool> showFps;
     // [video] model_outline: the dark line the game draws around models (hle/opga/model_outline.cpp). Off by default.
     std::optional<bool> modelOutline;
@@ -359,7 +361,12 @@ inline void EnsureConfigFile() {
               "# power-on (the title screen still plays it when left alone).\n"
               "auto_load_save = true\n"
               "skip_logos = true\n"
-              "skip_opening_movie = true\n\n"
+              "skip_opening_movie = true\n"
+              "# Auto Save during Grand Adventure: with the game's own Options > Auto\n"
+              "# Save on, the adventure (map progress included) is also saved after each\n"
+              "# battle once the sea map is back, after moving to a new area and after an\n"
+              "# adventure is cleared. \"Saving\" shows in a corner meanwhile; no windows.\n"
+              "adventure_auto_save = false\n\n"
               "[discord]\n"
               "# Rich Presence talks only to a locally-running Discord client.\n"
               "# Off until client_id is set: put a Discord application ID there\n"
@@ -505,6 +512,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.autoLoadSave = FindConfigValue<bool>(document, "game", "auto_load_save");
     config.skipLogos = FindConfigValue<bool>(document, "game", "skip_logos");
     config.skipOpeningMovie = FindConfigValue<bool>(document, "game", "skip_opening_movie");
+    config.adventureAutoSave = FindConfigValue<bool>(document, "game", "adventure_auto_save");
 
     config.keyboardPort = FindConfigInt(document, "keyboard", "port");
     config.keyboardCameraDrag = FindConfigValue<std::string>(document, "keyboard", "camera_drag");
@@ -1024,6 +1032,16 @@ inline bool SetSkipLogos(bool value) {
     return WriteSetting("game", "skip_logos", value ? "true" : "false");
 }
 
+// Auto Save during Grand Adventure (hle/opga/adventure_save.cpp, opga-recomp issue 5). Off by default.
+inline bool AdventureAutoSave(bool fallback = false) {
+    return Get().adventureAutoSave.value_or(fallback);
+}
+
+inline bool SetAdventureAutoSave(bool value) {
+    Mutable().adventureAutoSave = value;
+    return WriteSetting("game", "adventure_auto_save", value ? "true" : "false");
+}
+
 inline bool SkipOpeningMovie(bool fallback = true) {
     return Get().skipOpeningMovie.value_or(fallback);
 }
@@ -1151,6 +1169,9 @@ inline void LogLoadedConfig() {
             }
             if (config.skipLogos) {
                 std::cout << " skip_logos=" << (*config.skipLogos ? "true" : "false");
+            }
+            if (config.adventureAutoSave) {
+                std::cout << " adventure_auto_save=" << (*config.adventureAutoSave ? "true" : "false");
             }
             if (config.skipOpeningMovie) {
                 std::cout << " skip_opening_movie=" << (*config.skipOpeningMovie ? "true" : "false");

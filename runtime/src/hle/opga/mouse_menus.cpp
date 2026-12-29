@@ -23,6 +23,7 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "hle/opga/adventure_save_hooks.h"
 #include "hle/opga/guest_call.h"
 #include "input_mapping.h"
 #include "memory.h"
@@ -329,7 +330,7 @@ Rect SpriteRect(uint32_t sprite) {
 // select, status, special games, level-up stats. Work +8 bit 0 input locked, bit 1 the screen feeds the input word;
 // +0xC bit 3 moving; items +0x8D74 (0x2C each), count +0xAFD4, items per column +0xAFD8, selected +0xAFE0.
 void MenuCursorView(uint32_t work) {
-    if ((R32(work + 8) & 1) != 0) return;
+    if ((R32(work + 8) & 1) != 0 || Claimed(work)) return;
     View v;
     v.name = "MenuCursorView";
     v.key = work;
@@ -496,6 +497,45 @@ void StageSelect(uint32_t work) {
     const uint32_t list = work + 0x2250;
     Claim(list);
     CellListView(list, 3, PxX(48), PxY(56));
+}
+
+// ------------------------------------------------------------------------------------------- adventure fighter select
+
+// KSAdvPartySel (vault adventure-menus "Fighter select"; r3 = work). The fighter step (80180EC0) reads A from the
+// trigger word and runs only while work +0x10 != 0. Its KSMenuCursor task is *(work + 0x10C), the list work at task
+// +0x14. The screen draws the portraits itself, so the list's own label sprites stay at (0, 0): the hit areas are the
+// portrait circles, about 0.09 x 0.125 of the frame around the items' cursor positions (+0x1C / +0x20; 2 columns of 4,
+// 0.105 / 0.15 apart in the crew pick; never wider than the spacing, for the 24-fighter RESET list of the same state).
+// The costume and support steps keep their labels on their lists (MenuCursorView).
+void PartySelFighter(uint32_t work) {
+    if (R32(work + 0x10) == 0) return;
+    const uint32_t list = R32(R32(work + 0x10C) + 0x14);
+    if (!Ok(list, 0xB000)) return;
+    Claim(list);
+    if ((R32(list + 8) & 1) != 0) return;
+    const int count = std::clamp(S32(list + 0xAFD4), 0, 48);
+    const int group = S32(list + 0xAFD8);
+    View v;
+    v.name = "PartySelFighter";
+    v.key = list;
+    v.ports = 1;
+    float w = 0.1f, h = 0.13f;
+    const auto at = [&](int i) { return list + 0x8D74 + 0x2C * static_cast<uint32_t>(i); };
+    for (int i = 0; i < count; ++i) {
+        for (int j = i + 1; j < count; ++j) {
+            const float dx = std::fabs(RF(at(i) + 0x1C) - RF(at(j) + 0x1C)), dy = std::fabs(RF(at(i) + 0x20) - RF(at(j) + 0x20));
+            if (dy < 0.01f && dx > 0.01f) w = std::min(w, dx);
+            if (dx < 0.01f && dy > 0.01f) h = std::min(h, dy);
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        const int32_t state = S32(at(i) + 8);
+        v.items.push_back(state == 0 || state == 4 ? Rect{} : Centered(RF(at(i) + 0x1C), RF(at(i) + 0x20), w, h));
+    }
+    v.selected = S32(list + 0xAFE0);
+    v.idle = (R32(list + 0xC) & 8) == 0;
+    v.step = [count, group](int from, int to) { return GroupStep(from, to, count, group, group > 0 && count > group); };
+    Drive(v);
 }
 
 // ------------------------------------------------------------------------------------------------ battle pause menu
@@ -955,6 +995,16 @@ void BeforePadRead() {
         const bool paused = (R32(R32(0x803F85A0) + 0x180) & 2) != 0;
         MousePointer::SetFighting(battle != 0 && !paused);
     }
+    // OPGA_TEST_RESET_OPEN=1 (testing, tools/mouse-menus-check.mjs reset): marks all 24 fighters of save record 0
+    // (*(0x803F85F0)) as having joined a crew (+0xD3A + 0x34 c; vault save-record), so the captain select's RESET list
+    // opens on a card where nobody has joined yet. Memory only; the save is not touched.
+    static const bool resetOpen = [] { const char* e = std::getenv("OPGA_TEST_RESET_OPEN"); return e && e[0] == '1'; }();
+    if (resetOpen) {
+        const uint32_t record = R32(0x803F85F0);
+        if (Ok(record, 0x2300)) {
+            for (uint32_t c = 0; c < 24; ++c) W8(record + 0xD3A + 0x34 * c, 1);
+        }
+    }
     MousePointer::BeforePadRead();
 }
 
@@ -973,6 +1023,7 @@ extern "C" void OpgaMouse_MenuCursor(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x801C19DC, OpgaMouse_MenuCursor, "OpgaMouse_MenuCursor");
 
 extern "C" void OpgaMouse_SeaMap(CpuContext* ctx) {
+    if (AdventureSaveHooks::SeaMapFrame(ctx, ctx->gpr[3])) return;  // an adventure auto save is running
     if (MousePointer::Enabled() && SeaMap(ctx, ctx->gpr[3])) return;
     GuestFunctions::NextTranslation(0x801A4AE4)(ctx);
 }
@@ -995,6 +1046,12 @@ extern "C" void OpgaMouse_StageSelect(CpuContext* ctx) {
     GuestFunctions::NextTranslation(0x801C9CCC)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x801C9CCC, OpgaMouse_StageSelect, "OpgaMouse_StageSelect");
+
+extern "C" void OpgaMouse_PartySelFighter(CpuContext* ctx) {
+    if (MousePointer::Enabled()) PartySelFighter(ctx->gpr[3]);
+    GuestFunctions::NextTranslation(0x80180EC0)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80180EC0, OpgaMouse_PartySelFighter, "OpgaMouse_PartySelFighter");
 
 extern "C" void OpgaMouse_Pause(CpuContext* ctx) {
     if (MousePointer::Enabled()) PauseMenu(ctx->gpr[3]);

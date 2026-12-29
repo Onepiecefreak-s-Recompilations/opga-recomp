@@ -23,6 +23,7 @@
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "timebase_contract.h"
+#include "adventure_save.h"
 #include "cheats_menu.h"
 
 // Global flag to suppress SEH reporting during static constructor execution
@@ -471,9 +472,11 @@ void SystemBridge::SeedLowMemDefaults(const Memory::Config& config) {
         g_dvdFstReservedBase = mem1End - kDvdFstReserveSize;
         const uint32_t mem1ArenaHi = g_dvdFstReservedBase;
         entries.push_back({0x80000028u, mem1Size, "Physical memory size", true});
-        // The Cheats pause-menu item keeps its flags and label textures at the start of the arena: OSInit takes
-        // ArenaLo from here (801F57DC-801F57FC), so the game's heaps begin after that block.
-        const uint32_t arenaLo = CheatsMenu::Enabled() ? kMem1ArenaLoDefault + CheatsMenu::kBlockSize : kMem1ArenaLoDefault;
+        // The Cheats pause-menu item keeps its flags and label textures at the start of the arena, and the adventure
+        // auto save its "Saving" texture after that: OSInit takes ArenaLo from here (801F57DC-801F57FC), so the game's
+        // heaps begin after those blocks.
+        const uint32_t arenaLo = kMem1ArenaLoDefault + (CheatsMenu::Enabled() ? CheatsMenu::kBlockSize : 0u) +
+                                 (AdventureSave::Enabled() ? AdventureSave::kBlockSize : 0u);
         entries.push_back({0x80000030u, arenaLo, "Arena lo", true});
         entries.push_back({0x80000034u, mem1ArenaHi, "Arena hi", true});
         entries.push_back({0x800000F0u, mem1Size, "Simulated memory size", true});

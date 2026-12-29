@@ -122,6 +122,19 @@ three set to `false` the start is the game's own (`runtime/src/hle/opga/quick_st
 - `skip_opening_movie`: leaves out the opening movie at power-on, so the game goes to the title screen. The title
   still plays the movie when left alone for 30 seconds, as in the game.
 
+**Auto Save during Grand Adventure** (not in the game; off by default). The game saves an adventure only when you pick
+Save on the map menu, and its own Auto Save never runs on the sea map. With `adventure_auto_save = true` under `[game]`
+in `Config.toml`, and the game's own **Options > Auto Save** on, the runtime also saves the adventure, map progress
+included, the way the map menu's Save does:
+- after each battle, once you are back on the sea map;
+- after moving to another area (the next sea chart, or an area picked on the World Map);
+- after a cleared adventure, when the credits return to the main menu (where the game itself skips its Auto Save).
+
+It uses the normal save file and shows no questions: the word "Saving" appears in the bottom right corner, in the
+game's own font and drawn by the game, until the save is done. A memory-card problem (no card, no free space, a write
+error) still shows the game's own memory-card window. With the setting off, the game saves as it always did
+(`runtime/src/hle/opga/adventure_save.cpp`; check: `node tools/adventure-save-check.mjs all`).
+
 **No dark outline around characters** (a choice the game does not offer). The GameCube version draws a thin dark
 green-brown line around characters and other models (a screen pass over the frame's alpha). It is off by default;
 **F10 > Graphics > Outline around models**, or `model_outline = true` under `[video]`, brings the original look back

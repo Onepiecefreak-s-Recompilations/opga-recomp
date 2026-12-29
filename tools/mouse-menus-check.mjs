@@ -169,6 +169,30 @@ export const CASES = {
       '34:MOUSE_LEFT', '37:MOUSE_LEFT', '40:MOUSE_LEFT', '43:MOUSE_LEFT', `52:${at(0.62, 0.31)}`, '52.5:MOUSE_LEFT'],
     expect: [/mouse: menu SeaMap/, /SeaMap \w+ click on item 1/, /SeaMap \w+ accepts item 1/],
   },
+  // Grand Adventure's RESET list (KSAdvPartySel mode 1, the fighter step of the battle's fighter select): a click on
+  // RESET in the captain row, then pointing at fighters (only pointing: A there asks to erase a fighter's data). RESET
+  // opens only when some fighter has joined a crew: OPGA_TEST_RESET_OPEN=1 marks all of them, in memory only.
+  reset: {
+    env: { OPGA_TEST_RESET_OPEN: '1' },
+    seconds: 46, shots: [33, 37, 41],
+    script: ['14:KEY_Return', `18:${at(0.25, 0.29)}`, '18.5:MOUSE_LEFT', `24:${at(0.95, 0.84)}`, `24.5:${at(0.951, 0.84)}`,
+      '28.5:MOUSE_LEFT', `34:${at(0.3, 0.45)}`, `34.3:${at(0.301, 0.451)}`, `38:${at(0.5, 0.6)}`, `38.3:${at(0.501, 0.601)}`],
+    expect: [/SecondListView \w+ click on item 5/, /SecondListView \w+ accepts item 5/, /mouse: menu PartySelFighter \w+ selected 2 items 0:0\.021,0\.206,0\.105,0\.309 1:0\.021,0\.310/,
+      /PartySelFighter \w+ pointed at item 20 \(selected 2\)/],
+  },
+  // On into the port's battle: a click on its panel (a plain A), a click on Luffy's portrait in the fighter select
+  // (KSAdvPartySel: the screen draws the portraits, the hit areas are circles around the list's cursor positions), a
+  // click on his first costume ("1P"), and the battle loads.
+  fighter: {
+    seconds: 76, shots: [64, 69, 73],
+    script: ['14:KEY_Return', `18:${at(0.25, 0.29)}`, '18.5:MOUSE_LEFT', `28:${at(0.15, 0.84)}`, '28.5:MOUSE_LEFT',
+      '34:MOUSE_LEFT', '37:MOUSE_LEFT', '40:MOUSE_LEFT', '43:MOUSE_LEFT', `52:${at(0.62, 0.31)}`, '52.5:MOUSE_LEFT',
+      '57:MOUSE_LEFT', `60:${at(0.08, 0.3)}`, `60.3:${at(0.081, 0.301)}`, '63.5:MOUSE_LEFT', `66:${at(0.61, 0.33)}`,
+      `66.3:${at(0.611, 0.331)}`, '67.5:MOUSE_LEFT', `72:${at(0.98, 0.02)}`],
+    expect: [/mouse: menu PartySelFighter \w+ selected 0 items 0:0\.013,0\.193,0\.113,0\.323/,
+      /PartySelFighter \w+ click on item 0/, /PartySelFighter \w+ accepts item 0/, /MenuCursorView \w+ click on item 0/,
+      /MenuCursorView \w+ accepts item 0/],
+  },
 };
 
 function runCase(name) {
