@@ -145,3 +145,7 @@
 801f54bc	PPCMffpscr	mffs f31 / stfd / lwz r3,0xc(r1) (801f54c4-801f54cc)
 801f54dc	PPCMtfpscr	stw 0,r3 / lfd / mtfsf 0xff (801f54e8-801f54f4)
 801f5544	PPCSetFpNonIEEEMode	mtfsb1 fp_ni; blr
+802b8534	Mtx__MultVec	engine math library, not SDK PSMTXMultVec: r3 = destination (psq_st 802b855c), r4 = matrix, r5 = source vector (psq_l 802b8534)
+802b8588	Mtx__MultVecSR	engine math library, not SDK PSMTXMultVecSR: r3 = destination, r4 = matrix, r5 = source vector
+802bb814	Mtx44__Copy	engine math library, not SDK PSMTX44Copy: r3 = destination, r4 = source
+802bb858	Mtx44__Concat	engine math library, not SDK PSMTX44Concat: r3 = destination, r4 / r5 = operands
