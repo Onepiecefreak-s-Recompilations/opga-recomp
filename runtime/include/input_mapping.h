@@ -75,4 +75,10 @@ uint32_t LeftClicks();                 // left mouse button presses so far (the 
 // Adds the keyboard and mouse to a port's status. Once per PADRead for Port(). Returns true while an input is used.
 bool Apply(PADStatus& status);
 
+// The menu pointer (mouse_pointer.h). While captured, the left mouse button presses nothing: the pointer handles the
+// click itself. A press that is still held when the capture ends stays ignored until the button goes up.
+void SetLeftButtonCaptured(bool captured);
+// Presses GameCube buttons (PAD_BUTTON_* bits) for the next `reads` PADReads of Port(), beside whatever is held.
+void InjectButtons(uint16_t buttons, int reads);
+
 } // namespace InputMapping

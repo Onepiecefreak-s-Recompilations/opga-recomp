@@ -72,14 +72,29 @@ the port you want; a gamepad and the keyboard can share one. The keyboard and mo
 A left click also skips the credits, and so does the gamepad button that does the same as the left mouse button: A of the
 GameCube controller, or whatever you mapped there.
 
+**Point and click in menus** (not in the game). Move the mouse and an arrow appears over the game. Pointing at a menu item
+selects it the way the stick would (same sound, the game's own cursor moves there), a left click on it accepts it, and a
+click beside the items does nothing. The right button is still B and the wheel still scrolls. This works in the main
+menu, Options, Grand Battle and its settings, character, costume, support and stage select, the battle pause menu (its
+choices, the Cheats item and the Command Chart's page arrows), Grand Adventure (captain select, the sea map's ports,
+the map menu, World Map, crew and party screens, level-up), name and password input, Treasure, Card Collection (cards
+and page corners) and the YES / NO windows. Lists that keep the chosen line in the middle and scroll (Treasure > Music,
+the voice, gallery and costume lists) are not moved by pointing: a click picks a line and the wheel scrolls. The arrow
+hides in fights and as soon as a key or a gamepad is used, and screens with nothing to choose (story text, "press A")
+keep the left click as A. The menus follow the controller port
+the keyboard and mouse drive (F10 > Controls; most menus read controller 1). Turn it off with `mouse_menus = false`
+under `[game]` in `Config.toml` (`runtime/src/mouse_pointer.cpp`, `runtime/src/hle/opga/mouse_menus.cpp`; checked
+by `node tools/mouse-menus-check.mjs all`). The arrow was drawn for this feature by
+[Melad1590](https://github.com/Melad1590).
+
 The middle mouse button alone presses nothing: the game has no lock-on. Esc is START only while the F10 menu is closed;
 with it open, Esc closes it. While the F10 menu is open the game sees an idle controller. The keyboard layout is saved
 under `[keyboard]` in `Config.toml`; a gamepad's layout is saved per controller model, and the ports in
 `controller_ports.dat`, both beside it. Rumble follows the game's own vibration calls and can be switched off.
 
-**Button icons that match your controls.** The Pause Menu's Command Chart and the Secret Attack clash show what you
-really press: the key, mouse button or gamepad button that is mapped to each GameCube button. There are icons for every
-key of a QWERTY or QWERTZ keyboard (the letters follow the keyboard layout set in the system), the mouse, and Xbox,
+**Button icons that match your controls.** The Pause Menu's Command Chart, the Secret Attack clash and the help
+line of Treasure's character viewer (Rotate, Costume, Zoom, Return) show what you really press: the key, mouse button
+or gamepad button that is mapped to each GameCube button. There are icons for every key of a QWERTY or QWERTZ keyboard (the letters follow the keyboard layout set in the system), the mouse, and Xbox,
 PlayStation, GameCube, Switch (Pro Controller, Switch 2 Pro, Joy-Cons as a pair or one held sideways) and Steam (both
 Steam Controllers, Steam Deck) controllers. While Steam runs it may hand a Steam Controller to the game as an Xbox pad,
 which then shows Xbox icons. They change at once when you remap a button, and follow the device used last on player 1's
@@ -107,9 +122,14 @@ three set to `false` the start is the game's own (`runtime/src/hle/opga/quick_st
 - `skip_opening_movie`: leaves out the opening movie at power-on, so the game goes to the title screen. The title
   still plays the movie when left alone for 30 seconds, as in the game.
 
+**No dark outline around characters** (a choice the game does not offer). The GameCube version draws a thin dark
+green-brown line around characters and other models (a screen pass over the frame's alpha). It is off by default;
+**F10 > Graphics > Outline around models**, or `model_outline = true` under `[video]`, brings the original look back
+at once (`runtime/src/hle/opga/model_outline.cpp`).
+
 **An in-game settings bar.** Press **F10** in the game window for the runtime settings bar: resolution, graphics
-(display mode, aspect ratio, VSync, FPS counter, edge smoothing (4x multisample anti-aliasing, on by default, `msaa`
-under `[video]`), and the graphics API: Automatic, Direct3D 12, Direct3D 11 or Vulkan on Windows; edge smoothing and
+(display mode, aspect ratio, VSync, FPS counter, the outline around models, edge smoothing (4x multisample
+anti-aliasing, on by default, `msaa` under `[video]`), and the graphics API: Automatic, Direct3D 12, Direct3D 11 or Vulkan on Windows; edge smoothing and
 the graphics API are used from the next start), controls (ports, button mapping, button icons,
 setting up a gamepad SDL does not recognise, vibration) and audio (Master, Music for background music, jingles and
 the movie, Sound Effects for menu, battle and field sounds, Voices for spoken lines, and Mute). Changes go to

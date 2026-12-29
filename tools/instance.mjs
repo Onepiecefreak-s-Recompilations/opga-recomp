@@ -15,6 +15,7 @@ export function prepareInstance(name, configExtra = '', video = '') {
   fs.mkdirSync(path.join(dir, 'UserData', 'Cache'), { recursive: true });
   for (const f of fs.readdirSync(NATIVE)) if (f === 'opga-recomp.exe' || f.endsWith('.dll') || f === 'dsp_coef.bin') fs.linkSync(path.join(NATIVE, f), path.join(dir, f));
   fs.cpSync(path.join(NATIVE, 'button_icons'), path.join(dir, 'button_icons'), { recursive: true });
+  if (fs.existsSync(path.join(NATIVE, 'pointer'))) fs.cpSync(path.join(NATIVE, 'pointer'), path.join(dir, 'pointer'), { recursive: true });
   const cache = path.join(NATIVE, 'UserData', 'Cache');
   if (fs.existsSync(cache)) for (const f of fs.readdirSync(cache)) if (/\.db/.test(f)) fs.copyFileSync(path.join(cache, f), path.join(dir, 'UserData', 'Cache', f));
   fs.writeFileSync(path.join(dir, 'portable.txt'), 'test instance (tools/instance.mjs)\n');

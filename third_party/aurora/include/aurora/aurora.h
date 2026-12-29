@@ -76,6 +76,19 @@ typedef struct {
   float scale;
 } AuroraWindowSize;
 
+/**
+ * Where the last presented game picture (the display copy) sits on the presentation surface, in surface pixels:
+ * the picture's rectangle and the surface size it was placed on. Letterbox and pillarbox bars lie outside it.
+ */
+typedef struct {
+  float left;
+  float top;
+  float width;
+  float height;
+  uint32_t surface_width;
+  uint32_t surface_height;
+} AuroraPresentViewport;
+
 typedef struct SDL_Window SDL_Window;
 typedef struct AuroraEvent AuroraEvent;
 
@@ -216,6 +229,8 @@ void aurora_set_timescale(float scale);
 
 SDL_Window* aurora_get_window();
 AuroraWindowSize aurora_get_window_size();
+/** The placement of the last presented picture; false before the first frame. Safe from any thread. */
+bool aurora_get_present_viewport(AuroraPresentViewport* out);
 
 AuroraBackend aurora_get_backend();
 const AuroraBackend* aurora_get_available_backends(size_t* count);

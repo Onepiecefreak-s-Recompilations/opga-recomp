@@ -234,6 +234,16 @@ function(mkw_configure_product target)
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${MKW_BUTTON_ICONS_DIR}"
             "$<TARGET_FILE_DIR:${target}>/button_icons" VERBATIM)
 
+    # The menu pointer's arrow (runtime/src/mouse_pointer.cpp), drawn for this feature by the reporter of issue 4.
+    set(MKW_POINTER_DIR "${MKW_RUNTIME_SOURCE_DIR}/assets/pointer")
+    if(NOT EXISTS "${MKW_POINTER_DIR}/opga-cursor.png")
+        message(FATAL_ERROR "Missing menu pointer: ${MKW_POINTER_DIR}/opga-cursor.png")
+    endif()
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:${target}>/pointer"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${MKW_POINTER_DIR}"
+            "$<TARGET_FILE_DIR:${target}>/pointer" VERBATIM)
+
 endfunction()
 
 if(MKW_PLATFORM_WINDOWS)

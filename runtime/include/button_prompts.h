@@ -9,10 +9,11 @@
 #include <string_view>
 
 // Button icons: which picture stands for which key, mouse button or gamepad button, and the game's own button prompts
-// (the Command Chart glyphs and the Secret Attack clash) redrawn with the icons of what is bound to each GameCube
-// button. The icons are one sheet, button_icons/ beside the executable (runtime/assets/button_icons in the source
-// tree, drawn by tools/button-icons/gen.cs); no game art is shipped. A clash label keeps the word
-// of the game's texture; its button ring is drawn anew around the shape of the button shown.
+// (the Command Chart glyphs, the C stick and Z glyphs of Treasure's character viewer, and the Secret Attack clash)
+// redrawn with the icons of what is bound to each GameCube button. The icons are one sheet, button_icons/ beside the
+// executable (runtime/assets/button_icons in the source tree, drawn by tools/button-icons/gen.cs); no game art is
+// shipped. A clash label keeps the word of the game's texture; its button ring is drawn anew around the shape of the
+// button shown.
 //
 // The prompts follow port 1 (or the first port something is plugged into) and change while the game runs: with every
 // binding, and between keyboard and gamepad with the device used last. A GameCube controller with its own layout keeps

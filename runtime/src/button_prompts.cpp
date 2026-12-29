@@ -55,10 +55,11 @@ Image g_sheet;
 std::unordered_map<std::string, Icon> g_icons;
 std::string g_setting = "auto";
 
-// The Command Chart glyphs: 24x24 C4 textures (vault: references/button-prompt-textures).
+// The Command Chart glyphs and the help-line glyphs of Treasure's character viewer (C Rotate, Z Costume): 24x24 C4
+// textures (vault: references/button-prompt-textures).
 struct Glyph {
     const char* texture;
-    Control control;  // StickUp stands for the whole control stick
+    Control control;  // StickUp stands for the whole control stick, CStickUp for the whole C stick
 };
 constexpr Glyph kGlyphs[] = {
     {"tex1_24x24_45d73a530136423a_0fb003bf81a12e7a_8.png", Control::A},
@@ -67,7 +68,10 @@ constexpr Glyph kGlyphs[] = {
     {"tex1_24x24_e6969393b7c68547_600f9afdbf844c7f_8.png", Control::L},
     {"tex1_24x24_78eaf880e8168fc8_de58e716380c0dbf_8.png", Control::R},
     {"tex1_24x24_7b7e39d2282804af_100702b8978ddb9e_8.png", Control::StickUp},
+    {"tex1_24x24_6220f32a95944c1d_6bacbc6a9c73c7a7_8.png", Control::CStickUp},
+    {"tex1_24x24_9bf193698aff5477_cc139ae26470b4c6_8.png", Control::Z},
 };
+constexpr bool IsStick(Control control) { return control == Control::StickUp || control == Control::CStickUp; }
 
 // The one-colour letters the game pulses over the clash icons.
 struct Overlay {
@@ -449,6 +453,11 @@ PadInput UnpluggedPadInput(std::string_view style, Control control)
     case Control::StickDown: return axis(SDL_GAMEPAD_AXIS_LEFTY);
     case Control::StickLeft: return axis(SDL_GAMEPAD_AXIS_LEFTX, true);
     case Control::StickRight: return axis(SDL_GAMEPAD_AXIS_LEFTX);
+    case Control::Z: return button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    case Control::CStickUp: return axis(SDL_GAMEPAD_AXIS_RIGHTY, true);
+    case Control::CStickDown: return axis(SDL_GAMEPAD_AXIS_RIGHTY);
+    case Control::CStickLeft: return axis(SDL_GAMEPAD_AXIS_RIGHTX, true);
+    case Control::CStickRight: return axis(SDL_GAMEPAD_AXIS_RIGHTX);
     default: return {};
     }
 }
@@ -469,21 +478,24 @@ std::string ControlIcon(const Source& source, Control control)
 std::vector<std::string> PromptIcons(const Source& source, Control control)
 {
     constexpr Control kStick[] = {Control::StickUp, Control::StickDown, Control::StickLeft, Control::StickRight};
+    constexpr Control kCStick[] = {Control::CStickUp, Control::CStickDown, Control::CStickLeft, Control::CStickRight};
     const bool gameCube = source.device == Device::Gamepad && source.style == "gc";
-    if (control != Control::StickUp) {
+    if (!IsStick(control)) {
         const std::string icon = ControlIcon(source, control);
         if (gameCube && icon == GameCubeIconName(control)) return {};
         return {icon};
     }
+    // The game's own stick on a GameCube controller: the left one for the control stick, the right one for the C stick.
+    const char* const ownSide = control == Control::StickUp ? "left" : "right";
     std::vector<std::string> icons;
-    for (const Control direction : kStick) icons.push_back(ControlIcon(source, direction));
+    for (const Control direction : control == Control::StickUp ? kStick : kCStick) icons.push_back(ControlIcon(source, direction));
     if (source.device == Device::Gamepad) {
         // All four directions of one stick: the picture of that stick.
         for (const std::string side : {"left", "right"}) {
             for (const std::string family : {"pad ", "gc ", "switchmini ", "steam1 "}) {
                 const std::string stick = family + side;
                 if (icons == std::vector<std::string>{stick + "y-", stick + "y+", stick + "x-", stick + "x+"}) {
-                    if (gameCube && side == "left") return {};
+                    if (gameCube && side == ownSide) return {};
                     return {stick + "stick*"};
                 }
             }
@@ -708,8 +720,10 @@ void Update()
     const bool gameArt = g_setting == "gamecube";
     const auto icons = [&](Control control) { return gameArt ? std::vector<std::string>{} : PromptIcons(source, control); };
     std::string shown;
-    for (const Control control : {Control::A, Control::B, Control::X, Control::Y, Control::L, Control::R, Control::StickUp}) {
-        shown += std::string(shown.empty() ? "" : ", ") + (control == Control::StickUp ? "stick" : InputMapping::ControlName(control)) + "=";
+    for (const Control control : {Control::A, Control::B, Control::X, Control::Y, Control::Z, Control::L, Control::R, Control::StickUp,
+                                  Control::CStickUp}) {
+        const char* name = control == Control::StickUp ? "stick" : control == Control::CStickUp ? "C stick" : InputMapping::ControlName(control);
+        shown += std::string(shown.empty() ? "" : ", ") + name + "=";
         const auto names = icons(control);
         if (names.empty()) shown += "game";
         for (size_t i = 0; i < names.size(); ++i) shown += (i != 0 ? "/" : "") + names[i];

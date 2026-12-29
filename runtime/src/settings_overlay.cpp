@@ -7,6 +7,8 @@
 #include "input_bindings.h"
 #include "input_mapping.h"
 #include "pad_mapping.h"
+#include "model_outline.h"
+#include "mouse_pointer.h"
 #include "audio_categories.h"
 #include "hle/audio/ax_dsp.h"
 #include "runtime_config.h"
@@ -802,6 +804,12 @@ void DrawGraphicsSettings() {
     if (ImGui::Checkbox("Show FPS", &g_showFps)) {
         RuntimeConfigFile::SetShowFps(g_showFps);
     }
+    bool modelOutline = ModelOutline::Enabled();
+    if (ImGui::Checkbox("Outline around models", &modelOutline)) {
+        ModelOutline::SetEnabled(modelOutline);
+        RuntimeConfigFile::SetModelOutline(modelOutline);
+    }
+    ImGui::TextDisabled("The game's thin dark line around characters. Off by default.");
     ImGui::Separator();
     DrawGraphicsApiSetting();
 }
@@ -1075,8 +1083,9 @@ bool IsMouseActivity(const SDL_Event& event) {
 // Runs on the thread that pumps SDL events (the same one that calls Draw), so
 // the SDL cursor calls are safe here.
 void UpdateCursorAutoHide() {
-    const bool shouldHide =
-        !g_topBarVisible && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;
+    // The menu pointer (mouse_pointer.h) replaces the system cursor while it is drawn.
+    const bool shouldHide = !g_topBarVisible && (Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay ||
+                                                 MousePointer::Shown());
     if (shouldHide == g_cursorHidden) {
         return;
     }
@@ -1153,6 +1162,7 @@ void HandleEvents(const AuroraEvent* events) noexcept {
             InputMapping::Release();
         }
         controller_mapping_wizard::HandleSdlEvent(ev->sdl);
+        MousePointer::OnEvent(ev->sdl);
         if (IsMouseActivity(ev->sdl)) {
             g_lastMouseActivity = Clock::now();
         }
@@ -1206,6 +1216,8 @@ void ReleaseControllers() noexcept {
 void Draw() noexcept {
     // ImGui is only touched on this thread; the render worker replays a frozen copy.
     PersistDisplayModeIfChanged();
+    MousePointer::Draw(g_topBarVisible || g_exitPromptOpen || controller_mapping_wizard::IsActive() ||
+                       StartupScreenVisible());
     UpdateCursorAutoHide();
     UpdateBootShaderState();
     if (!StartupScreenVisible()) {

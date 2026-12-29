@@ -291,6 +291,12 @@ try {
             throw "Button icons beside the executable are missing: $buttonIcons"
         }
         Copy-Item -LiteralPath $buttonIcons -Destination (Join-Path $OutputDirectory 'button_icons') -Recurse
+        # The menu pointer's arrow (runtime/src/mouse_pointer.cpp).
+        $pointer = Join-Path $build 'pointer'
+        if (-not (Test-Path -LiteralPath $pointer -PathType Container)) {
+            throw "Menu pointer beside the executable is missing: $pointer"
+        }
+        Copy-Item -LiteralPath $pointer -Destination (Join-Path $OutputDirectory 'pointer') -Recurse
         $redist = Join-Path $Toolkit 'Redist'
         if (Test-Path -LiteralPath $redist -PathType Container) {
             Get-ChildItem -LiteralPath $redist -Filter '*.dll' -File |

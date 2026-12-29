@@ -68,11 +68,15 @@ struct RuntimeUserConfig {
     std::optional<int32_t> keyboardPort;
     std::optional<std::string> keyboardCameraDrag;
     std::optional<bool> cheatsMenu;
+    // [game] mouse_menus: the menu pointer (mouse_pointer.h, hle/opga/mouse_menus.cpp). On by default.
+    std::optional<bool> mouseMenus;
     // [game] auto_load_save / skip_logos / skip_opening_movie: the quicker start (hle/opga/quick_start.cpp).
     std::optional<bool> autoLoadSave;
     std::optional<bool> skipLogos;
     std::optional<bool> skipOpeningMovie;
     std::optional<bool> showFps;
+    // [video] model_outline: the dark line the game draws around models (hle/opga/model_outline.cpp). Off by default.
+    std::optional<bool> modelOutline;
     std::optional<float> audioVolume;
     std::optional<float> audioMusicVolume;
     std::optional<float> audioSoundEffectsVolume;
@@ -307,6 +311,9 @@ inline void EnsureConfigFile() {
               "# Edge smoothing (multisample anti-aliasing): 1 = off, 4 = 4x. Read once, at startup.\n"
               "msaa = 4\n"
               "show_fps = true\n"
+              "# The dark green-brown line the game draws around characters and other\n"
+              "# models. Off by default; true keeps the original look.\n"
+              "model_outline = false\n"
               "# Dolphin-style custom textures. When enabled, the renderer indexes\n"
               "# texture_replacements/ next to this file at startup and substitutes\n"
               "# any tex1_<W>x<H>_<hash>[_<tlut hash>]_<format>.dds or .png it finds\n"
@@ -315,8 +322,9 @@ inline void EnsureConfigFile() {
               "# replacement would need. Both are read once, at startup.\n"
               "texture_replacements = false\n"
               "texture_dumps = false\n"
-              "# Button prompts: the Command Chart glyphs and the Secret Attack clash\n"
-              "# icons show what is bound to the GameCube buttons (F10 > Controls).\n"
+              "# Button prompts: the Command Chart glyphs, the Secret Attack clash\n"
+              "# icons and the help line of Treasure's character viewer show what is\n"
+              "# bound to the GameCube buttons (F10 > Controls).\n"
               "# button_prompts: auto (the device used last), keyboard, xbox,\n"
               "# playstation, switch, steam or gamecube. Your own texture_replacements win over them.\n"
               "# keyboard_prompts = false keeps the game's own art for good.\n"
@@ -340,6 +348,9 @@ inline void EnsureConfigFile() {
               "# Knockdown, Always Defense Break for player 1, Infinite time; not in the\n"
               "# game). Read once, at startup.\n"
               "cheats_menu = true\n"
+              "# Point and click in menus: an arrow follows the mouse, pointing at an\n"
+              "# item selects it and a left click on it accepts it (hidden in fights).\n"
+              "mouse_menus = true\n"
               "# Quicker start. auto_load_save loads the save at power-on without the\n"
               "# memory-card windows; with no save, or a corrupt one, it deletes the\n"
               "# corrupt file and creates a new save; any other problem with the card\n"
@@ -484,11 +495,13 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
         }
     }
     config.showFps = FindConfigValue<bool>(document, "video", "show_fps");
+    config.modelOutline = FindConfigValue<bool>(document, "video", "model_outline");
     config.textureReplacements = FindConfigValue<bool>(document, "video", "texture_replacements");
     config.textureDumps = FindConfigValue<bool>(document, "video", "texture_dumps");
     config.keyboardPrompts = FindConfigValue<bool>(document, "video", "keyboard_prompts");
     config.buttonPrompts = FindConfigValue<std::string>(document, "video", "button_prompts");
     config.cheatsMenu = FindConfigValue<bool>(document, "game", "cheats_menu");
+    config.mouseMenus = FindConfigValue<bool>(document, "game", "mouse_menus");
     config.autoLoadSave = FindConfigValue<bool>(document, "game", "auto_load_save");
     config.skipLogos = FindConfigValue<bool>(document, "game", "skip_logos");
     config.skipOpeningMovie = FindConfigValue<bool>(document, "game", "skip_opening_movie");
@@ -776,6 +789,11 @@ inline bool SetShowFps(bool value) {
     return WriteSetting("video", "show_fps", value ? "true" : "false");
 }
 
+inline bool SetModelOutline(bool value) {
+    Mutable().modelOutline = value;
+    return WriteSetting("video", "model_outline", value ? "true" : "false");
+}
+
 inline bool RumbleEnabled(bool fallback = true) {
     return Get().rumbleEnabled.value_or(fallback);
 }
@@ -946,6 +964,11 @@ inline bool ShowFps(bool fallback = true) {
     return Get().showFps.value_or(fallback);
 }
 
+// The outline around models (hle/opga/model_outline.cpp). Off by default (opga-recomp issue 4).
+inline bool ModelOutline(bool fallback = false) {
+    return Get().modelOutline.value_or(fallback);
+}
+
 inline bool TextureReplacements(bool fallback = false) {
     return Get().textureReplacements.value_or(fallback);
 }
@@ -975,6 +998,11 @@ inline bool SetButtonPrompts(std::string value) {
 // The Cheats item in the battle pause menu (hle/opga/cheats_menu.cpp). On by default.
 inline bool CheatsMenu(bool fallback = true) {
     return Get().cheatsMenu.value_or(fallback);
+}
+
+// Point and click in menus (mouse_pointer.h, hle/opga/mouse_menus.cpp). On by default (opga-recomp issue 4).
+inline bool MouseMenus(bool fallback = true) {
+    return Get().mouseMenus.value_or(fallback);
 }
 
 // The quicker start (hle/opga/quick_start.cpp). All three on by default.
@@ -1106,11 +1134,17 @@ inline void LogLoadedConfig() {
             if (config.showFps) {
                 std::cout << " show_fps=" << (*config.showFps ? "true" : "false");
             }
+            if (config.modelOutline) {
+                std::cout << " model_outline=" << (*config.modelOutline ? "true" : "false");
+            }
             if (config.textureReplacements) {
                 std::cout << " texture_replacements=" << (*config.textureReplacements ? "true" : "false");
             }
             if (config.cheatsMenu) {
                 std::cout << " cheats_menu=" << (*config.cheatsMenu ? "true" : "false");
+            }
+            if (config.mouseMenus) {
+                std::cout << " mouse_menus=" << (*config.mouseMenus ? "true" : "false");
             }
             if (config.autoLoadSave) {
                 std::cout << " auto_load_save=" << (*config.autoLoadSave ? "true" : "false");

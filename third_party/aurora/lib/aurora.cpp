@@ -36,6 +36,7 @@
 
 #include <SDL3/SDL_filesystem.h>
 #include <magic_enum.hpp>
+#include <mutex>
 
 #include "system_info.hpp"
 #include "tracy/Tracy.hpp"
@@ -53,6 +54,11 @@ constexpr Module Log{"aurora"};
 using webgpu::g_device;
 using webgpu::g_queue;
 using webgpu::g_surface;
+
+// Where the last presented picture sits on the surface (aurora_get_present_viewport); written by end_frame on the
+// game thread, read by the host UI thread.
+std::mutex g_presentViewportMutex;
+AuroraPresentViewport g_presentViewport{};
 
 std::atomic<bool> g_metalfxRequested{false};
 std::atomic<bool> g_metalfxSupported{false};
@@ -514,6 +520,17 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
           ? webgpu::calculate_present_viewport_for_aspect(surfaceWidth, surfaceHeight, presentAspect)
           : webgpu::calculate_present_viewport(surfaceWidth, surfaceHeight, presentSource.size.width,
                                                presentSource.size.height);
+  {
+    std::lock_guard lock(g_presentViewportMutex);
+    g_presentViewport = AuroraPresentViewport{
+        .left = viewport.left,
+        .top = viewport.top,
+        .width = viewport.width,
+        .height = viewport.height,
+        .surface_width = surfaceWidth,
+        .surface_height = surfaceHeight,
+    };
+  }
 
   wgpu::BindGroup rmlBindGroup;
   bool rmlOverlay = false;
@@ -838,6 +855,19 @@ SDL_Window* aurora_get_window() { return aurora::window::get_sdl_window(); }
 
 AuroraWindowSize aurora_get_window_size() {
   return aurora::window::get_sdl_window() != nullptr ? aurora::window::get_window_size() : AuroraWindowSize{};
+}
+
+bool aurora_get_present_viewport(AuroraPresentViewport* out) {
+#ifdef AURORA_ENABLE_GX
+  if (out == nullptr) {
+    return false;
+  }
+  std::lock_guard lock(aurora::g_presentViewportMutex);
+  *out = aurora::g_presentViewport;
+  return out->width > 0.f && out->height > 0.f && out->surface_width > 0 && out->surface_height > 0;
+#else
+  return false;
+#endif
 }
 
 AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }

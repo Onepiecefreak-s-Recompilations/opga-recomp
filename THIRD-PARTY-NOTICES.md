@@ -26,6 +26,13 @@ Aurora itself vendors:
   (shagkur) and Dave Murphy (WinterMute). `third_party/aurora/lib/card/SRAM.hpp`.
   Source: <https://github.com/devkitPro/libogc>
 
+### Menu pointer arrow
+
+`runtime/assets/pointer/opga-cursor.png` (48 x 48), the arrow of the menu pointer (`runtime/src/mouse_pointer.cpp`),
+was drawn for this feature by [Melad1590](https://github.com/Melad1590) and given to the project in
+[issue 4](https://github.com/Onepiecefreak-s-Recompilations/opga-recomp/issues/4). It is copied beside the executable
+(`pointer/`).
+
 ### Dolphin Emulator data files - GPL-2.0-or-later
 
 Copyright (c) 2003+ Dolphin Emulator Project.

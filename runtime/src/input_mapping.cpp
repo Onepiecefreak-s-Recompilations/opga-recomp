@@ -73,11 +73,19 @@ struct HeldState {
     uint32_t leftClicks = 0;
 } g_held;
 
+// The menu pointer's hold on the left button (SetLeftButtonCaptured) and the buttons it presses (InjectButtons). Set and
+// read on the game thread, around PADRead.
+bool g_leftCaptured = false;
+bool g_leftIgnored = false;  // captured now, or a press that began while captured and is still held
+uint16_t g_injected = 0;
+int g_injectedReads = 0;
+
 bool Pressed(HostInput input)
 {
     switch (input.kind) {
     case HostInput::Kind::Key: return g_held.keys[input.code] || g_held.tappedKeys[input.code];
     case HostInput::Kind::MouseButton:
+        if (input.code == SDL_BUTTON_LEFT && g_leftIgnored) return false;
         return g_held.buttons[input.code] || g_held.tappedButtons[input.code];
     case HostInput::Kind::Wheel: return g_held.wheelPulse > 0 && g_held.wheelDirection == input.code;
     case HostInput::Kind::None: break;
@@ -340,10 +348,28 @@ void Release()
 
 uint32_t LeftClicks() { return g_held.leftClicks; }
 
+void SetLeftButtonCaptured(bool captured) { g_leftCaptured = captured; }
+
+void InjectButtons(uint16_t buttons, int reads)
+{
+    g_injected = buttons;
+    g_injectedReads = reads;
+}
+
 bool Apply(PADStatus& status)
 {
     AdvanceWheel();
+    const bool leftDown = g_held.buttons[SDL_BUTTON_LEFT] || g_held.tappedButtons[SDL_BUTTON_LEFT];
+    g_leftIgnored = g_leftCaptured || (g_leftIgnored && leftDown);
     bool used = false;
+    if (g_injectedReads > 0) {
+        status.button |= g_injected;
+        // L and R all the way down, as a key does: the game reads the analog travel beside the click.
+        if ((g_injected & PAD_TRIGGER_L) != 0) status.triggerL = 255;
+        if ((g_injected & PAD_TRIGGER_R) != 0) status.triggerR = 255;
+        used = true;
+        if (--g_injectedReads == 0) g_injected = 0;
+    }
     for (size_t c = 0; c < static_cast<size_t>(Control::StickUp); ++c) {
         if (!Pressed(static_cast<Control>(c))) continue;
         status.button |= kControls[c].button;
