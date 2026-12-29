@@ -48,6 +48,29 @@ int main() {
         const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "graphics_api.toml");
         if (!Require(!config.graphicsApi, "an unknown graphics API was accepted")) return 1;
     }
+    for (const uint32_t samples : {1u, 4u}) {
+        std::istringstream input("[video]\nmsaa = " + std::to_string(samples) + "\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "msaa.toml");
+        if (!Require(config.msaa == std::optional<uint32_t>{samples}, "a supported msaa value was not loaded")) return 1;
+    }
+    for (const char* value : {"0", "2", "8", "-4", "true"}) {
+        std::istringstream input("[video]\nmsaa = " + std::string(value) + "\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "msaa.toml");
+        if (!Require(!config.msaa, "an unsupported msaa value was accepted")) return 1;
+    }
+    {
+        std::istringstream input("[game]\nauto_load_save = false\nskip_logos = true\nskip_opening_movie = false\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "quick_start.toml");
+        if (!Require(config.autoLoadSave == std::optional<bool>{false} && config.skipLogos == std::optional<bool>{true} &&
+                         config.skipOpeningMovie == std::optional<bool>{false},
+                     "the quick start settings were not loaded")) return 1;
+    }
+    {
+        std::istringstream input("[game]\nauto_load_save = 1\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "quick_start.toml");
+        if (!Require(!config.autoLoadSave && !config.skipLogos, "a quick start setting that is not a boolean was accepted"))
+            return 1;
+    }
     {
         std::istringstream input("[video]\nmetalfx_spatial_upscaling = true\n");
         const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "enabled.toml");

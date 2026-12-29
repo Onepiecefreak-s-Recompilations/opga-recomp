@@ -631,6 +631,30 @@ starts on NO; A on NO checks the card again ("Checking Memory Card in Slot A ...
 - The fatal-error dialog names the folder the log is really in; the native platform tests link statically, so they start
   without llvm-mingw on `PATH`.
 
+### Edge smoothing and a quicker start: opga-recomp issue 3 (2026-12-28)
+
+- **Edge smoothing**: `[video] msaa` (1 or 4, default 4, F10 > Graphics "Edge smoothing", from the next start) is
+  passed to aurora's `AuroraConfig.msaa`; aurora already rendered the scene multisampled and resolved it before EFB
+  copies, peeks and the present. With MSAA aurora turns asynchronous readback off; OPGA's EFB copies (frame captures,
+  the shadow copy, R8 colour, and the filter) are colour copies on the GPU path, so nothing depends on it.
+  Checked on D3D12 (1x and 4x), D3D11 and Vulkan (4x): the m9 Versus route, the title (ship ropes continuous at 4x,
+  dashed at 1x; the 2D logo 0.2 % of pixels apart), the Sea Map with 120 FPS interpolation at a claimed 144 Hz,
+  `prompts-check.mjs game xbox360` (Command Chart and clash icons); no validation errors. Compatibility mode (`OPGA_TEST_COMPAT=1`) at 4x on all three: same route, no errors (`build/logs/issue3/msaa_compat`). Only 1x and 4x exist in WebGPU / Dawn; 2x and 8x were tried and dropped (Vulkan ends at startup). Logs and shots:
+  `build/logs/issue3/`.
+- **Quicker start**: `runtime/src/hle/opga/quick_start.cpp`, `[game] auto_load_save`, `skip_logos` and
+  `skip_opening_movie`, all on by default. Wraps `8007C488` / `8007BB60` (boot-load window hidden; answers given through
+  flow +0x10 / +0x14 for 0xF YES, 5 A, 0x2A YES, 0x2C A; text 4 ended at once; any other text shows the window),
+  `8016E938` (after a boot without data, starts a mode-3 card task, the game's auto save, that writes record 0 with
+  0x14 YES and 0x11 A answered) and `8006D934` (autoload result 0 passed on as 1 or 3, logo result 1 as 3; clear
+  colour (0,0,0,0) as the logo scene leaves it). Cases checked (`build/logs/issue3/quick2`, `OPGA_TRACE_QUICK_START=1`):
+  save (no window, title, save unchanged), no save (new save written, a second boot loads it silently), corrupt save
+  (deleted into `Card A/_deleted`, new save written, second boot loads it), all off (the game's own window, logos and
+  movie), movie only (logos, then the title), logos only (movie plays), a full card (2042-block filler: window with
+  0x21, nothing written), a broken card (128 files, aurora reports -6: window with the format question 0xA, nothing
+  formatted); the verifier added no card (`Card A` a file: window with 0x1F).
+- `tools/run.ps1` and `tools/instance.mjs` turn the quicker start off for the timed routes of the check tools
+  (`run.ps1 -QuickStart`, or a `[game]` table in the extra TOML, keeps it).
+
 ## Current blocker
 
 None that stops the run.

@@ -83,13 +83,17 @@ public static class RuntimeConfiguration
 
     /// <summary>
     /// The features setup turns on, written out so <c>Config.toml</c> shows them: the keyboard / mouse button prompts
-    /// (<c>[video] keyboard_prompts</c>) and the Cheats item in the battle pause menu (<c>[game] cheats_menu</c>).
+    /// (<c>[video] keyboard_prompts</c>), the Cheats item in the battle pause menu (<c>[game] cheats_menu</c>) and the
+    /// quicker start (<c>[game] auto_load_save</c>, <c>skip_logos</c>, <c>skip_opening_movie</c>).
     /// A key the file already has is left as it is, so a player who turned one off keeps it off across updates.
     /// </summary>
     public static readonly (string Section, string Key, bool Value)[] FeatureDefaults =
     [
         ("video", "keyboard_prompts", true),
-        ("game", "cheats_menu", true)
+        ("game", "cheats_menu", true),
+        ("game", "auto_load_save", true),
+        ("game", "skip_logos", true),
+        ("game", "skip_opening_movie", true)
     ];
 
     public static void EnsureFeatureDefaults(string configPath)

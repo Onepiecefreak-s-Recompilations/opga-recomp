@@ -603,8 +603,11 @@ internal static class SelfTests
             Directory.CreateDirectory(root);
             RuntimeConfiguration.EnsureFeatureDefaults(config);
             if (RuntimeConfiguration.GetBool(config, "video", "keyboard_prompts") != true ||
-                RuntimeConfiguration.GetBool(config, "game", "cheats_menu") != true)
-                throw new Exception("A new Config.toml did not get keyboard_prompts and cheats_menu turned on.");
+                RuntimeConfiguration.GetBool(config, "game", "cheats_menu") != true ||
+                RuntimeConfiguration.GetBool(config, "game", "auto_load_save") != true ||
+                RuntimeConfiguration.GetBool(config, "game", "skip_logos") != true ||
+                RuntimeConfiguration.GetBool(config, "game", "skip_opening_movie") != true)
+                throw new Exception("A new Config.toml did not get every feature default turned on.");
 
             File.WriteAllText(config,
                 "[video]\nwidescreen = true # mine\nkeyboard_prompts = false\n\n[audio]\nvolume = 0.5\n");

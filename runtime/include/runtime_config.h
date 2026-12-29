@@ -55,6 +55,8 @@ struct RuntimeUserConfig {
     std::optional<bool> vsync;
     std::optional<bool> gxWorker;
     std::optional<bool> disableCopyFilter;
+    // [video] msaa: samples per pixel of the scene framebuffer (1 = off, 4 = edge smoothing). Read once, at startup.
+    std::optional<uint32_t> msaa;
     std::optional<bool> textureReplacements;
     std::optional<bool> textureDumps;
     std::optional<bool> keyboardPrompts;
@@ -66,6 +68,10 @@ struct RuntimeUserConfig {
     std::optional<int32_t> keyboardPort;
     std::optional<std::string> keyboardCameraDrag;
     std::optional<bool> cheatsMenu;
+    // [game] auto_load_save / skip_logos / skip_opening_movie: the quicker start (hle/opga/quick_start.cpp).
+    std::optional<bool> autoLoadSave;
+    std::optional<bool> skipLogos;
+    std::optional<bool> skipOpeningMovie;
     std::optional<bool> showFps;
     std::optional<float> audioVolume;
     std::optional<float> audioMusicVolume;
@@ -151,6 +157,11 @@ inline bool IsSupportedGraphicsApi(std::string_view value) {
     static constexpr std::array<std::string_view, 4> values{"auto", "d3d12", "d3d11", "vulkan"};
 #endif
     return std::find(values.begin(), values.end(), value) != values.end();
+}
+
+// The F10 page offers Off (1) and 4x; WebGPU guarantees exactly these two sample counts on every adapter.
+inline bool IsSupportedMsaa(uint32_t value) {
+    return value == 1 || value == 4;
 }
 
 inline bool IsSupportedDisplayMode(std::string_view value) {
@@ -293,6 +304,8 @@ inline void EnsureConfigFile() {
               "# Runs GX command processing on its own thread. Read once, at startup.\n"
               "gx_worker = true\n"
               "disable_copy_filter = true\n"
+              "# Edge smoothing (multisample anti-aliasing): 1 = off, 4 = 4x. Read once, at startup.\n"
+              "msaa = 4\n"
               "show_fps = true\n"
               "# Dolphin-style custom textures. When enabled, the renderer indexes\n"
               "# texture_replacements/ next to this file at startup and substitutes\n"
@@ -326,7 +339,16 @@ inline void EnsureConfigFile() {
               "# A Cheats item in the battle pause menu (Infinite HP, Infinite Gauge, No\n"
               "# Knockdown, Always Defense Break for player 1, Infinite time; not in the\n"
               "# game). Read once, at startup.\n"
-              "cheats_menu = true\n\n"
+              "cheats_menu = true\n"
+              "# Quicker start. auto_load_save loads the save at power-on without the\n"
+              "# memory-card windows; with no save, or a corrupt one, it deletes the\n"
+              "# corrupt file and creates a new save; any other problem with the card\n"
+              "# still shows the windows. skip_logos leaves out the Bandai Namco,\n"
+              "# Ganbarion and CRI logos, skip_opening_movie the opening movie at\n"
+              "# power-on (the title screen still plays it when left alone).\n"
+              "auto_load_save = true\n"
+              "skip_logos = true\n"
+              "skip_opening_movie = true\n\n"
               "[discord]\n"
               "# Rich Presence talks only to a locally-running Discord client.\n"
               "# Off until client_id is set: put a Discord application ID there\n"
@@ -454,12 +476,22 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.vsync = FindConfigValue<bool>(document, "video", "vsync");
     config.gxWorker = FindConfigValue<bool>(document, "video", "gx_worker");
     config.disableCopyFilter = FindConfigValue<bool>(document, "video", "disable_copy_filter");
+    if (auto value = FindConfigUint(document, "video", "msaa")) {
+        if (IsSupportedMsaa(*value)) {
+            config.msaa = *value;
+        } else {
+            std::cerr << "[runtime] Unsupported video.msaa=" << *value << ", using 4" << std::endl;
+        }
+    }
     config.showFps = FindConfigValue<bool>(document, "video", "show_fps");
     config.textureReplacements = FindConfigValue<bool>(document, "video", "texture_replacements");
     config.textureDumps = FindConfigValue<bool>(document, "video", "texture_dumps");
     config.keyboardPrompts = FindConfigValue<bool>(document, "video", "keyboard_prompts");
     config.buttonPrompts = FindConfigValue<std::string>(document, "video", "button_prompts");
     config.cheatsMenu = FindConfigValue<bool>(document, "game", "cheats_menu");
+    config.autoLoadSave = FindConfigValue<bool>(document, "game", "auto_load_save");
+    config.skipLogos = FindConfigValue<bool>(document, "game", "skip_logos");
+    config.skipOpeningMovie = FindConfigValue<bool>(document, "game", "skip_opening_movie");
 
     config.keyboardPort = FindConfigInt(document, "keyboard", "port");
     config.keyboardCameraDrag = FindConfigValue<std::string>(document, "keyboard", "camera_drag");
@@ -731,6 +763,14 @@ inline bool SetDisableCopyFilter(bool value) {
     return WriteSetting("video", "disable_copy_filter", value ? "true" : "false");
 }
 
+inline bool SetMsaa(uint32_t value) {
+    if (!IsSupportedMsaa(value)) {
+        return false;
+    }
+    Mutable().msaa = value;
+    return WriteSetting("video", "msaa", std::to_string(value));
+}
+
 inline bool SetShowFps(bool value) {
     Mutable().showFps = value;
     return WriteSetting("video", "show_fps", value ? "true" : "false");
@@ -897,6 +937,11 @@ inline bool DisableCopyFilter(bool fallback = true) {
     return Get().disableCopyFilter.value_or(fallback);
 }
 
+// Samples per pixel the renderer starts with (1 or 4). 4 by default.
+inline uint32_t Msaa(uint32_t fallback = 4) {
+    return Get().msaa.value_or(fallback);
+}
+
 inline bool ShowFps(bool fallback = true) {
     return Get().showFps.value_or(fallback);
 }
@@ -930,6 +975,34 @@ inline bool SetButtonPrompts(std::string value) {
 // The Cheats item in the battle pause menu (hle/opga/cheats_menu.cpp). On by default.
 inline bool CheatsMenu(bool fallback = true) {
     return Get().cheatsMenu.value_or(fallback);
+}
+
+// The quicker start (hle/opga/quick_start.cpp). All three on by default.
+inline bool AutoLoadSave(bool fallback = true) {
+    return Get().autoLoadSave.value_or(fallback);
+}
+
+inline bool SetAutoLoadSave(bool value) {
+    Mutable().autoLoadSave = value;
+    return WriteSetting("game", "auto_load_save", value ? "true" : "false");
+}
+
+inline bool SkipLogos(bool fallback = true) {
+    return Get().skipLogos.value_or(fallback);
+}
+
+inline bool SetSkipLogos(bool value) {
+    Mutable().skipLogos = value;
+    return WriteSetting("game", "skip_logos", value ? "true" : "false");
+}
+
+inline bool SkipOpeningMovie(bool fallback = true) {
+    return Get().skipOpeningMovie.value_or(fallback);
+}
+
+inline bool SetSkipOpeningMovie(bool value) {
+    Mutable().skipOpeningMovie = value;
+    return WriteSetting("game", "skip_opening_movie", value ? "true" : "false");
 }
 
 inline std::string GraphicsApi(std::string fallback = "auto") {
@@ -1027,6 +1100,9 @@ inline void LogLoadedConfig() {
             if (config.disableCopyFilter) {
                 std::cout << " disable_copy_filter=" << (*config.disableCopyFilter ? "true" : "false");
             }
+            if (config.msaa) {
+                std::cout << " msaa=" << *config.msaa;
+            }
             if (config.showFps) {
                 std::cout << " show_fps=" << (*config.showFps ? "true" : "false");
             }
@@ -1035,6 +1111,15 @@ inline void LogLoadedConfig() {
             }
             if (config.cheatsMenu) {
                 std::cout << " cheats_menu=" << (*config.cheatsMenu ? "true" : "false");
+            }
+            if (config.autoLoadSave) {
+                std::cout << " auto_load_save=" << (*config.autoLoadSave ? "true" : "false");
+            }
+            if (config.skipLogos) {
+                std::cout << " skip_logos=" << (*config.skipLogos ? "true" : "false");
+            }
+            if (config.skipOpeningMovie) {
+                std::cout << " skip_opening_movie=" << (*config.skipOpeningMovie ? "true" : "false");
             }
             if (config.keyboardPrompts) {
                 std::cout << " keyboard_prompts=" << (*config.keyboardPrompts ? "true" : "false");

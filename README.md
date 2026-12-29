@@ -97,9 +97,20 @@ The cheats start off and stay as set from battle to battle until the game is clo
 runtime (`runtime/src/hle/opga/cheats_menu.cpp`): the game stays the retail `main.dol`, and the labels are made in the
 game's own menu font from its words in memory, so no game art is shipped.
 
+**A quicker start** (not in the game). Three settings under `[game]` in `Config.toml`, all on by default; with all
+three set to `false` the start is the game's own (`runtime/src/hle/opga/quick_start.cpp`):
+- `auto_load_save`: the save is loaded at power-on without the memory-card screens. With no save on the card, the game
+  starts without data and a new save is created right away; a corrupt save is deleted the game's own way (aurora keeps
+  the file in `Card A/_deleted`) and replaced by a new one. Any other problem (no card, a broken card, no free space,
+  a read or write error) shows the game's own memory-card screens, and you choose as usual.
+- `skip_logos`: leaves out the Bandai Namco, Ganbarion and CRI Sofdec / ADX logos.
+- `skip_opening_movie`: leaves out the opening movie at power-on, so the game goes to the title screen. The title
+  still plays the movie when left alone for 30 seconds, as in the game.
+
 **An in-game settings bar.** Press **F10** in the game window for the runtime settings bar: resolution, graphics
-(display mode, aspect ratio, VSync, FPS counter, and the graphics API: Automatic, Direct3D 12, Direct3D 11 or Vulkan on
-Windows, used from the next start), controls (ports, button mapping, button icons,
+(display mode, aspect ratio, VSync, FPS counter, edge smoothing (4x multisample anti-aliasing, on by default, `msaa`
+under `[video]`), and the graphics API: Automatic, Direct3D 12, Direct3D 11 or Vulkan on Windows; edge smoothing and
+the graphics API are used from the next start), controls (ports, button mapping, button icons,
 setting up a gamepad SDL does not recognise, vibration) and audio (Master, Music for background music, jingles and
 the movie, Sound Effects for menu, battle and field sounds, Voices for spoken lines, and Mute). Changes go to
 `Config.toml`.
@@ -249,8 +260,6 @@ has been played through yet, so reports from the parts not listed above are welc
 - **A launcher for settings and saves**: picks the game and the display settings before the start, keeps up to five named
   save files, and imports Dolphin's raw memory cards.
 - **Anime Colors**: a ready-made recolour of the game's textures, based on the texture mod by Remote_Performer2021.
-- **Edge smoothing** (multisample anti-aliasing).
-- **A quicker start**: loads the save without the memory-card screens, and can leave out the developer logos.
 
 ## AI usage
 

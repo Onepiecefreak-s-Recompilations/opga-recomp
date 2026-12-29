@@ -1,5 +1,5 @@
 # Runs the recompiled OPGA executable for a bounded time and keeps its log.
-#   powershell -File tools/run.ps1 [-Seconds 20] [-Headless] [-Shot] [-ShotAt '10,14'] [-Exe <path>] [-ConfigExtra <toml>]
+#   powershell -File tools/run.ps1 [-Seconds 20] [-Headless] [-Shot] [-ShotAt '10,14'] [-Exe <path>] [-ConfigExtra <toml>] [-QuickStart]
 # Uses the portable layout of the runtime: build/native/portable.txt marks the root, so Config.toml, the memory card,
 # cache and logs live in build/native/UserData. The disc is served from the extracted GameCube disc data/extract (sys/, files/) at the repo root
 # (paths.dvd_root); memory-card saves (GCI files) go to build/native/UserData/USA/Card A. Output: build/logs/run.log.
@@ -9,7 +9,8 @@ param(
     [switch] $Shot,          # capture the game window to build/logs/run.png right before the timeout
     [string] $ShotAt = '',   # extra captures at these seconds, e.g. '10,14.5,20' -> build/logs/run_<sec>.png
     [string] $Exe = '',
-    [string] $ConfigExtra = ''   # TOML appended to the generated Config.toml, e.g. "[controller]`nrumble = false"
+    [string] $ConfigExtra = '',  # TOML appended to the generated Config.toml, e.g. "[controller]`nrumble = false"
+    [switch] $QuickStart         # keep [game] auto_load_save / skip_logos / skip_opening_movie at their defaults (on)
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -32,6 +33,11 @@ Set-Content -Encoding ascii (Join-Path $native 'portable.txt') 'One Piece: Grand
 # GOQEAF is a GameCube game: the only user state is Config.toml and the memory card (aurora::card makes USA/Card A).
 $dvd = (Join-Path $data 'extract') -replace '\\', '/'
 $extra = $ConfigExtra
+# The timed input scripts of the check tools follow the game's own start (memory-card window, logos, movie), so a run turns
+# the quicker start off unless -QuickStart is given or the extra TOML has a [game] table of its own.
+if (-not $QuickStart -and $extra -notmatch '(?m)^\s*\[game\]') {
+    $extra = "[game]`nauto_load_save = false`nskip_logos = false`nskip_opening_movie = false`n" + $extra
+}
 @"
 # Written by tools/run.ps1
 [paths]

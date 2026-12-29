@@ -19,7 +19,10 @@ export function prepareInstance(name, configExtra = '', video = '') {
   if (fs.existsSync(cache)) for (const f of fs.readdirSync(cache)) if (/\.db/.test(f)) fs.copyFileSync(path.join(cache, f), path.join(dir, 'UserData', 'Cache', f));
   fs.writeFileSync(path.join(dir, 'portable.txt'), 'test instance (tools/instance.mjs)\n');
   const size = /window_width/.test(video) ? '' : 'window_width = 1280\nwindow_height = 960\n';
+  // The timed routes follow the game's own start (memory-card window, logos, movie): the quicker start stays off unless the
+  // caller's TOML sets [game] itself.
+  const game = /^\s*\[game\]/m.test(configExtra) ? '' : '[game]\nauto_load_save = false\nskip_logos = false\nskip_opening_movie = false\n';
   fs.writeFileSync(path.join(dir, 'UserData', 'Config.toml'),
-    `[paths]\ndvd_root = "${path.join(ROOT, 'data', 'extract').replaceAll('\\', '/')}"\n[video]\n${size}${video}\n${configExtra}\n`);
+    `[paths]\ndvd_root = "${path.join(ROOT, 'data', 'extract').replaceAll('\\', '/')}"\n${game}[video]\n${size}${video}\n${configExtra}\n`);
   return dir;
 }

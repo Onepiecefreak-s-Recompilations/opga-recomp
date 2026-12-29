@@ -107,6 +107,8 @@ int g_displayMode = [] {
 bool g_skipUnreadyPipelines = RuntimeConfigFile::SkipUnreadyPipelines(true);
 bool g_vsync = RuntimeConfigFile::Vsync();
 bool g_disableCopyFilter = RuntimeConfigFile::DisableCopyFilter(true);
+// [video] msaa as main.cpp gave it to aurora at startup; the setting changes the next start only.
+const uint32_t g_msaaInUse = RuntimeConfigFile::Msaa();
 bool g_showFps = RuntimeConfigFile::ShowFps(true);
 bool g_forceAspect = RuntimeConfigFile::ForceAspectEnabled();
 bool g_widescreen = RuntimeConfigFile::WidescreenEnabled(true);
@@ -654,6 +656,32 @@ void DrawGraphicsApiSetting() {
     ImGui::TextDisabled("In use: %s", GraphicsApiDisplayName());
 }
 
+const char* MsaaLabel(uint32_t samples) {
+    return samples > 1 ? "4x" : "Off";
+}
+
+void DrawEdgeSmoothingSetting() {
+    const uint32_t configured = RuntimeConfigFile::Msaa();
+    if (ImGui::BeginCombo("Edge smoothing (restart required)", MsaaLabel(configured))) {
+        for (const uint32_t samples : {1u, 4u}) {
+            const bool selected = configured == samples;
+            if (ImGui::Selectable(MsaaLabel(samples), selected)) {
+                RuntimeConfigFile::SetMsaa(samples);
+            }
+            if (selected) {
+                ImGui::SetItemDefaultFocus();
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Multisample anti-aliasing: smooths the edges of models and thin lines such as ropes.");
+    }
+    if (configured != g_msaaInUse) {
+        ImGui::TextDisabled("In use until the restart: %s", MsaaLabel(g_msaaInUse));
+    }
+}
+
 void DrawGraphicsSettings() {
     g_displayMode = static_cast<int>(aurora_get_display_mode());
     if (ImGui::BeginCombo("Aspect ratio (restart required)", g_widescreen ? "16:9" : "4:3")) {
@@ -756,6 +784,7 @@ void DrawGraphicsSettings() {
         break;
     }
 #endif
+    DrawEdgeSmoothingSetting();
     if (ImGui::Checkbox("Disable copy filter", &g_disableCopyFilter)) {
         GX_SYNC_INLINE();
         aurora_set_disable_copy_filter(g_disableCopyFilter);

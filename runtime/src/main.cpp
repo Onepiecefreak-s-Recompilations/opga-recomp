@@ -1413,6 +1413,10 @@ int RuntimeMain(int argc, char** argv) {
         // A scripted test (hle/opga/pad.cpp) keeps the focus where it is: the F10 page would follow the real pointer.
         if (std::getenv("OPGA_INPUT_SCRIPT") != nullptr) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
         auroraConfig.disableCopyFilter = RuntimeConfigFile::DisableCopyFilter(true);
+        // Edge smoothing: aurora renders the scene into a multisampled framebuffer and resolves it before EFB copies,
+        // readbacks and the present. Only at startup: every pipeline is built for the sample count.
+        auroraConfig.msaa = RuntimeConfigFile::Msaa();
+        RT_LOG(RT_TAG_RUNTIME) << "Edge smoothing: " << auroraConfig.msaa << " sample(s) per pixel" << std::endl;
         // Dolphin-style custom textures. Aurora indexes <userPath>/texture_replacements
         // once during aurora_initialize, so both knobs only take effect on the next launch.
         // Dumps name each unmatched texture the way its replacement would have to be named,
