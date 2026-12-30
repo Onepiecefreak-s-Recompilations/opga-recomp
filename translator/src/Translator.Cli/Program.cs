@@ -139,6 +139,7 @@ return command switch
     "translate-recursive" => RunTranslateRecursive(firstCommandArgument),
     "emit-build-shards" => RunEmitBuildShards(),
     "emit-native-index" => RunEmitNativeIndex(),
+    "emit-sites" => RunEmitSites(),
     _ => ShowHelp(command)
 };
 
@@ -227,6 +228,48 @@ int RunEmitNativeIndex()
     Console.WriteLine($"  registrations/void-stub ABIs/effects: {index.Registrations.Length:N0}/{index.VoidStubAbis.Length:N0}/{index.Effects.Length:N0}");
     Console.WriteLine($"  source digest: {digest}");
     return 0;
+}
+
+// Mod system phase 0, step 2: the initial sites.toml from the registration macros (temporary, goes with them).
+int RunEmitSites()
+{
+    var loaded = RequireProject();
+    var output = optionValues.GetValueOrDefault("--out") ?? loaded.Runtime.Sites;
+    if (string.IsNullOrWhiteSpace(output))
+    {
+        Console.Error.WriteLine("[translator] emit-sites needs --out or runtime.sites in the project.");
+        return 1;
+    }
+    var mapPath = optionValues.GetValueOrDefault("--map") ?? loaded.Translation.FunctionMapPath;
+    if (string.IsNullOrWhiteSpace(mapPath))
+    {
+        Console.Error.WriteLine("[translator] emit-sites needs --map or translation.function_map in the project.");
+        return 1;
+    }
+    var vault = optionValues.GetValueOrDefault("--vault") ?? Path.Combine(root, "..", "..", "wiki");
+    try
+    {
+        var manifest = Translator.Core.Sites.SitesGenerator.Generate(new Translator.Core.Sites.SitesGeneratorOptions(
+            optionValues.GetValueOrDefault("--native-source-dir") ?? loaded.Runtime.NativeRegistrationRoot,
+            mapPath,
+            Directory.Exists(vault) ? vault : null));
+        var outputPath = Path.GetFullPath(output);
+        var changed = FileOutput.WriteTextIfChanged(outputPath,
+            manifest.Serialize(Translator.Core.Sites.SitesGenerator.Header));
+        Console.WriteLine($"[translator] sites {(changed ? "written" : "unchanged")}: {outputPath}");
+        Console.WriteLine($"  rows: {manifest.Sites.Count:N0} (" + string.Join(", ", manifest.Sites
+            .GroupBy(static site => site.Kind).OrderBy(static group => group.Key)
+            .Select(static group => $"{group.Key.ToString().ToLowerInvariant()} {group.Count():N0}")) +
+            $"; platform with base {manifest.Sites.Count(static site => site.Base):N0})");
+        if (!Directory.Exists(vault))
+            Console.WriteLine($"  vault not found ({Path.GetFullPath(vault)}): wrap rows cite entities/main-dol-layout");
+        return 0;
+    }
+    catch (Exception ex) when (ex is IOException or InvalidDataException)
+    {
+        Console.Error.WriteLine($"[translator] emit-sites failed: {ex.Message}");
+        return 1;
+    }
 }
 
 int RunInfo()
@@ -1993,7 +2036,8 @@ static string[] KnownCommands() => new[]
     "generate-data-init",
     "translate-recursive",
     "emit-build-shards",
-    "emit-native-index"
+    "emit-native-index",
+    "emit-sites"
 };
 
 /// <summary>
@@ -2028,6 +2072,13 @@ static (string? Positional, CommandOption[] Options)? CommandSpec(string command
     {
         new("--native-source-dir", "path"),
         new("--out", "path", Required: true)
+    }),
+    "emit-sites" => (null, new CommandOption[]
+    {
+        new("--native-source-dir", "path"),
+        new("--map", "path"),
+        new("--vault", "path"),
+        new("--out", "path")
     }),
     _ => null
 };

@@ -87,7 +87,8 @@ internal sealed class TranslationProjectConfig
         var runtime = new ProjectRuntime(
             abiDirectories,
             ResolvePath(workspaceRoot, dto.Runtime?.NativeRegistrationRoot ?? "runtime/src"),
-            ResolvePath(workspaceRoot, dto.Runtime?.NativeIndex ?? "runtime/native-index.json"));
+            ResolvePath(workspaceRoot, dto.Runtime?.NativeIndex ?? "runtime/native-index.json"),
+            dto.Runtime?.Sites is { } sites ? ResolvePath(workspaceRoot, sites) : null);
         var outputRoot = ResolvePath(workspaceRoot, dto.Output?.Root ?? "generated");
         var output = new ProjectOutput(
             outputRoot,
@@ -361,15 +362,17 @@ internal sealed class TranslationProjectConfig
         public List<string>? NativeAbiDirectories { get; init; }
         public string? NativeRegistrationRoot { get; init; }
         public string? NativeIndex { get; init; }
+        public string? Sites { get; init; }
 
         public static RuntimeDto From(YamlSection section)
         {
-            section.RejectUnknown("native_abi_directories", "native_registration_root", "native_index");
+            section.RejectUnknown("native_abi_directories", "native_registration_root", "native_index", "sites");
             return new RuntimeDto
             {
                 NativeAbiDirectories = section.Sequence("native_abi_directories"),
                 NativeRegistrationRoot = section.Scalar("native_registration_root"),
                 NativeIndex = section.Scalar("native_index"),
+                Sites = section.Scalar("sites"),
             };
         }
     }
@@ -484,7 +487,9 @@ internal sealed record ProjectTranslation(
 internal sealed record ProjectRuntime(
     IReadOnlyList<string> NativeAbiDirectories,
     string NativeRegistrationRoot,
-    string NativeIndex);
+    string NativeIndex,
+    // projects/<project>/sites.toml (mod system phase 0); null when the manifest names none.
+    string? Sites = null);
 internal sealed record ProjectOutput(
     string Root,
     string Functions,
