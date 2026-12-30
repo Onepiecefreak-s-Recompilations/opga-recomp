@@ -232,7 +232,7 @@ inline uint32_t EmitTree(const TreeNode& directory,
 
 // Build the FST the guest sees. File entries get their byte disc offset in word 1, the GameCube layout.
 inline Image BuildImage(const std::vector<RegisteredFile>& registrations) {
-    // Overlay scanning deliberately registers later mappings last. Collapse those
+    // A path registered more than once keeps its last registration. Collapse those
     // mappings before assigning FST indices so one guest path has one stable entry.
     std::map<std::string, RegisteredFile> filesByPath;
     for (RegisteredFile file : registrations) {

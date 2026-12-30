@@ -11,7 +11,6 @@
 // RAM: the game brackets them with DCInvalidateRange (not a flush), so the GX
 // layer's caches must be notified explicitly that these bytes changed.
 extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
-#include "hle/storage/disc_overlay.h"
 #include "ppc_runtime.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
@@ -530,7 +529,7 @@ static void BuildAndPublishRuntimeFst() {
         }
     }
 
-    // 2. A host file that no longer fits its disc slot (an overlay replacement larger than the original) would run
+    // 2. A host file that no longer fits its disc slot (a file of the extracted disc replaced by a larger one) would run
     //    into the next file; move it to a synthetic range like a file the disc does not have.
     {
         std::vector<DvdDiscContract::Extent> placed;
@@ -552,7 +551,7 @@ static void BuildAndPublishRuntimeFst() {
         }
     }
 
-    // 3. Files the disc does not have (overlay additions, moved replacements) get unique ranges past the disc end,
+    // 3. Files the disc does not have (files added to the extracted disc, moved replacements) get unique ranges past the disc end,
     //    32-byte aligned like the SDK's transfers.
     uint64_t nextFreeBytes = DvdDiscContract::kBootBinSize;
     for (const DvdFstContract::FstFile& fstFile : g_fstFiles) {
@@ -568,7 +567,7 @@ static void BuildAndPublishRuntimeFst() {
         if (entry.isDirectory || entry.hasDiscOffset) {
             continue;
         }
-        // A registration an overlay shadowed is dropped by BuildImage; it needs no disc range.
+        // A registration a later one shadowed is dropped by BuildImage; it needs no disc range.
         const auto current = g_pathToEntry.find(NormalizePath(entry.dvdPath));
         if (current != g_pathToEntry.end() && current->second != static_cast<int32_t>(i)) {
             continue;
@@ -745,16 +744,7 @@ extern "C" void DVDInit_8015EA1C()
     // disc FST; BuildAndPublishRuntimeFst puts them at their system-area offsets from boot.bin.
     ScanDirectory(rootPath / "sys", "/sys/");
 
-    // Disc-shaped overlay roots (hle/storage/disc_overlay.h). RegisterFileEntry lets the last registration win, so
-    // apply the roots in reverse precedence order, so the first configured root wins.
-    const auto& overlays = RuntimeDiscOverlay::Roots();
-    const size_t vanillaEntryCount = g_fileEntries.size();
-    for (auto overlay = overlays.rbegin(); overlay != overlays.rend(); ++overlay) {
-        ScanDirectory(*overlay, "/");
-    }
-    RT_LOG(RT_TAG_DVD) << "disc index: " << vanillaEntryCount << " disc file(s), "
-              << (g_fileEntries.size() - vanillaEntryCount) << " overlay registration(s) from "
-              << overlays.size() << " root(s)" << std::endl;
+    RT_LOG(RT_TAG_DVD) << "disc index: " << g_fileEntries.size() << " disc file(s)" << std::endl;
 
     // Load FST mapping so real files keep their physical disc extents.
     LoadFstIndex();

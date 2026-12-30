@@ -90,8 +90,6 @@ struct RuntimeUserConfig {
     // The application ID of the Discord application for Rich Presence; presence stays off without one.
     std::optional<std::string> discordClientId;
     std::optional<std::string> dvdRoot;
-    // [paths] overlay_roots: directories laid over the extracted disc (hle/storage/disc_overlay.cpp).
-    std::vector<std::string> overlayRoots;
     // [controller] rumble: the one vibration switch for the GameCube controllers (PADControlMotor in
     // hle/opga/pad.cpp turns PAD_MOTOR_RUMBLE into PAD_MOTOR_STOP while it is off).
     std::optional<bool> rumbleEnabled;
@@ -99,7 +97,8 @@ struct RuntimeUserConfig {
 };
 // Keys an older Config.toml may still carry are ignored on load (ParseConfigDocument only reads the keys
 // above): [controller] wii_remotes, wii_auto_pair, wii_sensor_bar, wii_ir_sensitivity, wii_speaker_volume,
-// wii_rumble; [paths] nand_root; [game] mouse_camera,
+// wii_rumble; [paths] nand_root, overlay_roots (mods come with the mod system, docs/mod-system-design.md);
+// [game] mouse_camera,
 // mouse_camera_sensitivity, mouse_camera_invert_y, pc_button_art, dev_menu. A settings write keeps them in the
 // file untouched (UpdateSettingText only rewrites the key it sets).
 
@@ -374,8 +373,7 @@ inline void EnsureConfigFile() {
               "enabled = true\n"
               "# client_id = \"123456789012345678\"\n\n"
               "[paths]\n"
-              "# dvd_root = \"D:\\\\OPGA\\\\DATA\"\n"
-              "# overlay_roots = [\"D:\\\\OPGA\\\\Mods\"]\n";
+              "# dvd_root = \"D:\\\\OPGA\\\\DATA\"\n";
     RuntimeHostFile::WriteAtomically(path, output.str(), false);
 }
 
@@ -421,21 +419,6 @@ inline std::optional<float> FindConfigFloat(
         return std::nullopt;
     }
     return static_cast<float>(*value);
-}
-
-inline void AppendOverlayRoots(RuntimeUserConfig& config, const std::string& roots) {
-    size_t begin = 0;
-    while (begin < roots.size()) {
-        const size_t end = roots.find(';', begin);
-        std::string root = Trim(std::string_view(roots).substr(begin, end - begin));
-        if (!root.empty()) {
-            config.overlayRoots.push_back(std::move(root));
-        }
-        if (end == std::string::npos) {
-            break;
-        }
-        begin = end + 1;
-    }
 }
 
 // Reads every supported setting out of a parsed Config.toml document. Unknown keys (including the removed
@@ -538,16 +521,6 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.discordClientId = FindConfigValue<std::string>(document, "discord", "client_id");
 
     config.dvdRoot = FindConfigValue<std::string>(document, "paths", "dvd_root");
-    if (auto roots = FindConfigValue<std::vector<std::string>>(document, "paths", "overlay_roots")) {
-        for (auto& root : *roots) {
-            root = Trim(root);
-            if (!root.empty()) {
-                config.overlayRoots.push_back(std::move(root));
-            }
-        }
-    } else if (auto roots = FindConfigValue<std::string>(document, "paths", "overlay_roots")) {
-        AppendOverlayRoots(config, *roots);
-    }
 
     return config;
 }
@@ -1103,10 +1076,6 @@ inline bool DiscordPresenceEnabled(bool fallback = true) {
 
 inline std::string DiscordClientId(std::string fallback = "") {  // no default app: presence stays off until [discord] client_id is set
     return Get().discordClientId.value_or(std::move(fallback));
-}
-
-inline const std::vector<std::string>& OverlayRoots() {
-    return Get().overlayRoots;
 }
 
 inline void LogLoadedConfig() {

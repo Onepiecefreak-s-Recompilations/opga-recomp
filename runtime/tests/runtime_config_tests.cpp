@@ -122,15 +122,8 @@ int main() {
         const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "old-keys.toml");
         if (!Require(config.showFps == std::optional<bool>{false} &&
                          config.rumbleEnabled == std::optional<bool>{false} &&
-                         config.dvdRoot == std::optional<std::string>{"D:/OPGA/DATA"} &&
-                         config.overlayRoots == std::vector<std::string>{"D:/Mods"},
+                         config.dvdRoot == std::optional<std::string>{"D:/OPGA/DATA"},
                      "a config with removed keys did not load its remaining settings")) return 1;
-    }
-    {
-        std::istringstream input("[paths]\noverlay_roots = \"A ; ;B\"\n");
-        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "overlay-string.toml");
-        if (!Require(config.overlayRoots == std::vector<std::string>{"A", "B"},
-                     "a ';'-separated overlay_roots string was not split")) return 1;
     }
     if (!SetsFps("[video]\nshow_fps = false\n", "bare key was not replaced")) return 1;
     if (!SetsFps("[video]\n\"show_fps\" = false\n", "basic-quoted key was not replaced")) return 1;

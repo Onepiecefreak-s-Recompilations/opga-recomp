@@ -73,7 +73,7 @@ two Xbox pads; window sizes between 854x480 and 1920x1017, and from run 3804 on 
 | I5 | From the logs, not reported: long stretches at 14-49 FPS | software part fixed in 1.0.4; a new player log is needed | Run 3804: 300 seconds below 50 FPS, all but a few before t=673. It is the only log that starts with `frame_interpolation_fps=120` (at `resolution_multiplier=4`). Likely cause (inferred, the log does not name it): the GPU was asked for more than it can do, and the recompilation did not back off; see "Slow stretches with frame interpolation" below. 4x alone is not too much for this PC: the five runs at 4x without interpolation, all but two in a larger window, hold 60 | a player log of a build with the `[opga] slow` line shows 60 FPS with interpolation on, or names what the slow seconds wait for |
 | I6 | Request 1: keyboard, mouse and controller mapping, port choice | done, released in 1.2.0 | F10 > Controls maps every control for the keyboard, mouse and gamepads and moves devices between ports; the game's prompts show the mapped buttons. Found on the way: in 1.1.0 a gamepad on port 1 did nothing. See "Controls" below | the player confirms on 1.2.0 |
 | I7 | Request 3: skippable credits | done in 1.0.3 | A click of the left mouse button ends them; see "Skipping the credits" below. Since 2026-12-23 also the pad button mapped to the same control as the left mouse button (A by default) | the player confirms on 1.2.0 |
-| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings and `[paths] overlay_roots` already serves mod folders; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
+| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
 
 **Freezes while shaders are built (I2, 2026-12-22).** A copy of the screen into a texture waits until every shader its
 pass uses is built (`requireReadyPipelines`: a skipped draw would stay missing in the copy). At the start of a battle the
@@ -309,7 +309,7 @@ a comment stripper that keeps string literals) and the leftovers it found remove
 `rvlOffset` parameter name). Six batches:
 - Bluetooth / Wii Remote: `hle/bluetooth`, `include/bluetooth`, `src/wiimote` and their test deleted; `bthprops` unlinked.
 - Wii storage: NAND, Riivolution (and its pugixml dependency), WC24 / KD, Hollywood GPIO, SC serial / console identity
-  deleted; the mod-folder overlay survives as `hle/storage/disc_overlay.cpp` (`[paths] overlay_roots`).
+  deleted; the mod-folder overlay survived as `hle/storage/disc_overlay.cpp` (`[paths] overlay_roots`) until 2026-12-30.
 - Memory map: MEM2 and the Hollywood register path removed; the map is MEM1 x3 plus the locked cache
   (`memory_access_tests gc-map`); Gekko PVR. Ghidra: no instruction in main.dol builds a MEM2 or 0xCD00 address.
 - Audio: the Wii AX mixer removed (ax_mix.cpp 1,574 -> 380 lines: the DSP mailbox plus the GameCube AX path).
