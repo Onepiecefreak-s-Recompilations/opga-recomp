@@ -1,0 +1,102 @@
+# Mod system, phase 0 (substrate): implementation plan
+
+Branch `feature/mod-system`, one commit per verified step. Design: `docs/mod-system-design.md` sections 4, 9, 17, 18.1.
+
+Every step ends green on: `tools/build.ps1 -Stage translate` (when the translator changed), `build/all.ps1 build`,
+`build/all.ps1` (ctest), `dotnet test translator/Translator.sln`, `node tools/m1-gate.mjs`, `m3-gate.mjs`,
+`m10-gate.mjs`. Steps that change runtime behaviour also run m6 / m7 / m8 / m9 (check, then gate) and the module
+checks named in the step.
+
+## A. Today
+
+- Translator: `Program.cs:67` builds a `RuntimeNativeIndex` from every `.cpp` / `.h` under
+  `recomp.yml runtime.native_registration_root`, matching the regexes of `GeneratedMarkers.cs:60-95`
+  (`PPC_NATIVE_OVERRIDE[_VOID]`, `REGISTER_NATIVE_FUNCTION[_AS]`, `_WRAPPER_AS`, `_REPLACEMENT_AS`). It yields
+  winners (no `MKW_TRANSLATED_TRAIT`; callers use `InvokeDirectCpu<addr>` through the registry), exclusions (non-`_AS`
+  forms drop the body; `_AS` forms reach it with `GuestFunctions::NextTranslation`, a linear scan per call) and effects
+  (`RuntimeNativeGuestEffectAnalyzer`: typed stubs precise, `CpuContext*` bodies `CompleteContextContract`).
+- Launcher caches the index as `runtime/native-index.json` (`build-cache.sh`, `ToolkitFingerprint.cs`,
+  `SelfTests.cs`, `Build-Installer.ps1`, `build-appimage.sh`); local-build scripts pass `--native-source-dir`.
+- Runtime: the macros build `AbiTrampoline`s (`abi_bridge.h`) registering `FunctionKind::Native`; typed natives get FPR
+  mask 0, raw ones the full mask, natives get the non-volatile GPR guard (`dispatch.h:234`). `main.cpp:1377` finalizes
+  the registry after `SystemBridge::Initialize()`.
+- 282 macro uses (55 `PPC_NATIVE_OVERRIDE`, 161 `_VOID`, 8 `REGISTER_NATIVE_FUNCTION`, 1 `_AS`, 57 `_WRAPPER_AS`).
+
+## B. Design corrections (apply to the design in step 12)
+
+1. `sound_mode` wraps the base (`NextTranslation`): `wrap` sites in the `runtime` tier, not `platform` (9.6.1).
+2. Platform rows may carry `base = true` (the translated body is kept; only its provider calls it via `Sites::Base`):
+   the 4 `hle/opga/dvd.cpp` wrappers and `OSFatal`.
+3. Wrap rows keep `effects = "full"` in phase 0 (subscribers still take `CpuContext*`); `"eabi"` later.
+4. "Bound at link time" = a link-time check (the site table references each provider symbol); calls keep the registry
+   path and its guards.
+5. Thunks need mod RAM (phase 3): `kind = "thunk"` parses, `check-sites` rejects it until then.
+6. The Ghidra signature check is opt-in (`check-sites --ghidra`).
+7. Hook points for bundled mods are built on the sites the module uses today; new sites only where needed; deviations
+   recorded in Appendix A (`menu.pause` uses `8015F70C` / `8015FBA8` / `8015EA5C`).
+8. No "thin shim" stage: the old macros keep registering until their last user is ported; a step 3 cross-check keeps
+   `sites.toml` equal to macros plus new bindings; a second native on one address is fatal at freeze.
+9. Live `[game]` / `[video]` options migrate 1:1 to `[mods.<id>]` option keys (still live from F10); all six bundled
+   mods on by default; `[mods] disabled` new and empty; the launcher writes the new keys.
+10. `--disable-mod <id>` on the command line (`main.cpp:1362`).
+11. The native-index machinery in launcher and tools is deleted too.
+12. `FunctionKind` keeps Base and Native; `ModTranslated`, priorities and `moduleId` go (runtime and emitter together).
+13. `BaseTranslation` / `MKW_GUEST_FUNC` / `CallBase` become `GuestFunctions::Entry(addr)` (frozen registry winner);
+    generated symbol names stay (`func_XXXX` / MAP names).
+14. Every site address stays "dynamic" for the translator, so codegen does not change; an unsubscribed wrap site
+    registers nothing.
+
+## C. `sites.toml` row
+
+```toml
+schema = 1
+[[site]]
+address   = 0x801FD620
+name      = "sdk.OSGetSystemTime"   # unique; platform = sdk.<MAP name>, wrap = game.<MAP name>
+kind      = "platform"              # platform | wrap | thunk (thunk rejected until phase 3)
+provider  = "OS____GetSystemTime_801aad7c"
+source    = "hle/os/os_time.cpp"
+signature = "u32(u32 low, u32 high, u32, s32, u32, u32)"  # or "raw"
+effects   = { gpr_read = 0x18, gpr_write = 0x18, precise = true }  # or "full" / "eabi"
+base      = false
+mkw       = 0x801AAD7C
+thread    = "game"                  # game | job | interrupt
+users     = ["runtime:menu-pictures"]
+vault     = "entities/main-dol-layout"
+```
+
+`recomp.yml` gets `runtime: { sites: projects/opga/sites.toml }` in place of `native_registration_root`,
+`native_abi_directories` and `native_index`.
+
+## D. Steps
+
+0. **Baseline (S).** SHA-256 of `generated/functions`, `generated/build_shards`, `generated/*.cpp` and every gate /
+   module-check verdict in `build/logs/phase0-baseline/`; new `tools/cheats-check.mjs` and a model-outline reference.
+1. **TOML reader and site model in the translator (S-M).** Strict TOML-subset reader `Sites/SitesToml.cs`,
+   `Sites/SitesManifest.cs`, tests `SitesManifestTests.cs`; not wired in.
+2. **Generator and the initial `sites.toml` (M).** Temporary `emit-sites`; 10 game-module files are `wrap`, the rest
+   `platform`; effects verbatim; `mkw` from the `/*mkw:*/` markers; names from MAP.txt; `thread = job` where the vault
+   says so. Row count = index address count, each address once.
+3. **Translator reads `sites.toml` (M).** `Program.cs`, `TranslatedBuildShardEmitter.cs`, `TranslationProjectConfig.cs`,
+   `recomp.yml`; transitional cross-check against the regex scan; `generated/` byte-identical to step 0.
+4. **`check-sites` (M).** Translator command plus `tools/check-sites.mjs`; checks from section B; `m1-gate.mjs` calls
+   it; `rebind-runtime.mjs` drops its registration branch; `LOOP.md` tool table.
+5. **Site layer in the runtime (L).** Generated `sites_table.cpp` / `sites.h`; `runtime/include/mods/sites.h`,
+   `runtime/src/mods/sites.cpp`, `mods/site_adapter.h`; `OPGA_PLATFORM`, `Sites::Attach / Base / Freeze`; `mods::Boot()`
+   in `main.cpp`; the 4 integrated fixes ported (13 sites). Verify m7, m8, m9, heap_watch.
+6. **Port the 226 platform registrations (M, parallel by directory).** Codemod to `OPGA_PLATFORM`; verify link, ctest,
+   m6-m9, controls-check, exit-save-check.
+7. **Hook Hub (L, parallel with 6).** `runtime/include/mods/hook_hub.h`, `runtime/src/mods/hook_hub.cpp`, points in
+   `runtime/src/mods/points/<group>.cpp`; kinds event / filter / phased filter / veto / provider / list; tiers; freeze;
+   host tests `hook_hub_tests.cpp`.
+8. **Bundled-mod frame (S-M).** `runtime/src/mods/bundled/registry.cpp`, `OPGA_BUNDLED_MOD`, `[mods]` config,
+   `--disable-mod`.
+9. **Port the six modules (XL).** 9a shared points (card, `adventure.map.idle`, `scene.*`; delete
+   `adventure_save_hooks.h`); 9b one mod per agent: model-outline, credits-skip, quick-start, adventure-autosave,
+   cheats-menu, mouse-menus; each with its check verdict equal to the baseline.
+10. **Config migration (M).** Old keys to `[mods.<id>]`; F10 and launcher; remove the bundled mods' `OPGA_HLE_<X>`.
+11. **Delete the old system (M-L).** Macros, trampolines' registration, priorities, `NextTranslation` /
+    `BaseTranslation`, native index in translator / launcher / tools, `native_entries.tsv`, `check-bindings.mjs`.
+12. **Records (S).** Design corrections (B), `STATUS.md`, `translator/README.md`, `LOOP.md`, `CONTRIBUTING.md`, vault.
+
+Order: 1-4 in sequence; 5; then 6 and 7 in parallel; 8 after 7; 9a then 9b in parallel; 10, 11, 12 in sequence.
