@@ -1,8 +1,9 @@
 #pragma once
 
 // The integrated runtime changes that sit on hook sites (docs/mod-system-design.md 9.6.1): part of the runtime, not
-// mods, not on the Mods page. Each binds its provider = "hub" rows of sites.toml with Sites::Attach; mods::Boot calls
-// them before Sites::Freeze. Their OPGA_HLE_<X> switches stay inside the handlers, as before the site layer.
+// mods, not on the Mods page. Each binds its provider = "hub" rows of sites.toml as the Hook Hub's runtime tier
+// (HookHub::AttachRuntime, mods/hook_hub.h): the outermost layer of the site, which reaches the rest through
+// HookHub::Next. mods::Boot calls them before HookHub::Freeze. Their OPGA_HLE_<X> switches stay inside the handlers, as before the site layer.
 
 namespace mods::integrated {
 

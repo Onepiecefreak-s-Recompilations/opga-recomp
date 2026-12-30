@@ -6,11 +6,13 @@
 // heap has left, and the heap's free space every 30 s. Heap table 0x803E2F08, current heap r13-0x6EE0; blocks form a
 // ring (+0 next) with the size at +8, positive when free.
 // Both allocators are wrap sites of projects/opga/sites.toml (provider = "hub"); AttachHeapWatch binds the wrappers at
-// boot (mods/integrated.h).
+// boot as the Hook Hub's runtime tier (HookHub::AttachRuntime, mods/integrated.h); they run the allocator (and the
+// heap.alloc_failed point of mods/points/heap.cpp, when it has a subscriber) through HookHub::Next.
 // Switch: OPGA_HLE_HEAP_WATCH=0.
 #include "abi_bridge.h"
 #include "hle/opga/opga_hle_switch.h"
 #include "memory.h"
+#include "mods/hook_hub.h"
 #include "mods/integrated.h"
 #include "mods/sites.h"
 #include "ppc_runtime.h"
@@ -64,7 +66,7 @@ std::string Tag(uint32_t address) {
 void Allocate(CpuContext* ctx, const mods::Site& site) {
     const uint32_t size = ctx->gpr[3], tag = ctx->gpr[5], lr = ctx->lr;
     int32_t index = static_cast<int32_t>(ctx->gpr[4]);
-    mods::Sites::Base(site)(ctx);
+    mods::HookHub::Next(site)(ctx);
     static const bool enabled = OpgaHleEnabled("OPGA_HLE_HEAP_WATCH");
     if (!enabled) return;
     if (index < 0) index = static_cast<int32_t>(Memory::Read32(kCurrentHeap));
@@ -92,6 +94,6 @@ extern "C" void OpgaHeap_AllocTop(CpuContext* ctx) { Allocate(ctx, mods::site::g
 extern "C" void OpgaHeap_AllocHandle(CpuContext* ctx) { Allocate(ctx, mods::site::game_Mem__AllocHandleFromHeap); }
 
 void mods::integrated::AttachHeapWatch() {
-    Sites::Attach(site::game_Mem__AllocFromHeap, &OpgaHeap_AllocTop, "OpgaHeap_AllocTop");
-    Sites::Attach(site::game_Mem__AllocHandleFromHeap, &OpgaHeap_AllocHandle, "OpgaHeap_AllocHandle");
+    HookHub::AttachRuntime(site::game_Mem__AllocFromHeap, &OpgaHeap_AllocTop, "OpgaHeap_AllocTop");
+    HookHub::AttachRuntime(site::game_Mem__AllocHandleFromHeap, &OpgaHeap_AllocHandle, "OpgaHeap_AllocHandle");
 }

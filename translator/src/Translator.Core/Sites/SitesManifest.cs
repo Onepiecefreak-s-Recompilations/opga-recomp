@@ -84,7 +84,7 @@ public sealed record SiteRow(
     public bool ExcludesBaseTranslation => Kind == SiteKind.Platform && !Base;
 
     /// <summary>
-    /// <c>provider = "hub"</c>: no registration macro; the runtime binds the site at run time with <c>Sites::Attach</c>
+    /// <c>provider = "hub"</c>: no registration macro; the runtime binds the site at run time through the Hook Hub (<c>Sites::Attach</c>)
     /// from <see cref="Source"/> (wrap and thunk rows only; docs/mod-system-phase0.md section C).
     /// </summary>
     public bool IsHub => Provider == SitesManifest.HubProvider;

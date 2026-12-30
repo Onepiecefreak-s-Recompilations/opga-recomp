@@ -13,12 +13,14 @@
 //             (mods/site_adapter.h), which the table links by name. During phase 0 the old registration macros
 //             (abi_bridge.h, hle_stubs.h) still provide the rows they declare (correction B8).
 //   wrap      a game function whose body stays. A row with provider = "hub" is bound at run time: Sites::Attach
-//             gives it one handler (the integrated fixes of design 9.6.1; later the Hook Hub's resolved chain),
-//             which reaches the game's code through Sites::Base.
+//             gives it one handler, the outermost layer the Hook Hub resolved for it (mods/hook_hub.h: an
+//             integrated fix of design 9.6.1, then the adapter of its hook points), which reaches the game's code
+//             through Sites::Base. The hub is the only caller of Sites::Attach; a hub row nobody binds runs the
+//             game's code.
 //   thunk     a callback address of the thunk pool (phase 3); rejected by check-sites until then.
 //
-// Boot order (runtime/src/main.cpp): mods::Boot() attaches the integrated fixes and calls Sites::Freeze(), which
-// registers the OPGA_PLATFORM providers and the entries of the hub sites with the function registry; then
+// Boot order (runtime/src/main.cpp): mods::Boot() binds the integrated fixes and the hook points, freezes the Hook Hub
+// (which attaches the hub sites) and calls Sites::Freeze(), which registers the OPGA_PLATFORM providers and the entries of the hub sites with the function registry; then
 // TranslatedFunctionRegistry::Finalize() publishes the registry and guest code starts.
 
 #include <cstddef>
@@ -71,9 +73,10 @@ const SiteTable* Table();
 const Site* Find(uint32_t address);
 const Site* FindByName(const char* name);
 
-// Binds `handler` as the one entry of a wrap / thunk site whose row says provider = "hub" (runtime tier). Once per
-// site, before Freeze; anything else is a boot error. `handlerName` names the entry in the function registry
-// (stack traces, OPGA_TRACE_NATIVE).
+// Binds `handler` as the one entry of a wrap / thunk site whose row says provider = "hub". Once per site, before
+// Freeze; anything else is a boot error. `handlerName` names the entry in the function registry (stack traces,
+// OPGA_TRACE_NATIVE). HookHub::Freeze (mods/hook_hub.h) calls it with each site's outermost layer; runtime code binds
+// a site through the hub, not here.
 void Attach(const Site& site, SiteEntry handler, const char* handlerName);
 
 // The translated body of a wrap site, or of a platform site with base = true: what a handler calls to run the

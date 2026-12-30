@@ -82,6 +82,18 @@ target_include_directories(opga_sites_tests PRIVATE
 target_compile_features(opga_sites_tests PRIVATE cxx_std_20)
 add_test(NAME opga_sites_tests COMMAND opga_sites_tests)
 
+# The Hook Hub (runtime/src/mods/hook_hub.cpp) on the site layer and the same kind of fake registry.
+add_executable(opga_hook_hub_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/hook_hub_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/hook_hub.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp")
+target_include_directories(opga_hook_hub_tests PRIVATE
+    "${MKW_TEST_RUNTIME_DIR}/include"
+    "${MKW_TEST_RUNTIME_DIR}/src"
+    "${MKW_TEST_RUNTIME_DIR}/tests")
+target_compile_features(opga_hook_hub_tests PRIVATE cxx_std_20)
+add_test(NAME opga_hook_hub_tests COMMAND opga_hook_hub_tests)
+
 if(MKW_PLATFORM_MACOS)
     set(MKW_MEMORY_TEST_MAPPING_SOURCE "${MKW_TEST_RUNTIME_DIR}/src/guest_flat_memory_macos.cpp")
 else()

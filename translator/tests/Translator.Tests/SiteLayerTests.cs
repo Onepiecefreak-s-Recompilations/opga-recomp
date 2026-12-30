@@ -151,13 +151,13 @@ public sealed class SiteLayerTests : IDisposable
         File.WriteAllText(Path.Combine(_sources, "hle", "opga", "menu_pictures.cpp"), "void Nothing() {}\n");
         var bare = RuntimeNativeIndexBuilder.Build(_sources);
         Assert.Contains(SitesNativeIndex.CrossCheck(manifest, bare), static line =>
-            line.Contains("0x80000020 game.KSBattleMenu::OpenPortraits: provider \"hub\", but no Sites::Attach(mods::site::game_KSBattleMenu__OpenPortraits"));
+            line.Contains("0x80000020 game.KSBattleMenu::OpenPortraits: provider \"hub\", but no HookHub::AttachRuntime, HookHub::BindSite or Sites::Attach(mods::site::game_KSBattleMenu__OpenPortraits"));
 
         // Attached from another file than the row's source.
         File.WriteAllText(Path.Combine(_sources, "hle", "opga", "other.cpp"),
             "void A() { Sites::Attach(site::game_KSBattleMenu__OpenPortraits, &B, \"B\"); }\n");
         Assert.Contains(SitesNativeIndex.CrossCheck(manifest, RuntimeNativeIndexBuilder.Build(_sources)), static line =>
-            line.Contains("source 'hle/opga/menu_pictures.cpp', Sites::Attach(mods::site::game_KSBattleMenu__OpenPortraits, ...) is in 'hle/opga/other.cpp'"));
+            line.Contains("source 'hle/opga/menu_pictures.cpp', the hub binding of mods::site::game_KSBattleMenu__OpenPortraits is in 'hle/opga/other.cpp'"));
 
         // A macro on a hub row, and an attachment of a row that is not hub or of no row at all.
         File.WriteAllText(Path.Combine(_sources, "hle", "opga", "menu_pictures.cpp"), """
@@ -168,8 +168,41 @@ public sealed class SiteLayerTests : IDisposable
         File.Delete(Path.Combine(_sources, "hle", "opga", "other.cpp"));
         var problems = SitesNativeIndex.CrossCheck(manifest, RuntimeNativeIndexBuilder.Build(_sources));
         Assert.Contains(problems, static line => line.Contains("provider \"hub\" (attached at run time), but the runtime registers it with a macro (hle/opga/menu_pictures.cpp Old)"));
-        Assert.Contains(problems, static line => line.Contains("0x80000014 sdk.OSFatal: hle/opga/menu_pictures.cpp attaches it with Sites::Attach, but its provider is 'OS_Fatal'"));
-        Assert.Contains(problems, static line => line == "hle/opga/menu_pictures.cpp: Sites::Attach(game_Nothing, ...) names no sites.toml row");
+        Assert.Contains(problems, static line => line.Contains("0x80000014 sdk.OSFatal: hle/opga/menu_pictures.cpp binds it through the Hook Hub, but its provider is 'OS_Fatal'"));
+        Assert.Contains(problems, static line => line == "hle/opga/menu_pictures.cpp: a hub binding of game_Nothing names no sites.toml row");
+    }
+
+    [Fact]
+    public void TheHookHubsBindingsAcceptAHubRow()
+    {
+        // Step 7: an integrated fix binds its site with HookHub::AttachRuntime, a hook point group with
+        // HookHub::BindSite (possibly in another file than the row's source); the hub's own loop attaches *row.
+        File.WriteAllText(Path.Combine(_sources, "hle", "opga", "menu_pictures.cpp"), """
+            void mods::integrated::AttachMenuPictures() {
+                HookHub::AttachRuntime(site::game_KSBattleMenu__OpenPortraits, &OpgaPictures_Open, "OpgaPictures_Open");
+            }
+            """);
+        Directory.CreateDirectory(Path.Combine(_sources, "mods", "points"));
+        File.WriteAllText(Path.Combine(_sources, "mods", "points", "menu.cpp"), """
+            void mods::points::BindMenu() {
+                mods::HookHub::BindSite(mods::site::game_KSBattleMenu__OpenPortraits, &Adapter, "menu", {&point});
+            }
+            """);
+        File.WriteAllText(Path.Combine(_sources, "mods", "hook_hub.cpp"), """
+            void HookHub::AttachRuntime(const Site& site, SiteEntry handler, const char* name) {}
+            void HookHub::Freeze() { for (const Site* row : rows) Sites::Attach(*row, top, name); }
+            """);
+        var scan = RuntimeNativeIndexBuilder.Build(_sources);
+        Assert.Equal(
+            [new RuntimeSiteAttachment("game_KSBattleMenu__OpenPortraits", "hle/opga/menu_pictures.cpp"),
+             new RuntimeSiteAttachment("game_KSBattleMenu__OpenPortraits", "mods/points/menu.cpp")],
+            scan.SiteAttachments);
+        Assert.Empty(SitesNativeIndex.CrossCheck(SitesManifest.Parse(Manifest), scan));
+
+        // Bound only from a file that is not the row's source: the row must name a file that binds it.
+        File.WriteAllText(Path.Combine(_sources, "hle", "opga", "menu_pictures.cpp"), "void Nothing() {}\n");
+        Assert.Contains(SitesNativeIndex.CrossCheck(SitesManifest.Parse(Manifest), RuntimeNativeIndexBuilder.Build(_sources)),
+            static line => line.Contains("the hub binding of mods::site::game_KSBattleMenu__OpenPortraits is in 'mods/points/menu.cpp'"));
     }
 
     [Fact]

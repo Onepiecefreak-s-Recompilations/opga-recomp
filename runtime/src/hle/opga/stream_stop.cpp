@@ -15,7 +15,8 @@
 // deactivate is permanent, an early one only drops the few samples left in the ring.
 //
 // Both functions are wrap sites of projects/opga/sites.toml (provider = "hub"); AttachStreamStop binds the wrappers
-// at boot (mods/integrated.h) and they call the originals through Sites::Base.
+// at boot as the Hook Hub's runtime tier (HookHub::AttachRuntime, mods/integrated.h) and they call the originals
+// through HookHub::Next.
 //
 // Switch: OPGA_HLE_STREAM_STOP=0 runs the original alone.
 // Test:   OPGA_TEST_BGM_BOUNCE=<s>[,<s>...] replays that resume / pause sequence on LsStream slot 0 at those seconds.
@@ -25,6 +26,7 @@
 #include "hle/opga/opga_hle_switch.h"
 #include "hle_stubs.h"
 #include "memory.h"
+#include "mods/hook_hub.h"
 #include "mods/integrated.h"
 #include "mods/sites.h"
 #include "ppc_runtime.h"
@@ -81,7 +83,7 @@ extern "C" void OpgaStream_PortSwitch(CpuContext* ctx) {
             }
         }
     }
-    mods::Sites::Base(mods::site::game_GCRNA_SetPlaySw)(ctx);
+    mods::HookHub::Next(mods::site::game_GCRNA_SetPlaySw)(ctx);
 }
 
 // LsStream's per-frame update 80233C6C, only as a place on the game's main thread for the test sequence.
@@ -120,10 +122,10 @@ extern "C" void OpgaStream_Update(CpuContext* ctx) {
             step = 0;
         }
     }
-    mods::Sites::Base(mods::site::game_LsStream__Update)(ctx);
+    mods::HookHub::Next(mods::site::game_LsStream__Update)(ctx);
 }
 
 void mods::integrated::AttachStreamStop() {
-    Sites::Attach(site::game_GCRNA_SetPlaySw, &OpgaStream_PortSwitch, "OpgaStream_PortSwitch");
-    Sites::Attach(site::game_LsStream__Update, &OpgaStream_Update, "OpgaStream_Update");
+    HookHub::AttachRuntime(site::game_GCRNA_SetPlaySw, &OpgaStream_PortSwitch, "OpgaStream_PortSwitch");
+    HookHub::AttachRuntime(site::game_LsStream__Update, &OpgaStream_Update, "OpgaStream_Update");
 }

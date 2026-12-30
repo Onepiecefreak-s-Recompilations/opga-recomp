@@ -13,12 +13,14 @@
 //
 // 80231208 and 80231274 are wrap sites of projects/opga/sites.toml (provider = "hub", correction B1 of
 // docs/mod-system-phase0.md: the wrapper runs the game's function, so it wraps it rather than replacing it);
-// AttachSoundMode binds them at boot (mods/integrated.h).
+// AttachSoundMode binds them at boot as the Hook Hub's runtime tier (HookHub::AttachRuntime, mods/integrated.h); the
+// wrappers reach the game's functions through HookHub::Next.
 //
 // Switch: OPGA_HLE_SOUND_MODE=0 runs the original 80231208 alone (with OPGA_HLE_SRAM=0: the old behaviour).
 #include "abi_bridge.h"
 #include "hle/opga/opga_hle_switch.h"
 #include "memory.h"
+#include "mods/hook_hub.h"
 #include "mods/integrated.h"
 #include "mods/sites.h"
 #include "ppc_runtime.h"
@@ -42,13 +44,13 @@ extern "C" void OpgaSound_GetMode(CpuContext* ctx) {
         ctx->gpr[3] = Memory::Read32(record + kRecordSound) == 1 ? 0u : 1u;  // as 800763B8 reads it
         return;
     }
-    mods::Sites::Base(mods::site::game_SoundMode__IsStereo)(ctx);
+    mods::HookHub::Next(mods::site::game_SoundMode__IsStereo)(ctx);
 }
 
 extern "C" void OpgaSound_SetMode(CpuContext* ctx) {
     static uint32_t last = 0xFFFFFFFFu;
     const uint32_t mode = ctx->gpr[3], lr = ctx->lr;
-    mods::Sites::Base(mods::site::game_Sound__SetOutputMode)(ctx);
+    mods::HookHub::Next(mods::site::game_Sound__SetOutputMode)(ctx);
     RT_LOG(RT_TAG_AUDIO) << "sound mode " << (mode == 0 ? "MONO" : "STEREO") << (mode == last ? " (unchanged)" : "")
                          << " from lr=0x" << std::hex << lr << " record=0x" << Memory::Read32(kRecordPointer) << std::dec
                          << std::endl;
@@ -56,6 +58,6 @@ extern "C" void OpgaSound_SetMode(CpuContext* ctx) {
 }
 
 void mods::integrated::AttachSoundMode() {
-    Sites::Attach(site::game_SoundMode__IsStereo, &OpgaSound_GetMode, "OpgaSound_GetMode");
-    Sites::Attach(site::game_Sound__SetOutputMode, &OpgaSound_SetMode, "OpgaSound_SetMode");
+    HookHub::AttachRuntime(site::game_SoundMode__IsStereo, &OpgaSound_GetMode, "OpgaSound_GetMode");
+    HookHub::AttachRuntime(site::game_Sound__SetOutputMode, &OpgaSound_SetMode, "OpgaSound_SetMode");
 }

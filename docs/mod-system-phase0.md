@@ -123,6 +123,27 @@ the macros' rows to another file. Exit 0 when the rows agree.
 7. **Hook Hub (L, parallel with 6).** `runtime/include/mods/hook_hub.h`, `runtime/src/mods/hook_hub.cpp`, points in
    `runtime/src/mods/points/<group>.cpp`; kinds event / filter / phased filter / veto / provider / list; tiers; freeze;
    host tests `hook_hub_tests.cpp`.
+   As built: points are typed objects at namespace scope (`EventPoint<Ctx>`, `FilterPoint<Ctx, T>`,
+   `PhasedFilterPoint<Ctx, R>`, `VetoPoint<Ctx>`, `ProviderPoint<Key, Ctx, R>`, `ListPoint<Ctx, Entry>`); subscribers
+   are owners (`HookHub::RegisterOwner(id, Tier::Runtime | Bundled | User)`, load order = registration order within
+   the tier) and chains run in tier, then priority (filters; lower first), then load order. A phased filter runs the
+   base exactly once; a veto reports each denying owner once; a provider key belongs to the first owner that provides
+   it without `override`, a second such claim is a `HookError`, an override is reported and of two overrides the later
+   (tier, load order) wins and the loser is reported as a conflict, `vanilla()` runs the provider below, then the
+   game's code; list operations work on stable ids and anchors (a missing anchor appends, a missing or repeated id is
+   refused, both reported). There is no around kind. A hub site has up to two layers above the game's code: the
+   runtime tier's handler of an integrated fix (`HookHub::AttachRuntime`, which reaches the rest with
+   `HookHub::Next`) and the adapter of the hook points built on it (`HookHub::BindSite`, linked only when one of its
+   points has a subscriber, calling `Sites::Base` once). `HookHub::Freeze` (in `mods::Boot`, before `Sites::Freeze`)
+   resolves the chains, attaches each site's outermost layer and leaves a site without one to `Sites::Freeze`, which
+   registers its entry on the game's code; registering anything after the freeze is a `HookError`. The hub is the
+   only caller of `Sites::Attach`; the translator's scan accepts `HookHub::AttachRuntime(site::X, ...)` and
+   `HookHub::BindSite(site::X, ...)` as the binding of a hub row (the row's `source` must be one of the files that bind
+   it). The four integrated fixes moved to `AttachRuntime` and `Next`, unchanged otherwise. The first group file is
+   `points/heap.cpp`: `heap.alloc_failed` (A.17), an event on the heap watch's two sites (`802BC2C4`, `802BBEE4`), no
+   subscriber yet; the groups of step 9a need sites the old macros still hold. Run log:
+   `[hub] frozen: 1 hook points (0 with subscribers), 0 owners; hub sites: 13 with a runtime handler, 0 with a hook
+   point adapter, 0 on the game's code`. ctest `opga_hook_hub_tests`.
 8. **Bundled-mod frame (S-M).** `runtime/src/mods/bundled/registry.cpp`, `OPGA_BUNDLED_MOD`, `[mods]` config,
    `--disable-mod`.
 9. **Port the six modules (XL).** 9a shared points (card, `adventure.map.idle`, `scene.*`; delete

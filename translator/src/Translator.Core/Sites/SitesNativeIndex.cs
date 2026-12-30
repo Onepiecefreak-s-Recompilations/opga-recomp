@@ -121,22 +121,23 @@ public static class SitesNativeIndex
                 problems.Add(new(site.Address, $"{row}: no registration in the runtime sources"));
                 continue;
             }
-            // provider = "hub": accepted without a macro only on a wrap or thunk row that Sites::Attach binds at run time.
+            // provider = "hub": accepted without a macro only on a wrap or thunk row the Hook Hub binds at run time
+            // (HookHub::AttachRuntime, HookHub::BindSite or Sites::Attach in its source).
             var files = attachments[site.Identifier].Select(static attachment => attachment.SourceFile).ToArray();
             if (site.Kind == SiteKind.Platform)
                 problems.Add(new(site.Address, $"{row}: provider \"hub\" is for wrap and thunk rows; a platform site needs a registration macro"));
             else if (files.Length == 0)
-                problems.Add(new(site.Address, $"{row}: provider \"hub\", but no Sites::Attach(mods::site::{site.Identifier}, ...) in the runtime sources"));
+                problems.Add(new(site.Address, $"{row}: provider \"hub\", but no HookHub::AttachRuntime, HookHub::BindSite or Sites::Attach(mods::site::{site.Identifier}, ...) in the runtime sources"));
             else if (!files.Contains(site.Source, StringComparer.Ordinal))
-                problems.Add(new(site.Address, $"{row}: source '{site.Source}', Sites::Attach(mods::site::{site.Identifier}, ...) is in '{string.Join("', '", files)}'"));
+                problems.Add(new(site.Address, $"{row}: source '{site.Source}', the hub binding of mods::site::{site.Identifier} is in '{string.Join("', '", files)}'"));
         }
         var identifiers = manifest.Sites.ToDictionary(static site => site.Identifier, StringComparer.Ordinal);
         foreach (var attachment in scan.SiteAttachments)
         {
             if (!identifiers.TryGetValue(attachment.Site, out var site))
-                problems.Add(new(0, $"{attachment.SourceFile}: Sites::Attach({attachment.Site}, ...) names no sites.toml row"));
+                problems.Add(new(0, $"{attachment.SourceFile}: a hub binding of {attachment.Site} names no sites.toml row"));
             else if (!site.IsHub)
-                problems.Add(new(site.Address, $"sites.toml:{site.Line}: 0x{site.Address:X8} {site.Name}: {attachment.SourceFile} attaches it with Sites::Attach, but its provider is '{site.Provider}', not \"hub\""));
+                problems.Add(new(site.Address, $"sites.toml:{site.Line}: 0x{site.Address:X8} {site.Name}: {attachment.SourceFile} binds it through the Hook Hub, but its provider is '{site.Provider}', not \"hub\""));
         }
         return problems;
     }

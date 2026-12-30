@@ -104,9 +104,11 @@ public static partial class GeneratedMarkers
     public static partial Regex SitePlatformRegistrationPattern();
 
     /// <summary>
-    /// <c>Sites::Attach(mods::site::&lt;identifier&gt;, …)</c> (runtime/include/mods/sites.h): a handler bound to a
-    /// <c>provider = "hub"</c> site at run time. The <c>site</c> group is the site's C++ identifier.
+    /// A hub binding of a <c>provider = "hub"</c> site at run time: <c>HookHub::AttachRuntime(site::&lt;identifier&gt;, …)</c>
+    /// (an integrated fix, the runtime tier) and <c>HookHub::BindSite(site::&lt;identifier&gt;, …)</c> (the adapter of a hook
+    /// point group) of runtime/include/mods/hook_hub.h, or a direct <c>Sites::Attach(mods::site::&lt;identifier&gt;, …)</c>
+    /// (runtime/include/mods/sites.h). The <c>site</c> group is the site's C++ identifier.
     /// </summary>
-    [GeneratedRegex(@"(?<![A-Za-z0-9_])Sites::Attach\s*\(\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*(?<site>[A-Za-z_][A-Za-z0-9_]*)\s*,", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])(?:Sites::Attach|HookHub::AttachRuntime|HookHub::BindSite)\s*\(\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*(?<site>[A-Za-z_][A-Za-z0-9_]*)\s*,", RegexOptions.CultureInvariant)]
     public static partial Regex SiteAttachPattern();
 }
