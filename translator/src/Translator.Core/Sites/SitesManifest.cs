@@ -83,6 +83,15 @@ public sealed record SiteRow(
     /// <summary>True when the translator drops the guest body (a platform row without <c>base = true</c>).</summary>
     public bool ExcludesBaseTranslation => Kind == SiteKind.Platform && !Base;
 
+    /// <summary>
+    /// <c>provider = "hub"</c>: no registration macro; the runtime binds the site at run time with <c>Sites::Attach</c>
+    /// from <see cref="Source"/> (wrap and thunk rows only; docs/mod-system-phase0.md section C).
+    /// </summary>
+    public bool IsHub => Provider == SitesManifest.HubProvider;
+
+    /// <summary>The site's C++ name, <c>mods::site::&lt;Identifier&gt;</c> (<see cref="SiteIdentifiers"/>).</summary>
+    public string Identifier => SiteIdentifiers.Of(Name);
+
     public bool Equals(SiteRow? other) =>
         other is not null && Address == other.Address && Name == other.Name && Kind == other.Kind &&
         Provider == other.Provider && Source == other.Source && Signature == other.Signature &&
@@ -102,6 +111,12 @@ public sealed record SitesManifest(int Schema, IReadOnlyList<SiteRow> Sites)
     public const string PlatformNamePrefix = "sdk.";
     public const string WrapNamePrefix = "game.";
     public const string ThunkNamePrefix = "thunk.";
+
+    /// <summary>
+    /// The <c>provider</c> of a wrap or thunk row that no registration macro declares: the runtime attaches it at run
+    /// time with <c>Sites::Attach</c> (the integrated fixes today, the Hook Hub's chains from phase 0 step 7).
+    /// </summary>
+    public const string HubProvider = "hub";
 
     private static readonly string[] RowKeys =
     [
@@ -191,6 +206,12 @@ public sealed record SitesManifest(int Schema, IReadOnlyList<SiteRow> Sites)
             Fail(group.Skip(1).First().Line,
                 $"name '{group.Key}' is used by {group.Count()} rows (lines {string.Join(", ", group.Select(static site => site.Line))})");
         }
+        foreach (var group in sites.DistinctBy(static site => site.Name, StringComparer.Ordinal)
+                     .GroupBy(static site => site.Identifier, StringComparer.Ordinal).Where(static group => group.Count() > 1))
+        {
+            Fail(group.Skip(1).First().Line,
+                $"names {string.Join(", ", group.Select(static site => $"'{site.Name}'"))} give the same C++ identifier '{group.Key}'");
+        }
 
         if (errors.Count > 0)
             throw new InvalidDataException(string.Join(Environment.NewLine, errors));
@@ -278,6 +299,8 @@ public sealed record SitesManifest(int Schema, IReadOnlyList<SiteRow> Sites)
             RowFail(row.Get("provider")!.Line, "'provider' is empty");
         if (kind != SiteKind.Thunk && source is { Length: 0 })
             RowFail(row.Get("source")!.Line, "'source' is empty");
+        if (kind == SiteKind.Platform && provider == HubProvider)
+            RowFail(row.Get("provider")!.Line, "provider \"hub\" (attached at run time by Sites::Attach) is for wrap and thunk rows; a platform site has exactly one provider");
         if (signature is { Length: 0 })
             RowFail(row.Get("signature")!.Line, "'signature' is empty (a C-like prototype or \"raw\")");
 

@@ -295,21 +295,27 @@ int RunCheckSites()
     }
 }
 
-// Mod system phase 0, step 2: the initial sites.toml from the registration macros (temporary, goes with them).
+// Mod system phase 0, step 2 wrote the initial sites.toml from the registration macros. Since step 5 the file has
+// hand-written rows (provider = "hub"), so emit-sites never rewrites it: it lists the rows the macros declare and the
+// file lacks (+), the rows the file has and no macro declares (-; hub rows are expected and only counted), and the
+// fields of common rows that differ (~). --merge adds the + rows in address order and changes nothing else; --out
+// writes the macros' rows to another file. Exit 0 when the rows agree, 1 when they do not, 2 on an error.
+// Temporary: it goes with the macros (step 11).
 int RunEmitSites()
 {
     var loaded = RequireProject();
-    var output = optionValues.GetValueOrDefault("--out") ?? loaded.Runtime.Sites;
-    if (string.IsNullOrWhiteSpace(output))
+    var sitesPath = loaded.Runtime.Sites;
+    var output = optionValues.GetValueOrDefault("--out");
+    if (string.IsNullOrWhiteSpace(sitesPath) && string.IsNullOrWhiteSpace(output))
     {
-        Console.Error.WriteLine("[translator] emit-sites needs --out or runtime.sites in the project.");
-        return 1;
+        Console.Error.WriteLine("[translator] emit-sites needs runtime.sites in the project (or --out for a new file).");
+        return 2;
     }
     var mapPath = optionValues.GetValueOrDefault("--map") ?? loaded.Translation.FunctionMapPath;
     if (string.IsNullOrWhiteSpace(mapPath))
     {
         Console.Error.WriteLine("[translator] emit-sites needs --map or translation.function_map in the project.");
-        return 1;
+        return 2;
     }
     var vault = optionValues.GetValueOrDefault("--vault") ?? Path.Combine(root, "..", "..", "wiki");
     try
@@ -318,22 +324,52 @@ int RunEmitSites()
             optionValues.GetValueOrDefault("--native-source-dir") ?? loaded.Runtime.NativeRegistrationRoot,
             mapPath,
             Directory.Exists(vault) ? vault : null));
-        var outputPath = Path.GetFullPath(output);
-        var changed = FileOutput.WriteTextIfChanged(outputPath,
-            manifest.Serialize(Translator.Core.Sites.SitesGenerator.Header));
-        Console.WriteLine($"[translator] sites {(changed ? "written" : "unchanged")}: {outputPath}");
-        Console.WriteLine($"  rows: {manifest.Sites.Count:N0} (" + string.Join(", ", manifest.Sites
+        Console.WriteLine($"[translator] the macros declare {manifest.Sites.Count:N0} rows (" + string.Join(", ", manifest.Sites
             .GroupBy(static site => site.Kind).OrderBy(static group => group.Key)
             .Select(static group => $"{group.Key.ToString().ToLowerInvariant()} {group.Count():N0}")) +
             $"; platform with base {manifest.Sites.Count(static site => site.Base):N0})");
         if (!Directory.Exists(vault))
             Console.WriteLine($"  vault not found ({Path.GetFullPath(vault)}): wrap rows cite entities/main-dol-layout");
-        return 0;
+        if (!string.IsNullOrWhiteSpace(output))
+        {
+            var outputPath = Path.GetFullPath(output);
+            if (!string.IsNullOrWhiteSpace(sitesPath) && string.Equals(outputPath, Path.GetFullPath(sitesPath), StringComparison.OrdinalIgnoreCase))
+            {
+                Console.Error.WriteLine("[translator] emit-sites --out may not name runtime.sites: it has hand-written rows (use --merge).");
+                return 2;
+            }
+            var changed = FileOutput.WriteTextIfChanged(outputPath, manifest.Serialize(Translator.Core.Sites.SitesGenerator.Header));
+            Console.WriteLine($"[translator] the macros' rows {(changed ? "written" : "unchanged")}: {outputPath}");
+            if (string.IsNullOrWhiteSpace(sitesPath))
+                return 0;
+        }
+
+        var currentPath = Path.GetFullPath(sitesPath!);
+        var text = File.ReadAllText(currentPath);
+        var current = Translator.Core.Sites.SitesManifest.Parse(text, Path.GetFileName(currentPath));
+        var diff = Translator.Core.Sites.SitesGenerator.Diff(current, manifest);
+        foreach (var row in diff.Missing)
+            Console.WriteLine($"+ {row.Address:X8} {row.Name} ({row.Provider}, {row.Source}): declared by a macro, no row");
+        foreach (var row in diff.Extra)
+            Console.WriteLine($"- {row.Address:X8} {row.Name} (sites.toml:{row.Line}): a row no macro declares and not provider = \"hub\"");
+        foreach (var change in diff.Changed)
+            Console.WriteLine($"~ {change.Row.Address:X8} {change.Row.Name} (sites.toml:{change.Row.Line}): {string.Join(", ", change.Fields)} differ from the macro");
+        Console.WriteLine($"[translator] {currentPath}: {current.Sites.Count:N0} rows; {diff.Missing.Count} missing, {diff.Extra.Count} " +
+            $"without a macro, {diff.Hub} provider = \"hub\", {diff.Changed.Count} with other fields");
+        if (enabledFlags.Contains("--merge") && diff.Missing.Count > 0)
+        {
+            var merged = Translator.Core.Sites.SitesGenerator.Merge(text, current, diff.Missing);
+            Translator.Core.Sites.SitesManifest.Parse(merged, Path.GetFileName(currentPath));  // still reads
+            File.WriteAllText(currentPath, merged);
+            Console.WriteLine($"[translator] added {diff.Missing.Count} row(s) to {currentPath}; no other row changed");
+            return diff.Extra.Count == 0 ? 0 : 1;
+        }
+        return diff.RowsAgree ? 0 : 1;
     }
     catch (Exception ex) when (ex is IOException or InvalidDataException)
     {
         Console.Error.WriteLine($"[translator] emit-sites failed: {ex.Message}");
-        return 1;
+        return 2;
     }
 }
 
@@ -2144,7 +2180,8 @@ static (string? Positional, CommandOption[] Options)? CommandSpec(string command
         new("--native-source-dir", "path"),
         new("--map", "path"),
         new("--vault", "path"),
-        new("--out", "path")
+        new("--out", "path"),
+        new("--merge")
     }),
     "check-sites" => (null, new CommandOption[]
     {

@@ -10,9 +10,29 @@ namespace Translator.Core.Sites;
 /// <param name="VaultDirectory">The game's vault; a wrap row cites the page that names its address most.</param>
 public sealed record SitesGeneratorOptions(string NativeSourceDirectory, string FunctionMapPath, string? VaultDirectory);
 
+/// <summary>One field in which a row of <c>sites.toml</c> differs from the row the macros give.</summary>
+public sealed record SiteFieldDifference(SiteRow Row, SiteRow Scanned, IReadOnlyList<string> Fields);
+
 /// <summary>
-/// Writes the initial <c>sites.toml</c> from today's registration macros (mod system phase 0, step 2): one row per
-/// address of the runtime native index. Temporary: it goes with the macros (phase 0 step 11).
+/// <c>sites.toml</c> against the rows the registration macros give (<see cref="SitesGenerator.Diff"/>):
+/// <see cref="Missing"/> rows the macros declare and the file lacks, <see cref="Extra"/> rows the file has and no
+/// macro declares (a <c>provider = "hub"</c> row is expected there and counted in <see cref="Hub"/>), and the fields
+/// of common rows that differ (hand-written fields such as <c>signature</c>, <c>users</c> or <c>vault</c> may).
+/// </summary>
+public sealed record SitesDiff(
+    IReadOnlyList<SiteRow> Missing,
+    IReadOnlyList<SiteRow> Extra,
+    IReadOnlyList<SiteFieldDifference> Changed,
+    int Hub)
+{
+    public bool RowsAgree => Missing.Count == 0 && Extra.Count == 0;
+}
+
+/// <summary>
+/// The rows today's registration macros give (mod system phase 0, step 2: they wrote the initial <c>sites.toml</c>).
+/// Since step 5 <c>sites.toml</c> also holds hand-written rows (<c>provider = "hub"</c>), so <c>emit-sites</c> no longer
+/// writes the file: it compares it with these rows (<see cref="Diff"/>) and, asked to, adds the missing ones
+/// (<see cref="Merge"/>), never changing or removing a row. Temporary: it goes with the macros (phase 0 step 11).
 /// </summary>
 public static partial class SitesGenerator
 {
@@ -55,14 +75,16 @@ public static partial class SitesGenerator
         "Hook sites of One Piece Grand Adventure (GOQEAF): every address where host code meets a guest function",
         "(docs/mod-system-design.md 9.1, row schema docs/mod-system-phase0.md section C).",
         "",
-        "Phase 0: written by `translator emit-sites` from the runtime's registration macros; the translator reads this",
-        "file and cross-checks it against those macros, so a change to one needs the other (tools/check-sites.mjs).",
+        "Phase 0: the translator reads this file and cross-checks it against the runtime's registration macros",
+        "(OPGA_PLATFORM and the old ones), so a change to one needs the other (tools/check-sites.mjs). A wrap row with",
+        "provider = \"hub\" has no macro: Sites::Attach in its source binds it at run time. `translator emit-sites` compares",
+        "this file with what the macros declare and, with --merge, adds missing rows; it never rewrites the file.",
         "kind: platform = SDK replacement (base = true keeps the translated body for its provider), wrap = game function",
         "whose body stays. effects: \"full\" = complete guest context, or the register contract of a typed provider.",
     ];
 
     private const string MacroPattern =
-        @"(?<![A-Za-z_])(?:PPC_NATIVE_OVERRIDE(?:_VOID)?|REGISTER_NATIVE_(?:FUNCTION(?:_AS)?|WRAPPER_AS|REPLACEMENT_AS))\(\s*(?:0x)?(?<address>[0-9A-Fa-f]{8})(?:\s*/\*mkw:(?<mkw>[0-9A-Fa-f]{8})\*/)?\s*,";
+        @"(?<![A-Za-z_])(?:PPC_NATIVE_OVERRIDE(?:_VOID)?|REGISTER_NATIVE_(?:FUNCTION(?:_AS)?|WRAPPER_AS|REPLACEMENT_AS)|OPGA_PLATFORM(?:_BASE)?)\(\s*(?:0x)?(?<address>[0-9A-Fa-f]{8})(?:\s*/\*mkw:(?<mkw>[0-9A-Fa-f]{8})\*/)?\s*,";
 
     [GeneratedRegex(MacroPattern, RegexOptions.CultureInvariant)]
     private static partial Regex MarkedRegistrationPattern();
@@ -155,6 +177,86 @@ public static partial class SitesGenerator
         // Through the parser once, so what is written is what the translator reads.
         var manifest = new SitesManifest(SitesManifest.CurrentSchema, rows.OrderBy(static row => row.Address).ToArray());
         return SitesManifest.Parse(manifest.Serialize(Header), "emit-sites");
+    }
+
+    /// <summary>
+    /// <paramref name="current"/> (the file) against <paramref name="scanned"/> (<see cref="Generate"/>): rows by
+    /// address. Never fails on hand-written fields; <see cref="SitesDiff.RowsAgree"/> says whether the rows match.
+    /// </summary>
+    public static SitesDiff Diff(SitesManifest current, SitesManifest scanned)
+    {
+        var have = current.Sites.ToDictionary(static site => site.Address);
+        var want = scanned.Sites.ToDictionary(static site => site.Address);
+        var missing = scanned.Sites.Where(site => !have.ContainsKey(site.Address)).OrderBy(static site => site.Address).ToArray();
+        var extra = current.Sites.Where(site => !want.ContainsKey(site.Address) && !site.IsHub)
+            .OrderBy(static site => site.Address).ToArray();
+        var hub = current.Sites.Count(site => !want.ContainsKey(site.Address) && site.IsHub);
+        var changed = new List<SiteFieldDifference>();
+        foreach (var site in current.Sites.OrderBy(static site => site.Address))
+        {
+            if (!want.TryGetValue(site.Address, out var other))
+                continue;
+            var fields = new List<string>();
+            void Compare(string field, bool equal)
+            {
+                if (!equal)
+                    fields.Add(field);
+            }
+            Compare("name", site.Name == other.Name);
+            Compare("kind", site.Kind == other.Kind);
+            Compare("provider", site.Provider == other.Provider);
+            Compare("source", site.Source == other.Source);
+            Compare("signature", site.Signature == other.Signature);
+            Compare("effects", site.Effects.Equals(other.Effects));
+            Compare("base", site.Base == other.Base);
+            Compare("mkw", site.Mkw == other.Mkw);
+            Compare("thread", site.Thread == other.Thread);
+            Compare("users", site.Users.SequenceEqual(other.Users));
+            Compare("vault", site.Vault == other.Vault);
+            if (fields.Count > 0)
+                changed.Add(new SiteFieldDifference(site, other, fields));
+        }
+        return new SitesDiff(missing, extra, changed, hub);
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> (the file) with <paramref name="rows"/> added, each before the first row of a higher
+    /// address (or at the end), in the canonical row form. Every other byte of the file stays as it is.
+    /// </summary>
+    public static string Merge(string text, SitesManifest current, IReadOnlyList<SiteRow> rows)
+    {
+        var newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
+        var trailingNewline = lines.Count > 0 && lines[^1].Length == 0;
+        if (trailingNewline)
+            lines.RemoveAt(lines.Count - 1);
+        var headers = current.Sites.OrderBy(static site => site.Address)
+            .Select(static site => (site.Address, Index: site.Line - 1)).ToArray();
+        // From the highest insertion point down, so earlier line indexes stay valid.
+        foreach (var row in rows.OrderByDescending(static row => row.Address))
+        {
+            var block = RowText(row).Split('\n').ToList();
+            var next = headers.FirstOrDefault(header => header.Address > row.Address);
+            if (next.Address != 0)
+            {
+                block.Add(string.Empty);
+                lines.InsertRange(next.Index, block);
+            }
+            else
+            {
+                if (lines.Count > 0 && lines[^1].Length != 0)
+                    lines.Add(string.Empty);
+                lines.AddRange(block);
+            }
+        }
+        return string.Join(newline, lines) + (trailingNewline || lines.Count > 0 ? newline : string.Empty);
+    }
+
+    /// <summary>One row in the canonical form of <see cref="SitesManifest.Serialize"/>, from <c>[[site]]</c> on.</summary>
+    public static string RowText(SiteRow row)
+    {
+        var text = new SitesManifest(SitesManifest.CurrentSchema, [row]).Serialize();
+        return text[(text.IndexOf("[[site]]", StringComparison.Ordinal))..].TrimEnd('\n');
     }
 
     /// <summary>

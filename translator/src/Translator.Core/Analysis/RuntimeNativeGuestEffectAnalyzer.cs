@@ -22,6 +22,7 @@ public static class RuntimeNativeGuestEffectAnalyzer
     private static readonly Regex StubRegex = GeneratedMarkers.NativeOverrideSignaturePattern();
     private static readonly Regex RegistrationRegex = GeneratedMarkers.NativeFunctionRegistrationPattern();
     private static readonly Regex FatalRegex = GeneratedMarkers.FatalStubPattern();
+    private static readonly Regex PlatformRegex = GeneratedMarkers.SitePlatformRegistrationPattern();
 
     public static RuntimeNativeGuestEffectSet AnalyzeDirectory(string directory)
         => AnalyzeSources(NativeSourceParsing.ReadDirectory(directory));
@@ -55,7 +56,8 @@ public static class RuntimeNativeGuestEffectAnalyzer
                 }
             }
 
-            foreach (Match match in RegistrationRegex.Matches(source))
+            // OPGA_PLATFORM / OPGA_PLATFORM_BASE (the site layer's provider macro) read like REGISTER_NATIVE_FUNCTION.
+            foreach (Match match in RegistrationRegex.Matches(source).Concat(PlatformRegex.Matches(source)))
             {
                 var address = ParseAddress(match.Groups["address"].Value);
                 if (stubAddresses.Contains(address))

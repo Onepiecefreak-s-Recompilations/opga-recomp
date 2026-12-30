@@ -16,7 +16,8 @@ public static partial class RuntimeNativeIndexFile
     public const string Format = "opga-runtime-native-index";
     public const int FormatVersion = 3;
     // Bump whenever the scanner or the ABI/effect analyzers can produce different output for the same sources.
-    public const int ExtractorVersion = 2;
+    // 3: OPGA_PLATFORM / OPGA_PLATFORM_BASE registrations and Sites::Attach calls (mod system phase 0, step 5).
+    public const int ExtractorVersion = 3;
     public const string DefaultFileName = "native-index.json";
 
     // Source-generated (the translator ships as Native AOT): camelCase, indented, unknown members rejected.
@@ -61,7 +62,8 @@ public static partial class RuntimeNativeIndexFile
                     Symbol = registration.Symbol,
                     SourceFile = registration.SourceFile,
                     IsTranslatedOverride = registration.IsTranslatedOverride,
-                    ExcludesBaseTranslation = registration.ExcludesBaseTranslation
+                    ExcludesBaseTranslation = registration.ExcludesBaseTranslation,
+                    IsSiteProvider = registration.IsSiteProvider
                 })
                 .ToList(),
             VoidStubAbis = index.VoidStubAbis
@@ -81,7 +83,15 @@ public static partial class RuntimeNativeIndexFile
                     IsPrecise = entry.IsPrecise,
                     Contract = ToDto(entry.Address, entry.Contract)
                 })
-                .ToList()
+                .ToList(),
+            // Written only when there are any, so an index without the mod system's site layer keeps its bytes.
+            SiteAttachments = index.SiteAttachments.Length == 0
+                ? null
+                : index.SiteAttachments
+                    .OrderBy(static attachment => attachment.Site, StringComparer.Ordinal)
+                    .ThenBy(static attachment => attachment.SourceFile, StringComparer.Ordinal)
+                    .Select(static attachment => new AttachmentDto { Site = attachment.Site, SourceFile = attachment.SourceFile })
+                    .ToList()
         };
 
         // Indented output uses the platform newline on net8; pin it so the bytes are identical everywhere.
@@ -156,7 +166,8 @@ public static partial class RuntimeNativeIndexFile
                         Present(registration.Symbol, "symbol"),
                         Present(registration.SourceFile, "sourceFile"),
                         registration.IsTranslatedOverride,
-                        registration.ExcludesBaseTranslation))
+                        registration.ExcludesBaseTranslation,
+                        registration.IsSiteProvider))
                     .ToArray(),
                 Present(document.VoidStubAbis, "voidStubAbis")
                     .Select(static entry => new RuntimeNativeAbiEntry(
@@ -167,7 +178,13 @@ public static partial class RuntimeNativeIndexFile
                 Present(document.Effects, "effects")
                     .Select(static entry => new RuntimeNativeEffectEntry(
                         ParseAddress(entry.Address), FromDto(Present(entry.Contract, "contract")), entry.IsPrecise))
-                    .ToArray());
+                    .ToArray())
+            {
+                SiteAttachments = (document.SiteAttachments ?? [])
+                    .Select(static attachment => new RuntimeSiteAttachment(
+                        Present(attachment.Site, "site"), Present(attachment.SourceFile, "sourceFile")))
+                    .ToArray()
+            };
         }
         catch (FormatException ex)
         {
@@ -238,6 +255,14 @@ public static partial class RuntimeNativeIndexFile
         public required List<RegistrationDto> Registrations { get; init; }
         public required List<AbiDto> VoidStubAbis { get; init; }
         public required List<EffectDto> Effects { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<AttachmentDto>? SiteAttachments { get; init; }
+    }
+
+    private sealed class AttachmentDto
+    {
+        public required string Site { get; init; }
+        public required string SourceFile { get; init; }
     }
 
     private sealed class RegistrationDto
@@ -247,6 +272,8 @@ public static partial class RuntimeNativeIndexFile
         public required string SourceFile { get; init; }
         public required bool IsTranslatedOverride { get; init; }
         public required bool ExcludesBaseTranslation { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsSiteProvider { get; init; }
     }
 
     private sealed class AbiDto

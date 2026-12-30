@@ -14,7 +14,8 @@ public sealed record TranslatedBuildShardOptions(
     string NativeSourceDirectory,
     int BaseShardCount = 72,
     int RegistrationShardCount = 16,
-    RuntimeNativeIndex? NativeIndex = null);
+    RuntimeNativeIndex? NativeIndex = null,
+    IReadOnlyList<Sites.SitesTableFile>? SiteTable = null);
 
 /// <summary>
 /// Per-shard compile-cost spread for one partition. Frozen membership does not
@@ -168,9 +169,21 @@ public static partial class TranslatedBuildShardEmitter
             outputRoot, "base", activeBase, baseTraits, options.RegistrationShardCount).ToList();
         baseRegistration.Add(WriteIndirectDispatchTable(outputRoot, "base", baseTraits));
 
+        // The site table of sites.toml (mod system phase 0, step 5) compiles with the registration tables.
+        var siteTableFiles = new List<string>();
+        foreach (var file in options.SiteTable ?? [])
+        {
+            var path = Path.GetFullPath(Path.Combine(outputRoot, file.RelativePath));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            WriteIfChanged(path, file.Content);
+            siteTableFiles.Add(path);
+            if (file.Compile)
+                baseRegistration.Add(path);
+        }
+
         var cmakeManifestPath = Path.Combine(outputRoot, "shards.cmake");
         WriteCMakeManifest(cmakeManifestPath, outputRoot, activeBase.Length, shards, baseRegistration);
-        PruneStaleShardSources(outputRoot, shards, baseRegistration);
+        PruneStaleShardSources(outputRoot, shards, baseRegistration.Concat(siteTableFiles).ToArray());
 
         return new TranslatedBuildShardResult(
             baseRecords.Count,

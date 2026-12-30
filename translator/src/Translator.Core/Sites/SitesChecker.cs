@@ -42,7 +42,9 @@ public sealed record SitesCheckResult(IReadOnlyList<SiteCheckRow> Rows, IReadOnl
 /// <c>native_entries.tsv</c> slot / thunk) and carries the MAP name (<c>sdk.</c> / <c>game.</c> + name);</item>
 /// <item>with <c>mkw</c>: its MAP name normalizes to the MKWii symbol of that address, or
 /// <c>rebind_overrides.tsv</c> maps the MKWii address to it (the override note is the evidence);</item>
-/// <item>equals the registration macro on its address (provider, source, base, effects; one per address);</item>
+/// <item>equals the registration macro on its address (provider, source, base, effects; one per address), or, with
+/// <c>provider = "hub"</c> on a wrap or thunk row, has no macro and is bound by <c>Sites::Attach</c> in its
+/// <c>source</c>;</item>
 /// <item>is not a thunk (phase 3), has no <c>effects = "eabi"</c> yet, a wrap row keeps <c>"full"</c>
 /// (docs/mod-system-phase0.md B3, B5), <c>thread = "interrupt"</c> only on platform rows (design 9.7);</item>
 /// <item>cites a vault page that exists (when the vault is given).</item>
@@ -144,7 +146,7 @@ public static class SitesChecker
             if (differences.TryGetValue(site.Address, out var messages))
                 problems.AddRange(messages);
             else
-                evidence.Add("= macro");
+                evidence.Add(site.IsHub ? $"= Sites::Attach in {site.Source}" : "= macro");
 
             if (options.VaultDirectory is { } vault && site.Vault is { } page &&
                 !File.Exists(Path.Combine(vault, page.Replace('/', Path.DirectorySeparatorChar) + ".md")))

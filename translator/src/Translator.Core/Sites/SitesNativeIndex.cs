@@ -14,8 +14,14 @@ public static class SitesNativeIndex
     /// The index of <paramref name="manifest"/>. Void-stub ABIs are not a site field; they come from
     /// <paramref name="voidStubAbis"/> (the scan's) and are only read for <c>runtime.native_abi_directories</c>.
     /// </summary>
-    public static RuntimeNativeIndex ToNativeIndex(SitesManifest manifest, IReadOnlyList<RuntimeNativeAbiEntry> voidStubAbis)
+    public static RuntimeNativeIndex ToNativeIndex(
+        SitesManifest manifest,
+        IReadOnlyList<RuntimeNativeAbiEntry> voidStubAbis,
+        RuntimeNativeIndex? scan = null)
     {
+        // Which macro declared a row is the scan's fact, not a field; carried along so the two indexes stay equal.
+        var siteProviders = scan?.Registrations.Where(static registration => registration.IsSiteProvider)
+            .Select(static registration => registration.Address).ToHashSet() ?? [];
         var unsupported = manifest.Sites
             .Where(static site => site.Kind == SiteKind.Thunk || site.Effects.Kind == SiteEffectsKind.Eabi)
             .Select(static site => $"sites.toml:{site.Line}: 0x{site.Address:X8} {site.Name}: " +
@@ -28,8 +34,9 @@ public static class SitesNativeIndex
 
         return new RuntimeNativeIndex(
             manifest.Sites
-                .Select(static site => new RuntimeNativeRegistration(
-                    site.Address, site.Provider, site.Source, IsTranslatedOverride: false, site.ExcludesBaseTranslation))
+                .Select(site => new RuntimeNativeRegistration(
+                    site.Address, site.Provider, site.Source, IsTranslatedOverride: false, site.ExcludesBaseTranslation,
+                    siteProviders.Contains(site.Address)))
                 .OrderBy(static registration => registration.Address)
                 .ThenBy(static registration => registration.Symbol, StringComparer.Ordinal)
                 .ThenBy(static registration => registration.SourceFile, StringComparer.Ordinal)
@@ -38,7 +45,10 @@ public static class SitesNativeIndex
             manifest.Sites
                 .OrderBy(static site => site.Address)
                 .Select(static site => new RuntimeNativeEffectEntry(site.Address, site.Effects.Contract!, site.Effects.Precise))
-                .ToArray());
+                .ToArray())
+        {
+            SiteAttachments = scan?.SiteAttachments ?? []
+        };
     }
 
     /// <summary>
@@ -70,6 +80,11 @@ public static class SitesNativeIndex
                 continue;
             }
             var row = $"sites.toml:{site.Line}: 0x{site.Address:X8} {site.Name}";
+            if (site.IsHub)
+            {
+                problems.Add(new(site.Address, $"{row}: provider \"hub\" (attached at run time), but the runtime registers it with a macro ({where})"));
+                continue;
+            }
             if (registration.IsTranslatedOverride)
                 problems.Add(new(site.Address, $"{row}: the runtime registers it with REGISTER_TRANSLATED_FUNCTION, which has no site form"));
             if (site.Provider != registration.Symbol)
@@ -97,8 +112,32 @@ public static class SitesNativeIndex
             }
         }
         var registered = scan.Registrations.Select(static registration => registration.Address).ToHashSet();
+        var attachments = scan.SiteAttachments.ToLookup(static attachment => attachment.Site, StringComparer.Ordinal);
         foreach (var site in manifest.Sites.Where(site => !registered.Contains(site.Address)).OrderBy(static site => site.Address))
-            problems.Add(new(site.Address, $"sites.toml:{site.Line}: 0x{site.Address:X8} {site.Name}: no registration in the runtime sources"));
+        {
+            var row = $"sites.toml:{site.Line}: 0x{site.Address:X8} {site.Name}";
+            if (!site.IsHub)
+            {
+                problems.Add(new(site.Address, $"{row}: no registration in the runtime sources"));
+                continue;
+            }
+            // provider = "hub": accepted without a macro only on a wrap or thunk row that Sites::Attach binds at run time.
+            var files = attachments[site.Identifier].Select(static attachment => attachment.SourceFile).ToArray();
+            if (site.Kind == SiteKind.Platform)
+                problems.Add(new(site.Address, $"{row}: provider \"hub\" is for wrap and thunk rows; a platform site needs a registration macro"));
+            else if (files.Length == 0)
+                problems.Add(new(site.Address, $"{row}: provider \"hub\", but no Sites::Attach(mods::site::{site.Identifier}, ...) in the runtime sources"));
+            else if (!files.Contains(site.Source, StringComparer.Ordinal))
+                problems.Add(new(site.Address, $"{row}: source '{site.Source}', Sites::Attach(mods::site::{site.Identifier}, ...) is in '{string.Join("', '", files)}'"));
+        }
+        var identifiers = manifest.Sites.ToDictionary(static site => site.Identifier, StringComparer.Ordinal);
+        foreach (var attachment in scan.SiteAttachments)
+        {
+            if (!identifiers.TryGetValue(attachment.Site, out var site))
+                problems.Add(new(0, $"{attachment.SourceFile}: Sites::Attach({attachment.Site}, ...) names no sites.toml row"));
+            else if (!site.IsHub)
+                problems.Add(new(site.Address, $"sites.toml:{site.Line}: 0x{site.Address:X8} {site.Name}: {attachment.SourceFile} attaches it with Sites::Attach, but its provider is '{site.Provider}', not \"hub\""));
+        }
         return problems;
     }
 
@@ -113,9 +152,9 @@ public static class SitesNativeIndex
         {
             throw new InvalidDataException(
                 $"{manifestPath} does not match the runtime's registration macros ({problems.Count} difference(s)); " +
-                "regenerate it with `translator emit-sites` or fix the row:" + Environment.NewLine + "  " +
+                "fix the row or the source (`translator emit-sites` lists what the macros declare):" + Environment.NewLine + "  " +
                 string.Join(Environment.NewLine + "  ", problems));
         }
-        return ToNativeIndex(manifest, scan.VoidStubAbis);
+        return ToNativeIndex(manifest, scan.VoidStubAbis, scan);
     }
 }

@@ -93,4 +93,20 @@ public static partial class GeneratedMarkers
 
     [GeneratedRegex(@"GX_FATAL_STUB\s*\(\s*(?<address>[0-9A-Fa-f]{8})", RegexOptions.CultureInvariant)]
     public static partial Regex FatalStubPattern();
+
+    /// <summary>
+    /// <c>OPGA_PLATFORM(0x…, symbol)</c> and <c>OPGA_PLATFORM_BASE(0x…, symbol)</c> (runtime/include/mods/site_adapter.h):
+    /// the provider of a <c>platform</c> site of sites.toml. The <c>base</c> group marks the form that keeps the guest
+    /// body (a row with <c>base = true</c>); <c>prefix</c> and <c>address</c> keep the spelling, which the generated site
+    /// table links by name (<c>opga_platform_0x…</c>), so it must be <c>0x</c> and eight upper-case hex digits.
+    /// </summary>
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])OPGA_PLATFORM(?<base>_BASE)?\s*\(\s*(?<prefix>0[xX])(?<address>[0-9A-Fa-f]{8})\s*,\s*(?<symbol>[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant)]
+    public static partial Regex SitePlatformRegistrationPattern();
+
+    /// <summary>
+    /// <c>Sites::Attach(mods::site::&lt;identifier&gt;, …)</c> (runtime/include/mods/sites.h): a handler bound to a
+    /// <c>provider = "hub"</c> site at run time. The <c>site</c> group is the site's C++ identifier.
+    /// </summary>
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])Sites::Attach\s*\(\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*(?<site>[A-Za-z_][A-Za-z0-9_]*)\s*,", RegexOptions.CultureInvariant)]
+    public static partial Regex SiteAttachPattern();
 }

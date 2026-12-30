@@ -6,12 +6,25 @@ namespace Translator.Core;
 
 // todo: the entire reading of cpp/h files using regex is a bit fragile, but it works for now. 
 // however this does eventually need to be replaced with another solution.
+/// <param name="IsSiteProvider">
+/// Registered with <c>OPGA_PLATFORM</c> / <c>OPGA_PLATFORM_BASE</c> (the provider of a platform site, mod system phase 0
+/// step 5): the generated site table links it by name, and the runtime registers it from that table at
+/// <c>Sites::Freeze</c> instead of from a static constructor.
+/// </param>
 public sealed record RuntimeNativeRegistration(
     uint Address,
     string Symbol,
     string SourceFile,
     bool IsTranslatedOverride,
-    bool ExcludesBaseTranslation);
+    bool ExcludesBaseTranslation,
+    bool IsSiteProvider = false);
+
+/// <summary>
+/// One <c>Sites::Attach(mods::site::&lt;Site&gt;, …)</c> in the runtime sources: a handler the runtime binds to a
+/// <c>provider = "hub"</c> site at run time (runtime/include/mods/sites.h). <paramref name="Site"/> is the site's C++
+/// identifier (<see cref="Sites.SiteIdentifiers"/>).
+/// </summary>
+public sealed record RuntimeSiteAttachment(string Site, string SourceFile);
 
 public sealed record RuntimeNativeAbiEntry(
     uint Address,
@@ -34,6 +47,9 @@ public sealed record RuntimeNativeIndex(
     RuntimeNativeAbiEntry[] VoidStubAbis,
     RuntimeNativeEffectEntry[] Effects)
 {
+    /// <summary>The <c>Sites::Attach</c> calls of the runtime sources, ordered by site, then file.</summary>
+    public RuntimeSiteAttachment[] SiteAttachments { get; init; } = [];
+
     public RuntimeNativeGuestEffectSet ToGuestEffectSet()
     {
         var contracts = Effects.ToDictionary(static entry => entry.Address, static entry => entry.Contract);
@@ -67,8 +83,20 @@ public static class RuntimeNativeIndexBuilder
             effects.Contracts.OrderBy(static item => item.Key)
                 .Select(item => new RuntimeNativeEffectEntry(
                     item.Key, item.Value, effects.PreciseContracts.Contains(item.Key)))
-                .ToArray());
+                .ToArray())
+        {
+            SiteAttachments = ScanSiteAttachments(sources)
+        };
     }
+
+    private static RuntimeSiteAttachment[] ScanSiteAttachments(IReadOnlyList<NativeSourceFile> sources) =>
+        sources
+            .SelectMany(static sourceFile => GeneratedMarkers.SiteAttachPattern().Matches(sourceFile.Content)
+                .Select(match => new RuntimeSiteAttachment(match.Groups["site"].Value, sourceFile.RelativePath)))
+            .Distinct()
+            .OrderBy(static attachment => attachment.Site, StringComparer.Ordinal)
+            .ThenBy(static attachment => attachment.SourceFile, StringComparer.Ordinal)
+            .ToArray();
 
     /// <summary>
     /// The index for <paramref name="nativeSourceDirectory"/>: the serialized index at
@@ -110,11 +138,22 @@ public static class RuntimeNativeIndexBuilder
                 Add(match, match.Groups["symbol"].Value, false, true);
             foreach (Match match in GeneratedMarkers.FatalStubPattern().Matches(source))
                 Add(match, $"GX_FATAL_STUB_{match.Groups["address"].Value}", false, true);
+            foreach (Match match in GeneratedMarkers.SitePlatformRegistrationPattern().Matches(source))
+            {
+                var spelled = match.Groups["prefix"].Value + match.Groups["address"].Value;
+                if (spelled != "0x" + match.Groups["address"].Value.ToUpperInvariant())
+                {
+                    throw new InvalidDataException(
+                        $"{sourceFile.RelativePath}: OPGA_PLATFORM({spelled}, {match.Groups["symbol"].Value}): write the " +
+                        "address as 0x and eight upper-case hex digits; the generated site table links the provider by that spelling.");
+                }
+                Add(match, match.Groups["symbol"].Value, false, !match.Groups["base"].Success, siteProvider: true);
+            }
 
-            void Add(Match match, string symbol, bool translated, bool excludesBase) =>
+            void Add(Match match, string symbol, bool translated, bool excludesBase, bool siteProvider = false) =>
                 registrations.Add(new RuntimeNativeRegistration(
                     ParseAddress(match.Groups["address"].Value), symbol, sourceFile.RelativePath,
-                    translated, excludesBase));
+                    translated, excludesBase, siteProvider));
         }
 
         return registrations
@@ -123,7 +162,8 @@ public static class RuntimeNativeIndexBuilder
             .ThenBy(static registration => registration.Symbol, StringComparer.Ordinal)
             .ThenBy(static registration => registration.SourceFile, StringComparer.Ordinal)
             .ThenBy(static registration => registration.IsTranslatedOverride)
-            .ThenBy(static registration => registration.ExcludesBaseTranslation);
+            .ThenBy(static registration => registration.ExcludesBaseTranslation)
+            .ThenBy(static registration => registration.IsSiteProvider);
     }
 
     private static uint ParseAddress(string value) => GuestTargetParser.ParseHexAddress(value);
