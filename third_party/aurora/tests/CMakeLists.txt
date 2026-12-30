@@ -166,6 +166,7 @@ if (AURORA_ENABLE_GX)
     ${AURORA_SDL3_TARGET}
   )
 
+  aurora_copy_runtime_dlls(gx_fifo_tests)
   gtest_discover_tests(gx_fifo_tests)
 
   add_executable(gx_texture_cache_tests
@@ -235,6 +236,7 @@ if (AURORA_ENABLE_GX)
     Tracy::TracyClient
     ${AURORA_SDL3_TARGET}
   )
+  aurora_copy_runtime_dlls(render_worker_tests)
   gtest_discover_tests(render_worker_tests)
 
   add_executable(gfx_recording_tests
