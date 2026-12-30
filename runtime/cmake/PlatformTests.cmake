@@ -72,6 +72,16 @@ target_include_directories(opga_runtime_config_tests PRIVATE
 target_compile_features(opga_runtime_config_tests PRIVATE cxx_std_20)
 add_test(NAME opga_runtime_config_tests COMMAND opga_runtime_config_tests)
 
+# The mod system's site layer (runtime/src/mods/sites.cpp) against a fake function registry.
+add_executable(opga_sites_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/sites_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp")
+target_include_directories(opga_sites_tests PRIVATE
+    "${MKW_TEST_RUNTIME_DIR}/include"
+    "${MKW_TEST_RUNTIME_DIR}/src")
+target_compile_features(opga_sites_tests PRIVATE cxx_std_20)
+add_test(NAME opga_sites_tests COMMAND opga_sites_tests)
+
 if(MKW_PLATFORM_MACOS)
     set(MKW_MEMORY_TEST_MAPPING_SOURCE "${MKW_TEST_RUNTIME_DIR}/src/guest_flat_memory_macos.cpp")
 else()

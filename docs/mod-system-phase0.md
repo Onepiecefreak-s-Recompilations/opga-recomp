@@ -68,6 +68,20 @@ vault     = "entities/main-dol-layout"
 `recomp.yml` gets `runtime: { sites: projects/opga/sites.toml }` in place of `native_registration_root`,
 `native_abi_directories` and `native_index`.
 
+`provider` (since step 5): the C++ symbol the row's registration macro names (`OPGA_PLATFORM` / `OPGA_PLATFORM_BASE`,
+or an old macro until step 11), or `"hub"` on a `wrap` or `thunk` row that no macro declares: the runtime binds it at
+run time with `Sites::Attach(mods::site::<identifier>, handler, name)` in the row's `source` (the integrated fixes;
+from step 7 the Hook Hub's resolved chains). The cross-check accepts a `"hub"` row only on those kinds, only without a
+macro on its address and only with that `Sites::Attach` in its `source`; every other mismatch stays an error. A hub
+row nobody attaches still gets its entry, calling the body (the generated indirect-dispatch table leaves every site
+address out, B14). `<identifier>` is the row's name with `.` → `_`, `::` → `__`, `@` → `_at_`, any other character
+outside `[A-Za-z0-9_]` → `_xHH_` (`Sites/SiteIdentifiers.cs`); two names with one identifier are a parse error.
+
+`translator emit-sites` (since step 5) never rewrites `sites.toml`: it lists the rows the macros declare and the file
+lacks (`+`), the rows the file has that no macro declares and that are not `"hub"` (`-`), and the fields of common
+rows that differ (`~`); `--merge` adds the `+` rows in address order and touches nothing else, `--out <file>` writes
+the macros' rows to another file. Exit 0 when the rows agree.
+
 ## D. Steps
 
 0. **Baseline (S).** SHA-256 of `generated/functions`, `generated/build_shards`, `generated/*.cpp` and every gate /
@@ -84,6 +98,14 @@ vault     = "entities/main-dol-layout"
 5. **Site layer in the runtime (L).** Generated `sites_table.cpp` / `sites.h`; `runtime/include/mods/sites.h`,
    `runtime/src/mods/sites.cpp`, `mods/site_adapter.h`; `OPGA_PLATFORM`, `Sites::Attach / Base / Freeze`; `mods::Boot()`
    in `main.cpp`; the 4 integrated fixes ported (13 sites). Verify m7, m8, m9, heap_watch.
+   As built: `emit-build-shards` writes `generated/build_shards/sites/sites.h` and `sites_table.cpp` (in
+   `MKW_BASE_REGISTRATION_SOURCES`; the runtime library never includes them, so it still compiles without a
+   translation); runtime code names a site with `OPGA_SITE(<identifier>)`, a missing row fails the link. `OPGA_PLATFORM` /
+   `OPGA_PLATFORM_BASE(0xADDRESS, fn)` (`runtime/include/mods/site_adapter.h`, address as `0x` + 8 upper-case hex
+   digits, at global namespace scope) defines `opga_platform_0xADDRESS`, which the table references, and registers at
+   `Sites::Freeze` exactly as `REGISTER_NATIVE_FUNCTION` did. `mods::Boot()` runs before `SystemBridge::Initialize()`;
+   `Sites::Attach` takes one handler per hub site (a second is a boot error); `Sites::Base` is one array load after
+   the freeze. `runtime/tests/sites_tests.cpp` (ctest `opga_sites_tests`) covers the layer against a fake registry.
 6. **Port the 226 platform registrations (M, parallel by directory).** Codemod to `OPGA_PLATFORM`; verify link, ctest,
    m6-m9, controls-check, exit-save-check.
 7. **Hook Hub (L, parallel with 6).** `runtime/include/mods/hook_hub.h`, `runtime/src/mods/hook_hub.cpp`, points in

@@ -453,6 +453,31 @@ GuestFunctions::Entry GuestFunctions::BaseTranslation(uint32_t address) {
     ReportMissingGuestFunction(address);
 }
 
+GuestFunctions::Entry FindBaseTranslation(uint32_t address) {
+    std::unique_lock<std::mutex> lock(RegistryMutex(), std::defer_lock);
+    if (!RegistryFrozen().load(std::memory_order_acquire)) {
+        lock.lock();
+    }
+    for (const auto& entry : Registry()) {
+        if (entry.address == address && entry.kind == FunctionKind::BaseTranslated && entry.rawCpuInvoker) {
+            return entry.rawCpuInvoker;
+        }
+    }
+    return nullptr;
+}
+
+std::vector<uint32_t> NativeRegistrationAddresses() {
+    std::unique_lock<std::mutex> lock(RegistryMutex(), std::defer_lock);
+    if (!RegistryFrozen().load(std::memory_order_acquire)) {
+        lock.lock();
+    }
+    std::vector<uint32_t> addresses;
+    for (const auto& entry : Registry()) {
+        if (entry.kind == FunctionKind::Native) addresses.push_back(entry.address);
+    }
+    return addresses;
+}
+
 GuestFunctions::Entry GuestFunctions::NextTranslation(uint32_t address) {
     {
         std::unique_lock<std::mutex> lock(RegistryMutex(), std::defer_lock);

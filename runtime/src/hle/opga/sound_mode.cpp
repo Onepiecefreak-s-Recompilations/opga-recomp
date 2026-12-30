@@ -11,15 +11,23 @@
 // gets the console's setting, which starts as stereo (EXIDma's SRAM read in hle/os/os_interrupt.cpp).
 // OpgaSound_SetMode only logs who sets the mode.
 //
+// 80231208 and 80231274 are wrap sites of projects/opga/sites.toml (provider = "hub", correction B1 of
+// docs/mod-system-phase0.md: the wrapper runs the game's function, so it wraps it rather than replacing it);
+// AttachSoundMode binds them at boot (mods/integrated.h).
+//
 // Switch: OPGA_HLE_SOUND_MODE=0 runs the original 80231208 alone (with OPGA_HLE_SRAM=0: the old behaviour).
 #include "abi_bridge.h"
-#include "guest_function_imports.h"
 #include "hle/opga/opga_hle_switch.h"
 #include "memory.h"
+#include "mods/integrated.h"
+#include "mods/sites.h"
 #include "ppc_runtime.h"
 #include "runtime_log.h"
 
 #include <cstdint>
+
+OPGA_SITE(game_SoundMode__IsStereo)  // 80231208
+OPGA_SITE(game_Sound__SetOutputMode)  // 80231274
 
 namespace {
 constexpr uint32_t kRecordPointer = 0x803FFDA0 - 0x77B0;  // the current save record
@@ -28,25 +36,26 @@ constexpr uint32_t kBootLoadReturn = 0x8007625C;          // after the call of 8
 } // namespace
 
 extern "C" void OpgaSound_GetMode(CpuContext* ctx) {
-    constexpr uint32_t kAddress = 0x80231208;
     static const bool enabled = OpgaHleEnabled("OPGA_HLE_SOUND_MODE");
     if (enabled && ctx->lr == kBootLoadReturn) {
         const uint32_t record = Memory::Read32(kRecordPointer);
         ctx->gpr[3] = Memory::Read32(record + kRecordSound) == 1 ? 0u : 1u;  // as 800763B8 reads it
         return;
     }
-    GuestFunctions::NextTranslation(kAddress)(ctx);
+    mods::Sites::Base(mods::site::game_SoundMode__IsStereo)(ctx);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x80231208, OpgaSound_GetMode, "OpgaSound_GetMode");
 
 extern "C" void OpgaSound_SetMode(CpuContext* ctx) {
-    constexpr uint32_t kAddress = 0x80231274;
     static uint32_t last = 0xFFFFFFFFu;
     const uint32_t mode = ctx->gpr[3], lr = ctx->lr;
-    GuestFunctions::NextTranslation(kAddress)(ctx);
+    mods::Sites::Base(mods::site::game_Sound__SetOutputMode)(ctx);
     RT_LOG(RT_TAG_AUDIO) << "sound mode " << (mode == 0 ? "MONO" : "STEREO") << (mode == last ? " (unchanged)" : "")
                          << " from lr=0x" << std::hex << lr << " record=0x" << Memory::Read32(kRecordPointer) << std::dec
                          << std::endl;
     last = mode;
 }
-REGISTER_NATIVE_WRAPPER_AS(0x80231274, OpgaSound_SetMode, "OpgaSound_SetMode");
+
+void mods::integrated::AttachSoundMode() {
+    Sites::Attach(site::game_SoundMode__IsStereo, &OpgaSound_GetMode, "OpgaSound_GetMode");
+    Sites::Attach(site::game_Sound__SetOutputMode, &OpgaSound_SetMode, "OpgaSound_SetMode");
+}

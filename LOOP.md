@@ -57,7 +57,8 @@ A crash naming a guest address `0xF0xxxxxx` is an `OPGA_TODO` poison: the runtim
    - wrong lifted instruction → translator + a translator test
 6. **Prove it.** Rerun the failing check; it passes now. After any rebind or HLE-registration change,
    `check-sites.mjs` must exit 0 (a moved or new registration also needs its `sites.toml` row; in phase 0
-   `translator emit-sites` writes the file from the macros).
+   `translator emit-sites` lists what the macros declare against the file and `--merge` adds missing rows, never
+   rewriting the hand-written ones; a wrap row bound at run time by `Sites::Attach` says `provider = "hub"`).
    Mark the ledger point done with the command and result, then spawn `opga-verifier` with the id.
 7. **Record.**
    - `node programs/Recomp/tools/status.mjs` (metrics block), then edit STATUS.md: milestone state, new current

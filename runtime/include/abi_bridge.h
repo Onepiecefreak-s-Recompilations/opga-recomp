@@ -16,6 +16,7 @@
 #include <sstream>
 #include <tuple>
 #include <type_traits>
+#include <vector>
 
 #include "guest_abi/dispatch.h"
 
@@ -25,6 +26,11 @@ std::optional<TranslatedFunctionInfo> FindNearestTranslatedFunction(uint32_t add
 // Look up a registered function by host (native) address.
 // This enables stack trace symbolication for translated functions.
 std::optional<TranslatedFunctionInfo> FindTranslatedFunctionByHostAddress(uintptr_t hostAddr);
+
+// For the site layer (runtime/src/mods/sites_registry.cpp): the base translation at an address, or null (where
+// GuestFunctions::BaseTranslation ends the process), and the address of every FunctionKind::Native registration.
+void (*FindBaseTranslation(uint32_t address))(CpuContext*);
+std::vector<uint32_t> NativeRegistrationAddresses();
 
 template <typename Signature>
 class AbiTrampoline;
@@ -181,3 +187,7 @@ public:
 
 // A native that deliberately takes over its address from any mod overlay there.
 #define REGISTER_NATIVE_REPLACEMENT_AS(address, fn, pretty_name) REGISTER_NATIVE_FUNCTION_AS(address, fn, pretty_name)
+
+// The site layer's provider macros OPGA_PLATFORM / OPGA_PLATFORM_BASE, which replace the ones above (mod system
+// phase 0, steps 5-6).
+#include "mods/site_adapter.h"

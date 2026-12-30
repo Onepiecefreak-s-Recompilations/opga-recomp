@@ -13,19 +13,31 @@
 // and loads the pictures again through the game's own 801B15A8, up to kMaxReloads times in a row. The draw 801B0690 is
 // skipped while a record is empty, so the menu works without the pictures if every reload fails.
 //
+// The seven functions are wrap sites of projects/opga/sites.toml (provider = "hub"); AttachMenuPictures binds the
+// wrappers to them at boot (mods/integrated.h) and each calls the game's function through Sites::Base.
+//
 // Switch: OPGA_HLE_MENU_PICTURES=0 runs the game's code alone.
 // Test:   OPGA_TEST_PICTURE_FAULT=<n> drops the type 0x2A callback after the first picture, for the first n loads.
 #include "abi_bridge.h"
-#include "guest_function_imports.h"
 #include "hle/opga/guest_call.h"
 #include "hle/opga/opga_hle_switch.h"
 #include "memory.h"
+#include "mods/integrated.h"
+#include "mods/sites.h"
 #include "ppc_runtime.h"
 
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+
+OPGA_SITE(game_KSBattleMenu__OpenPortraits)  // 801B15A8
+OPGA_SITE(game_KSBattleMenu__LoadPortraits)  // 801B07B8
+OPGA_SITE(game_KSBattleMenu__UpdateWaitPortraits)  // 801B0D98
+OPGA_SITE(game_KSBattleMenu__DrawPortraits)  // 801B0690
+OPGA_SITE(game_KSBattleMenu__UnpacPortrait)  // 801B0F30
+OPGA_SITE(game_FsmArchive__SetExtTypeCallback)  // 80252638
+OPGA_SITE(game_LibFile__CreateJob)  // 80253E9C
 
 namespace {
 
@@ -91,19 +103,19 @@ void LogFailure(uint32_t menu, unsigned empty) {
 // 801B15A8(menu): the Battle submenu opens; loads six new pictures.
 extern "C" void OpgaPictures_Open(CpuContext* ctx) {
     BeginLoad();
-    GuestFunctions::NextTranslation(0x801B15A8)(ctx);
+    mods::Sites::Base(mods::site::game_KSBattleMenu__OpenPortraits)(ctx);
 }
 
 // 801B07B8(menu): the same load when the menu is shown again; does nothing new when the pictures are there.
 extern "C" void OpgaPictures_Load(CpuContext* ctx) {
     if (R(ctx->gpr[3] + kAllLoaded) == 0) BeginLoad();
-    GuestFunctions::NextTranslation(0x801B07B8)(ctx);
+    mods::Sites::Base(mods::site::game_KSBattleMenu__LoadPortraits)(ctx);
 }
 
 // 801B0D98(menu): once per update until all six file tasks are done.
 extern "C" void OpgaPictures_Wait(CpuContext* ctx) {
     const uint32_t menu = ctx->gpr[3];
-    GuestFunctions::NextTranslation(0x801B0D98)(ctx);
+    mods::Sites::Base(mods::site::game_KSBattleMenu__UpdateWaitPortraits)(ctx);
     if (!g_loading || R(menu + kAllLoaded) == 0) return;
     g_loading = false;
     const unsigned empty = EmptyRecords();
@@ -127,12 +139,12 @@ extern "C" void OpgaPictures_Wait(CpuContext* ctx) {
 extern "C" void OpgaPictures_Draw(CpuContext* ctx) {
     const uint32_t menu = ctx->gpr[3];
     if (Enabled() && R(menu + kCancelled) == 0 && R(menu + kAllLoaded) != 0 && EmptyRecords() != 0) return;
-    GuestFunctions::NextTranslation(0x801B0690)(ctx);
+    mods::Sites::Base(mods::site::game_KSBattleMenu__DrawPortraits)(ctx);
 }
 
 // 801B0F30(entry, menu): unpack one picture into the next record.
 extern "C" void OpgaPictures_Unpack(CpuContext* ctx) {
-    GuestFunctions::NextTranslation(0x801B0F30)(ctx);
+    mods::Sites::Base(mods::site::game_KSBattleMenu__UnpacPortrait)(ctx);
     static const unsigned faults = [] { const char* v = std::getenv("OPGA_TEST_PICTURE_FAULT"); return v ? static_cast<unsigned>(std::atoi(v)) : 0u; }();
     if (g_loads <= faults) Memory::Write32(kCallbacks + 4 * kPictureType, 0);
 }
@@ -140,13 +152,13 @@ extern "C" void OpgaPictures_Unpack(CpuContext* ctx) {
 // 80252638(type, function, argument): register an unpack callback.
 extern "C" void OpgaPictures_SetCallback(CpuContext* ctx) {
     if (g_loading && ctx->gpr[3] == kPictureType && ctx->gpr[4] == 0) g_clearedBy = ctx->lr;
-    GuestFunctions::NextTranslation(0x80252638)(ctx);
+    mods::Sites::Base(mods::site::game_FsmArchive__SetExtTypeCallback)(ctx);
 }
 
 // 80253E9C(data): create an unpack job; returns it.
 extern "C" void OpgaPictures_CreateJob(CpuContext* ctx) {
     const uint32_t data = ctx->gpr[3];
-    GuestFunctions::NextTranslation(0x80253E9C)(ctx);
+    mods::Sites::Base(mods::site::game_LibFile__CreateJob)(ctx);
     if (!g_loading) return;
     const uint32_t job = ctx->gpr[3];
     if (g_jobCount < g_jobs.size()) {
@@ -155,10 +167,12 @@ extern "C" void OpgaPictures_CreateJob(CpuContext* ctx) {
     ++g_jobCount;
 }
 
-REGISTER_NATIVE_WRAPPER_AS(0x801B15A8, OpgaPictures_Open, "OpgaPictures_Open");
-REGISTER_NATIVE_WRAPPER_AS(0x801B07B8, OpgaPictures_Load, "OpgaPictures_Load");
-REGISTER_NATIVE_WRAPPER_AS(0x801B0D98, OpgaPictures_Wait, "OpgaPictures_Wait");
-REGISTER_NATIVE_WRAPPER_AS(0x801B0690, OpgaPictures_Draw, "OpgaPictures_Draw");
-REGISTER_NATIVE_WRAPPER_AS(0x801B0F30, OpgaPictures_Unpack, "OpgaPictures_Unpack");
-REGISTER_NATIVE_WRAPPER_AS(0x80252638, OpgaPictures_SetCallback, "OpgaPictures_SetCallback");
-REGISTER_NATIVE_WRAPPER_AS(0x80253E9C, OpgaPictures_CreateJob, "OpgaPictures_CreateJob");
+void mods::integrated::AttachMenuPictures() {
+    Sites::Attach(site::game_KSBattleMenu__OpenPortraits, &OpgaPictures_Open, "OpgaPictures_Open");
+    Sites::Attach(site::game_KSBattleMenu__LoadPortraits, &OpgaPictures_Load, "OpgaPictures_Load");
+    Sites::Attach(site::game_KSBattleMenu__UpdateWaitPortraits, &OpgaPictures_Wait, "OpgaPictures_Wait");
+    Sites::Attach(site::game_KSBattleMenu__DrawPortraits, &OpgaPictures_Draw, "OpgaPictures_Draw");
+    Sites::Attach(site::game_KSBattleMenu__UnpacPortrait, &OpgaPictures_Unpack, "OpgaPictures_Unpack");
+    Sites::Attach(site::game_FsmArchive__SetExtTypeCallback, &OpgaPictures_SetCallback, "OpgaPictures_SetCallback");
+    Sites::Attach(site::game_LibFile__CreateJob, &OpgaPictures_CreateJob, "OpgaPictures_CreateJob");
+}

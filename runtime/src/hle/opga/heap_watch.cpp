@@ -5,17 +5,23 @@
 // 802DDE70). These wrappers only log: each failure (the first 32, then every 256th) with size, tag, caller and what the
 // heap has left, and the heap's free space every 30 s. Heap table 0x803E2F08, current heap r13-0x6EE0; blocks form a
 // ring (+0 next) with the size at +8, positive when free.
+// Both allocators are wrap sites of projects/opga/sites.toml (provider = "hub"); AttachHeapWatch binds the wrappers at
+// boot (mods/integrated.h).
 // Switch: OPGA_HLE_HEAP_WATCH=0.
 #include "abi_bridge.h"
-#include "guest_function_imports.h"
 #include "hle/opga/opga_hle_switch.h"
 #include "memory.h"
+#include "mods/integrated.h"
+#include "mods/sites.h"
 #include "ppc_runtime.h"
 
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <string>
+
+OPGA_SITE(game_Mem__AllocFromHeap)  // 802BC2C4
+OPGA_SITE(game_Mem__AllocHandleFromHeap)  // 802BBEE4
 
 namespace {
 
@@ -55,10 +61,10 @@ std::string Tag(uint32_t address) {
     return t;
 }
 
-void Allocate(CpuContext* ctx, uint32_t address) {
+void Allocate(CpuContext* ctx, const mods::Site& site) {
     const uint32_t size = ctx->gpr[3], tag = ctx->gpr[5], lr = ctx->lr;
     int32_t index = static_cast<int32_t>(ctx->gpr[4]);
-    GuestFunctions::NextTranslation(address)(ctx);
+    mods::Sites::Base(site)(ctx);
     static const bool enabled = OpgaHleEnabled("OPGA_HLE_HEAP_WATCH");
     if (!enabled) return;
     if (index < 0) index = static_cast<int32_t>(Memory::Read32(kCurrentHeap));
@@ -82,7 +88,10 @@ void Allocate(CpuContext* ctx, uint32_t address) {
 
 } // namespace
 
-extern "C" void OpgaHeap_AllocTop(CpuContext* ctx) { Allocate(ctx, 0x802BC2C4); }
-extern "C" void OpgaHeap_AllocHandle(CpuContext* ctx) { Allocate(ctx, 0x802BBEE4); }
-REGISTER_NATIVE_WRAPPER_AS(0x802BC2C4, OpgaHeap_AllocTop, "OpgaHeap_AllocTop");
-REGISTER_NATIVE_WRAPPER_AS(0x802BBEE4, OpgaHeap_AllocHandle, "OpgaHeap_AllocHandle");
+extern "C" void OpgaHeap_AllocTop(CpuContext* ctx) { Allocate(ctx, mods::site::game_Mem__AllocFromHeap); }
+extern "C" void OpgaHeap_AllocHandle(CpuContext* ctx) { Allocate(ctx, mods::site::game_Mem__AllocHandleFromHeap); }
+
+void mods::integrated::AttachHeapWatch() {
+    Sites::Attach(site::game_Mem__AllocFromHeap, &OpgaHeap_AllocTop, "OpgaHeap_AllocTop");
+    Sites::Attach(site::game_Mem__AllocHandleFromHeap, &OpgaHeap_AllocHandle, "OpgaHeap_AllocHandle");
+}

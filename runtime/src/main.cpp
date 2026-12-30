@@ -63,6 +63,7 @@
 #include "guest_flat_memory.h"
 #include "gx_guest_write.h"
 #include "memory.h"
+#include "mods/sites.h"
 #include "system_bridge.h"
 #include "ppc_runtime.h"
 #include "aurora_events.h"
@@ -1373,6 +1374,9 @@ int RuntimeMain(int argc, char** argv) {
         if (!g_headless && RuntimeConfigFile::DiscordPresenceEnabled()) {
             DiscordPresence::Initialize(RuntimeConfigFile::DiscordClientId(), "One Piece Grand Adventure");
         }
+        // The mod system binds its hook sites (runtime/include/mods/sites.h) while the registration phase is still
+        // open: integrated fixes, OPGA_PLATFORM providers, then Sites::Freeze, before the registry is published.
+        mods::Boot();
         SystemBridge::Initialize();
         TranslatedFunctionRegistry::Finalize();
 

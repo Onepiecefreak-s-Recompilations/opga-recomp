@@ -14,15 +14,19 @@
 // the callback still does not come, it sets the flags itself so that the original deactivates the streams: a skipped
 // deactivate is permanent, an early one only drops the few samples left in the ring.
 //
+// Both functions are wrap sites of projects/opga/sites.toml (provider = "hub"); AttachStreamStop binds the wrappers
+// at boot (mods/integrated.h) and they call the originals through Sites::Base.
+//
 // Switch: OPGA_HLE_STREAM_STOP=0 runs the original alone.
 // Test:   OPGA_TEST_BGM_BOUNCE=<s>[,<s>...] replays that resume / pause sequence on LsStream slot 0 at those seconds.
 //         OPGA_TEST_STREAM_STOP_NO_WAIT=1 skips the wait, to exercise the forced deactivate.
 #include "abi_bridge.h"
-#include "guest_function_imports.h"
 #include "hle/opga/guest_call.h"
 #include "hle/opga/opga_hle_switch.h"
 #include "hle_stubs.h"
 #include "memory.h"
+#include "mods/integrated.h"
+#include "mods/sites.h"
 #include "ppc_runtime.h"
 #include "runtime_log.h"
 
@@ -33,6 +37,9 @@
 #include <vector>
 
 void OS_HLE_DeliverDueInterrupts();
+
+OPGA_SITE(game_GCRNA_SetPlaySw)  // 802B6F64
+OPGA_SITE(game_LsStream__Update)  // 80233C6C
 
 namespace {
 
@@ -53,7 +60,6 @@ bool CallbacksSeen(uint32_t port, uint32_t channels) {
 } // namespace
 
 extern "C" void OpgaStream_PortSwitch(CpuContext* ctx) {
-    constexpr uint32_t kAddress = 0x802B6F64;
     static const bool enabled = OpgaHleEnabled("OPGA_HLE_STREAM_STOP");
     static const bool noWait = [] { const char* v = std::getenv("OPGA_TEST_STREAM_STOP_NO_WAIT"); return v && v[0] == '1'; }();
     const uint32_t port = ctx->gpr[3];
@@ -75,13 +81,11 @@ extern "C" void OpgaStream_PortSwitch(CpuContext* ctx) {
             }
         }
     }
-    GuestFunctions::NextTranslation(kAddress)(ctx);
+    mods::Sites::Base(mods::site::game_GCRNA_SetPlaySw)(ctx);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x802B6F64, OpgaStream_PortSwitch, "OpgaStream_PortSwitch");
 
 // LsStream's per-frame update 80233C6C, only as a place on the game's main thread for the test sequence.
 extern "C" void OpgaStream_Update(CpuContext* ctx) {
-    constexpr uint32_t kAddress = 0x80233C6C;
     static const std::vector<double> bounces = [] {
         std::vector<double> v;
         const char* p = std::getenv("OPGA_TEST_BGM_BOUNCE");
@@ -116,6 +120,10 @@ extern "C" void OpgaStream_Update(CpuContext* ctx) {
             step = 0;
         }
     }
-    GuestFunctions::NextTranslation(kAddress)(ctx);
+    mods::Sites::Base(mods::site::game_LsStream__Update)(ctx);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x80233C6C, OpgaStream_Update, "OpgaStream_Update");
+
+void mods::integrated::AttachStreamStop() {
+    Sites::Attach(site::game_GCRNA_SetPlaySw, &OpgaStream_PortSwitch, "OpgaStream_PortSwitch");
+    Sites::Attach(site::game_LsStream__Update, &OpgaStream_Update, "OpgaStream_Update");
+}

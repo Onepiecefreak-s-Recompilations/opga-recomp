@@ -167,13 +167,16 @@ int RunEmitBuildShards()
             : Path.GetFullPath(nativeIndexOption);
         if (!Directory.Exists(nativeSourcePath) && !File.Exists(nativeIndexPath))
             throw new DirectoryNotFoundException(nativeSourcePath);
-        var nativeIndex = WithSites(RuntimeNativeIndexBuilder.Resolve(nativeSourcePath, nativeIndexPath, Console.Error));
+        var scan = RuntimeNativeIndexBuilder.Resolve(nativeSourcePath, nativeIndexPath, Console.Error);
+        var nativeIndex = WithSites(scan);
+        var siteTable = SiteTable(scan);
         var result = TranslatedBuildShardEmitter.Emit(new TranslatedBuildShardOptions(
             Path.GetFullPath(baseMetadata),
             Path.GetFullPath(baseFunctions),
             Path.GetFullPath(output),
             nativeSourcePath,
-            NativeIndex: nativeIndex));
+            NativeIndex: nativeIndex,
+            SiteTable: siteTable));
         Console.WriteLine("[translator] emitted stable translated build graph");
         Console.WriteLine($"  base functions: {result.BaseFunctionCount:N0}");
         Console.WriteLine($"  active base functions: {result.ActiveBaseFunctionCount:N0}");
@@ -194,6 +197,8 @@ int RunEmitBuildShards()
                 $"min {balance.MinCompileCostWeight:N0}, mean {balance.MeanCompileCostWeight:N0}, " +
                 $"max {balance.MaxCompileCostWeight:N0} (max/min {balance.SpreadRatio:F2}x)");
         }
+        if (siteTable is not null)
+            Console.WriteLine($"  site table: {Path.Combine(Path.GetFullPath(output), Translator.Core.Sites.SitesTableEmitter.TablePath)}");
         Console.WriteLine($"  CMake graph: {result.CMakeManifestPath}");
         return 0;
     }
@@ -242,6 +247,17 @@ RuntimeNativeIndex WithSites(RuntimeNativeIndex scan)
         throw new InvalidDataException($"runtime.sites names {sitesPath}, which does not exist.");
     return Translator.Core.Sites.SitesNativeIndex.Resolve(
         Translator.Core.Sites.SitesManifest.Load(sitesPath), scan, sitesPath);
+}
+
+// The site table of the project's sites.toml for the runtime's site layer (mod system phase 0, step 5), or null when
+// the project names none. Which rows OPGA_PLATFORM provides is the scan's fact.
+IReadOnlyList<Translator.Core.Sites.SitesTableFile>? SiteTable(RuntimeNativeIndex scan)
+{
+    if (project?.Runtime.Sites is not { } sitesPath)
+        return null;
+    var text = File.ReadAllText(sitesPath);
+    return Translator.Core.Sites.SitesTableEmitter.Render(
+        Translator.Core.Sites.SitesManifest.Parse(text, Path.GetFileName(sitesPath)), scan, text);
 }
 
 // Mod system phase 0, step 4: check-sites (tools/check-sites.mjs runs it; it replaces tools/check-bindings.mjs).
