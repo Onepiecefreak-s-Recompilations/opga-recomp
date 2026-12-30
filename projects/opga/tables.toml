@@ -1,0 +1,4401 @@
+# projects/opga/tables.toml - R5 id-site audit DRAFT (design 8.3, docs/mod-system-design.md)
+#
+# Status: draft of task R5a (characters) and R5g (table 0x802E97F4), 2026-12-30. Not read by the translator yet.
+# Source: Ghidra project opga, main.dol, read-only; sites found by instruction search for the low halves of every
+# table base after its lis (lis 0x802F / 0x8030 / 0x8032 / 0x8034 / 0x8035), byte search for 32-bit data words that
+# point into the tables, and decompiles of the accessors. Ghidra cross-references were not used (incomplete for tables).
+# Facts and their pages: wiki/references/character-ids.md ("How the code reaches the character tables"),
+# wiki/entities/treasure-menu.md, wiki/references/command-charts.md.
+#
+# Limits of this draft (open in R5i / R5j, docs/mod-research-loop.md):
+# - interior addresses (table + k for k > 0) were searched only for the tables at 0x802EF140-0x802F031C and
+#   0x802E97F4; for the 0x8030 / 0x8032 / 0x8034 / 0x8035 tables only the base low half was searched; (R5j has since
+#   scanned every folded constant and effective address of the program, programs/ModResearch/r5j/audit_sites.py)
+# - bounds marked "context" were classified from the instructions around the compare, not from a decompile; (R5r has since decompiled and classified every [[bound]] row: fields over and body)
+# - `li rX, 0x18` / `mtctr` loop counts and unrolled loops were not searched; (R5j: searched, rows at the end)
+# - `1 << id` mask sites were found only where they were met (BuildBattleParam, InitDefaults, CollectEntrantMasks).
+#
+# Extra fields this draft uses beyond the 8.3 example (proposed in design 8.3):
+# - [[table]] anchors: instructions whose folded value equals an address inside the table but that only serve as the
+#   base of a further addi into another object; the translator must leave them unchanged and must not fail on them.
+# - [[quirk]] test: "eq" (one compare feeding beq / bne), "tree" (a compiled range tree over several compares; `at`
+#   is the first compare, `span` the instructions the tree covers), "mask" (`slw` of 1 by the id, then and / andis.
+#   with an immediate set mask; `at` is the slw, `mask` the immediate).
+
+# ---------------------------------------------------------------- characters: PrjRoot tables at 0x802EF140-0x802F031C
+
+[[table]]
+name = "character.own_supports"      # 0x20 per row: character id, support ids, -1; searched by content (GetOwnSupports 800737CC)
+key = "character"
+address = 0x802EF140
+stride = 0x20
+rows = 25                            # 24 rows + terminator row at 0x802EF440 (word 0 = -1); the search stops at word 0 < 0
+capacity = 257
+writable = false
+sites = [0x800737D4, 0x800737EC]
+end_sites = []
+data_refs = []
+anchors = [0x800735F4]               # GetArenaEntry: base 0x802EF140, then +0xB68 / +0xB74 / +0xB80 = arena tables 0x802EFCA8 / 0x802EFCB4 / 0x802EFCC0 (800735FC, 8007360C, 80073620, 8007362C)
+
+[[table]]
+name = "character.attributes"        # costume count, then the 2nd byte (1 = Nami, Robin, Vivi, Tashigi)
+key = "character"
+address = 0x802EF460
+stride = 2
+rows = 24
+capacity = 256
+writable = false
+sites = [0x800737A0, 0x800737C0]
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.code"              # three letters and a zero; GetCharaCode returns &table[id] to 32 callers
+key = "character"
+address = 0x802EF490
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x8007378C]
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.costume_art_count" # one byte per id: 5 or 2 (MarkCostumeArtSeen, GetCostumeArtState, GetCostumeArtCount)
+key = "character"
+address = 0x802F01E4
+stride = 1
+rows = 24
+capacity = 256
+writable = false
+sites = [0x800749EC, 0x80074A9C, 0x80074B1C]
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.belonging_count"   # one byte per id: belongings of the character (SetBelonging, GetBelongingState)
+key = "character"
+address = 0x802F01FC
+stride = 1
+rows = 24
+capacity = 256
+writable = false
+sites = [0x80074910, 0x8007499C]
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.start_stats"       # level, HP, ATK, DEF, SPR, SPT, ITM
+key = "character"
+address = 0x802F0214
+stride = 7
+rows = 24
+capacity = 256
+writable = false
+sites = [0x80073650, 0x80076648]     # GetStartStat; InitDefaults forms it as anchor 0x802F01D0 (80076624) + 0x44
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.start_exp"         # one word per id
+key = "character"
+address = 0x802F02BC
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x8007363C, 0x8007664C]     # GetStartExperience; InitDefaults anchor 0x802F01D0 + 0xEC
+end_sites = []                       # 0x802F031C (= end) is formed at 800765C0 (CreateSaveBuffer) for the next object: not an end site
+data_refs = []
+
+# ---------------------------------------------------------------- characters: model tables (CharaParam)
+
+[[table]]
+name = "character.part_visibility"   # R5g: 5 sub-records of 0x90 per character, chosen by model number - 1
+key = "character"                    # sub-record: +0 0, +4 default hide mask, +8 hide mask, +0xC show mask,
+address = 0x802E97F4                 # +0x10 up to 32 pointers to part names ("luf9nShape", 0-terminated list)
+stride = 0x2D0
+rows = 24
+capacity = 256
+writable = false
+sites = [0x80095B20, 0x80098338, 0x80098400, 0x80098518, 0x800985E4, 0x800363F0, 0x80036414]   # R5j: SetupFighter 80035F48 forms 0x802E6D78 (80035F64) and adds 0x2A7C
+end_sites = []
+data_refs = []                       # no word points into the table; its own words point at part-name strings below it
+
+[[table]]
+name = "character.model_number"      # 5 bytes per id: model file number per costume
+key = "character"
+address = 0x80300DF0
+stride = 5
+rows = 24
+capacity = 256
+writable = false
+sites = [0x80095B18, 0x80098334, 0x800983F8, 0x80098504, 0x800985D0, 0x80098680]
+end_sites = []                       # 0x80300E68 (= end) is the start of the command-button table (80094194): not an end site
+data_refs = []
+
+[[table]]
+name = "character.special_hooks"     # CharaSpecial: Init, Release, Update code pointers (0 = none), indexed by fighter +0xC
+key = "character"
+address = 0x803009D8
+stride = 0xC
+rows = 24
+capacity = 256
+writable = false
+sites = [0x800822AC, 0x80082268, 0x80082224]
+end_sites = []                       # data words 0x80300AF8 (= end) at 0x8033C028 point at the next object: not refs
+data_refs = []
+
+# ---------------------------------------------------------------- characters: BattleData getters (800AD3B4-800AD8D0)
+
+[[table]]
+name = "character.battle_float_0x8033D520"   # GetFloatByCharaId: one float per id (0.4-0.5)
+key = "character"
+address = 0x8033D520
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x800AD3BC]
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.height"            # GetCharaHeight: one float per id (Chopper 0.9, most 1.5-2.0)
+key = "character"
+address = 0x803013C8
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x800AD8D8]
+end_sites = []                       # end 0x80301428 is the next table
+data_refs = []
+
+[[table]]
+name = "character.effect_offset_y"   # GetCharaEffectOffsetY: one float per id
+key = "character"
+address = 0x80301428
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x800AD8C4]
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.table_entry"       # GetCharaTableEntry: 3 words per id
+key = "character"
+address = 0x80302448
+stride = 0xC
+rows = 24
+capacity = 256
+writable = false
+sites = [0x800AD440]
+end_sites = []                       # end 0x80302568 is the next table
+data_refs = []
+
+[[table]]
+name = "character.sound_id_offset"   # GetCharaSoundIdOffset: 3 halfwords per id
+key = "character"
+address = 0x80302568
+stride = 6
+rows = 24
+capacity = 256
+writable = false
+sites = [0x800AD428]
+end_sites = []                       # end 0x803025F8 is the next table
+data_refs = []
+
+[[table]]
+name = "character.head_offset_y"     # GetCharaHeadOffsetY: 5 floats per id
+key = "character"
+address = 0x803025F8
+stride = 0x14
+rows = 24
+capacity = 256
+writable = false
+sites = [0x800AD400]
+end_sites = []                       # end 0x803027D8 is the next table
+data_refs = []
+
+[[table]]
+name = "character.offset_vector_b"   # GetCharaOffsetVectorB: one 3-float vector per id
+key = "character"
+address = 0x803027D8
+stride = 0xC
+rows = 24
+capacity = 256
+writable = false
+sites = [0x800AD3E4]
+end_sites = []                       # end 0x803028F8 is the next table
+data_refs = []
+
+[[table]]
+name = "character.offset_vector_a"   # GetCharaOffsetVectorA: one 3-float vector per id
+key = "character"
+address = 0x803028F8
+stride = 0xC
+rows = 24
+capacity = 256
+writable = false
+sites = [0x800AD3D0]
+end_sites = []
+data_refs = []
+
+# ---------------------------------------------------------------- characters: Secret Attack, select, Treasure
+
+[[table]]
+name = "character.secret_attack_files"   # 3 file-name pointers per id (variants 0-2: luf, lufa, lufw), RequestSecretFiles 80148604
+key = "character"
+address = 0x80348020
+stride = 0xC
+rows = 24
+capacity = 256
+writable = false
+sites = [0x801486D8, 0x80148870, 0x80148940]
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.select_grid"       # 24 ids in grid order (6 columns): id-valued, slot-indexed; copied to the stack (see [[unmapped]] 801BD51C)
+key = "character"
+address = 0x803180A8
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x801BD528]                 # followed by subi 4 (801BD53C) for the lwzu loop: uses the register, no rewrite
+end_sites = []
+data_refs = []
+anchors = [0x801BD568]               # R5j: subi r4,r3,4 = select_grid_versus - 4 (its lwzu loop), folds to this table's +0x5C
+
+[[table]]
+name = "character.select_grid_versus" # 28 slots in grid order (7 columns): 24 ids and the data slots 0x18-0x1B
+key = "character"
+address = 0x80318108
+stride = 4
+rows = 28
+capacity = 260
+writable = false
+sites = [0x801BD560]                 # subi 4 at 801BD568 as above
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.treasure_order"    # ids 0-23 in slot order (id-valued), read by the Treasure Gallery (801DD-801DF) and the Character wheel (801ED-801EF)
+key = "character"
+address = 0x80318988
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x801DDDD0, 0x801DDE08, 0x801DDE64, 0x801DDEC0, 0x801DDEF8, 0x801DE5E0, 0x801DF134, 0x801DF224,
+         0x801DF318, 0x801DF4B0, 0x801DF7E4, 0x801DFADC, 0x801ED5AC, 0x801EF18C, 0x801EF270]
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.treasure_supports" # count + 3 support ids per id (support pages of the Treasure menu)
+key = "character"
+address = 0x803189E8
+stride = 0x10
+rows = 24
+capacity = 256
+writable = false
+sites = [0x801ED12C, 0x801ED6AC, 0x801EDC6C, 0x801EE11C, 0x801EE564, 0x801EE5D8, 0x801EE5FC, 0x801EE678,
+         0x801EEA30, 0x801EEC34]     # 801ED12C is a D-form load of row 0 word 0 (lwz r0,-0x7618(r3))
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.treasure_color"    # one RGBA word per id (panel colour)
+key = "character"
+address = 0x80318B68
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x801ED338, 0x801ED3E4, 0x801EE858, 0x801EE97C, 0x801EFFF8, 0x801F0224]
+end_sites = []                       # end 0x80318BC8 is the next table
+data_refs = []
+
+[[table]]
+name = "character.voice_count"       # one byte per id: number of Treasure voice lines
+key = "character"
+address = 0x80318BC8
+stride = 1
+rows = 24
+capacity = 256
+writable = false
+sites = [0x801F210C, 0x801F2174]
+end_sites = []                       # end 0x80318BE0 is the next table
+data_refs = []
+
+[[table]]
+name = "character.voice_ids"         # 0x9E halfword sound ids per id
+key = "character"
+address = 0x80318BE0
+stride = 0x13C
+rows = 24
+capacity = 256
+writable = false
+sites = [0x801F2284]
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.belonging_range"   # first belonging, count (8 bytes per id), Treasure Belongings
+key = "character"
+address = 0x8031B1D0
+stride = 8
+rows = 24
+capacity = 256
+writable = false
+sites = [0x801EFB88, 0x801EFC18, 0x801EFCB4, 0x801EFFB4, 0x801F0B18, 0x801F0B90]
+end_sites = []
+data_refs = []
+
+# ---------------------------------------------------------------- characters: bounds (vanilla 0x18)
+
+[[bound]]
+at = 0x8018F740                      # OpenDetailPanel guard 0 <= id < 0x18
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "read"                        # party id -> GetCharaCode, loads char_sel_<code>.pac; a gap id names a file from the gap row's bytes
+
+[[bound]]
+at = 0x801BA3C8                      # LoadCostumePac loop (its array is [[unmapped]])
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # select work +0x18+4*id (24 words of the 0x39F78 work, Create 801C13B4) and TexMan slot id+0xD
+
+[[bound]]
+at = 0x80161CD4                      # loop
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # 0x7C rows at +0x24 and pointers at +0xBC4 of the 0xD1C PauseRecord work (AllocWork, 80161B9C); words 0x803119C0
+
+[[bound]]
+at = 0x80076888                      # InitDefaults record loop (record defaults; extended ids get theirs from the registry)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # save record rows (card layout, r13-0x77B0): stays 0x18; extended ids get defaults in the extended record
+
+[[bound]]
+at = 0x801DF158                      # Treasure Gallery loop over treasure_order
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "write"                       # position in treasure_order; TexMan::Get(0x14, id+0x1B2) into +0x138 (24 words of the 0x1E8 work, 801DFA04)
+
+[[bound]]
+at = 0x801DF88C                      # loop over treasure_order (801DF7E4)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "write"                       # position in treasure_order; states into +0x18 / +0xD8 (24 words each) of the 0x1E8 gallery work
+
+[[bound]]
+at = 0x801DFB94                      # loop over treasure_order (801DFADC)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "write"                       # position in treasure_order; +0x18 / +0x78 / +0xD8 of the 0x1E8 gallery work
+
+[[bound]]
+at = 0x801DFC48                      # second loop in the same Init
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "write"                       # position in treasure_order; +0x18 / +0xD8 of the 0x1E8 gallery work
+
+[[bound]]
+at = 0x801ED5EC                      # loop over treasure_order (801ED5AC)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "write"                       # position in treasure_order; reads share +0x388+id*0x68 (24 rows of TREASURE_SHARE_DATA 0xD6C, r13-0x75D8)
+
+[[bound]]
+at = 0x801F0B7C                      # loop over belonging_range (801F0B18)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # count from belonging_range +4; reads share +8+id*0x24 (24 x 0x24 flags, li 0x1B x 8 words 801DBC20 / 801DBC9C)
+
+[[bound]]
+at = 0x801DF208                      # guard on work +0x1DC (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "order"                       # slideshow position +0x1DC in treasure_order; body only record getters (GetCostumeArtCount / State)
+
+[[bound]]
+at = 0x801DF494                      # same guard (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "order"                       # same slideshow position +0x1DC
+
+[[bound]]
+at = 0x801BD6F8                      # BuildCellList: id cell vs data slot (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "split"
+body = "read"                        # grid cell value: < 0x18 character (GetCharaState / IsStateOpen), 0x18-0x1B DATA slot; cell rows +0x31F88
+
+[[bound]]
+at = 0x801BF950                      # StatePlaceCells: < 0x18 id, then < 0x1C data slot (context; 0x1C = 0x18 + 4 slots)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "split"
+body = "read"                        # picture frame id+0x38 for a character (801BF92C), id+0x39 for DATA slots 0x18-0x1B (cmpwi 0x1C 801BF958)
+
+[[bound]]
+at = 0x801B307C                      # RequestCharacter (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "split"
+body = "read"                        # id > 0x17 is DATA slot id-0x18 (four rows in the select work); a character goes to SetCharacter
+
+[[bound]]
+at = 0x801B4248                      # ShowCellCharacter: id != -1 and < 0x18 (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "split"
+body = "read"                        # -1 or > 0x17 (DATA slot): no recruit mark; character: HasRecruitMark 80193284
+
+[[bound]]
+at = 0x801B5A28                      # HandleDecide, fighter select +0x1F88 (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "split"
+body = "read"                        # >= 0x18: DATA slot index id-0x18 (subi 801B5A34); character: decide path at 801B5C80
+
+[[bound]]
+at = 0x801B70F0                      # UpdateGrid, same field (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "split"
+body = "read"                        # < 0x18 and cell state 1: HasRecruitMark; DATA slots skip
+
+[[bound]]
+at = 0x801BD410                      # ToggleProgressData guard 0 <= id < 0x18 (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "split"
+body = "read"                        # 0 <= id < 0x18: ShowLevelStats; DATA slots skip
+
+[[bound]]
+at = 0x801BE43C                      # UpdateHoverInfo guard (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "split"
+body = "read"                        # outside 0..0x17 (DATA slot): state 4, else KSRecordQuery::GetCharaState
+
+[[bound]]
+at = 0x801C11EC                      # Suspend loop (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # TexMan::Close(id+0xD), clears select work +0x18+4*id
+
+[[bound]]
+at = 0x801C138C                      # SuspendForStageSelect loop (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # TexMan::Close(id+0xD) unless picked, clears select work +0x18+4*id
+
+[[bound]]
+at = 0x801C14AC                      # Create loop (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # TexMan::Open(id+0xD, 0xFF): slots 0xD-0x24 of the 72-slot table 0x803E3248 (dynamic slots from 0x30)
+
+[[bound]]
+at = 0x801B99DC                      # ReleaseResources loop (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # TexMan::IsOpened / Close(id+0xD)
+
+[[bound]]
+at = 0x801AE274                      # Draw loop, 0xB4 per cell (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "fixed"                       # not a character count: 24 battle-menu sprites of 0xB4 at +0xFAC, sprite 5 draws the portraits; never widen
+
+[[bound]]
+at = 0x801CDBF8                      # ExitWithResult loop (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "fixed"                       # not a character count: DataBank::Release(0, n), model slots 0-0x17 of top_main.pac scene models; never widen
+
+[[bound]]
+at = 0x8017E920                      # BuildRoster loop, 0x2C per row (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "write"                       # position in 0x8031484C (24 ids) or party +3 (8); 0x2C rows at +0x2CC4 of the 0x1909C work (Init 80181FC8)
+
+[[bound]]
+at = 0x80181ACC                      # ReleaseResources loop (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # TexMan::Close(id+0x11) (mode 0)
+
+[[bound]]
+at = 0x80181EEC                      # SetModeParams loop (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # TexMan::Open(id+0x11, 0xFF) (mode 0): slots 0x11-0x28
+
+[[bound]]
+at = 0x80174C14                      # SetCharacter guard 0 <= id < 0x18 (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "read"                        # flag +0xC, GetBestArenaRank / GetArenaClearCount (record getters)
+
+[[bound]]
+at = 0x80187140                      # StateGrantRewards guard (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "read"                        # belonging owner from BelongingTable::Find; GetBelongingState / SetBelonging (record)
+
+[[bound]]
+at = 0x8018A8F8                      # LoadStateNextFace: id != -1, < 0x18 (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "split"
+body = "read"                        # speaker >= 0x18 is 24 + support or a talker (jump table 0x80348A04); eventface.nxd part id*5+face
+
+[[bound]]
+at = 0x8018B6E0                      # adventure: < 0x18, then -1 (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "split"
+body = "read"                        # name-plate copy of the speaker split (cmplwi 0x37 8018B6FC, table 0x80348B04)
+
+[[bound]]
+at = 0x80191990                      # HandleInput loop (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "read"                        # HasJoinedCrew 80075AE4 for each id; a flag when any is set
+
+[[bound]]
+at = 0x801932A4                      # HasRecruitMark guard (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "read"                        # guard before HasJoinedCrew in record 0 / 1
+
+[[bound]]
+at = 0x8019AD5C                      # UnpacDyn loop, then li 0x19 "nobody" (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # strstr against a 24-code stack copy of 0x80317D18 (li 0xC pairs); miss -> 0x19 nobody
+
+[[bound]]
+at = 0x8019E6D0                      # BuildBattleRequest guard (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "split"
+body = "read"                        # event fighter byte: outside 0..0x17 -> 0x19 nobody, kind 3 (event bytes 24 + support)
+
+[[bound]]
+at = 0x801DBA44                      # InitBelongings loop, 0x68 per row (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # CopyCharaTreasureData into share +0x380+id*0x68 (24 rows of the 0xD6C share block, alloc 801DB8B8)
+
+[[bound]]
+at = 0x801DBED8                      # Init loop, 0x68 per row (context)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "write"                       # same rows, share block allocated in Treasure::Init 801DBD50
+
+# Compares against 0x18 that R5j classified (section "characters: completion" at the end): 80149840 / 80149864
+# (secret Init 8014979C) and 801F463C (SecretMsg::Init) are [[bound]] rows there; 8000F26C (AI status +0x70),
+# 800930FC (ChangeHp attack type) and 80118D90 (+8 == 0x18 event word) are not character ids. Not character bounds
+# either: 80093220 and 800AC0CC (jump-table guard and Krieg armour step), the attack / contact pool loops (80055760 ...).
+
+# ---------------------------------------------------------------- characters: quirks (single-id tests)
+
+[[quirk]]
+at = 0x80083194                      # CharaStateFx::Update fire-body branch: cmplwi fighter +0xC, 0x11 Trace -> fire-body particle 0x3A of the own bank (others: none)
+key = "character"
+flag = "fire_body_particle"
+vanilla_id = 17
+test = "eq"
+
+[[quirk]]
+at = 0x80083680                      # CharaStateFx::Update: cmplwi fighter +0xC, 0xD Krieg -> particle bank of the own slot
+key = "character"
+flag = "own_particle_bank_poison"
+vanilla_id = 13
+test = "eq"
+
+[[quirk]]
+at = 0x80083FA8                      # CharaStateFx::Update: cmplwi fighter +0xC, 3 Usopp -> particle bank of the own slot
+key = "character"
+flag = "own_particle_bank_rotation_model"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x800844D0                      # CharaStateFx::Update: cmplwi fighter +0xC, 0x12 Ohm -> particle bank of the own slot
+key = "character"
+flag = "own_particle_bank_overlay"
+vanilla_id = 18
+test = "eq"
+
+[[quirk]]
+at = 0x80070E94                      # BuildBattleParam: this fighter is Luffy (before the opponent mask)
+key = "character"
+flag = "variant_e_self"
+vanilla_id = 0
+test = "eq"
+
+[[quirk]]
+at = 0x80070EBC                      # slw 1 << opponent; and. with 0x18200 at 80070EC4 (Crocodile, Arlong, Eneru) -> luf_e set
+key = "character"
+flag = "variant_e_opponent"
+vanilla_id = [9, 15, 16]
+test = "mask"
+mask = 0x18200
+
+[[quirk]]
+at = 0x80070ED4                      # BuildBattleParam: this fighter is Sanji (then IsMaleChara of the opponent) -> snj_w set
+key = "character"
+flag = "variant_w_self"
+vanilla_id = 4
+test = "eq"
+
+[[quirk]]
+at = 0x80148634                      # RequestSecretFiles: P1 is Luffy (variant from +0x14F0)
+key = "character"
+flag = "secret_variant_self"
+vanilla_id = 0
+test = "eq"
+
+[[quirk]]
+at = 0x80148668                      # RequestSecretFiles: P2 is Luffy (variant from +0x14F4)
+key = "character"
+flag = "secret_variant_self"
+vanilla_id = 0
+test = "eq"
+
+[[quirk]]
+at = 0x80148650                      # RequestSecretFiles: P2 is Wapol -> P1 Luffy variant 2 (esoteric/lufw)
+key = "character"
+flag = "secret_variant_opponent"
+vanilla_id = 0x13
+test = "eq"
+
+[[quirk]]
+at = 0x8014867C                      # RequestSecretFiles: P1 is Wapol -> P2 Luffy variant 2
+key = "character"
+flag = "secret_variant_opponent"
+vanilla_id = 0x13
+test = "eq"
+
+[[quirk]]
+at = 0x80148690                      # RequestSecretFiles: P1 is Sanji with +0x14F0 set -> variant 1 (snjw)
+key = "character"
+flag = "secret_variant_w"
+vanilla_id = 4
+test = "eq"
+
+[[quirk]]
+at = 0x801486A8                      # RequestSecretFiles: P2 is Sanji with +0x14F4 set
+key = "character"
+flag = "secret_variant_w"
+vanilla_id = 4
+test = "eq"
+
+[[quirk]]
+at = 0x80162E98                      # CommandList::Draw: third Super row for ids 0-5 and 10 (id from 80097360)
+key = "character"
+flag = "third_super"
+vanilla_id = [0, 1, 2, 3, 4, 5, 10]
+test = "tree"                        # cmpwi 0xA beq / bge, cmpwi 6 bge (80162EA4), cmpwi 0 bge (80162EAC); true path 80162EB8
+span = [0x80162E98, 0x80162EB8]
+
+[[quirk]]
+at = 0x8007665C                      # InitDefaults: slw 1 << id; andis. 0xC5 (80076660) -> state 3 hidden (16, 18, 22, 23)
+key = "character"
+flag = "default_hidden"
+vanilla_id = [16, 18, 22, 23]
+test = "mask"
+mask = 0xC50000
+
+[[quirk]]
+at = 0x8007665C                      # same slw; and. with 0x245C0 (8007667C) -> state 2 locked (6, 7, 8, 10, 14, 17)
+key = "character"
+flag = "default_locked"
+vanilla_id = [6, 7, 8, 10, 14, 17]
+test = "mask"
+mask = 0x245C0
+
+[[quirk]]
+at = 0x80076710                      # InitDefaults: Robin also owns costume 3 in a new save
+key = "character"
+flag = "default_costume3"
+vanilla_id = 10
+test = "eq"
+
+# ---------------------------------------------------------------- characters: unmapped (hooks)
+
+[[unmapped]]
+at = 0x801BA3C8
+key = "character"
+reason = "per-id array in a heap object (LoadCostumePac, stwx 801BA3BC)"
+fallback = "hook"
+hook = "select.costume_pac"
+entry = 0x801BA25C
+proto = "void KSCharSelect::LoadCostumePac(KSCharSelect* this, s32 chara, s32 player)"
+kind = "internal"
+no_mod = "base body for ids 0-0x17; an extended id gets a TexMan pool slot and a loaded flag in the side block"
+
+[[unmapped]]
+at = 0x801BD51C
+key = "character"
+reason = "BuildCellList copies select_grid (12 x 2 words) and select_grid_versus (14 x 2 words) into fixed stack arrays (lwzu loops, li 0xC / li 0xE)"
+fallback = "hook"
+hook = "select.characters"
+entry = 0x801BD518
+proto = "void KSCharSelect::BuildCellList(KSCharSelect* this)"
+kind = "list"
+no_mod = "base body builds the vanilla page from the two grids; extended fighters only on runtime pages (12.1)"
+
+[[unmapped]]
+at = 0x800736E0
+key = "character"
+reason = "jump table on the id (IsCharaInFlagSet, cmplwi 0x17, table 0x8033BB8C): 1 except 6, 0x10, 0x12, 0x14, 0x15, 0x16; extended ids take the default (0)"
+fallback = "hook"
+hook = "character.flag_set"
+entry = 0x800736E0
+proto = "s32 PrjRoot::IsCharaInFlagSet(s32 chara)"
+kind = "internal"
+no_mod = "base body for ids 0-0x17 (0 for 6, 0x10, 0x12, 0x14-0x16); an extended id answers its registry flag"
+
+[[unmapped]]
+at = 0x80098FC8
+key = "character"
+reason = "jump table on the id (PickIntroVoice, cmplwi 0x17)"
+fallback = "hook"
+hook = "fighter.voice"
+entry = 0x80098F8C
+proto = "s32 PickIntroVoice(Fighter* f) (r3 fighter: +8 player, +0xC character; result voice id, 0xFFFF none)"
+kind = "provider"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x800994E4
+key = "character"
+reason = "jump table on the id (PickWinVoice, cmplwi 0x17)"
+fallback = "hook"
+hook = "fighter.voice"
+entry = 0x80099468
+proto = "s32 PickWinVoice(Fighter* f) (as PickIntroVoice)"
+kind = "provider"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x8001E50C
+key = "character"
+reason = "jump table on AI_MAN +8 character (ChooseTarget, cmplwi 0x17)"
+fallback = "hook"
+hook = "ai.choose_target"
+entry = 0x8001E4C4
+proto = "s32 ChooseTarget(AiMan* ai) (r3 AI_MAN, +8 character; returns 1 when handled)"
+kind = "provider"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x8001EFC8
+key = "character"
+reason = "jump table on AI_MAN +8 character (ChooseTargetAndAttack, cmplwi 0x17)"
+fallback = "hook"
+hook = "ai.choose_target"
+entry = 0x8001EC98
+proto = "s32 ChooseTargetAndAttack(AiMan* ai) (r3 AI_MAN, +8 character)"
+kind = "provider"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x8003F090
+key = "hit_reaction"
+reason = "R5h: not a character id. DamageMain 8003EA30 switches on attack[1], the reaction kind at fighter +0x1FD8 (cmplwi r4,0x17 8003F090, table 0x8032734C); vault entities/battle-pause-menu-and-cheats"
+fallback = "hook"
+hook = "data-only: leave vanilla"
+entry = 0x8003EA30
+proto = "s32 DamageMain(Fighter* f) (r30 fighter; the switch reads attack[1] at fighter +0x1FD8)"
+kind = "data-only"
+no_mod = "base body; reaction changes go through the phased filter fighter.hit_reaction on the same entry"
+
+[[unmapped]]
+at = 0x800DE814
+key = "stage_object_state"
+reason = "R5h: not a character id. The switch at 800DE814 reads StageObj::GetState 800CBFC4 of the object (states 0-0x17) in the stage-object Update 800DE7AC"
+fallback = "hook"
+hook = "data-only: leave vanilla"
+entry = 0x800DE7AC
+proto = "void Update(StageObj* obj) (r31 obj; the switch reads StageObj::GetState 800CBFC4)"
+kind = "data-only"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x80070988
+key = "character"
+reason = "CollectEntrantMasks tests a caller-supplied id bit mask (param & 1 << id)"
+fallback = "hook"
+hook = "character.entrant_masks"
+entry = 0x80070988
+proto = "u32 PrjRoot::CollectEntrantMasks(u32 charaMask, u32* outA, u32* outB, u32* outMale, u32* outFlagSet)"
+kind = "internal"
+no_mod = "base body when every entrant has a vanilla id"
+
+# ================================================================ stages (R5b, 2026-12-30)
+#
+# Status: draft of task R5b (docs/mod-research-loop.md). Not read by the translator yet.
+# Source: Ghidra project opga, main.dol, read-only. Sites found by instruction search for the low half of every table
+# base (the completing addi / subi after its lis), byte search for 32-bit data words equal to each base (none found),
+# and the callers of the two stage-id getters BattleParam::GetStageId 8005A67C (40 calls) and Stage::GetStageId
+# 80060078 (StageMan +4, 37 calls), each read in its first instructions after the call. Facts and their pages:
+# wiki/entities/stage-select.md ("Stage-keyed tables and their sites"), wiki/entities/function-map.md ("Stage hook
+# table"), wiki/entities/battle-flow-and-hud.md, wiki/entities/special-games.md, wiki/entities/training-mode.md,
+# wiki/entities/battle-settings.md, wiki/entities/save-record.md.
+#
+# Stage ids: 0x00-0x13 selectable, 0x14-0x21 the sp_* stages (34 ids with files, hook records, music and BattleData
+# rows), 0x22-0x29 db0-db7 (code names only). 0x14 / 0x15 are also the RANDOM / VARIOUS values of the stage select
+# and 0x14 the "no stage drawn" result of PrjRoot::PickRoundStage 80070B04; 0x2B / 0x2C / 0x2D are state ids that
+# PrjRecord::GetStageState 800758FC answers as open. Extended stage ids from 0x40 collide with none of them.
+#
+# Limits of this draft (open in R5k): interior addresses (table + k) were searched only where a getter forms them;
+# the trees in the stage-object code are listed by their first compare; `span` is given only where the whole tree
+# was read, and the id sets of the other trees were not all followed;
+# `li 0x22` loop counts were searched (only the two hook-table loops count stages), `li 0x14` / `li 0x13` counts not.
+#
+# Extra field values this section uses beyond 8.3 (proposed in design 8.3):
+# - [[quirk]] test "arith": equality computed without a compare (subfic rA, id, k ; subi ; or ; then a shift or
+#   cntlzw), `at` the subfic. flag "as:<id>" = "this stage plays as vanilla stage <id>": set for vanilla <id> itself
+#   and for every new stage whose base is <id>, so each single-stage test of the base passes for it.
+# - [[unmapped]] fallback "extended_record": record accessors that send an extended index to the extended record
+#   (design 8.3 "The save record is the exception").
+
+# ---------------------------------------------------------------- stages: StageTable (file paths, sound words)
+
+[[table]]
+name = "stage.files"                # 5 path slots of 0x20 bytes per id (only _0.pac at +0 and _9.pac at +0x60 filled)
+key = "stage"
+address = 0x8030E948
+stride = 0xA0
+rows = 34
+capacity = 256
+writable = false
+sites = [0x80129A00]                # StageTable::GetPacPath 801299F4 (lis 801299F8); callers StageFileLoader::Request 800C0E68, IsSequenceEnd 800C0D6C
+end_sites = []                      # 0x8030FE88 (= end) is the next table, formed at 801299D8: not an end site
+data_refs = []
+
+[[table]]
+name = "stage.sound_score"          # one word per id, all 0 in the DOL; UnpackStageScore 8012B380 (kind 1)
+key = "stage"                       # index = the StageTable stage id at r13-0x7668 (StageTable::SetStageId 80129A10): a scalar, no rewrite
+address = 0x8030FE88
+stride = 4
+rows = 34
+capacity = 256
+writable = false
+sites = [0x801299D8]                # StageTable::GetStageValueFE88 801299D0, lwzx 801299E0; callers 8012B3C4, 8012B45C
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "stage.sound_acx"            # one word per id, all 0 in the DOL; UnpackStageAcx 8012B310
+key = "stage"
+address = 0x8030FF10
+stride = 4
+rows = 34
+capacity = 256
+writable = false
+sites = [0x801299C0]                # StageTable::GetStageValueFF10 801299B8, lwzx 801299C8
+end_sites = []                      # 0x8030FF98 (= end) is the string "[StageTable] appear index over %d" (80129A70): not an end site
+data_refs = []
+
+# ---------------------------------------------------------------- stages: hook records, music, code names
+
+[[table]]
+name = "stage.hooks"                # 34 records: word 0 stage id, then 18 function pointers; searched BY CONTENT
+key = "stage"                       # (the loop compares word 0 with the id), then the record is copied to StageMan +0x1C
+address = 0x8032A0F0
+stride = 0x4C
+rows = 34
+capacity = 256
+writable = false
+sites = [0x80064194, 0x800641B8, 0x80064550, 0x80064574]   # Stage::ChangeStage 80064154, Stage::Init 80064394 (search base, then base + 0x4C * index)
+end_sites = []
+data_refs = []                      # no word 0x8032A0xx-0x8032AAxx in the DOL
+
+[[table]]
+name = "stage.music"                # one halfword stream id per id (0x80A1 ...); battle types 6-0x12 override it
+key = "stage"
+address = 0x802EE1B0
+stride = 2
+rows = 34
+capacity = 256
+writable = false
+sites = [0x8004E78C]                # Battle::StartStageBgm 8004E428, lhzx 8004E790
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "stage.code"                 # 9 bytes per id: "fsm_a" ... "sp_rac", then db0-db7 (rows 0x22-0x29)
+key = "stage"
+address = 0x802EF790
+stride = 9
+rows = 42
+capacity = 256
+writable = false
+sites = [0x80073718]                # PrjRoot::GetStageCode 80073710 returns &table[id]; callers KSStageSelectGraph 801C90C0, 801C9180 (BUFF/stage/<code>.pac)
+end_sites = []                      # end 0x802EF90A, the stat-effect table starts at 0x802EF90C
+data_refs = []
+
+# ---------------------------------------------------------------- stages: BattleData (800AD46C-800AD8D0)
+
+[[table]]
+name = "stage.start_position"       # 0x30 per id: two fighter start positions (+0 / +0xC, +0x18 / +0x24), by side 0 / 1
+key = "stage"
+address = 0x80301488
+stride = 0x30
+rows = 34
+capacity = 256
+writable = false
+sites = [0x800AD84C, 0x800AD868]    # GetStageStartPosition 800AD82C
+end_sites = []                      # end 0x80301AE8 is the camera table
+data_refs = []
+
+[[table]]
+name = "stage.camera_params"        # 0x2C per id: 11 floats copied by BattleCamera::InitFromStageData 8004ADC4
+key = "stage"
+address = 0x80301AE8
+stride = 0x2C
+rows = 34                           # the data holds two more rows (to 0x80302118) that no stage id reaches
+capacity = 256
+writable = false
+sites = [0x800AD5E4, 0x800AD600, 0x800AD620, 0x800AD640, 0x800AD660, 0x800AD680, 0x800AD6A0, 0x800AD6C0, 0x800AD6E0]  # GetStageCameraParams 800AD5C4
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "stage.shadow_b"             # 0xC per id; BattleShadow::Create 800A5E7C
+key = "stage"
+address = 0x80302118
+stride = 0xC
+rows = 34
+capacity = 256
+writable = false
+sites = [0x800AD488]                # GetStageShadowParamB 800AD480
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "stage.shadow_a"             # 0xC per id; BattleShadow::Create 800A5E7C
+key = "stage"
+address = 0x803022B0
+stride = 0xC
+rows = 34
+capacity = 256
+writable = false
+sites = [0x800AD474]                # GetStageShadowParamA 800AD46C
+end_sites = []                      # end 0x80302448 is character.table_entry
+data_refs = []
+
+[[table]]
+name = "stage.demo_position"        # 0x30 per id, two vector pairs by side; written by BuildCourse 801E5594
+key = "stage"
+address = 0x8033CC50
+stride = 0x30
+rows = 34
+capacity = 256
+writable = true                     # SetStageDemoPosition 800AD79C (called from BuildCourse 801E5594, 801E55AC)
+sites = [0x800AD72C, 0x800AD748, 0x800AD7BC, 0x800AD7D8]  # GetStageDemoPosition 800AD70C, SetStageDemoPosition 800AD79C
+end_sites = []                      # end 0x8033D2B0 is the battle-type camera table of GetTypeCameraOverride 800AD4EC (keyed by battle type 0xA / 0xC / 0x12)
+data_refs = []
+
+[[table]]
+name = "stage.camera_offset"        # 0x10 per id: vector + float; InitFromStageData 8004ADC4
+key = "stage"
+address = 0x8033D2E0
+stride = 0x10
+rows = 34                           # the data holds two more rows (to 0x8033D520 = character.battle_float_0x8033D520)
+capacity = 256
+writable = false
+sites = [0x800AD4A4, 0x800AD4D4]    # GetStageCameraOffset 800AD494
+end_sites = []
+data_refs = []
+
+# ---------------------------------------------------------------- stages: menus and unlocks (id-valued, copied to the stack)
+
+[[table]]
+name = "stage.select_order"         # 20 stage ids in grid order (0, 1, 3, 2, 4, 5, 7, 6, ...): id-valued, place-indexed
+key = "stage"
+address = 0x80318360
+stride = 4
+rows = 20
+capacity = 256
+writable = false
+sites = [0x801C95DC]                # KSStageSelect::BuildStageList 801C95CC; copied to a stack array (see [[unmapped]] 801C95CC)
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "stage.unlock_events"        # 20 records of 4 words (captain, area, port point, event; -1 = always open), row = stage id
+key = "stage"
+address = 0x803170B4
+stride = 0x10
+rows = 20
+capacity = 256
+writable = false
+sites = [0x80178310]                # AdvUnlock::OnEventUnlockStage 801782FC (then subi 4 for the lwzu copy, li 0x28 words)
+end_sites = []
+data_refs = []
+anchors = [0x8017814C]               # R5ab: OnEncounterWon 8017812C: subi r8,r7,4 = campaign.special_game_unlocks - 4 for its lwzu loop, inside this table's last row
+
+# ---------------------------------------------------------------- stages: bounds
+
+[[bound]]
+at = 0x80064190                     # li r0,0x22 / mtctr: ChangeStage searches the 34 hook records; a miss leaves a null record and copies from address -4
+key = "stage"
+vanilla = 0x22
+delta = 0
+over = "entries"
+body = "order"                       # search of the hook records 0x8032A0F0 (0x4C rows) for the stage id: bound = rows of the copy
+
+[[bound]]
+at = 0x8006454C                     # the same search in Stage::Init
+key = "stage"
+vanilla = 0x22
+delta = 0
+over = "entries"
+body = "order"                       # same search in Stage::Init
+
+# Compares against 0x14 that are stage tests but not plain bounds (all in [[unmapped]] functions below): PickStage
+# 800718BC / 800719F4 / 80071B3C (loops building 32-bit masks), PickNextStage 800524D0 (sentinel), OnEventUnlockStage
+# 80178440 (stack copy), the stage select 801C98A4, 801C997C, 801C99A4, 801C9D38, 801C9EB8, 801CA09C, 801CA2F0
+# (RANDOM / VARIOUS values). Not stage bounds: 80051A34 (battle-type jump table 0x80329DC4), 80076F34 (unlock kind).
+
+# ---------------------------------------------------------------- stages: quirks (single-stage tests)
+
+[[quirk]]
+at = 0x8002AC94                     # CommonUpdate: Duck Race stage (support ride)
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x8002AE8C                     # BurstCheck
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x8002B4E4                     # TryLeaveSupportRide
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x8002BAA8                     # SupportRideMain
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x8002C058                     # RingOutMain
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x800400D8                     # RequestCharaPac: Duck Race loads variant 3
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x8011A9A8                     # support GetResourceId
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x8011AA40                     # support GetMotionIndex
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x8011AAE0                     # support GetModelIndex
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x8011C70C                     # ApplyActionReaction
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x8011DCD4                     # support Update (Stage::GetStageId)
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x8011DD18                     # same function: 0x28 (db6) beq, then 0x21
+key = "stage"
+flag = "as:0x21"
+vanilla_id = [0x21, 0x28]
+test = "tree"
+span = [0x8011DD18, 0x8011DD2C]
+
+[[quirk]]
+at = 0x800CF670                     # StageObj Update
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x8012989C                     # StageTable GetStartAngle: Duck Race picks another start entry
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x801298F8                     # StageTable GetStartPoint
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x801297A4                     # StageTable SetStartAngle
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x80129814                     # StageTable SetStartPosition
+key = "stage"
+flag = "as:0x21"
+vanilla_id = 0x21
+test = "eq"
+
+[[quirk]]
+at = 0x80022C3C                     # LateUpdate: 0x13 sfx_b -> fighter effect 0x6A, 7 lgt_b -> effect 0x6B
+key = "stage"
+flag = "as:0x13|as:0x7"
+vanilla_id = [0x13, 7]
+test = "tree"
+span = [0x80022C3C, 0x80022C50]
+
+[[quirk]]
+at = 0x80095E4C                     # CharaParam::SetStageDependentFlags 80095E20: 7, 0x13 -> fighter +0x64DE bit 0; 8, 9 -> bit 1
+key = "stage"
+flag = "as:0x7|as:0x13|as:0x8|as:0x9"
+vanilla_id = [7, 8, 9, 0x13]
+test = "tree"
+span = [0x80095E4C, 0x80095E6C]
+
+[[quirk]]
+at = 0x8003D54C                     # MapItemToQueueCode: drm_a gives code 6, else 7
+key = "stage"
+flag = "as:0x8"
+vanilla_id = 8
+test = "eq"
+
+[[quirk]]
+at = 0x800992A4                     # PickIntroVoice: Drum stages 8 / 9 pick another line (second compare 800992B0)
+key = "stage"
+flag = "as:0x8|as:0x9"
+vanilla_id = [8, 9]
+test = "eq"
+
+[[quirk]]
+at = 0x800997FC                     # PickWinVoice: the same (second compare 80099808)
+key = "stage"
+flag = "as:0x8|as:0x9"
+vanilla_id = [8, 9]
+test = "eq"
+
+[[quirk]]
+at = 0x8004FDE4                     # Battle SetupStageAndOptions: 0x1F-0x20 (mrf) and 0x1B-0x1C (twn) take a case, 0x1D-0x1E (mry) and the rest exit (R5k)
+key = "stage"
+flag = "as:0x1B|as:0x1C|as:0x1F|as:0x20"
+vanilla_id = [0x1B, 0x1C, 0x1F, 0x20]
+test = "tree"
+span = [0x8004FDE4, 0x8004FE04]
+
+[[quirk]]
+at = 0x801E2930                     # CheckSweptHit (Boat Race objects): >= 0x1F, >= 0x1D
+key = "stage"
+flag = "as:0x1D-0x20"
+vanilla_id = [0x1D, 0x1E, 0x1F, 0x20]
+test = "tree"
+span = [0x801E2930, 0x801E294C]      # R5k: 0x1D-0x1E one case, 0x1F-0x20 (second compare 0x21 at 801E2944) the other
+
+[[quirk]]
+at = 0x8006517C                     # RespawnBoards (subfic r5,r3,3): brt_b
+key = "stage"
+flag = "as:0x3"
+vanilla_id = 3
+test = "arith"
+
+[[quirk]]
+at = 0x80066138                     # StageBrt Update (subfic r5,r3,3)
+key = "stage"
+flag = "as:0x3"
+vanilla_id = 3
+test = "arith"
+
+[[quirk]]
+at = 0x800C106C                     # StageMrj RebuildPillars (subfic r4,r3,0xC)
+key = "stage"
+flag = "as:0xC"
+vanilla_id = 0xC
+test = "arith"
+
+[[quirk]]
+at = 0x8010ACA0                     # UpdatePolePieceBreak (subfic 0xC)
+key = "stage"
+flag = "as:0xC"
+vanilla_id = 0xC
+test = "arith"
+
+[[quirk]]
+at = 0x8010ADF8                     # InitPolePiece (subfic 0xC)
+key = "stage"
+flag = "as:0xC"
+vanilla_id = 0xC
+test = "arith"
+
+[[quirk]]
+at = 0x8010B04C                     # UpdateOnePole (subfic 0xC)
+key = "stage"
+flag = "as:0xC"
+vanilla_id = 0xC
+test = "arith"
+
+[[quirk]]
+at = 0x8010AB6C                     # UpdateLinkedPropParent: mrj_a -> sound 0x606
+key = "stage"
+flag = "as:0xC"
+vanilla_id = 0xC
+test = "eq"
+
+[[quirk]]
+at = 0x800B62DC                     # StageArp CheckSweptHit: 5 / 4 tree
+key = "stage"
+flag = "as:0x4|as:0x5"
+vanilla_id = [4, 5]
+test = "tree"
+span = [0x800B62DC, 0x800B62F0]
+
+[[quirk]]
+at = 0x800B6530                     # StageArp Update: 5 / 4 tree; only 4 runs the body, 5 takes the exit like any other id (R5k)
+key = "stage"
+flag = "as:0x4|as:0x5"
+vanilla_id = [4, 5]
+test = "tree"
+span = [0x800B6530, 0x800B6544]
+
+[[quirk]]
+at = 0x800E7C18                     # StageObjDrmWpo Spawn: 9 / 8 tree
+key = "stage"
+flag = "as:0x8|as:0x9"
+vanilla_id = [8, 9]
+test = "tree"
+span = [0x800E7C18, 0x800E7C2C]
+
+[[quirk]]
+at = 0x800BB5F8                     # StageDrm Init: drm_b
+key = "stage"
+flag = "as:0x9"
+vanilla_id = 9
+test = "eq"
+
+[[quirk]]
+at = 0x800E7518                     # StageObjDrmWpo UpdateWalkState: drm_b
+key = "stage"
+flag = "as:0x9"
+vanilla_id = 9
+test = "eq"
+
+[[quirk]]
+at = 0x800EA45C                     # StageObjDrm SpawnRandomActor: not on drm_a
+key = "stage"
+flag = "as:0x8"
+vanilla_id = 8
+test = "eq"
+
+[[quirk]]
+at = 0x800EBF94                     # StageObjEffect SpawnSlotEffect: brt_a
+key = "stage"
+flag = "as:0x2"
+vanilla_id = 2
+test = "eq"
+
+[[quirk]]
+at = 0x800F20E0                     # StageObjFsmGrasses SpawnHiddenItem: 1 / 0 tree (fsm)
+key = "stage"
+flag = "as:0x0|as:0x1"
+vanilla_id = [0, 1]
+test = "tree"
+span = [0x800F20E0, 0x800F20F4]
+
+[[quirk]]
+at = 0x800F84C8                     # IsAttackIgnoredByStage 800F849C: 0xA, then >= 0xA: 0xE; < 0xA: 2, 0-1 (R5k)
+key = "stage"
+flag = "as:0x0|as:0x1|as:0x2|as:0xA|as:0xE"
+vanilla_id = [0, 1, 2, 0xA, 0xE]
+test = "tree"
+span = [0x800F84C8, 0x800F84F4]
+
+[[quirk]]
+at = 0x800F96E4                     # StageObjBomblet OnHit: arb_b (also 800F9724, 800F9784, OnContact 800F98F8, 800F9938, 800F9998, Update 800F9B68, 800F9BA8)
+key = "stage"
+flag = "as:0xB"
+vanilla_id = 0xB
+test = "eq"
+
+[[quirk]]
+at = 0x80104AA4                     # StageObjCoinGenerator::Update 8010490C: 0-1 -> sound 0x6AD, 0xE-0xF -> 0x2297 (R5k)
+key = "stage"
+flag = "as:0x0|as:0x1|as:0xE|as:0xF"
+vanilla_id = [0, 1, 0xE, 0xF]
+test = "tree"
+span = [0x80104AA4, 0x80104AC8]
+
+[[quirk]]
+at = 0x80112CB0                     # SpawnTesuriPieces: sfx_a
+key = "stage"
+flag = "as:0x12"
+vanilla_id = 0x12
+test = "eq"
+
+[[quirk]]
+at = 0x80128D30                     # CheckSweptHit 80128D2C: 0xF / 0xE tree (sky)
+key = "stage"
+flag = "as:0xE|as:0xF"
+vanilla_id = [0xE, 0xF]
+test = "tree"
+span = [0x80128D30, 0x80128D44]
+
+# ---------------------------------------------------------------- stages: unmapped (hooks, literals, record)
+
+[[unmapped]]
+at = 0x8004BEC0
+key = "stage"
+reason = "Battle::GetStageLightColor 8004BEA8: jump table on the stage id (cmplwi 0x20, table 0x80329C3C), default white"
+fallback = "hook"
+hook = "stage.light_color"
+entry = 0x8004BEA8
+proto = "void Battle::GetStageLightColor(GXColor* out) (r3 kept in r31; stage from BattleParam::GetStageId 8005A67C)"
+kind = "provider"
+no_mod = "base body; an extended stage takes the provider of its base stage, else the default white"
+
+[[unmapped]]
+at = 0x800F82A4
+key = "stage"
+reason = "IsDamageIgnoredByStage 800F8280: jump table on the stage id (cmplwi 0xE, table 0x8033EA78)"
+fallback = "hook"
+hook = "stage.damage_ignore"
+entry = 0x800F8280
+proto = "s32 StageObjHit::IsDamageIgnoredByStage(StageObj* obj, s32 unused, HitObj* hit)"
+kind = "provider"
+no_mod = "base body; an extended stage runs the case of its base stage"
+
+[[unmapped]]
+at = 0x80071848
+key = "stage"
+reason = "PrjRoot::PickStage: 32-bit masks 1 << id over ids < 0x14 (800718BC, 800719F4, 80071B3C), mode 1 rotates by 20 (800718C4, mulli 0x14 8007199C / 800719B8); bags at root +0x1990 / +0x1998 are one word each"
+fallback = "hook"                   # stage.random_pool; slw takes the low 6 bits, so 1 << 0x40 is bit 0 (stage 0)
+hook = "stage.random_pool"
+entry = 0x80071848
+proto = "s32 PrjRoot::PickStage(PrjRoot* this, Entry* e) (r4 +0x7CC / +0x7D0 mode words)"
+kind = "list"
+no_mod = "base body when the pool holds vanilla stages only"
+
+[[unmapped]]
+at = 0x800524D0
+key = "stage"
+reason = "Battle::PickNextStage: stage < 0x14 means a stage was drawn (PickRoundStage 80070B04 returns 0x14 for none); an extended id would read as none"
+fallback = "hook"
+hook = "stage.round_drawn"
+entry = 0x800524B0
+proto = "void Battle::PickNextStage(void)"
+kind = "internal"
+no_mod = "base body; the handler also sets battle flag 0x800 when PickRoundStage returned an extended stage"
+
+[[unmapped]]
+at = 0x801C95CC
+key = "stage"
+reason = "KSStageSelect::BuildStageList: copies select_order (20 words) to the stack, 22 items (loop 0x16) with RANDOM 0x14 / VARIOUS 0x15 at places 10 / 11 (state ids 0x2B / 0x2C); icons are picture 0x1A + id, names 0x2F + id, help line id (801CA2BC, 801C9CCC); values < 0x14 / 0x14 / 0x15 / > 0x15 are tested in 801C9D38, 801C9EB8, 801CA09C, 801CA2F0"
+fallback = "hook"                   # select.stages
+hook = "select.stages"
+entry = 0x801C95CC
+proto = "void KSStageSelect::BuildStageList(KSStageSelect* this)"
+kind = "list"
+no_mod = "base body builds the vanilla page; extended stages only on runtime pages (12.1)"
+
+[[unmapped]]
+at = 0x801782FC
+key = "stage"
+reason = "AdvUnlock::OnEventUnlockStage: copies unlock_events (20 x 0x10) to the stack, loop to 0x14 (80178440); notice bit 0x4E + id (PrjRecord::OnUnlock 80076F2C, bits 0x4E-0x61 only)"
+fallback = "hook"
+hook = "adventure.event_unlocks"
+entry = 0x801782FC
+proto = "void AdvUnlock::OnEventUnlockStage(s32 captain, s32 area, s32 node, s32 event)"
+kind = "internal"
+no_mod = "base body; then the handler opens every extended stage whose registry unlock event matches"
+
+[[unmapped]]
+at = 0x800758FC
+key = "stage"
+reason = "PrjRecord::GetStageState / SetStageState 80075870: record +0x1548 + 4 * id, 20 words; ids 0x2B-0x2D answer 0 (open); KSRecordQuery::GetStageState 801936BC reads both records"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x800758FC
+proto = "s32 PrjRecord::GetStageState(s32 stage); SetStageState 80075870"
+kind = "record_route"
+no_mod = "base body for stages 0-0x13 and 0x2B-0x2D"
+
+[[unmapped]]
+at = 0x8007694C
+key = "stage"
+reason = "PrjRecord::InitDefaults: record +0x1548 defaults, li 4 / mtctr loop unrolled x5 (20 ids), mask 0xBE666 (lis 0xC / subi 0x199A at 80076948 / 80076958, slw / and. from 80076968); record defaults stay vanilla"
+fallback = "extended_record"
+hook = "record.mirror"
+entry = 0x80076610
+proto = "void PrjRecord::InitDefaults(int* record) (Ghidra signature)"
+kind = "record_route"
+no_mod = "base body; the handler then resets the extended block of that record"
+
+[[unmapped]]
+at = 0x801ADE9C
+key = "stage"
+reason = "id literal: KSBattleMenu::ApplyExitSettings writes stage 0xC (li r5,0xC, stw 801ADEB8 to menu +0xE4) for Training"
+fallback = "hook"                   # training.stage
+hook = "battle_menu.exit_settings"
+entry = 0x801ADA80
+proto = "void KSBattleMenu::ApplyExitSettings(KSBattleMenu* this)"
+kind = "internal"
+no_mod = "base body; after it the filters training.stage and special_game.mount may change menu +0xE4 and the mount"
+
+[[unmapped]]
+at = 0x80051AE4
+key = "stage"
+reason = "id literals in Battle::Setup 80051864 before BattleParam::SetStageId 80059AD4, by battle type (jump table 0x80329DC4 at 80051A34) and for type 2 by adventure event type (cmplwi 8 80051A84, table 0x80329DA0): type 2 / event 2 li 0x21 80051AE4, 2 / 4 0x14 80051B8C, 2 / 5 9 80051BE4, 2 / 6 0xE 80051C3C, 2 / 7 0x16 80051C80, 2 / 8 0x15 80051CE0; type 6 0x14 80051D68, 7 0x14 80051DC0, 8 2 80051E18, 9 0x15 80051E64, 0xA 9 80051EB4, 0xC 0xE 80051F44, 0xF 0x16 80052048, 0x10 0x21 800520B8, 0x12 0xE 8005215C; type 0xD draws a stage (row 80051FC8)"
+fallback = "hook"                   # special_game.stage
+hook = "special_game.stage"
+entry = 0x80051864
+proto = "void Battle::Setup(Battle* this, void* arg) (r3 tested for null, r4 kept in r27)"
+kind = "filter"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x801AB070
+key = "stage"
+reason = "id literals in KSBattleSet UpdateDifficultyInput: Rumble Battle stage by level, li 0x17 801AB070, 0x19 801AB0A0, 0x1C 801AB0D0, 0x1B 801AB108 (stw to menu +0xE4); R5ad: the same levels store the enemy group, li 0x32 / 0x31 / 0x30 / 0x2F and stb to menu +0xF8 (block +0xC) at 801AB074, 801AB0A4, 801AB0D4, 801AB104"
+fallback = "hook"
+hook = "special_game.stage"
+entry = 0x801AAF34
+proto = "void KSBattleSet::UpdateDifficultyInput(KSBattleSet* this)"
+kind = "filter"
+no_mod = "base body"
+
+# ================================================================ R5c: supports, belongings, special games, cards, statuses
+# Draft of task R5c (2026-12-30), same method and limits as the character section: Ghidra project opga, read-only;
+# instruction search for the low halves after lis, byte search ("?? ?? lo lo") for D-form / SDA displacements, byte
+# search for data words; no interior offsets beyond row 0, no li / mtctr census. Facts and their pages:
+# wiki/references/character-ids.md "Id-site audit of supports, belongings and special games (R5c)",
+# wiki/entities/card-collection.md "Id sites (R5c)", wiki/entities/special-games.md "Id sites (R5c)",
+# wiki/entities/status-effects.md, wiki/entities/battle-items.md.
+# Extra field values this section uses: key = "support" | "belonging" | "special_game" | "special_game_rule"
+# (rule index = battle type - 6; 0xD training, 0xE the other battle types) | "card_set" | "item" | "hit_type" | "status";
+# fallback = "extended_record" for record loops that stay vanilla (8.3), as in the stage section.
+
+# ---------------------------------------------------------------- supports (0x36 ids; 0x36 = "All Support" cell, 0x37 = none)
+
+[[table]]
+name = "support.entry"               # code (4), group 0-5 (+4), flag word (+8; 0x80000000 for 0x14, 0x1E, 0x22, 0x23)
+key = "support"
+address = 0x802EF508
+stride = 0xC
+rows = 54
+capacity = 256
+writable = false
+sites = [0x8007373C, 0x80073760, 0x80073778]   # IsSupportUnflagged 80073724 (+8), GetSupportGroup 80073758 (+4), GetSupportEntry 80073770
+end_sites = []                       # 0x802EF790 (= end) is the stage name table, formed at 80073718 (GetStageName 80073710): not an end site
+data_refs = []                       # byte search 80 2E F5..F7 ??: none
+
+[[table]]
+name = "support.enemy_health"        # {support id, base health} pairs, searched by word 0 until a negative word (Rumble Battle total)
+key = "support"
+address = 0x8033B308
+stride = 8
+rows = 55                            # 54 rows + terminator at 0x8033B4B8 (-1, health 0); rows are not in id order
+capacity = 257
+writable = false
+sites = [0x8006164C, 0x80061698]     # Stage::UpdateEnemySpawner 80060ADC: loop base, then row = base + 8 * i
+end_sites = []                       # 0x8033B4C0 (= end) is the level-factor table (subi 0x4B40 at 80061648): not an end site
+data_refs = []
+
+[[bound]]
+at = 0x80061660                      # li r0,0x37 / mtctr: rows searched in support.enemy_health (54 + terminator)
+key = "support"
+vanilla = 0x37
+delta = 1
+over = "entries"
+body = "order"                       # search of the enemy-health pairs to the negative terminator: bound = rows of the copy
+
+[[bound]]
+at = 0x80162A58                      # CommandList DrawRow: support id < 0x36 before drawing (context)
+key = "support"
+vanilla = 0x36
+delta = 0
+over = "ids"
+body = "read"                        # icon TexMan::Get(0xB, id+0x86); also cmpwi 0xBD on id+0x86 at 80162A3C (else icon 0xBC)
+
+[[bound]]
+at = 0x801C9464                      # character select Destroy: loop to 0x37 (context; one more than the support count)
+key = "support"
+vanilla = 0x37
+delta = 1
+over = "entries"
+body = "fixed"                       # not a support count: DataBank::Release(0, n) for model slots 0x35-0x36 (li r30,0x35 801C9450); never widen
+
+[[quirk]]
+at = 0x800429D0                      # CharaScene::SetupSupport: support 0x2E (Patty) or 0x2F (Conis) -> CHARAPARAM +4 |= 0x400000, BattleRuleTraining::OnAttackUsed
+key = "support"
+flag = "training_attack_mark"
+vanilla_id = [0x2E, 0x2F]
+test = "tree"                        # cmpwi 0x30 bge (800429D0), cmpwi 0x2E bge (800429D8); true path 800429E4
+span = [0x800429D0, 0x800429E4]
+
+[[quirk]]
+at = 0x80042E34                      # SetupSupport (ride group 5): support 4 (Waver) with character 2 (Nami, 80042E28) -> sound 0x2680
+key = "support"
+flag = "ride_sound_owner"
+vanilla_id = 4
+test = "eq"
+
+[[quirk]]
+at = 0x80042E5C                      # same: support 0x23 (Trace's boat) with character 0x11 (80042E50) -> sound 0x2300
+key = "support"
+flag = "ride_sound_owner"
+vanilla_id = 0x23
+test = "eq"
+
+[[quirk]]
+at = 0x80042E84                      # same: support 0x28 (Karoo) with character 0x14 (Vivi, 80042E78) -> sound 0x2380
+key = "support"
+flag = "ride_sound_owner"
+vanilla_id = 0x28
+test = "eq"
+
+[[quirk]]
+at = 0x80042E28                      # the character half of the three tests above (cmplwi on fighter +0xC)
+key = "character"
+flag = "ride_sound_owner"
+vanilla_id = 2
+test = "eq"
+
+[[quirk]]
+at = 0x80042E50
+key = "character"
+flag = "ride_sound_owner"
+vanilla_id = 0x11
+test = "eq"
+
+[[quirk]]
+at = 0x80042E78
+key = "character"
+flag = "ride_sound_owner"
+vanilla_id = 0x14
+test = "eq"
+
+[[quirk]]
+at = 0x801BB938                      # KSSupportList::BuildTypePages: 0x23 listed only for character 0x11 (cmpwi 0x11 at 801BB940)
+key = "support"
+flag = "all_support_owner_only"
+vanilla_id = 0x23
+test = "eq"
+
+[[quirk]]
+at = 0x801BB948                      # 0x1E only for character 0xE (801BB950)
+key = "support"
+flag = "all_support_owner_only"
+vanilla_id = 0x1E
+test = "eq"
+
+[[quirk]]
+at = 0x801BB958                      # 0x14 only for character 0xA (801BB960)
+key = "support"
+flag = "all_support_owner_only"
+vanilla_id = 0x14
+test = "eq"
+
+[[quirk]]
+at = 0x801BB968                      # 0x22 only for character 0x10 (801BB970); the flag word of support.entry marks the same four ids
+key = "support"
+flag = "all_support_owner_only"
+vanilla_id = 0x22
+test = "eq"
+
+# Sentinel compares, no rewrite (extended ids never take 0x36 / 0x37): cmpwi 0x37 at 8006FF94, 80070084-80070104,
+# 80070654-80070764 (series leftovers), 80073724, 800AFCE4, 801BC194; cmplwi 0x37 at 8002371C, 8017154C-801718EC
+# (CalcRecordRate, byte ids), 8017D800-8017D890 (KSAdvPartySel, byte ids), 801820A4; "All Support" cell == 0x36 at
+# 801B6474. Not support ids: cmplwi 0x37 at 8018A918 / 8018B6FC (speaker switch, see [[unmapped]] 8018A918).
+
+[[unmapped]]
+at = 0x8007693C
+key = "support"
+reason = "InitDefaults: loop over the 54 support rows of the record (+0x11E8, 0x10 per row)"
+fallback = "extended_record"
+hook = "record.mirror"
+entry = 0x80076610
+proto = "void PrjRecord::InitDefaults(int* record) (Ghidra signature)"
+kind = "record_route"
+no_mod = "base body; the handler then resets the extended support rows"
+
+[[unmapped]]
+at = 0x801B85E4
+key = "support"
+reason = "character select support cells: per-cell arrays of 0xB4 bytes in the select work, loops to 0x36 at 801B4904, 801B5468, 801B6648, 801B6800, 801B81D0, 801B85E4, 801BF0E4, 801C09D0; widening them overflows the work"
+fallback = "hook"
+hook = "select.supports"
+entry = 0x801B8208
+proto = "void UpdateAllSupportList(KSCharSelect* this) (r25 = r3)"
+kind = "list"
+no_mod = "base body over the 0x36 vanilla cells (loops not widened); extended supports only on runtime pages"
+
+[[unmapped]]
+at = 0x801BB9B8
+key = "support"
+reason = "KSSupportList: BuildTypePages loops ids 0..0x32 (cmpwi 0x32, the enemy-only ids 0x33-0x35 are excluded by position) into 6 pages x 28 cells of 0x2C in the list work; BuildOwnSupportItems subfic 0x36 / mtctr 801BBBE4; LayoutSupportLabels li / cmpwi 0x36 801BBE5C, 801BBE64"
+fallback = "hook"
+hook = "select.supports"
+entry = 0x801BB834
+proto = "void KSSupportList::BuildTypePages(KSSupportList* this, s32 unused, s32 fighter) (r5 = the fighter of the four skip tests)"
+kind = "list"
+no_mod = "base body over ids 0-0x32; extended supports only on runtime pages"
+
+[[unmapped]]
+at = 0x8017D970
+key = "support"
+reason = "KSAdvPartySel::SetupSupportList: picture ids from the support id (id + 0xAD at 8017D970, id + 6, group + 0x6A); party data holds support ids as bytes (+0xB..+0xF, 0x37 = none)"
+fallback = "hook"
+hook = "adventure.party_supports"
+entry = 0x8017D754
+proto = "void KSAdvPartySel::SetupSupportList(KSAdvPartySel* this)"
+kind = "internal"
+no_mod = "base body; for a cell with an extended support the handler replaces the pictures id + 0xAD / id + 6 by registry pictures"
+
+[[unmapped]]
+at = 0x801ADA80
+key = "support"
+reason = "KSBattleMenu: Duck Race mount by literal into entrant +0xC, loop over 2 entrants (801ADCD0-801ADD7C, 0x64 apart): li 4 Waver 801ADCF0 (GetSupportListState(4) open) / 801ADD1C (Nami and GetSupportOwnerState(4) open), li 0x23 801ADD34 / 801ADD58 (Ace), li 0x28 Karoo 801ADD40 / 801ADD64; li 0x37 (none) 801ADD98 for other games; character quirks 801ADD00, 801ADD2C, 801ADD50"
+fallback = "hook"
+hook = "battle_menu.exit_settings"
+entry = 0x801ADA80
+proto = "void KSBattleMenu::ApplyExitSettings(KSBattleMenu* this)"
+kind = "internal"
+no_mod = "base body"
+
+# ---------------------------------------------------------------- belongings (0x7D records)
+
+[[table]]
+name = "belonging.records"           # +0 name, +0x34 kind, +0x38 character (runs of equal characters give the index within it), +0x3C value; record 124 is the end mark (+0x3C = -1)
+key = "belonging"
+address = 0x80315174
+stride = 0x40
+rows = 125
+capacity = 1024
+writable = false
+sites = [0x801786CC]                 # BelongingTable::Find 801786B8 (the only site; callers 801788DC, 8017890C, 801843A8, 8018455C, 80187130, 80187E88)
+end_sites = []
+data_refs = []
+anchors = [0x8017832C]               # R5ab: OnEventUnlockStage 801782FC: subi r4,r7,4 = stage.unlock_events - 4 for its lwzu loop, inside this table's last row
+
+[[unmapped]]
+at = 0x801786C8
+key = "belonging"
+reason = "BelongingTable::Find copies the whole table to its stack (li 0x3E8: 1000 x 2 words = 125 records, 0x1F70-byte frame) and searches the copy by name or index; no compare with 0x7D / 0x7C exists (byte search 2C / 28 ?? 00 7C / 7D)"
+fallback = "hook"
+hook = "belonging.find"
+entry = 0x801786B8
+proto = "s32 BelongingTable::Find(s32 index, const char* name, Belonging* out, u32* outOrdinal) (out 0x40 bytes)"
+kind = "internal"
+no_mod = "base body for index < 0x7D and vanilla names; the handler answers extended belongings from the registry"
+
+# ---------------------------------------------------------------- special games (game ids 0-7, record slots k 0-15, rule index = battle type - 6)
+
+[[table]]
+name = "special_game.order"          # 8 game ids in screen order (5, 0, 1, 2, 3, 4, 6, 7): id-valued, slot-indexed
+key = "special_game"
+address = 0x803174E0
+stride = 4
+rows = 8
+capacity = 8
+writable = false
+sites = [0x801725D4]                 # KSSpgameSel::BuildGameList 8017258C, then 8 unrolled lwz into a stack array (see [[unmapped]])
+end_sites = []
+data_refs = []
+anchors = [0x8016D818]               # R5ab: KSAdvStream::InitEventTracks 8016D800: subi r5,r4,4 = 0x80317500 - 4 (24 words of u16 track records, li 0xC lwzu; not id-keyed), in this table's last row
+
+[[table]]
+name = "special_game_rule.functions" # init, end, tick, extra per rule index (BattleSubGame::Destroy 800ACC98 site 800ACD30, BattleSubGame::Setup 800ACDC0 the other three)
+key = "special_game_rule"
+address = 0x8033CA90
+stride = 0x10
+rows = 15
+capacity = 64
+writable = false
+sites = [0x800ACD30, 0x800AD240, 0x800AD264, 0x800AD2C0]
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "special_game_rule.windows"   # one byte per rule index: bit 0 rule, 1 support, 2 HUD, 3 result
+key = "special_game_rule"
+address = 0x80311180
+stride = 1
+rows = 15
+capacity = 64
+writable = false
+sites = [0x8015DF68]                 # R5l: SubGameWindow::Init 8015DF44 reads the byte by rule index (addi r3,r31,0 then lbzx 8015DF70)
+end_sites = []
+data_refs = []
+anchors = [0x80159558, 0x80159E20, 0x8015A9E4, 0x8015BCF8, 0x8015D1FC, 0x8015DF5C]   # r = 0x80311180 used only at +0x10 .. +0x6C8 (code pointers from 0x80311190, data); only Init also reads +0
+
+[[table]]
+name = "special_game_rule.window_names"   # 15 pointers to the window file stems (1p10 .. btl)
+key = "special_game_rule"
+address = 0x803483D0
+stride = 4
+rows = 15
+capacity = 64
+writable = false
+sites = [0x80159A4C, 0x80159AB0]     # next to 0x8034840C (4 more name pointers), formed at 80159A50 / 80159AB8: not an end site
+end_sites = []
+data_refs = []
+
+[[unmapped]]
+at = 0x801725D4
+key = "special_game"
+reason = "BuildGameList: order table copied to a stack array (8 unrolled words), 8 entries of 0x2C at work +0xE54 in a 2 x 4 grid, game id -> record slot k by an inlined switch; the list has fixed room for 8 games"
+fallback = "hook"
+hook = "menu.special_games"
+entry = 0x8017258C
+proto = "void KSSpgameSel::BuildGameList(KSSpgameSel* this)"
+kind = "list"
+no_mod = "base body builds the 8 vanilla entries; extended games on a runtime page"
+
+[[unmapped]]
+at = 0x80173514
+key = "special_game"
+reason = "KSSpgameSel::GetUnlockIdForGame: jump table on the game id (cmplwi 7, table 0x8034870C): 0xB, 5, 6, 9, 0xA, 1, 3, 4, default 0xF"
+fallback = "hook"
+hook = "special_game.slot"
+entry = 0x80173514
+proto = "s32 KSSpgameSel::GetUnlockIdForGame(s32 game)"
+kind = "internal"
+no_mod = "base body for games 0-7"
+
+[[unmapped]]
+at = 0x800A8B44
+key = "special_game_rule"
+reason = "BattleRule::GetSubGameTableNumber: switch on battle type and level -> high-score table number (record +0x73C + 0x2C * n); BattleSubGame::Setup ranks types 6-0xC and 0x10-0x12 by time, 9 by score (range trees)"
+fallback = "hook"
+hook = "special_game.ranking_table"
+entry = 0x800A8B44
+proto = "s32 BattleRule::GetSubGameTableNumber(s32 battleType, s32 level)"
+kind = "internal"
+no_mod = "base body for vanilla battle types"
+
+# ---------------------------------------------------------------- cards (2 sets; first SDA tables of the audit)
+
+[[table]]
+name = "card.set_count"              # cards per set {138, 128}, r2 - 0x3DC8 (r2 = 0x80400FC0)
+key = "card_set"
+address = 0x803FD1F8
+stride = 4
+rows = 2
+capacity = 16
+writable = false
+sites = [0x801E7684, 0x801E7824, 0x801E7C54, 0x801E7D08, 0x801E7D78, 0x801E7E3C, 0x801E7ED4, 0x801E7F5C,
+         0x801E8244, 0x801E8658, 0x801E8B50, 0x801E8CD4, 0x801E8E3C, 0x801E90B4, 0x801E9110, 0x801E9160,
+         0x801E91B8, 0x801E9360, 0x801E9428, 0x801E98E8, 0x801E9A54, 0x801E9A88, 0x801E9B3C, 0x801EA564,
+         0x801EA84C, 0x801EA9F0]     # all subi rD,r2,0x3DC8; no D-form of row 1 (-0x3DC4) exists
+end_sites = []                       # 0x803FD200 (= end) is card.set_first
+data_refs = []
+
+[[table]]
+name = "card.set_first"              # first global card number per set {0, 138}, r2 - 0x3DC0
+key = "card_set"
+address = 0x803FD200
+stride = 4
+rows = 2
+capacity = 16
+writable = false
+sites = [0x801E7654, 0x801E765C, 0x801E7688, 0x801E76BC, 0x801E76F0, 0x801E775C, 0x801E77F8, 0x801E7800,
+         0x801E7828, 0x801E7864, 0x801E7898, 0x801E7904, 0x801E7E50, 0x801E7E88, 0x801E7EA4, 0x801E823C,
+         0x801E825C, 0x801E8298, 0x801E8650, 0x801E8670, 0x801E86AC, 0x801E8CC8, 0x801E8CEC, 0x801E8D28,
+         0x801E8E54, 0x801E8E90, 0x801E973C, 0x801E9764, 0x801E979C, 0x801E97BC, 0x801E97D8, 0x801E9A50,
+         0x801E9A9C, 0x801E9AA8, 0x801E9AE4, 0x801EA700, 0x801EA72C, 0x801EA748, 0x801EA820, 0x801EA828,
+         0x801EA850, 0x801EA88C, 0x801EA8C0, 0x801EA92C, 0x801EAA7C, 0x801EAA84, 0x801EAAB4, 0x801EAC0C,
+         0x801EAC38, 0x801EAC54, 0x801EB2A4]   # subi rD,r2,0x3DC0, and lwz r0,-0x3DC0(r2) (row 0) at 801E765C, 801E7800, 801EA828, 801EAA84
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "card.set_file"               # pointers to the small-card pac names per set (0x8031B030, 0x8031B048), r13 - 0x7A98
+key = "card_set"
+address = 0x803F8308
+stride = 4
+rows = 2
+capacity = 16
+writable = false
+sites = [0x801E7C74, 0x801EA584, 0x801EAA10]   # subi r3,r13,0x7A98, indexed by work +0x33C (set)
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "card.record_set_count"       # bytes {0x8A, 0x80} read by the record functions, r2 - 0x74E0
+key = "card_set"
+address = 0x803F9AE0
+stride = 1
+rows = 2
+capacity = 16
+writable = false
+sites = [0x8007432C, 0x8007442C, 0x800744F8, 0x800745DC, 0x800746A0]
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "card.class"                  # class byte 1-5 per card, 0x8A bytes per set
+key = "card_set"
+address = 0x802F00A8
+stride = 0x8A
+rows = 2
+capacity = 16
+writable = false
+sites = [0x80074510, 0x800746B8]     # CountMissingCards 800744F4, AddCard 800745C0 (addi 0xA8 after lis 0x802F)
+end_sites = []
+data_refs = []
+
+[[unmapped]]
+at = 0x800745C0
+key = "card_set"
+reason = "PrjRecord::AddCard / CountMissingCards / first-incomplete-set: loops over 2 sets with record bit blocks of 0x28 bytes per set (+0x20D8: 5 words owned, 5 seen, 160 cards per set); cards of extended sets belong in the mod save store"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x800745C0
+proto = "PrjRecord::AddCard(s32 card) (r3; per-set limits at r2-0x74E0)"
+kind = "record_route"
+no_mod = "base body for the two vanilla sets"
+
+[[unmapped]]
+at = 0x801E9234
+key = "card_set"
+reason = "Card album: two sets only (set choice +0x33C 0 / 1, 'the other set' at the first / last page, large view wraps at start2 + count2 - 1); more sets need a set-choice hook"
+fallback = "hook"
+hook = "menu.card_sets"
+entry = 0x801E9234
+proto = "void HandleAlbumInput(KSCardAlbum* this) (r27 = r3)"
+kind = "list"
+no_mod = "base body with the two vanilla sets"
+
+# ---------------------------------------------------------------- statuses, item effects, battle items
+
+[[unmapped]]
+at = 0x80092338
+key = "status"
+reason = "CharaParam::UpdateTimedEffects 800922DC: jump table on the status slot (cmplwi 0x12, table 0x8033C2B8 formed at 80092344)"
+fallback = "hook"
+hook = "status.tick"
+entry = 0x800922DC
+proto = "void CharaParam::UpdateTimedEffects(CharaParam* cp) (r29 = r3)"
+kind = "provider"
+no_mod = "base body for slots 0-0x12"
+
+[[unmapped]]
+at = 0x80092200
+key = "status"
+reason = "status slots are CHARAPARAM +0x6C + 8 * id with order bytes at +0x104 (fixed 0x138-byte object): CharaStatus::Set accepts 0 <= id <= 0x13 (cmpwi 0x13 / ble; 0x13 would write the order bytes) and clears 0xE-0x10 when setting one of them (cmpwi 0x11 / 0xD at 8009220C); loops over 0x13 slots at 8009213C, 800921B4, 800926D0, 80093438, 800937C4 and li 0x13 in Set"
+fallback = "hook"                        # side block per fighter (design 12.8)
+hook = "status.route"
+entry = 0x800921F0
+proto = "void CharaStatus::Set(CharaParam* cp, s32 status, s16 frames)"
+kind = "internal"
+no_mod = "base body for 0-0x12; other ids go to the side block"
+
+[[unmapped]]
+at = 0x8009276C
+key = "item_effect"
+reason = "item-effect slots CHARAPARAM +0x1C + 8 * slot, 10 slots: SetStatusForDuration 8009276C / SetStatusDefaultDuration 80092824 test 9, > 8, > 3, < 0 (0-3 and 9 exclusive, 4-8 without timer)"
+fallback = "hook"
+hook = "item_effect.route"
+entry = 0x8009276C
+proto = "void CharaParam::SetStatusForDuration(CharaParam* cp, s32 slot, s16 frames); SetStatusDefaultDuration 80092824"
+kind = "internal"
+no_mod = "base body for slots 0-9; other slots go to the side block"
+
+[[table]]
+name = "item.type_records"           # 117 built-in object type records, copied behind the stage's own records into a heap table (r13-0x7678, count r13-0x7674) and looked up by type id
+key = "item"
+address = 0x80307DE8
+stride = 0xD0
+rows = 117
+capacity = 512
+writable = false
+sites = [0x80126070]                 # StageObjType::LoadStageTable 80126014
+end_sites = []
+data_refs = []                       # not searched
+
+[[bound]]
+at = 0x80126040                      # addi r29,r28,0x75: stage records + 117 built-in records (an addi count, not a compare)
+key = "item"
+vanilla = 0x75
+delta = 0
+over = "entries"
+body = "read"                        # count also sizes the heap table (mulli 0xD0, 80126048) and the copy (80126078): widens with it
+
+[[table]]
+name = "item.hit_types"              # hit-type records (contact class, attack data, debris, spawned type, sound)
+key = "hit_type"
+address = 0x80340120
+stride = 0x8C
+rows = 225
+capacity = 1024
+writable = true                      # LoadStageTable writes the counts +0x20 / +0x34 / +0x48 / +0x5C and +0x78 of every row
+sites = [0x80126094, 0x8012480C, 0x80124908, 0x80124A2C, 0x80124B50, 0x80124C74, 0x80124D98, 0x80124F74, 0x80124F98, 0x80124FBC, 0x80124FE0, 0x80125004]   # R5l: StageObjType::GetTable 80124808 (returned to FindInfo); FindInfo 801248EC: addic. rX,rY,0x120 at the head of each of the five passes (null test of the inlined table pointer, then the row walk base), and the five miss rows (then addi 0x7A80 = row 224)
+end_sites = [0x801260A0]             # addi r6,r4,0x7B0C = 0x80347C2C, the end of the pointer loop: the first real end site of the audit
+data_refs = []                       # not searched (type records and objects point at rows: object +0x198)
+
+# ---------------------------------------------------------------- R1f: .nxd index sources (faces, gallery; cards above)
+
+[[unmapped]]
+at = 0x8018A918
+key = "character"
+reason = "KSEventScript::LoadStateNextFace 8018A7AC: speaker < 0x18 -> id * 5 + face (8018A8F8); speaker 0x18-0x4F -> jump table of 56 words 0x80348A04 (subi r0,r5,0x18 8018A908, cmplwi 0x37, table formed at 8018A928) -> eventface.nxd slot 120-135; an extended speaker takes the default"
+fallback = "hook"
+hook = "adventure.dialogue_lookup"
+entry = 0x8018A7AC
+proto = "void KSEventScript::LoadStateNextFace(KSEventScript* this)"
+kind = "provider"
+no_mod = "base body for speakers 0-0x4F"
+
+[[unmapped]]
+at = 0x8018B6FC
+key = "character"
+reason = "same speaker switch outside any Ghidra function (8018B6E0-8018B70C), table 0x80348B04"
+fallback = "hook"
+hook = "adventure.dialogue_lookup"
+entry = 0x8018B08C
+proto = "void KSEventScript::StateRunRow(KSEventScript* this) (r27 = r3; rows of 0x58 at this +0xB4, speaker at row +0x18)"
+kind = "provider"
+no_mod = "base body for speakers 0-0x4F"
+
+[[unmapped]]
+at = 0x801DDD8C
+key = "character"
+reason = "TreasureGallery::LoadPicture: gallery_n.nxd slot = character.treasure_order[slot] * 5 + picture (reads at 801DDDD0-801DDEF8); an extended id 0x40 would read slot 0x140, so the slot must come from the registry"
+fallback = "hook"
+hook = "treasure.picture"
+entry = 0x801DDD8C
+proto = "void TreasureGallery::LoadPicture(TreasureGallery* this) (r30 = r3)"
+kind = "provider"
+no_mod = "base body for vanilla characters"
+
+# ================================================================ captains / campaigns, areas, ports (R5d, 2026-12-30)
+#
+# Source: Ghidra project opga, read-only; every lis 0x8031 in 8016C000-801B2000 with its completing instruction,
+# compare searches for 5, 0x10, 0x11, 0xF, decompiles of the readers. Facts: wiki/entities/grand-adventure.md
+# ("Id-site audit of the campaign tables"), wiki/entities/adventure-captain-select.md.
+#
+# Captain ids: 0 luf, 1 uso, 2 smk (Chaser), 3 crc, 4 bgy. Finding: no reader indexes a per-captain table by the
+# captain id. Thirteen functions form the shared base 0x80314670 (addi 0x4670), copy all rows of the area order
+# table to their stack with D-form lwz from that base and pick the row by a compare tree (cmpwi 2, then 0 / 4);
+# the other per-captain code is compare trees with constants. So the per-captain rows are [[unmapped]] (hooks), not
+# relocated, and the per-campaign limits 16 areas / 15 ports / 8 events stay (they are built into the 0x150-byte
+# event row layout and the done-bit index area * 0x78 + port * 8 + event).
+#
+# Extra fields this section uses (proposed in design 8.3):
+# - [[table]] relocate = false: the table stays in place and is not copied; `readers` lists the functions whose
+#   D-form loads into it the matching rule accepts without listing each load (they are replaced by hooks);
+# - [[limit]]: a compare or loop count against a per-campaign limit that is kept, never widened (key, vanilla).
+#
+# Save record arrays met here (R5e lists them, not this section): record +0x1630 five pairs {captain, state} in
+# screen order, +0x1658 + 0x214 * captain the adventure blocks, the clear counters (GetAdventureClearCount
+# 800751E8, +0x2194) and play times (GetCaptainPlayTime 80075E88, +0x2200) by captain id, SetEndingCaptain
+# 8017A540 / GetEndingCaptain 8017A548.
+
+# ---------------------------------------------------------------- captains: tables
+
+[[table]]
+name = "captain.area_order"          # 16 words per row, -1 ends; rows in memory: luf, bgy, smk, crc, uso
+key = "captain"                      # captain -> row: 0 -> 0, 1 -> 4, 2 -> 2, 3 -> 3, 4 -> 1 (compare trees)
+address = 0x80315034
+stride = 0x40
+rows = 5
+capacity = 5
+writable = false
+relocate = false
+sites = []                           # only D-form loads off the shared base (base + 0x9C4 .. base + 0xB00)
+end_sites = []
+data_refs = []
+anchors = [0x80170D70, 0x801719DC, 0x801750F0, 0x80175778, 0x801765BC, 0x80176F2C, 0x80177638,
+           0x80178B10, 0x80179034, 0x80179520, 0x801799C8, 0x80188750, 0x80189C1C,   # addi rX, 0x4670 (base 0x80314670)
+           0x801786E8]               # R5ab: BelongingTable::Find 801786B8: subi r4,r7,4 = belonging.records - 4 (lwzu loop, li 0x3E8), in this table's last row
+readers = [0x80179028, 0x80179514, 0x80178B04, 0x801799BC, 0x80170D5C, 0x801719C4,     # GetAreaIndex, GetAreaAt, SetAreaOpen,
+           0x801750E8, 0x80175770, 0x801765A4, 0x80176F1C, 0x80177628, 0x80188738, 0x80189C04]  # GetJoiningMember, CalcRecordRate,
+           # KSAdvEnd::Init, DrawSelectedPointInfo, DrawPointGrid, UpdateCursorSprites, StateSelectPoint, BuildPointGrid,
+           # StateLoadAllAreas, LoadArea (entries, except 801750E8-80177628: the lis inside the function)
+
+[[table]]
+name = "captain.joins"               # 0x1E0 per captain: 4 parallel tables of 30 words (character, list position, port, event)
+key = "captain"                      # luf 0x80314864, bgy 0x80314A44, smk 0x80314C24, crc 0x80314E04; Usopp has none
+address = 0x80314864
+stride = 0x1E0
+rows = 4
+capacity = 4
+writable = false
+relocate = false
+sites = [0x80179EE0, 0x80179F04, 0x80179F28, 0x80179F4C,   # Luffy branch: addi rX, base, 0x1F0 / 0x268 / 0x2E0 / 0x358 (address - 4, lwzu loops)
+         0x8017A074, 0x8017A098, 0x8017A0BC, 0x8017A0E0,   # R5ab: smk branch 8017A06C: addi r7,r16, 0x5B0 / 0x628 / 0x6A0 / 0x718 (row 2 - 4, r16 = base 0x80314670)
+         0x8017A208, 0x8017A22C, 0x8017A250, 0x8017A274,   # crc branch 8017A200: 0x790 / 0x808 / 0x880 / 0x8F8 (row 3 - 4)
+         0x8017A39C, 0x8017A3C0, 0x8017A3E4, 0x8017A408]   # bgy branch 8017A394: 0x3D0 / 0x448 / 0x4C0 / 0x538 (row 1 - 4)
+end_sites = []
+data_refs = []
+anchors = [0x801799C8,               # GetJoiningMember: r16 = base 0x80314670
+           0x801764A0]               # R5ab: DrawPointGrid 80175704: addi r4,r31,0x970 = captain.complete_counts - 4 for its lwzu loop, inside this table's last row
+readers = [0x801799BC]               # GetJoiningMember; branches 8017A06C (smk, lwzu 8017A078), 8017A200 (crc, 8017A20C), 8017A394 (bgy, 8017A3A0) copy their blocks the same way (R5n)
+
+[[table]]
+name = "captain.folder"              # "luf", "uso", "smk", "crc", "bgy" (4 bytes each), captain-id order
+key = "captain"
+address = 0x80317E50
+stride = 4
+rows = 5
+capacity = 5
+writable = false
+relocate = false
+sites = [0x801A687C]                 # GetCaptainFolderName copies the 5 words to its stack (see [[unmapped]])
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "captain.lines"               # 25 sound cue words 0xA237-0xA264 (0x80317560-0x803175C3); 5 fixed lines by captain id, then 4 x 5 random (PlayCaptainLine 8016CE64)
+key = "captain"
+address = 0x80317560
+stride = 4
+rows = 5
+capacity = 5
+writable = false
+relocate = false
+sites = [0x8016CE98, 0x80191AA0]     # PlayCaptainLine (0x80317560), HandleInput; R5ab: 8016CEDC moved to captain.random_lines
+end_sites = []
+data_refs = []
+anchors = [0x8016CEE4]               # R5ab: PlayCaptainLine: subi r4,r3,4 = captain.random_lines - 4 for its lwzu loop, inside this table's last row
+
+[[table]]
+name = "captain.random_lines"        # R5ab: 20 sound cue words at 0x80317574: word captain + 5 x (rand & 3), four rows of five in captain-id order (kind 1 of PlayCaptainLine)
+key = "row"                          # word index = captain + 5 x variant; a new captain needs a fifth column, so the hook replaces the read
+address = 0x80317574
+stride = 4
+rows = 20
+capacity = 20
+writable = false
+relocate = false
+sites = [0x8016CEDC]                 # PlayCaptainLine 8016CE64: addi r3,r3,0x7574, then subi 4 and a stack copy (li 0xA, lwzu)
+end_sites = []
+data_refs = []
+anchors = [0x80181154]               # StateSelectFighter 80180EC0: subi r4,r3,4 = character.adv_select_voice - 4 for its lwzu loop, inside this table's last row
+
+# ---------------------------------------------------------------- campaigns: event-keyed unlock rows (captain is a value column)
+
+[[table]]
+name = "campaign.special_game_unlocks"   # 15 rows {captain, area, node, event}; row index -> switch (OnEncounterWon 8017812C)
+key = "row"
+address = 0x803171F4
+stride = 0x10
+rows = 15
+capacity = 15
+writable = false
+relocate = false
+sites = [0x8017813C]                 # then subi 4 (lwzu copy, li 0x1E); loop end cmpwi 0xF at 801781BC
+end_sites = []
+data_refs = []
+anchors = [0x80177BCC]               # R5ab: BuildPointGrid 80177620: addi r6,r31,0x2C70 = captain.world_map_grid - 4 for its lwzu loop, inside this table's last row
+
+[[table]]
+name = "campaign.stage_unlocks"      # 20 rows {captain, area, node, event}, row = stage group (OnEventUnlockStage 801782FC)
+key = "stage"                        # stage-keyed (R5b); listed here for the captain column
+address = 0x803170B4
+stride = 0x10
+rows = 20
+capacity = 20
+writable = false
+relocate = false
+sites = [0x80178310]                 # lwzu copy, li 0x28; loop end 0x13
+end_sites = []
+data_refs = []
+anchors = [0x8017814C]               # R5ab: campaign.special_game_unlocks - 4 (OnEncounterWon lwzu loop), inside this table's last row
+
+# ---------------------------------------------------------------- areas: tables
+
+[[table]]
+name = "area.file_letter"            # 20 two-byte strings "a".."t"; index = position in the captain's list (file letter)
+key = "area_position"
+address = 0x80317E64
+stride = 2
+rows = 20
+capacity = 20
+writable = false
+relocate = false
+sites = [0x801A67EC, 0x801A5A58]     # GetAreaLetterName 801A67C8 copies 10 words to its stack; R5ab: UpdateLoadAreaPac 801A5A30 does the same (addi r28,r4,0x7E64, lwz 0..(r28))
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "area.world_map_flag"         # 16 words, 1 for areas 4, 6, 7, 9, 12, 15 (World Map: DrawPointGrid, UpdateCursorSprites)
+key = "area"
+address = 0x80317E8C
+stride = 4
+rows = 16
+capacity = 16
+writable = false
+relocate = false
+sites = [0x801A6738]                 # GetCharaListFlag 801A6724: lwzu r25, 0x7E8C(r4) (D-form), then a stack copy
+end_sites = []
+data_refs = []
+
+# ---------------------------------------------------------------- captains: bounds against 5 (loops over all captains)
+
+[[bound]]
+at = 0x80178510                      # CheckBountyRewards inner loop over the clear counts (register context)
+key = "captain"
+vanilla = 5
+delta = 0
+over = "ids"
+body = "read"                        # GetAdventureClearCount for each captain (record getter)
+
+[[bound]]
+at = 0x801785B8                      # CheckBountyRewards outer loop over captains (register context; its rule tree is [[unmapped]])
+key = "captain"
+vanilla = 5
+delta = 0
+over = "ids"
+body = "write"                       # record +0x1630: five {captain, state} pairs searched unrolled (card layout); stays 5
+
+# context only, not classified: 801784A0 (CheckBountyRewards, inside the rule tree), 80174268 (BuildPlayTimeRows r30),
+# 800766A0 / 80076BC8 (InitDefaults, record: R5e). Not a bound: 80191030 cmpwi 5 = RESET item value (UpdateCaptainInfo).
+
+# ---------------------------------------------------------------- areas / ports / events: kept limits (not widened)
+
+[[limit]]
+at = [0x80171F94, 0x80177B94, 0x80171A84, 0x8017767C]   # loops to 0x10 areas (KSAdvEnd::Init, BuildPointGrid; mtctr 0x10 at 80171A84 / 8017767C, R5n); 801A2284 is the scene test (map work +0 = 0x10), not a limit
+key = "area"
+vanilla = 0x10
+
+[[limit]]
+at = [0x80189BE4]                    # GetEventCount 80189BC8: guard 0 <= area <= 0xF before data + 0xB0 + 4 * area
+key = "area"
+vanilla = 0xF
+
+[[limit]]
+at = [0x80171EBC, 0x80171F8C, 0x80176D7C, 0x80177ABC, 0x80177B8C, 0x801A4C0C]   # "no next chart" / list end 0x11
+key = "area"
+vanilla = 0x11
+
+[[limit]]
+at = [0x801713BC, 0x80176468, 0x80176490, 0x801A3E8C, 0x801A4020]   # ports: cmpwi 0xF (CalcRecordRate, DrawPointGrid, UpdateOpenRoutes)
+key = "port"
+vanilla = 0xF
+
+[[limit]]
+at = [0x801713A0, 0x80176470, 0x80176484]       # events per port: cmpwi 8 (CalcRecordRate, DrawPointGrid)
+key = "event"
+vanilla = 8
+
+# ---------------------------------------------------------------- captains: unmapped (hooks)
+
+[[unmapped]]
+at = 0x80179030
+key = "captain"
+reason = "GetAreaIndex: stack copy of all five area-order rows (shared base 0x80314670), captain tree, 2 x 8 unrolled search"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x80179028
+proto = "s32 AdvAreaOrder::GetAreaIndex(s32 captain, s32 area) (leaf, frame 0x230)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x80179860
+key = "captain"
+reason = "GetAreaAt 80179514: stack copy of the area-order rows, captain tree"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x80179514
+proto = "u8 AdvAreaOrder::GetAreaAt(s32 captain, s32 position) (as InitNewState 801A6418 calls it)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x80178E58
+key = "captain"
+reason = "SetAreaOpen 80178B04: stack copy of the area-order rows, captain tree"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x80178B04
+proto = "void AdvAreaOrder::SetAreaOpen(u8* openBits, s32 captain, s32 area) (as InitNewState calls it with state +0x20)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x80179D18
+key = "captain"
+reason = "GetJoiningMember 801799BC: area-order tree (80179D18) and join-table tree (80179EAC), stack copies of 4 x 30 words"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x801799BC
+proto = "GetJoiningMember (leaf, frame 0x9C0; arguments as ApplyEventResult 8019FABC passes them, task R5n)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4; the filter adventure.join stays on the same entry"
+
+[[unmapped]]
+at = 0x80188AE8
+key = "captain"
+reason = "StateLoadAllAreas: stack copy of the area-order rows, captain tree; builds buff/map_eve/<cap>/advevemap_<letter>.pac"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x80188738
+proto = "void StateLoadAllAreas(KSAdventureMap* this) (r29 = r3)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x80189F84
+key = "captain"
+reason = "LoadArea 80189C04: stack copy of the area-order rows, captain tree; same file names"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x80189C04
+proto = "LoadArea(this, ...) (r3 tested for null)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x80170D7C
+key = "captain"
+reason = "CalcRecordRate (KSAdvEnd): three captain trees (80170D7C, 80170E5C, 80171280) over stack copies of the area-order rows"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x80170D5C
+proto = "KSAdvEnd::CalcRecordRate(r3 kept at sp+8)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x801719C4
+key = "captain"
+reason = "KSAdvEnd::Init: stack copy of the area-order rows and captain tree inside its 16-entry loop"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x801719C4
+proto = "void KSAdvEnd::Init(KSAdvEnd* this) (r30 = r3)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x801753A4
+key = "captain"
+reason = "World Map DrawSelectedPointInfo: stack copy of the area-order rows, captain tree"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x801750C0
+proto = "void DrawSelectedPointInfo(WorldMap* this)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x80175C54
+key = "captain"
+reason = "World Map DrawPointGrid: two captain trees (80175C54, 80176244) over stack copies"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x80175704
+proto = "void DrawPointGrid(WorldMap* this) (trees 80175C54, 80176244)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x80176A60
+key = "captain"
+reason = "World Map UpdateCursorSprites: stack copy, captain tree"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x80176598
+proto = "void UpdateCursorSprites(WorldMap* this)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x801771CC
+key = "captain"
+reason = "World Map StateSelectPoint: stack copy, captain tree"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x80176F10
+proto = "void StateSelectPoint(WorldMap* this)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x801779D4
+key = "captain"
+reason = "World Map BuildPointGrid: stack copy, captain tree"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x80177620
+proto = "void BuildPointGrid(WorldMap* this)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x801A686C
+key = "captain"
+reason = "GetCaptainFolderName: 5-word stack copy of captain.folder, then table[captain]"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x801A686C
+proto = "void KSAdventureMap::GetCaptainFolderName(char* out, s32 captain)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x801A67C8
+key = "area_position"
+reason = "GetAreaLetterName: 10-word stack copy of area.file_letter (20 letters)"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x801A67C8
+proto = "void KSAdventureMap::GetAreaLetterName(char* out, s32 position)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x801A6724
+key = "area"
+reason = "GetCharaListFlag: 16-word stack copy of area.world_map_flag"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x801A6724
+proto = "s32 KSAdventureMap::GetCharaListFlag(s32 area)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x801A6418
+key = "captain"
+reason = "InitNewState: captain tree sets crew, supports, ship and SetJoinedCrew"
+fallback = "hook"
+hook = "adventure.start"
+entry = 0x801A6418
+proto = "void KSAdventureMap::InitNewState(AdvState* state) (captain at state +0x21C)"
+kind = "provider"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x80178924
+key = "captain"
+reason = "IsCaptainEventCleared (endings): captain tree with one hard-coded (area, port, event) per captain"
+fallback = "hook"
+hook = "adventure.ending"
+entry = 0x80178924
+proto = "s32 AdvUnlock::IsCaptainEventCleared(AdvState* state, s32 captain)"
+kind = "provider"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x8017845C
+key = "captain"
+reason = "CheckBountyRewards (captain unlocks): rule tree per captain, unrolled search of record +0x1630..+0x1650"
+fallback = "hook"
+hook = "adventure.unlock"
+entry = 0x8017845C
+proto = "CheckBountyRewards(r3, r4) (r25, r26)"
+kind = "provider"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x8017812C
+key = "row"
+reason = "OnEncounterWon: matched row index of campaign.special_game_unlocks goes through a switch to the game id"
+fallback = "hook"
+hook = "adventure.event_unlocks"
+entry = 0x8017812C
+proto = "void AdvUnlock::OnEncounterWon(s32 captain, s32 area, s32 node, s32 event)"
+kind = "internal"
+no_mod = "base body; then the handler opens every extended special game whose registry unlock event matches"
+
+[[unmapped]]
+at = 0x801926C8
+key = "captain"
+reason = "KSCapSel StateSetupList: six items unrolled (position 5 = RESET, value 5), picture captain + 0x13, captain tree for labels"
+fallback = "hook"
+hook = "select.captains"
+entry = 0x801926C8
+proto = "void KSCapSel::StateSetupList(KSCapSel* this) (r31 = r3)"
+kind = "list"
+no_mod = "base body builds the vanilla page; extended captains on a runtime page"
+
+[[unmapped]]
+at = 0x80190FE0
+key = "captain"
+reason = "KSCapSel UpdateCaptainInfo: value 5 / -1 = no captain (80191030), captain tree -> fighter 0/3/6/9/0xB"
+fallback = "hook"
+hook = "select.captains"
+entry = 0x80190FE0
+proto = "void KSCapSel::UpdateCaptainInfo(KSCapSel* this)"
+kind = "list"
+no_mod = "base body for captains 0-4, 5 (RESET) and -1"
+
+[[unmapped]]
+at = 0x8016CE64
+key = "captain"
+reason = "PlayCaptainLine: stack copy of captain.lines (li 0xA lwzu)"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x8016CE64
+proto = "void AdvVoice::PlayCaptainLine(s32 captain, s32 kind)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+# ---------------------------------------------------------------- character tables met by R5d
+# 0x80314670 (character.unread_order), 0x8031484C (character.roster_order), 0x803175C4 / 0x80317624
+# (character.adv_select_voice / adv_levelup_voice): rows in the section "characters: completion" at the end (R5o).
+
+# ================================================================ save_record (R5e, 2026-12-30)
+# Draft of task R5e (docs/mod-research-loop.md). Ghidra project opga, read-only; facts and their addresses:
+# wiki/entities/save-record.md "Id sites (R5e)".
+# The record is a heap block reached only through the SDA word r13-0x77B0 (0x803F85F0; 159 instructions, all in
+# 80073C2C-80076ED8, no lis form, no data word), root +0x1A28 / +0x1A2C and GetCurrent 80076ED0. No instruction holds
+# a constant inside it, so none of its arrays can be a [[table]]: every row below is an [[unmapped]] site with
+# fallback = "extended_record", meaning a wrap site (sites.toml) on that function that sends an extended index to the
+# extended record and passes vanilla indexes to the vanilla body. `at` = function entry. The extended record has one
+# block per guest record (0 and 1) plus a compare copy, picked by comparing *(r13-0x77B0) with root +0x1A28 / +0x1A2C.
+# Rows already in other sections (not repeated): stage 800758FC / 80075870 and InitDefaults 8007694C (stages),
+# InitDefaults 8007693C (supports), cards 800745C0 (cards), bound 801932A4 and InitDefaults 80076888 / 8007665C
+# (characters), CheckBountyRewards 8017845C (captains, hook). R5d's "context" 800766A0 / 80076BC8 are not captain
+# bounds: 800766A0 is cmpwi 5 on the costume count (after GetCostumeCount 800737B8), 80076BC8 is entry 5 (Special
+# Game) of the Grand Battle entry loop.
+# Extra key values: "record", "battle_type", "damage_bonus", "area". Extra row kind this section proposes: [[record_field]], a field whose VALUE is an id, for the sanitiser of design
+# section 13 (offset from the record start, stride and rows of the repeating block, inner count, width, key, the
+# value meaning "empty"); the sanitiser runs on the buffer CreateSaveBuffer 80076554 returns, not on the live record.
+
+# ---------------------------------------------------------------- save_record: character-indexed accessors
+
+[[unmapped]]
+at = 0x80073FF8
+key = "character"
+reason = "UnlockTreasurePage(kind, c): record +0xD08 + 0x34 c (+0x18..+0x2E); kind 3 skips Mihawk by slw 8007412C / rlwinm. 0x4000 80074130; no bound"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80073FF8
+proto = "s16 PrjRecord::UnlockTreasurePage(s32 kind, s32 chara)"
+kind = "record_route"
+no_mod = "base body for vanilla ids"
+
+[[unmapped]]
+at = 0x800748F0
+key = "character"
+reason = "SetBelonging / GetBelongingState 80074990: record +0xD08 + 0x34 c + 0x30 bits, bit < byte 0x802F01FC[c] (that table is relocated: sites 80074910, 8007499C); c unbounded"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x800748F0
+proto = "void PrjRecord::SetBelonging(s32 chara, s32 bit, s32 on); GetBelongingState 80074990"
+kind = "record_route"
+no_mod = "base body for vanilla ids"
+
+[[unmapped]]
+at = 0x800749E0
+key = "character"
+reason = "MarkCostumeArtSeen / GetCostumeArtState 80074A90: record +0xD08 + 0x34 c + 0x28 / +0x2C / +0x2E, mask from 0x802F01E4[c]; c unbounded"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x800749E0
+proto = "void PrjRecord::MarkCostumeArtSeen(s32 chara, s32 costume); GetCostumeArtState 80074A90"
+kind = "record_route"
+no_mod = "base body for vanilla ids"
+
+[[unmapped]]
+at = 0x80074B54
+key = "character"
+reason = "results block record +0x4 + 0x48 c, no bound: GetBestArenaRank 80074B54, SetBestArenaRank 80074B68, GetArenaClearCount 80074BA0, AddArenaClearCount 80074BB4, UpdateBestComboDamage 80074C8C, UpdateBestComboHits 80074CD4, UpdateBestTime 80074DC4, SetAllTechniquesUsed 80074EF8 (one wrap each)"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80074B54
+proto = "u8 PrjRecord::GetBestArenaRank(s32 chara) and the seven results accessors of the reason"
+kind = "record_route"
+no_mod = "base body for vanilla ids"
+
+[[unmapped]]
+at = 0x80074D1C
+key = "character"
+reason = "CountCharasWithTime: li 3 (80074D20) / mtctr (80074D30), unrolled 8 x 0x48 = 24 rows of record +0x4 + 0x35; the wrap adds the extended rows to the count"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80074D1C
+proto = "s32 PrjRecord::CountCharasWithTime(void)"
+kind = "record_route"
+no_mod = "base body; the handler adds the extended rows"
+
+[[unmapped]]
+at = 0x80075ABC
+key = "character"
+reason = "progress block record +0xD08 + 0x34 c, no bound: SetJoinedCrew 80075ABC, HasJoinedCrew 80075AE4, GetExperience 80075B04, SetExperience 80075B18, GetCharaStat 80075B2C, SetCharaStat 80075B44, SetCostumeOwned 80075B5C, SetCharaState 80075BFC, GetCharaState 80075DBC (one wrap each)"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80075ABC
+proto = "s32 PrjRecord::SetJoinedCrew(s32 chara) and the eight progress accessors of the reason"
+kind = "record_route"
+no_mod = "base body for vanilla ids"
+
+[[unmapped]]
+at = 0x80075C8C
+key = "character"
+reason = "CopyCharaTreasureData(c, out): copies record +0xD08 + 0x34 c and +0x4 + 0x48 c into a 0x68-byte caller block"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80075C8C
+proto = "void PrjRecord::CopyCharaTreasureData(s32 chara, void* out) (out 0x68 bytes)"
+kind = "record_route"
+no_mod = "base body for vanilla ids"
+
+# ---------------------------------------------------------------- save_record: support, special game, captain, other keys
+
+[[unmapped]]
+at = 0x8007592C
+key = "support"
+reason = "CountSupportBattle: record +0x11E8 + 0x10 s, 64-bit mask __shl2i(0, 1, s) (bl 8007598C, lis 0x4010 / li 0xC 80075990-800759A0: 0x14, 0x1E, 0x22, 0x23 never count); __shl2i shifts by s mod 64 for s < 128"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x8007592C
+proto = "void PrjRecord::CountSupportBattle(s32 support)"
+kind = "record_route"
+no_mod = "base body for vanilla ids"
+
+[[unmapped]]
+at = 0x80075A04
+key = "support"
+reason = "record +0x11E8 + 0x10 s, no bound: GetSupportBattleCount 80075A04 (+8), SetSupportOwnerState 80075A18 (+4), GetSupportOwnerState 80075AA8 (+4)"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80075A04
+proto = "s32 PrjRecord::GetSupportBattleCount(s32 support); SetSupportOwnerState 80075A18, GetSupportOwnerState 80075AA8"
+kind = "record_route"
+no_mod = "base body for vanilla ids"
+
+[[unmapped]]
+at = 0x80075730
+key = "special_game"
+reason = "record slot k, no bound: AddSpecialGameCount 80075730 (+0x702 + 2k), SetSpecialGameOpen 80075788 (+0x1598 + 4k; then searches Grand Battle entry 5 in +0x1600), GetSpecialGameState 8007585C"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80075730
+proto = "void PrjRecord::AddSpecialGameCount(s32 k); SetSpecialGameOpen 80075788, GetSpecialGameState 8007585C"
+kind = "record_route"
+no_mod = "base body for slots 0-15"
+
+[[unmapped]]
+at = 0x80074F58
+key = "special_game_rule"
+reason = "GetRankingTable(n): switch 0-0xC -> +0x73C + 0x2C n, 0x14-0x1C -> +0xAAC + 0x2C (n - 0x14), else 0; returns a pointer (callers 800ACDC0, 8015DF44), so an extended table is a block in the extended record"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80074F58
+proto = "void* PrjRecord::GetRankingTable(s32 n)"
+kind = "record_route"
+no_mod = "base body for n 0-0xC, 0x14-0x1C"
+
+[[unmapped]]
+at = 0x80075300
+key = "special_game"
+reason = "GetGameDifficultyLock / UnlockGameDifficulty 800753E4: bits 1-4 of record +0x2138 for games 5, 0xB, 0xC only; other games read open and write nothing"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80075300
+proto = "s32 PrjRecord::GetGameDifficultyLock(s32 k, s32 level); UnlockGameDifficulty 800753E4"
+kind = "record_route"
+no_mod = "base body for vanilla slots"
+
+[[unmapped]]
+at = 0x800750F4
+key = "captain"
+reason = "GetAdventureSave(c): returns record +0x1658 + 0x214 c (callers 801915CC, 80192064), no bound; a sixth slot would be +0x20BC (Treasure entries)"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x800750F4
+proto = "void* PrjRecord::GetAdventureSave(s32 captain)"
+kind = "record_route"
+no_mod = "base body for captains 0-4"
+
+[[unmapped]]
+at = 0x801A138C
+key = "captain"
+reason = "UpdateSaveConfirm: direct writer of record +0x1658 + 0x214 c (used word) and +0x165C (0x210 bytes from map work +0x3AE15), c = map work +0x3B02C"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x801A138C
+proto = "void KSAdventureMap::UpdateSaveConfirm(KSAdventureMap* this)"
+kind = "record_route"
+no_mod = "base body for captains 0-4"
+
+[[unmapped]]
+at = 0x800751D4
+key = "captain"
+reason = "no bound: SetAdventureClearCount 800751D4, GetAdventureClearCount 800751E8, AddAdventureClearCount 800751FC (+0x2194 + 4c; c = 5 is +0x21A8, total play time), GetCaptainPlayTime 80075E88, AddCaptainPlayTime 80075ED8 (+0x2200 + 4c, record 0)"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x800751D4
+proto = "void PrjRecord::SetAdventureClearCount(s32 captain, s32 count) and the four accessors of the reason"
+kind = "record_route"
+no_mod = "base body for captains 0-5"
+
+[[unmapped]]
+at = 0x801926C8
+key = "captain"
+reason = "{captain, state} list record +0x1630 searched by content: StateSetupList 801926C8 (addi 0x1630 8019274C, 80192980), StateShowUnlockNotices 801CDFA8, CheckBountyRewards 8017845C (row in captains); an extended captain has no pair"
+fallback = "extended_record"
+hook = "select.captains"
+entry = 0x801926C8
+proto = "void KSCapSel::StateSetupList(KSCapSel* this) (r31 = r3)"
+kind = "list"
+no_mod = "base body over the vanilla pairs; an extended captain's state comes from the extended record"
+
+[[unmapped]]
+at = 0x80075F4C
+key = "battle_type"
+reason = "GetBattleTime / AddBattleTime 80075F9C: record +0x21AC + 4t, 21 words, record 0, no bound"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80075F4C
+proto = "s32 PrjRecord::GetBattleTime(s32 battleType); AddBattleTime 80075F9C"
+kind = "record_route"
+no_mod = "base body for vanilla battle types"
+
+[[unmapped]]
+at = 0x80075218
+key = "damage_bonus"
+reason = "IsBonusConditionMet / SetBonusConditionMet 80075248: record +0x213C + 4i, 22 words, no bound"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80075218
+proto = "s32 PrjRecord::IsBonusConditionMet(s32 i); SetBonusConditionMet 80075248"
+kind = "record_route"
+no_mod = "base body for conditions 0-0x15"
+
+[[unmapped]]
+at = 0x80076F2C
+key = "character"
+reason = "OnUnlock(kind, id): notice number = id (0), 0x18 + support (3), 0x4E + stage (4), 0x62 + slot (8), 0x77 + level (0xE), 0x7B + character (0xF), 0x93 + character (0x14), 0xAC + action (7); QueueNotice 80071CD4 sets bit n of root +0x1A10 (192 bits, ClearNotices 80071CAC-80071CC0), so n >= 0xC0 hits the record-0 pointer at +0x1A28; extended ids need their own notices"
+fallback = "hook"                           # record.unlock_notice
+hook = "record.unlock_notice"
+entry = 0x80076F2C
+proto = "void PrjRecord::OnUnlock(s32 kind, s32 id, s32 value) (callers pass a fourth word 0)"
+kind = "provider"
+no_mod = "base body for vanilla ids"
+
+# ---------------------------------------------------------------- save_record: whole-record functions (mirror on the extended blocks)
+
+[[unmapped]]
+at = 0x8007607C
+key = "record"
+reason = "whole-record functions the extended record must mirror: SnapshotRecord 8007607C (0 -> 1), RestoreAdventureSlots 80076010 (+0x1658 / +0x2200, 1 -> 0), HasUnsavedChanges 800760D8, RefreshCompareCopy 800761E8, LoadSave 8007621C, LoadSaveKeepSound 800763B8, InitDefaults 80076610, SelectRecord 8006EEF8"
+fallback = "hook"
+hook = "record.mirror"
+entry = 0x8007607C
+proto = "void PrjRecord::SnapshotRecord(void) and the whole-record functions of the reason"
+kind = "record_route"
+no_mod = "base body; the handler repeats the copy on the extended blocks"
+
+[[unmapped]]
+at = 0x80076554
+key = "record"
+reason = "CreateSaveBuffer: copies 0x23F0 bytes of the current record (0x1D8 bytes of the compare copy included) to a heap block, once per card task (MemoryCard::Create 8007C488); the sanitiser of design 13 rewrites the [[record_field]] rows in this block"
+fallback = "hook"                           # sanitiser (post)
+hook = "record.sanitise"
+entry = 0x80076554
+proto = "void* CreateSaveBuffer(int* outSize, int addPlayTime) (Ghidra signature)"
+kind = "internal"
+no_mod = "base body; with no extended id in the record the sanitiser changes nothing"
+
+# ---------------------------------------------------------------- save_record: id-valued fields (sanitiser, design 13)
+
+[[record_field]]
+name = "ranking.character"            # InsertRankingEntry 800738AC stores BattleParam::GetPlayerCharacter (800AD024)
+key = "character"
+offset = 0x740                        # +0x73C table, +4 the five character words
+stride = 0x2C
+rows = 31
+count = 5
+width = 4
+empty = "none"                        # the count byte +0x73D says how many are used
+
+[[record_field]]
+name = "password_fighter.character"   # SaveCharaSlot 80073F2C from StateDecodePassword 801BE9BC
+key = "character"
+offset = 0xC94
+stride = 0x1C
+rows = 4
+count = 1
+width = 4
+empty = "none"                        # +0xC90 used word = 0
+
+[[record_field]]
+name = "adventure.crew"               # adventure state +3 (+3 is the captain)
+key = "character"
+offset = 0x165F                       # +0x165C + 3
+stride = 0x214
+rows = 5
+count = 8
+width = 1
+empty = 0x19
+
+[[record_field]]
+name = "adventure.supports"           # adventure state +0xB, newest first
+key = "support"
+offset = 0x1667                       # +0x165C + 0xB
+stride = 0x214
+rows = 5
+count = 15
+width = 1
+empty = 0x37
+
+[[record_field]]
+name = "adventure.position"           # area, node, event of the last battle (campaign-specific values, R5d / R8)
+key = "area"
+offset = 0x165C
+stride = 0x214
+rows = 5
+count = 3
+width = 1
+empty = "none"
+
+# Fields whose value is an id but which only vanilla code writes (row numbers and {id, state} lists from InitDefaults):
+# +0xD08 + 0x34 c, +0x11E8 + 0x10 s, +0x1630 + 8k, +0x15D8, +0x1600, +0x20BC; announcer set +0x72C (always 0). They need
+# no sanitiser as long as hooks never write extended ids into them.
+
+# ================================================================ R5i: 1 << id mask census (2026-12-30)
+#
+# Source: Ghidra project opga, main.dol, read-only. Instruction search for every slw (737), srw (250), sraw (64) and
+# rlwnm (2) in the program; the 139 slw outside the SDK, CRI, zlib and MSL runtime were read in their context
+# (12 instructions around each), the ones whose shift could be an id were decompiled (CollectEntrantMasks 80070988,
+# SelectVoiceFromSet 80077310, PickRandomAnnouncerSet 800771AC, StartNextSeriesGame 80070308 (store at 80070468), UnlockTreasurePage
+# 80073FF8, SubGameWindow::Init 8015DF44). Facts: wiki/references/character-ids.md ("1 << id masks (R5i)"),
+# wiki/entities/stage-select.md, wiki/entities/options-menu.md, wiki/entities/save-record.md.
+#
+# Shifts by a CHARACTER id (the only registry whose id reaches slw from a field):
+#   80070EBC BuildBattleParam  opponent id (battle param word), and. 0x18200      -> [[quirk]] row above (variant_e_opponent)
+#   8007665C InitDefaults      loop counter 0..0x17, andis. 0xC5 / and. 0x245C0   -> [[quirk]] rows above (record defaults)
+#   80070A50 CollectEntrantMasks  entrant id, and. with a caller mask: the word at announcer set +8 (SelectVoiceFromSet
+#            80077360); set 0 (0x802F0330, the only set) holds 0 there, so the test never runs in the vanilla game
+#                                                                                  -> [[unmapped]] 80070988 above
+#   8007412C UnlockTreasurePage  argument c, rlwinm. bit 0x4000 (14 Mihawk)       -> [[quirk]] row below
+# Shifts by a STAGE id: all are loop counters bounded by 0x14 inside functions that are [[unmapped]]:
+#   800704B8 StartNextSeriesGame (loop end 800704C4, data masks at 0x802EECE4)     -> [[unmapped]] row below
+#   800718B0 / 800719E8 / 80071B30 PickStage loops, 80071AFC / 80071C44 andc of the drawn stage, srw 800718D4 (rotation)
+#                                                                                  -> [[unmapped]] PickStage above
+#   80076968-800769D8 InitDefaults record +0x1548 (mask 0xBE666)                   -> [[unmapped]] InitDefaults above
+# Shifts by a SPECIAL GAME slot: 80076A18-80076ADC InitDefaults record +0x1598 (andi. 0x3E7A, 16 slots); record.
+# Shifts by a value read from registry DATA, not an id: 8006181C ChooseEnemySpawnPoint 1 << support group (support
+#   entry +4, GetSupportGroup 80073758), kept to 16 bits (rlwinm 0xFFFF 8006182C); a new support's group must be < 16.
+# Bit ARRAYS (index >> 5 or >> 3 picks the word or byte, index & 0x1F or & 7 the bit; no aliasing, the index runs past
+#   the array instead; save-record rows of R5e): notices 80071D30 / 80071DB0, tutorials 80073EF8 / 80073F20, cards
+#   8007438C-800748B4, CalcRecordRate 80171494-801716FC, adventure points and areas 80175620, 80175E14, 80176BA0,
+#   80177448, SetAreaOpen 80179010, 8018DD6C, 801939F0, 80193A34 / 80193A4C.
+# Not ids: AI slots (InitAiMan 8001FBBC, DeleteAiMan 80020504), player slots (800A9DA0-800AA818, 800FA1DC,
+#   CollectEntrantMasks 80070A60 / 80070AC0, SetPlayerIconActive 800B0664), model shapes (80036738-800368C0, 80095B78,
+#   80098458, 8009862C), costume indexes (80074A10-80074AE4, 80075B80, GetCostumeFlags 801935D0-80193680,
+#   HandleModelViewInput 801ECD70 / 801ECDA0), per-character sub-bits bounded by 0x802F01FC (SetBelonging 80074954,
+#   GetBelongingState 800749C4), move numbers (80039B74, 80039DEC, 8003A054, OnAttackContact 8003DEC0, OnAttackHit
+#   8008BAF0), script arguments (OnStateCommand 800280A0-8002816C, fighter +0x61D8), announcer set bag (80077280),
+#   window kind (SubGameWindow::Init 8015DF74, bit of the byte 0x80311180[rule]), command rows (8016320C), compiler
+#   idioms with cntlzw (800739AC, 80073C08, CanSpawn 800F8DBC-80101314; rlwnm 801D7870, 801D88E8).
+#
+# Extended character ids (design 8.2) are taken from 0x20-0x3F, then 0x60-0x7F: slw reads the low six bits of the
+# shift, so for these ids every slw above yields 0, the same "no special case" answer the cmplwi 0x17 jump tables
+# give; ids 0x40-0x5F are never assigned (they would read the bit of id - 0x40).
+#
+# [[quirk]] test "mask" (translator, design 8.3): the slw at `at` becomes rD = mask_bits(id): for id < 0x20 the
+# value 1 << id, unchanged; for an extended id the OR of `mask` over every mask row with this `at` whose flag the
+# content sets (one slw may feed several tests: 8007665C feeds andis. 0xC5 and and. 0x245C0). The test that follows
+# (and., andis., rlwinm. or andc) is not changed. The flag is one bit per id in a registry flag table in mod RAM.
+# Extra field: `form` names the test instruction when it is not and. / andis. ("rlwinm." for a single-bit test).
+
+[[quirk]]
+at = 0x8007412C                      # UnlockTreasurePage(kind 3, c): slw 1 << c; rlwinm. bit 0x4000 (80074130) -> no page / OnUnlock 0x12 for Mihawk
+key = "character"
+flag = "no_treasure_unlock_3"
+vanilla_id = [14]
+test = "mask"
+mask = 0x4000
+form = "rlwinm."
+
+[[unmapped]]
+at = 0x800704B8
+key = "stage"
+reason = "StartNextSeriesGame, series type 9 (+0x884): loop < 0x14 (800704C4) builds 1 << stage of open stages, ANDs the halfword at 0x802EECE4 + 0x28 n (n = 1..4 from rand: 0x0C0F, 0x033C, 0x30C3, 0x0CF0; row 0 0xFFFF), picks a set bit as the stage (+0x83C); 16-bit data masks hold stages 0-0xF only"
+fallback = "hook"
+hook = "stage.random_pool"
+entry = 0x80070308
+proto = "void PrjRoot::StartNextSeriesGame(PrjRoot* this) (r25 = r3)"
+kind = "list"
+no_mod = "base body when the pool holds vanilla stages only"
+
+# ================================================================ R5m: bounds over sparse id ranges (2026-12-30)
+#
+# A widened [[bound]] is the id limit (highest assigned id + 1), not the entry count, when the loop runs over ids;
+# the ids no entry has (characters 0x18-0x1F and 0x40-0x5F, supports 0x36-0x3F, stages 0x22-0x3F) are gap rows.
+# Bodies of the character loops read so far fall in three classes (wiki/references/character-ids.md "Bounds over
+# sparse ids (R5m)"):
+#   (a) position loops over an order or grid table (Treasure order 801DF158, 801DF88C, 801DFB94, 801ED5EC; select
+#       grids): the bound counts entries, which stay dense; it widens to the entry count, never to the id limit;
+#   (b) id loops whose body only reads relocated tables or record getters (80191990: a flag set when
+#       HasJoinedCrew 80075AE4 answers for any id): widen to the id limit; gap rows read the fill data and the extended record answers "hidden" (3);
+#   (c) id loops that write a work array sized for 24 in their own object (801AE274 0xB4-byte cells, BuildRoster
+#       8017E920 0x2C-byte rows at +0x2CC4, 801DBA44 0x68-byte rows, 80161CD4 words at +0xBC4 * 4, 801C11EC
+#       resource slots id + 0xD): widening overruns the object; these need the allocation widened with them or an
+#       [[unmapped]] hook. The "context" rows of the character bounds were classified by R5r (over / body on every row).
+# Gap-row fill of a relocated copy: rows below the first extended id (characters 0x18-0x1F) hold the vanilla bytes at
+# address + id * stride (what vanilla code reading past the table saw); rows between id blocks (0x40-0x5F) hold a copy
+# of row 0; the registry marks gap ids visible = false. Searched tables (hook records 0x8032A0F0, enemy health
+# 0x8033B308) and order tables need no gap rows.
+# CharaStatus::Set 800921F0 (cmpwi 0x13 / ble 80092200 accepts 0x13): its six callers pass 4, 1 (UpdatePreAction
+# 80034F1C, 80034F3C), 3 (ReactionBindThenSpawn 80039A84, ReactionBindFall 80039CC8), 0 (ApplyStatusEffect 8003B1EC)
+# and r31 (8003B398: -1, 0-7, 9, 0xC-0x12, set at 8003B190-8003B340); no data word holds 0x800921F0. Id 0x13 never
+# reaches it; the status hook bounds vanilla slots at 0x12 (design 12.8).
+
+# ================================================================ R5p: password fighters and the DATA cells (2026-12-30)
+#
+# Password::Decode 8007C630 decodes a character value 0-61 and refuses every value from 24 up: cmplw 8007CB78 against
+# the stack copy of the limit word 0x802F051C (= 24). Passwords stay vanilla only (an extended id is per installation),
+# so the limit is kept (wiki/entities/name-and-password.md, "Character width and extended ids (R5p)").
+#
+# The Versus grid's cell values 0x18-0x1B are the DATA slots. Six compares take every value >= 0x18 as a slot; the
+# [[bound]] rows at the same addresses (vanilla 0x18, delta 0) stay as they are. With extended character ids from 0x20
+# (design 8.2) a cell value of 0x20+ must take the character path, so each compare is rewritten into the range test
+# 0x18 <= v < 0x1C, the form StatePlaceCells 801BF950 already has (wiki/entities/character-select.md).
+# Extra quirk form: test = "range" -- a one-sided signed compare `cmpwi v, lo` whose >= branch means "inside the
+# range"; the translator rewrites it to (unsigned)(v - lo) < (hi - lo). `flag` names the range, not an id.
+
+[[limit]]
+at = [0x8007CB78]                    # Password::Decode: decoded character < limit word 0x802F051C (24); kept
+key = "character"
+vanilla = 0x18
+
+[[quirk]]
+at = 0x801B307C                      # KSCharSelectCHGraph::RequestCharacter: v >= 0x18 -> DATA slot (v - 0x18) & 0xFF
+key = "character"
+flag = "data_slot"
+test = "range"
+lo = 0x18
+hi = 0x1C
+
+[[quirk]]
+at = 0x801BD6F8                      # KSCharSelect::BuildCellList: v >= 0x18 -> state 1 without the unlock test
+key = "character"
+flag = "data_slot"
+test = "range"
+lo = 0x18
+hi = 0x1C
+
+[[quirk]]
+at = 0x801B4248                      # ShowCellCharacter: id != -1 and v >= 0x18 -> DATA picture path
+key = "character"
+flag = "data_slot"
+test = "range"
+lo = 0x18
+hi = 0x1C
+
+[[quirk]]
+at = 0x801B5A28                      # HandleDecide: v >= 0x18 -> subi 0x18 (DATA menu)
+key = "character"
+flag = "data_slot"
+test = "range"
+lo = 0x18
+hi = 0x1C
+
+[[quirk]]
+at = 0x801B70F0                      # UpdateGrid: v >= 0x18 skips the character-only input path
+key = "character"
+flag = "data_slot"
+test = "range"
+lo = 0x18
+hi = 0x1C
+
+[[quirk]]
+at = 0x801BD410                      # ToggleProgressData: 0 <= v < 0x18 guard (progress data only for characters)
+key = "character"
+flag = "data_slot"
+test = "range"
+lo = 0x18
+hi = 0x1C
+
+# ================================================================ campaigns: R5n / R8b / R5t additions (2026-12-30)
+#
+# Source: Ghidra project opga, read-only; programs/ModResearch/r5n/loops.py census of mtctr counts and cmpwi / cmplwi
+# 5, 8, 0xF, 0x10, 0x11 in 8016C000-801B2000; facts: wiki/entities/grand-adventure.md ("Campaign readers, joins,
+# captain lines and loop counts (R5n)"), wiki/entities/adventure-map.md ("Per-area data and its key (R8b)"),
+# wiki/entities/name-and-password.md ("Crew status password of an extended crew member (R5t)").
+# Not limits (scene value, frame counter, event type, unrolled loops, World Map grid): listed on the vault page.
+
+[[limit]]
+at = [0x801A63C8, 0x801A63D8, 0x8019FD2C, 0x8019FD3C]   # crew of eight (AddCrewMember, ApplyEventResult: cmpwi 8 / mtctr 8)
+key = "crew_slot"
+vanilla = 8
+
+[[limit]]
+at = [0x801A6270, 0x8019FD88]        # 15 support slots (AddSupport, ApplyEventResult: delay mtctr 0xF, then 2 x 7 shift)
+key = "support_slot"
+vanilla = 0xF
+
+[[limit]]
+at = [0x8018FC0C, 0x801A4AB4, 0x8018836C]   # events per port (OpenPortEventList mtctr 8, UpdateAfterScene, unpack clear loop)
+key = "event"
+vanilla = 8
+
+[[limit]]
+at = [0x801A5284, 0x80188380]        # ports / nodes per area (UpdateSetupArea node loop, unpack clear loop cmplwi 0xF)
+key = "port"
+vanilla = 0xF
+
+[[limit]]
+at = [0x801A253C, 0x801758F4]        # "no area" 0x11 (UpdateShowTutorial state +4, DrawPointGrid empty grid cell); 8019E5F8 is a character test (R8c, [[quirk]] at the end)
+key = "area"
+vanilla = 0x11
+
+[[bound]]
+at = 0x80192984                      # KSCapSel::StateSetupList: mtctr 5 over the record pairs +0x1630 (card layout)
+key = "captain"
+vanilla = 5
+delta = 0
+over = "ids"
+body = "read"
+
+[[bound]]
+at = 0x80174268                      # BuildPlayTimeRows: five rows of 0x14 bytes, 80075F4C per captain
+key = "captain"
+vanilla = 5
+delta = 0
+over = "ids"
+body = "write"
+
+# 801784A0 (CheckBountyRewards): the rule tree's default, an id >= 5 gets no rule; part of the [[unmapped]] at 8017845C.
+
+[[table]]
+name = "area.port_count"             # 16 bytes: ports per area (A 4 ... P 7), World Map port list
+key = "area"
+address = 0x80317478
+stride = 1
+rows = 16
+capacity = 16
+writable = false
+relocate = false
+sites = [0x801750F8, 0x80175118, 0x8017512C, 0x8017513C]   # DrawSelectedPointInfo: lwz 0x2E08 / 0x2E0C / 0x2E10 / 0x2E14 off the base 0x80314670 (stack copy)
+end_sites = []
+data_refs = []
+anchors = [0x80174558]               # R5ab: KSBattleRecord Init 801744A4: subi r4,r3,4 = 0x80317488 - 4 (22 words of Secret Atk Dmg Bonus values, li 0xB lwzu; entities/battle-records), in this table's last row
+
+[[table]]
+name = "captain.world_map_grid"      # 30 bytes per captain (6 x 5 cells, area ids, 0x11 empty), captain-id order
+key = "captain"
+address = 0x803172E4
+stride = 0x1E
+rows = 5
+capacity = 5
+writable = false
+relocate = false
+sites = [0x80177BCC]                 # BuildPointGrid 80177620 copies 0x803172E0 + 4 .. (lwzu, 0x12 passes) to its stack; R5ab: addi r6,r31,0x2C70 off the base 0x80314670
+end_sites = []
+data_refs = []
+anchors = [0x80177C20]               # R5ab: BuildPointGrid: addi r4,r31,0x2D08 = captain.world_map_lines - 4 for its lwzu loop, inside this table's last row
+
+[[table]]
+name = "captain.world_map_lines"     # 50 bytes per captain (25 down, 25 across), captain-id order
+key = "captain"
+address = 0x8031737C
+stride = 0x32
+rows = 5
+capacity = 5
+writable = false
+relocate = false
+sites = [0x80177C20]                 # BuildPointGrid copies 0x80317378 + 4 .. (lwzu, 0x1F passes) to its stack; R5ab: addi r4,r31,0x2D08 off the base 0x80314670
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "captain.complete_counts"     # 16 bytes per captain: bonus rewards needed for "Complete!!", by list position
+key = "captain"
+address = 0x80314FE4
+stride = 0x10
+rows = 5
+capacity = 5
+writable = false
+relocate = false
+sites = [0x801764A0, 0x801764AC]     # DrawPointGrid stack copy: addi r4,r31,0x970 (base - 4, R5ab), lwzu loop 801764AC-801764BC, index row x 16 + position
+end_sites = []
+data_refs = []
+
+[[unmapped]]
+at = 0x8019F750
+key = "captain"
+reason = "RebuildOpenRoutes: route block = work +0x3B98C + captain x 0x7D0 (blocks 1-5 of route_data.bin), then GetAreaIndex x 0x64"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x8019F4E8
+proto = "void KSAdventureMap::RebuildOpenRoutes(KSAdventureMap* this) (r21 = r3)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x80177C6C
+key = "captain"
+reason = "BuildPointGrid: World Map grid and lines copied whole to the stack, row = captain x 0x1E / x 0x32"
+fallback = "hook"
+hook = "adventure.campaign"
+entry = 0x80177620
+proto = "void KSAdvWorldMap::BuildPointGrid(KSAdvWorldMap* this)"
+kind = "provider"
+no_mod = "vanilla() runs the base body for captains 0-4"
+
+[[unmapped]]
+at = 0x8017B970
+key = "character"
+reason = "BuildPasswords: one password line per crew byte (lbz, 0-255); ids 24-61 give a text Decode refuses, 62+ a 0xFF letter that cuts the line"
+fallback = "hook"
+hook = "adventure.crew_password"
+entry = 0x8017B8F4
+proto = "void KSAdvStatusMenu::BuildPasswords(KSAdvStatusMenu* this, AdvState* state, u8* crew)"
+kind = "filter"
+no_mod = "base body; then the handler rewrites the 0x13-word line at menu +0x1874 + 0x4C x position of every crew id >= 0x18"
+
+# ================================================================ characters: completion (R5j, R5o, R5s; 2026-12-30)
+# Draft of tasks R5j / R5o / R5s (docs/mod-research-loop.md). Not read by the translator yet.
+# Source: main.dol read with programs/ModResearch/r5j (constant-tracking scan audit_sites.py, compare sweeps
+# fiddfs.py / idcmp.py, loop counts loops.py / unrolled.py / li18.py, widths widths.py / idfields.py) and Ghidra
+# project opga, read-only (function names; decompile of Support::Init 80123AC4). Facts and their pages:
+# wiki/references/character-ids.md "Completion of the character audit (R5j, R5o, R5s)", entities/grand-adventure.
+# Rows above changed by R5j: character.part_visibility +2 sites (SetupFighter 800363F0 / 80036414, through the base
+# 0x802E6D78 formed at 80035F64), character.select_grid +1 anchor (801BD568 = select_grid_versus - 4).
+#
+# Classified, not character ids (no row): 8000F26C (AI status +0x70, a counter also tested against 0x30 next to
+# frame tests +0x14 mod 0x2D / mod 0x15), 800930FC (ChangeHp 80092F88: attack type word 0 of the hit, < 0x18),
+# 80118D90 (object event word +8 == 0x18 after a callback with event 0x18), the CharaStateFx::Update pairs
+# cmpwi r0,1 / cmpwi r0,3 at 8008397C, 80083A88, 80084080 (a switch on a counter mod 3) and 8008503C (fighter
+# +0x64C8, the slash level), and 800DE814 (stage object state, R5h row above).
+
+[[table]]
+name = "character.unread_order"      # 24 ids 11, 23, 13, 20, 18, 5, 16, 17, 4, 6, 14, 2, 9, 8, 12, 1, 7, 0, 15, 21, 3, 19, 10, 22
+key = "character"                    # no instruction reads +0..+0x5F (scan: only the base, never an offset below 0x118 of it)
+address = 0x80314670
+stride = 4
+rows = 24
+capacity = 24                        # nothing reads it: no copy is needed; the row exists for its anchors
+writable = false
+sites = []
+end_sites = []
+data_refs = []
+anchors = [0x80170D70, 0x801719DC, 0x801750F0, 0x80175778, 0x801765BC, 0x80176F2C, 0x80177638, 0x80178B10, 0x80179034, 0x80179520, 0x801799C8, 0x80188750, 0x80189C1C, 0x8018E930]   # shared base of the adventure tables (area order +0x9C4, joins +0x1F0 ..., panel words +0x138)
+
+[[table]]
+name = "character.roster_order"      # 24 bytes: party select roster, position -> id (22, 17, 0, 2, 4, 23, 7, 20, 1, 3, 5, 10, 14, 21, 11, 12, 19, 8, 16, 6, 9, 15, 13, 18)
+key = "character"                    # id-valued, position-indexed (like treasure_order); copied to the stack (see [[unmapped]] 8017E6F4)
+address = 0x8031484C
+stride = 1
+rows = 24
+capacity = 256
+writable = false
+sites = [0x8017E6F4]                 # BuildRoster 8017E6E0: addi r9,r4,0x484C, then six lwz 0..0x14(r9) (8017E6FC-8017E714) to the stack
+end_sites = []
+data_refs = []
+anchors = [0x80179EE0]               # GetJoiningMember: base + 0x1F0 = 0x80314860 = captain.joins - 4 for its lwzu loop, inside this table's last row
+
+[[table]]
+name = "character.adv_select_voice"  # 24 sound ids 0xA0xx = eventeng.afs entry ava_<code>_000 (0xA026 luf, 0xA04A zor ...)
+key = "character"
+address = 0x803175C4
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x8018114C]                 # StateSelectFighter 80180EC0: stack copy (li 0xC, lwzu 8018115C-80181170), index work id
+end_sites = []
+data_refs = []
+anchors = [0x80185F14]               # StatePlayLevelUpVoice: adv_levelup_voice - 4 for its lwzu loop, inside this table's last row
+
+[[table]]
+name = "character.adv_levelup_voice" # 24 sound ids = eventeng.afs ava_<code>_001 (0xA027 luf ...)
+key = "character"
+address = 0x80317624
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x80185F0C]                 # StatePlayLevelUpVoice 80185EC8: stack copy (li 0xC 80185F08, lwzu 80185F1C-80185F30), index work +0x7C
+end_sites = []
+data_refs = []
+
+[[unmapped]]
+at = 0x8017E6F4
+key = "character"
+reason = "BuildRoster copies character.roster_order (24 bytes, six lwz) into a fixed stack array and walks it to 0x18 (li r29,0x18 8017E75C) or the 8 party bytes"
+fallback = "hook"
+hook = "adventure.party_roster"
+entry = 0x8017E6E0
+proto = "void KSAdvPartySel::BuildRoster(KSAdvPartySel* this)"
+kind = "list"
+no_mod = "base body builds the vanilla roster; extended fighters need the 0x2C-byte rows at +0x2CC4 of the 0x1909C work widened (R5w)"
+
+[[unmapped]]
+at = 0x8018114C
+key = "character"
+reason = "StateSelectFighter copies character.adv_select_voice to the stack (li 0xC lwzu) and reads copy[id]"
+fallback = "hook"
+hook = "adventure.fighter_voice"
+entry = 0x80180EC0
+proto = "void KSAdvPartySel::StateSelectFighter(KSAdvPartySel* this)"
+kind = "provider"
+no_mod = "base body; an extended id answers its registry cue (ava_<code>_000 of its own sound set)"
+
+[[unmapped]]
+at = 0x80185F0C
+key = "character"
+reason = "StatePlayLevelUpVoice copies character.adv_levelup_voice to the stack (li 0xC lwzu) and reads copy[work +0x7C]"
+fallback = "hook"
+hook = "adventure.fighter_voice"
+entry = 0x80185EC8
+proto = "void StatePlayLevelUpVoice(void* this) (r31 = r3; id at +0x7C)"
+kind = "provider"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x80123FA8
+key = "character"
+reason = "Support::Init switches on the owner's character id (GetFighterCharaId 80097360, cmplwi 0x17 / bgt, jump table 0x8033FDA0): class 1 for 0, 1, 4, 0xA, 0xB, 0x11, 0x12, 0x15, 0x17; 0 for 2, 3, 5, 0x14, 0x16 and the default; 2 for 6-9, 0xE-0x10; 3 for 0xD, 0x13; the class (work +0x458) picks rows of 0x14 at 0x8033FA48-0x8033FAA4"
+fallback = "hook"
+hook = "character.support_class"
+entry = 0x80123AC4
+proto = "s32 Support::Init(StageObj* obj, StageObjDesc* desc)"
+kind = "provider"
+no_mod = "base body; an extended owner takes the default class 0 unless the registry gives one"
+
+[[unmapped]]
+at = 0x80098798
+key = "character"
+reason = "PickIntroVoiceAdvSpecial: compare trees on the fighter's id (+0xC: 5, < 5, 4) and the opponent's (0xA, 2, 0x16, 0x14) at 8009879C-800987DC"
+fallback = "hook"
+hook = "fighter.voice"
+entry = 0x80098764
+proto = "s32 PickIntroVoiceAdvSpecial(Fighter* f) (result voice id, 0xFFFF none)"
+kind = "provider"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x80098950
+key = "character"
+reason = "PickIntroVoiceAdv: compare tree on the fighter's id (4, 0 ...) from 80098954"
+fallback = "hook"
+hook = "fighter.voice"
+entry = 0x8009891C
+proto = "s32 PickIntroVoiceAdv(Fighter* f)"
+kind = "provider"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x80098B78
+key = "character"
+reason = "PickWinVoiceAdvSpecial: fighter id 4 (80098B7C), then the opponent's id 0xA, 2, 0x16, 0x14 (80098B8C-80098BAC)"
+fallback = "hook"
+hook = "fighter.voice"
+entry = 0x80098B44
+proto = "s32 PickWinVoiceAdvSpecial(Fighter* f)"
+kind = "provider"
+no_mod = "base body"
+
+[[unmapped]]
+at = 0x80098D14
+key = "character"
+reason = "PickWinVoiceAdv: fighter id 6 / 4 / 0xB (80098D18-80098D30), then the opponent's id == 1 (80098D40, 80098D54)"
+fallback = "hook"
+hook = "fighter.voice"
+entry = 0x80098CE0
+proto = "s32 PickWinVoiceAdv(Fighter* f)"
+kind = "provider"
+no_mod = "base body; callers 80021B54 / 80021B6C (win) and 80021D48 / 80021D60 (intro) try these before PickWinVoice / PickIntroVoice"
+
+[[unmapped]]
+at = 0x801EF900
+key = "character"
+reason = "TreasureCharMenu::Init (801EF7A4, work 0x118 'TreasureCharMenu_Init()'): loop of 3 passes unrolled by 8 fills +0x38 and +0x98 (24 words each) and the bytes +0xF8 = 0..23, then li r3,0x18 801EF998 stores the count byte +0x110"
+fallback = "hook"
+hook = "treasure.character_wheel"
+entry = 0x801EF7A4
+proto = "void TreasureCharMenu::Init(void)"
+kind = "internal"
+no_mod = "base body; an extended wheel needs a larger work (arrays sized for 24, count byte read sign-extended at 801EF0C4-801EF148)"
+
+[[bound]]
+at = 0x80149840                      # Init 8014979C after RequestSecretFiles: P1 id (r22) < 0x18 -> secret work +8, else 0
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "read"                        # the stored id selects the Secret Attack files (character.secret_attack_files); else 0 = Luffy's
+
+[[bound]]
+at = 0x80149864                      # same for P2 (r23) -> secret work +0xC
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "ids"
+body = "read"
+
+[[bound]]
+at = 0x801F463C                      # SecretMsg::Init 801F44C8: first id 0..0x17 whose notice 80071D50(id) is set loads secret_msg/char%02d.pac
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "split"                       # notice n = character n only below 0x18; widened it would test other notices: record.unlock_notice
+body = "read"
+
+[[bound]]
+at = 0x8017D300                      # StateSetupCostumeIcons 8017D28C: li r0,0x18 -> mtctr 8017D30C over the roster rows +0x2CC4 (0x2C each)
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "write"                       # rows of the 0x1909C party select work (R5w)
+
+[[bound]]
+at = 0x8017E75C                      # BuildRoster: li r29,0x18 (li 8 at 8017E750 for the party bytes), bound of cmpw r27,r29 8017E7BC
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "write"
+
+[[bound]]
+at = 0x8017E380                      # CreateFighterCursor 8017E294: li r31,0x18 in modes 1-2 (else the row count), cmpw 8017E394 / 8017E46C; sprites 0xB4 and rows 0x2C, unrolled by 8
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "write"
+
+[[quirk]]
+at = 0x8002F008                      # ScriptAction2BExit (action table word 0x802E8DB8): Wapol (0x13) clears fighter byte +0x64D5
+key = "character"
+flag = "action2b_exit_clear"
+vanilla_id = 0x13
+test = "eq"
+
+[[quirk]]
+at = 0x80031CB8                      # GuardMain 80031C20: Ohm (0x12) with 800599A0() == 2 takes the branch 80031CC0-80031E14 (opponent from 1 - slot)
+key = "character"
+flag = "guard_special"
+vanilla_id = 0x12
+test = "eq"
+
+[[quirk]]
+at = 0x80033F60                      # AttackCheck 80033CAC (fighter.command_cost): Usopp (3) and move 0x17 -> learned check 0x1A (80095248)
+key = "character"
+flag = "command_move17_needs_1a"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x8003414C                      # AttackCheck, second copy
+key = "character"
+flag = "command_move17_needs_1a"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x80034354                      # AttackCheck, third copy
+key = "character"
+flag = "command_move17_needs_1a"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x80033F80                      # AttackCheck: Bon Clay (8) and move 0x1A-0x1C -> learned check 0x18 (same id register, other path)
+key = "character"
+flag = "command_moves1a_1c_need_18"
+vanilla_id = 8
+test = "eq"
+
+[[quirk]]
+at = 0x8003416C                      # AttackCheck, second copy
+key = "character"
+flag = "command_moves1a_1c_need_18"
+vanilla_id = 8
+test = "eq"
+
+[[quirk]]
+at = 0x80034374                      # AttackCheck, third copy
+key = "character"
+flag = "command_moves1a_1c_need_18"
+vanilla_id = 8
+test = "eq"
+
+[[quirk]]
+at = 0x80036668                      # SetSlashLevelShapes 8003664C (9 callers): only Vivi (0x14) sets the slash-level shapes (+0x64C8 level < 3)
+key = "character"
+flag = "slash_level_shapes"
+vanilla_id = 0x14
+test = "eq"
+
+[[quirk]]
+at = 0x80081F8C                      # CharaRobinHand SelectHook 80081F64: the opponent (GetFighterCharaId(1 - slot)) is Robin (0xA)
+key = "character"
+flag = "robin_hand_user"
+vanilla_id = 0xA
+test = "eq"
+
+[[quirk]]
+at = 0x800833AC                      # CharaStateFx::Update: Eneru (0x10) keeps particle 0x22 of his own bank at part 0x10 in slot +0x105C
+key = "character"
+flag = "body_particle_22"
+vanilla_id = 0x10
+test = "eq"
+
+[[quirk]]
+at = 0x80085D94                      # CharaFirearm Create 80085964: owner Usopp (3) -> projectile player = own slot, else 1 - slot
+key = "character"
+flag = "firearm_own_slot"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x800860B4                      # OnHitKind25 80086050: owner (object +0x6C) Usopp -> own slot
+key = "character"
+flag = "firearm_own_slot"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x8008622C                      # OnContactKind25 80086194: same
+key = "character"
+flag = "firearm_own_slot"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x800939DC                      # IsChara12CounterActive 800939CC: Kuro (0xC) and fighter +0x635C > 0 (callers 800069D4 AI)
+key = "character"
+flag = "counter_635c"
+vanilla_id = 0xC
+test = "eq"
+
+[[quirk]]
+at = 0x80093A14                      # IsChara12Flag200 80093A04: Kuro and flag 0x200 (caller 80006998 AI)
+key = "character"
+flag = "flag_200"
+vanilla_id = 0xC
+test = "eq"
+
+[[quirk]]
+at = 0x80093A74                      # IsChara9PartBit1Visible 80093A54: Crocodile (9) and 80036714(f, 2) (callers 8014A62C)
+key = "character"
+flag = "part_bit_query"
+vanilla_id = 9
+test = "eq"
+
+[[quirk]]
+at = 0x80093AD0                      # IsChara9PartBit2Visible 80093AB0: Crocodile and 80036714(f, 4) (callers AI 8001EBEC ..., 8014A610)
+key = "character"
+flag = "part_bit_query"
+vanilla_id = 9
+test = "eq"
+
+# ================================================================ R5k / R5l / R5v / R5w: audit completion (2026-12-30)
+#
+# Draft of tasks R5k (stages), R5l (supports, cards, special games, hit types, belongings), R5v (count and copy
+# sites of R5r) and R5w (TexMan slot table), docs/mod-research-loop.md. Source: Ghidra project opga, main.dol,
+# read-only (decompiles of 80062600, 8006173C, 80051864, 801248EC, 80161B9C, 801DD5A8, 802CC2B4), plus a
+# full-text census over main.dol with a small PowerPC decoder (programs/ModResearch/r5k: every lis + addi / D-form
+# pair, every li / cmpwi / cmplwi with the immediates 0x13, 0x14, 0x20-0x22, 0x2A, 0x36, 0x37, 2 and 8, every
+# 32-bit data word). Facts and their pages: wiki/entities/stage-select.md, wiki/references/character-ids.md,
+# wiki/entities/card-collection.md, wiki/entities/battle-items.md, wiki/entities/special-games.md,
+# wiki/entities/treasure-menu.md.
+#
+# Results that change no row: no interior address (table + k, k > 0) and no data word reaches any of the 14 stage
+# tables, support.entry, special_game_rule.functions, belonging.records or item.type_records; no other li 0x14 /
+# li 0x13 / mtctr loop counts stages; addi r3,r31,0x22B0 in Battle::Setup (80051C60, 80051F68) is the BattleJob
+# list 0x80329848 (r31 = 0x80327598 from 80051880), not stage.shadow_a; the two camera rows past id 0x21
+# (0x803020C0, 0x8033D500) are reached by no stage id and become gap rows like any other.
+#
+# Extra fields this section uses (proposed in design 8.3):
+# - [[quirk]] test "split": a `cmpwi rX,0x18` whose lt outcome means "a character" and whose values from 0x18 mean
+#   something else (DATA slots); `ranges` lists the half-open id ranges that take the lt outcome after the rewrite
+#   (-1 = the registry limit), `branch` names that outcome. test "encoding": a byte whose values from 0x18 are a
+#   second id space; never rewritten (design 12.5 registry encoding).
+# - [[bound]] `step_bytes` / `row_bytes`: a count of copy steps, not of rows (0x1B steps of 0x20 bytes = 24 rows of
+#   0x24); `pairs = true`: a copy of two words per step.
+# - [[quirk]] spans give the first compare and the last branch of the tree, as the other stage rows do.
+
+# ---------------------------------------------------------------- R5k: stages
+
+[[table]]
+name = "stage.enemy_spawn_points"    # 10 spawn points of 0x14 per stage (x, y, z, ?, support-group mask), Rumble Battle and helpers
+key = "stage"                        # index = Stage +0xBE0, a copy of StageMan +4 that InitEnemySpawner clamps (800626DC)
+address = 0x80339940
+stride = 0xC8
+rows = 33                            # ids 0-0x20; the clamp lets 0x21 through, which reads support.enemy_health (0x8033B308)
+capacity = 256
+writable = false
+sites = [0x8006179C, 0x800617D8, 0x80061818, 0x800619FC, 0x80061A30]   # Stage::ChooseEnemySpawnPoint 8006173C
+end_sites = []                       # 0x8033B308 (= end) is support.enemy_health, formed at 8006164C / 80061698: not an end site
+data_refs = []
+
+[[table]]
+name = "enemy_group.rows"            # R5ad: 99 rows of 4 words: default stage (only InitEnemySpawner's search), enemies, at once, strength 0-10
+key = "enemy_group"                  # index = Stage +0xBE4 (word), from the special-game block byte +0xC (lbz 800626FC) or the stage search
+address = 0x8032AB08
+stride = 0x10
+rows = 99
+capacity = 256                       # the block byte limits the index to 0xFF
+writable = false
+sites = [0x80062630, 0x80062730,     # Stage::InitEnemySpawner 80062600: search base (lwzu walk), then row + 0xC (strength)
+         0x80060B64, 0x80060C50, 0x80060CC8, 0x80061224, 0x80061600, 0x80061628]   # Stage::UpdateEnemySpawner 80060ADC: +8 at once, +4 enemies (rlwinm x16, add)
+end_sites = []                       # 0x8032B138 (= end) is enemy_group.members
+data_refs = []                       # R5ad census (programs/ModResearch/r5ad/groups.py): no data word points into the group tables
+
+[[table]]
+name = "enemy_group.members"         # R5ad: 100 members of 6 bytes per group: support id u16, strength s16 (row of 0x8033B518), spawn point s16 (-1 = random)
+key = "enemy_group"
+address = 0x8032B138
+stride = 0x258
+rows = 99
+capacity = 256
+writable = false
+sites = [0x80060CF4, 0x80060FA8, 0x80061004, 0x80061638,   # UpdateEnemySpawner: support id (lhzx 80060D00), strength (two paths), health total
+         0x80061764]                 # Stage::ChooseEnemySpawnPoint 8006173C: spawn point +4 and support id (mulli 0x258, mulli 6)
+end_sites = []                       # 0x80339940 (= end) is stage.enemy_spawn_points
+data_refs = []
+
+[[bound]]
+at = 0x800626DC                      # cmplwi 0x21 / bgt: InitEnemySpawner stores stage 0 at Stage +0xBE0 for ids above 0x21
+key = "stage"
+vanilla = 0x21
+delta = -1
+over = "ids"
+body = "read"                        # the only reader of +0xBE0 is ChooseEnemySpawnPoint (80061760), through the relocated stage.enemy_spawn_points
+
+[[unmapped]]
+at = 0x8006262C
+key = "stage"
+reason = "Stage::InitEnemySpawner: default enemy group = first row of the 99 group rows 0x8032AB08 (0x10 each) whose word 0 equals StageMan +4, li 0x21 / mtctr with the body unrolled x3 (8006262C, rows at 80062644 / 80062664 / 80062688), not found = 0x63 -> row 0 (800626B4); the special-game block byte +0xC (BattleParam::GetSpecialGameBlock 8005A548) overrides it; rows are keyed by group, read by UpdateEnemySpawner 80060ADC through the index at Stage +0xBE4"
+fallback = "hook"
+hook = "stage.enemy_groups"
+entry = 0x80062600
+proto = "void Stage::InitEnemySpawner(Stage* this) (r31 = this + 0xB5C)"
+kind = "provider"
+no_mod = "base body; an extended stage without a group of its own gets row 0, as a vanilla stage without a row does"
+
+[[unmapped]]
+at = 0x80051FC8
+key = "stage"
+reason = "Battle::Setup battle type 0xD (Usopp Duel): rand % 0x14 (mulli 0x14 80051FC8) until PrjRecord::GetStageState 800758FC / IsStateOpen 80076F0C (80051FD4 / 80051FD8) says open, then SetStageId 80051FE8: a random open stage among 0-0x13"
+fallback = "hook"
+hook = "special_game.stage"
+entry = 0x80051864
+proto = "void Battle::Setup(Battle* this, void* arg) (r3 tested for null, r4 kept in r27)"
+kind = "filter"
+no_mod = "base body; the filter may redraw from stage.random_pool"
+
+[[quirk]]
+at = 0x8005DF20                      # Stage::ResetIntroObjects 8005DF00: inlined StageMan +4 (8005DF18), body for 2 <= id < 4 (Baratie)
+key = "stage"
+flag = "as:0x2|as:0x3"
+vanilla_id = [2, 3]
+test = "tree"
+span = [0x8005DF20, 0x8005DF38]
+
+[[quirk]]
+at = 0x80129714                      # StageTable::GetAppearPosition 80129700: id from r13-0x7668 (StageTable::SetStageId 80129A10), appear table only on arp_a
+key = "stage"
+flag = "as:0x4"
+vanilla_id = 4
+test = "eq"
+
+# ---------------------------------------------------------------- R5l: supports, hit types, special games, cards, belongings
+
+[[table]]
+name = "support.object_type"         # {support id, object type 0x2000-0x203B} pairs, searched by word 0; miss -> 0xFFFF
+key = "support"
+address = 0x8030E6B8
+stride = 8
+rows = 54
+capacity = 256
+writable = false
+sites = [0x80125874, 0x80125894, 0x80125DF8, 0x80125E18]   # StageObjType::SetupSupportEntries 80125848, GetSupportType 80125DF0 (loop base, then base + 8 * i)
+end_sites = []                       # 0x8030E868 (= end) is the string "[StageObjType] ..." (FindInfo's message): not an end site
+data_refs = []
+
+[[bound]]
+at = 0x80125870                      # li r0,0x36 / mtctr: SetupSupportEntries searches support.object_type
+key = "support"
+vanilla = 0x36
+delta = 0
+over = "entries"
+body = "order"                       # search by word 0: bound = rows of the copy
+
+[[bound]]
+at = 0x80125DF4                      # li r0,0x36 / mtctr: the same search in GetSupportType
+key = "support"
+vanilla = 0x36
+delta = 0
+over = "entries"
+body = "order"
+
+[[bound]]
+at = 0x80124800                      # StageObjType::GetTypeCount: li r3,0xE1 (225 hit-type records), used by FindInfo's last pass and its fallback row
+key = "hit_type"
+vanilla = 0xE1
+delta = 0
+over = "entries"
+body = "order"
+
+[[unmapped]]
+at = 0x80124918
+key = "hit_type"
+reason = "StageObjType::FindInfo 801248EC: n-th record with word 0 = type id, five passes of li r0,0x2D / mtctr with the body unrolled x5 (80124918, 80124A3C, 80124B60, 80124C84, 80124DA8 = 225 rows), then a GetTypeCount loop; a miss prints 0x8030E868 and returns row 224 (base + 0x7A80: 80124F74 ... 80125004)"
+fallback = "hook"
+hook = "item.find_hit_type"
+entry = 0x801248EC
+proto = "s32* StageObjType::FindInfo(s32 type, s32 n) (r3 kept in r31)"
+kind = "provider"
+no_mod = "base body for vanilla type ids"
+
+[[quirk]]
+at = 0x80172ABC                      # KSSpgameSel::StateSelectGame: games 5-7 (Box Crusher, Boat Race, Snow Shovel) refuse player 2's decide (GetTrigger(1) bit 0x8000, sound 6)
+key = "special_game"
+flag = "one_player"
+vanilla_id = [5, 6, 7]
+test = "tree"
+span = [0x80172ABC, 0x80172ACC]
+
+[[quirk]]
+at = 0x801ADD00                      # KSBattleMenu::ApplyExitSettings Duck Race mount: Nami (2) rides Waver (4) when GetSupportOwnerState(4) is open
+key = "character"
+flag = "duck_race_mount:4"
+vanilla_id = 2
+test = "eq"
+
+[[quirk]]
+at = 0x801ADD2C                      # same, human entrant: Ace (0x11) rides support 0x23, others Karoo 0x28
+key = "character"
+flag = "duck_race_mount:0x23"
+vanilla_id = 0x11
+test = "eq"
+
+[[quirk]]
+at = 0x801ADD50                      # same, CPU entrant (+0x7E4 = 0)
+key = "character"
+flag = "duck_race_mount:0x23"
+vanilla_id = 0x11
+test = "eq"
+
+[[unmapped]]
+at = 0x800743F0
+key = "card_set"
+reason = "PrjRecord::CountCards 80074324: loop over 2 sets (cmpwi 2 800743F0), record bit blocks of 0x28 bytes per set"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80074324
+proto = "s32 PrjRecord::CountCards(...) (record blocks +0x20D8)"
+kind = "record_route"
+no_mod = "base body for the two vanilla sets"
+
+[[unmapped]]
+at = 0x800744DC
+key = "card_set"
+reason = "PrjRecord::CountCompleteCardSets 80074424: loop over 2 sets (cmpwi 2 800744DC), 0x28-byte record blocks"
+fallback = "extended_record"
+hook = "record.route"
+entry = 0x80074424
+proto = "s32 PrjRecord::CountCompleteCardSets(...)"
+kind = "record_route"
+no_mod = "base body for the two vanilla sets"
+
+[[unmapped]]
+at = 0x801E76C0
+key = "card_set"
+reason = "Card::UpdateLargeCardView: set of a card number by li 2 / mtctr loops over card.set_first (801E76C0, 801E7730, 801E7868, 801E78D8; the last set is tested by cmpwi 1 inside, 801E76D8)"
+fallback = "hook"
+hook = "menu.card_sets"
+entry = 0x801E75A4
+proto = "void Card::UpdateLargeCardView(Card* this) (r29 = r3)"
+kind = "list"
+no_mod = "base body with the two vanilla sets"
+
+[[unmapped]]
+at = 0x801E7E5C
+key = "card_set"
+reason = "Card::DrawName: li 2 / mtctr set loop over card.set_count / card.set_first (801E7E5C)"
+fallback = "hook"
+hook = "menu.card_sets"
+entry = 0x801E7DD8
+proto = "void Card::DrawName(Card* this) (r29 = r3)"
+kind = "list"
+no_mod = "base body with the two vanilla sets"
+
+[[unmapped]]
+at = 0x801E8268
+key = "card_set"
+reason = "Card::DrawPageTurn: li 2 / mtctr set loops over card.set_first (801E8268, 801E867C); the li 2 loops at 801E8368 / 801E877C are two vertices, not sets"
+fallback = "hook"
+hook = "menu.card_sets"
+entry = 0x801E8028
+proto = "void Card::DrawPageTurn(Card* this) (r31 = r3)"
+kind = "list"
+no_mod = "base body with the two vanilla sets"
+
+[[unmapped]]
+at = 0x801E8CF8
+key = "card_set"
+reason = "Card::DrawAlbum: li 2 / mtctr set loops over card.set_first (801E8CF8, 801E8E60)"
+fallback = "hook"
+hook = "menu.card_sets"
+entry = 0x801E88D0
+proto = "void Card::DrawAlbum(Card* this) (r31 = r3)"
+kind = "list"
+no_mod = "base body with the two vanilla sets"
+
+[[unmapped]]
+at = 0x801E9AB8
+key = "card_set"
+reason = "Card::DrawCardCount: li 2 / mtctr set loop over card.set_first (801E9AB8)"
+fallback = "hook"
+hook = "menu.card_sets"
+entry = 0x801E99BC
+proto = "void Card::DrawCardCount(Card* this) (r29 = r3)"
+kind = "list"
+no_mod = "base body with the two vanilla sets"
+
+[[unmapped]]
+at = 0x801EA6FC
+key = "card_set"
+reason = "Card::UpdateState: li 2 / mtctr set loops over card.set_first (801EA6FC, 801EA890, 801EA900, 801EAC08); the cmpwi 2 loops at 801EAB84 (and 801E7608, 801E7A10, 801E9270, 801EA04C, 801EB68C elsewhere) run over the two pads or two sprites"
+fallback = "hook"
+hook = "menu.card_sets"
+entry = 0x801EA450
+proto = "void Card::UpdateState(Card* this) (r31 = r3)"
+kind = "list"
+no_mod = "base body with the two vanilla sets"
+
+[[unmapped]]
+at = 0x801F0368
+key = "belonging"
+reason = "TreasureCharDataBelong::Draw: name picture TexMan::Get(0x14, n + 0x6F) (801F0368), description n + 0xD7 (801F0450), n = word 0 of 0x8031B1D0 + 8 x character (lwzx 801F02E4) + work +0x14; the blocks 0x6F-0xD6 and 0xD7-0x13E hold 104 pictures each, 0x13F starts the support names"
+fallback = "hook"
+hook = "treasure.picture"
+entry = 0x801EFF70
+proto = "void TreasureCharDataBelong::Draw(...) (work in r30)"
+kind = "provider"
+no_mod = "base body for vanilla belongings"
+
+# ---------------------------------------------------------------- R5v: count and copy sites of R5r
+
+[[unmapped]]
+at = 0x80162A3C
+key = "support"
+reason = "CommandList DrawRow 8016202C: icon = support id + 0x86 of TexMan group 0xB (80162A38); cmpwi 0xBD (80162A3C) gives icon 0xBC ('none') for id >= 0x37, id 0x36 draws nothing (80162A58); an extended support would draw 0xBC"
+fallback = "hook"
+hook = "support.icon"
+entry = 0x8016202C
+proto = "void CommandList::DrawRow(...) (Ghidra: undefined DrawRow(void))"
+kind = "provider"
+no_mod = "base body for vanilla supports"
+
+[[bound]]
+at = 0x801DF1B0                      # TreasureGallery::Update: li r3,0x18 = item count passed to TreasureScrollMenu::Init 801DD5A8
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "write"                       # the scroll menu (fixed 0x78 work) reads count entries of the gallery arrays +0x138 / +0x78 / +0xD8 (r4-r6), each sized 24
+
+[[bound]]
+at = 0x801BD6CC                      # KSCharSelect::BuildCellList: li 0x18 cells (6 columns, +0x31F84 = 6) without the DATA slots
+key = "character"
+vanilla = 0x18
+delta = 0
+over = "entries"
+body = "write"                       # cells of 0x2C at work +0x31F88 from a stack list (r1+0x80); count at +0x31F80
+
+[[bound]]
+at = 0x801BD6B0                      # same with the four DATA slots: li 0x1C cells, 7 columns (stack list r1+0x10)
+key = "character"
+vanilla = 0x1C
+delta = 4
+over = "entries"
+body = "write"
+
+[[bound]]
+at = 0x801DBC20                      # Treasure::InitBelongings: li 0x1B / mtctr, 8 words per step = 24 belonging-flag rows of 0x24 at share block +8
+key = "character"
+vanilla = 0x1B
+delta = 0
+over = "entries"
+body = "write"
+step_bytes = 0x20
+row_bytes = 0x24
+
+[[bound]]
+at = 0x801DBC9C                      # the same fill in the other branch of InitBelongings
+key = "character"
+vanilla = 0x1B
+delta = 0
+over = "entries"
+body = "write"
+step_bytes = 0x20
+row_bytes = 0x24
+
+[[table]]
+name = "character.code_copy"         # second copy of the 24 codes ("luf" .. "zef"), besides character.code 0x802EF490
+key = "character"
+address = 0x80317D18
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x8019AD08]                 # KSAdvStatusChr::UnpacDyn 8019ACE8 (then subi 4 for the lwzu copy)
+end_sites = []                       # 0x80317D78 (= end) is formed at 8019ADC0 for the next data: not an end site
+data_refs = []
+anchors = [0x8019AEEC]               # KSAdvStatusChr::SetupMemberModel 8019AEC8: base for the node-name strings at +0x7C .. +0x108 only
+
+[[unmapped]]
+at = 0x8019ACF4
+key = "character"
+reason = "KSAdvStatusChr::UnpacDyn: li 0xC / mtctr copies character.code_copy to its stack frame as 12 word pairs (8019AD20-8019AD30, frame 0x80), then strstr of the entry name against the copy (8019AD5C); miss -> 0x19"
+fallback = "hook"
+hook = "character.by_code"
+entry = 0x8019ACE8
+proto = "void KSAdvStatusChr::UnpacDyn(KSAdvStatusChr* this, void* entry) (r3 kept in r29, r4 in r30)"
+kind = "provider"
+no_mod = "base body for vanilla codes"
+
+[[table]]
+name = "character.pause_sort_key"    # one word per id, values 0-0x17 (identity): sort key of the pause-menu record rows
+key = "character"
+address = 0x803119C0
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x80161C38]                 # PauseRecord::Init 80161B9C: addi r28,r31,0x40 from the anchor below
+end_sites = []
+data_refs = []
+anchors = [0x80161BB4]               # r31 = 0x80311980 (the four CompareBy* pointers; +0xA0 the "pMan_Record" string at 80161BC4, +0 the comparator at 80161D08)
+
+[[quirk]]
+at = 0x801BD6F8                      # KSCharSelect::BuildCellList: blt = character cell, else DATA slot 0x18-0x1B
+key = "character"
+flag = "character_cell"
+vanilla_id = 0x18
+test = "split"
+ranges = [[0x00, 0x18], [0x20, -1]]
+branch = "lt"
+
+[[quirk]]
+at = 0x801BF950                      # KSCharSelect::StatePlaceCells: blt = frame id + 0x38; 0x18-0x1B by the second compare 0x1C (801BF958)
+key = "character"
+flag = "character_cell"
+vanilla_id = 0x18
+test = "split"
+ranges = [[0x00, 0x18], [0x20, -1]]
+branch = "lt"
+
+[[quirk]]
+at = 0x801B307C                      # KSCharSelectCHGraph::RequestCharacter: ge = DATA slot id - 0x18
+key = "character"
+flag = "character_cell"
+vanilla_id = 0x18
+test = "split"
+ranges = [[0x00, 0x18], [0x20, -1]]
+branch = "lt"
+
+[[quirk]]
+at = 0x801B4248                      # KSCharSelectCursor::ShowCellCharacter: blt -> HasRecruitMark
+key = "character"
+flag = "character_cell"
+vanilla_id = 0x18
+test = "split"
+ranges = [[0x00, 0x18], [0x20, -1]]
+branch = "lt"
+
+[[quirk]]
+at = 0x801B5A28                      # KSCharSelectCursor::HandleDecide: blt 801B5C80 = character, else DATA slot (subi 0x18 801B5A34)
+key = "character"
+flag = "character_cell"
+vanilla_id = 0x18
+test = "split"
+ranges = [[0x00, 0x18], [0x20, -1]]
+branch = "lt"
+
+[[quirk]]
+at = 0x801B70F0                      # KSCharSelectCursor::UpdateGrid: bge skips HasRecruitMark
+key = "character"
+flag = "character_cell"
+vanilla_id = 0x18
+test = "split"
+ranges = [[0x00, 0x18], [0x20, -1]]
+branch = "lt"
+
+[[quirk]]
+at = 0x801BD410                      # KSCharSelect::ToggleProgressData: 0 <= id < 0x18 -> ShowLevelStats (the cmpwi 0 at 801BD408 stays)
+key = "character"
+flag = "character_cell"
+vanilla_id = 0x18
+test = "split"
+ranges = [[0x00, 0x18], [0x20, -1]]
+branch = "lt"
+
+[[quirk]]
+at = 0x801BE43C                      # KSCharSelect::UpdateHoverInfo: outside 0..0x17 -> state 4 (the cmpwi 0 at 801BE434 stays)
+key = "character"
+flag = "character_cell"
+vanilla_id = 0x18
+test = "split"
+ranges = [[0x00, 0x18], [0x20, -1]]
+branch = "lt"
+
+[[quirk]]
+at = 0x8018A8F8                      # KSEventScript::LoadStateNextFace speaker byte: >= 0x18 = 24 + support or a talker; row 8018A918 hooks it
+key = "character"
+flag = "event_byte"
+vanilla_id = 0x18
+test = "encoding"
+
+[[quirk]]
+at = 0x8018B6E0                      # KSEventScript::StateRunRow name plate speaker byte; row 8018B6FC hooks it
+key = "character"
+flag = "event_byte"
+vanilla_id = 0x18
+test = "encoding"
+
+[[quirk]]
+at = 0x8019E6D0                      # KSAdventureMap::BuildBattleRequest event fighter byte: outside 0..0x17 -> 0x19 and kind 3
+key = "character"
+flag = "event_byte"
+vanilla_id = 0x18
+test = "encoding"
+
+# ---------------------------------------------------------------- R5w: TexMan slot table
+
+[[table]]
+name = "texman.slots"                # 72 group pointers (0x803E3248-0x803E3368, TexMan::Init 802CC444 clears 3 x 24 words); fixed slots 0-0x2F by caller, 0x30-0x3F the free pool of TexMan::Open(-1, n), 0x40-0x47 cleared but never named
+key = "texman_slot"                  # extended characters take slots from 0x48 (select 0x48 + i, party select 0x88 + i; design 8.3), past every vanilla slot
+address = 0x803E3248
+stride = 4
+rows = 72
+capacity = 256
+writable = true                      # Open / Close / Init write it
+sites = [0x802CBF84, 0x802CC0A0, 0x802CC0B8, 0x802CC15C, 0x802CC178, 0x802CC1AC, 0x802CC210, 0x802CC244, 0x802CC2E8, 0x802CC414, 0x802CC458]   # all in TexMan 802CBF4C-802CC4FC
+end_sites = []
+data_refs = []
+
+[[bound]]
+at = 0x802CC454                      # TexMan::Init 802CC444: li r0,3 / mtctr, 24 stw per step (addi r4,r4,0x60 802CC4C4) = 72 slots; 256 slots need 11 steps (264 words), so the copy is allocated with 264 words
+key = "texman_slot"
+vanilla = 3
+delta = 0
+over = "entries"
+body = "write"
+step_bytes = 0x60
+row_bytes = 4
+
+# ---------------------------------------------------------------- R5w: side-block hooks of the work objects (no object grows in place)
+
+[[unmapped]]
+at = 0x80161CD4
+key = "character"
+reason = "PauseRecord::Init: rows of 0x7C at work +0x24 and pointers at +0xBC4 for each open id (count +0xC), then four MenuItems of 0x3C at +0xC24 in the 0xD1C work (PauseMenu::AllocWork): no room behind the arrays; qsort of the pointers with CompareBy* (0x80311980)"
+fallback = "hook"
+hook = "pause.record_rows"
+entry = 0x80161B9C
+proto = "s32 PauseRecord::Init(void* menu, void* arg, s16 sort) (r3 -> r28, r4 -> r24, r5 -> r25)"
+kind = "internal"
+no_mod = "base body; with extended ids open the handler builds the row and pointer arrays in a side block and the record Update / Draw read them from there"
+
+[[unmapped]]
+at = 0x801DFB94
+key = "character"
+reason = "TreasureGallery work 0x1E8: four arrays of 24 words at +0x18, +0x78, +0xD8, +0x138, back to back, then fields +0x198 .. +0x1E0; Init 801DFA04 and Update 801DF088 fill them (801DFB94, 801DFC48, 801DF158, 801DF88C), TreasureScrollMenu::Init reads 0x18 entries (801DF1B0)"
+fallback = "hook"
+hook = "treasure.gallery_rows"
+entry = 0x801DFA04
+proto = "void TreasureGallery::Init(...) (work allocated here, Mem::Alloc 0x1E8)"
+kind = "internal"
+no_mod = "base body; extended characters get their four words in a side block and a runtime page of the scroll list"
+
+[[unmapped]]
+at = 0x801DBA44
+key = "character"
+reason = "Treasure share block 0xD6C (r13-0x75D8): +8 24 x 0x24 flags (fill li 0x1B 801DBC20 / 801DBC9C), cursor fields +0x368 .. +0x37C, +0x380 24 x 0x68 rows (CopyCharaTreasureData), fields +0xD40 .. +0xD68: no room behind either array"
+fallback = "hook"
+hook = "treasure.share_rows"
+entry = 0x801DB8B8
+proto = "void Treasure::InitBelongings(...) (r3 -> r26, r4 -> r31); also Treasure::Init 801DBD50 (801DBED8)"
+kind = "internal"
+no_mod = "base body; rows of extended ids live in a side block next to the share block"
+
+[[unmapped]]
+at = 0x8017E920
+key = "character"
+reason = "KSAdvPartySel::BuildRoster: roster rows of 0x2C at work +0x2CC4 (24 rows to +0x30E4) in the 0x1909C work; the next field used by the class is +0x32DC (room for 11 rows only)"
+fallback = "hook"
+hook = "adventure.party_roster"
+entry = 0x8017E6E0
+proto = "void KSAdvPartySel::BuildRoster(KSAdvPartySel* this)"
+kind = "internal"
+no_mod = "base body; extended crew members go to a side block and a runtime page"
+
+# ================================================================ campaigns: R8c / R5y additions (2026-12-30)
+#
+# Source: Ghidra project opga, read-only. Facts: wiki/entities/adventure-map.md ("Area names and the large-chart flag
+# (R8c)"), wiki/entities/grand-adventure.md ("The remaining compares with 5 (R5y)"),
+# wiki/entities/adventure-battles-and-rewards.md ("Hard-coded opponents by captain").
+#
+# R8c: area names are pictures keyed by the area id (World Map adv_world_map.pac group 3 picture 0xC4 + area, set in
+# UpdateCursorSprites 80176598; next-map question ConfirmMessage id area + 5, UpdateOpenMapChange 801A4B24): no table,
+# served per campaign (design 12.5). area.world_map_flag (0x80317E8C) marks the six 192 x 140 chart pictures and only
+# picks draw scales (0.36 / 0.4 grid, 0.7 / 1.0 cursor blot); its [[unmapped]] provider row at 801A6724 stays.
+#
+# R5y, not limits (no row): KSAdvStream 8016D2D0 / 8016E300 / 8016E4E4 (five PtcTiny emitters at work +0x225C),
+# 8016D3A8 (scene index 5), 8016E014 (frame counter +0x18); KSAdvStatusChr 8019C1BC (frame counter +0xF9C);
+# UpdateUnloadForSpout 801A28C8 (frame counter +0x34); UpdateSpoutScene 801A2AA4 / 801A2AB4 (script rows 5 / 0xF);
+# KSCapSel::StateFadeOut 80191F54 (frame counter +8). StateSetupList 80192760 .. 801928FC: RESET position 5, in the
+# [[unmapped]] row at 801926C8.
+
+[[quirk]]
+at = 0x8019E5F8                      # BuildBattleRequest, Duck Race (type 5), captain 4 (Buggy): player fighter (map work +0x3B088) == 0x11 Trace -> opponent 0xB with your support 0x23, else opponent 0x11 with support 0x23
+key = "character"
+flag = "duck_race_swap"
+vanilla_id = 0x11
+test = "eq"
+
+[[unmapped]]
+at = 0x8019E5AC
+key = "captain"
+reason = "BuildBattleRequest: captain tree (map work +0x3B02C, 8019E5AC Duck Race, 8019E768 Battle Bowl) picks hard-coded opponents and supports per captain"
+fallback = "hook"
+hook = "adventure.battle_request"
+entry = 0x8019DE30
+proto = "void KSAdventureMap::BuildBattleRequest(KSAdventureMap* this)"
+kind = "filter"
+no_mod = "base body; the filter applies the campaign's games.duck_race / games.battle_bowl fields after it"
+
+[[unmapped]]
+at = 0x80190600
+key = "captain"
+reason = "KSCapSel::SetupSprites: sprite loop over the six positions, position 5 (RESET) picture 0x1E, others 0x19 + position"
+fallback = "hook"
+hook = "select.captains"
+entry = 0x80190424
+proto = "void KSCapSel::SetupSprites(KSCapSel* this)"
+kind = "list"
+no_mod = "base body builds the vanilla page (captains 0-4, RESET at position 5)"
+
+[[unmapped]]
+at = 0x8019164C
+key = "captain"
+reason = "KSCapSel::HandleInput: RESET position 5 (+0x53C / +0xB0 / +0xB4: 8019164C, 801916F8, 80191838), item value 5 (+0x58C: 801917A4, 80191948), label value 5 (+0x78: 801917FC)"
+fallback = "hook"
+hook = "select.captains"
+entry = 0x801915CC
+proto = "void KSCapSel::HandleInput(KSCapSel* this)"
+kind = "list"
+no_mod = "base body for the vanilla page (captains 0-4, RESET at position 5)"
+
+[[unmapped]]
+at = 0x801921B4
+key = "captain"
+reason = "KSCapSel::StateShowCaptain: RESET position 5 (+0xB0 801921B4, +0x53C 80192254), item value 5 (801923E0), label value 5 (80192438)"
+fallback = "hook"
+hook = "select.captains"
+entry = 0x80192188
+proto = "void KSCapSel::StateShowCaptain(KSCapSel* this)"
+kind = "list"
+no_mod = "base body for the vanilla page (captains 0-4, RESET at position 5)"
+
+# ================================================================ R5z / R5ac: the AI's character tests (2026-12-30)
+# Draft of tasks R5z / R5ac (docs/mod-research-loop.md). Source: main.dol read with programs/ModResearch/r5z/sx.py
+# and r5j/d.py, Ghidra project opga, read-only (decompiles of 800073B4, 80006BB0, 8001E4C4, 8001F52C, 80011708,
+# 8001B83C, 801B0FB4; xrefs to the AI queries). Facts: wiki/references/character-ids.md "Signed fields and the AI's
+# character tests (R5z, R5ac)". AI_MAN +8 is the fighter's id as a word (extsh of fighter +0xC, InitAiMan 8001FC28).
+#
+# Classified, not a character test (no row): 80007468 (AiStatus::Update: cmpwi 8 on word +8 of the contact object,
+# its kind). R5z: the signed bytes of Tour (+0x308-+0x30C, +0x3A4 / +0x3A5, slot +0 / +1), Card +0x358 and
+# TreasureCharMenu +0xF8 / +0x110 hold counts, slot and entrant numbers, positions and a corner, not ids.
+# Not rows (research trimmed): the tests of the opponent's id at AI status +0xAA (IsExemptAttack 8001F52C and 22 callers, the
+# jump tables 0x803261CC / 0x80326178 behind cmplwi 0x14 at 80010FBC / 80011178, 800105E0, 8001071C, 800110B4,
+# 8001C9A8, 8001CA20, 8001CA88, 8001F5FC) and the portrait pools 0x80317FD8 / 0x80317FF0 of
+# KSBattleMenu::PickRandomPortraits 801B0FB4 and its tests of 0x15 / 6 / 5.
+
+[[quirk]]
+at = 0x80006988                      # AiStatus::GetFighterFlag200 80006978: AI_MAN +8 == 0xC Kuro, then IsChara12Flag200(AI_MAN +0x9C)
+key = "character"
+flag = "flag_200"
+vanilla_id = 0xC
+test = "eq"
+
+[[quirk]]
+at = 0x800069C4                      # AiStatus::GetFighterCounter 800069B4: Kuro, then IsChara12CounterActive (caller ChooseTargetAndAttack 8001EF1C)
+key = "character"
+flag = "counter_635c"
+vanilla_id = 0xC
+test = "eq"
+
+[[quirk]]
+at = 0x80006BF4                      # AiStatus::CanUseCharaMove 80006BB0: 0xE Mihawk attack 8 needs status +0x50 bit 0x40 clear; 1 Zolo attack 1 needs bits 0x78 clear
+key = "character"
+flag = "ai_attack8_motion_gate|ai_attack1_motion_gate"
+vanilla_id = [0xE, 1]
+test = "tree"                        # cmpwi 0xE beq (80006C30) / blt, cmpwi 1 beq (80006C00); default 80006C54
+span = [0x80006BF4, 0x80006C04]
+
+[[quirk]]
+at = 0x80010D48                      # CpuAI::SelectAttack 80010390: Usopp skips choice 2 (action 0xF, attack 8) of the second rotation pass
+key = "character"
+flag = "ai_skip_attack_choice_2"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x800112C8                      # CpuAI::TryEvadeThreat 80011278: Usopp looks for an AI-flag 0x8000 item within 0x1C2 / 0x226 (FindTarget 8001B6E0)
+key = "character"
+flag = "ai_item_8000_seeker"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x8001178C                      # CpuAI::ReactToHazard400 80011708: battle type 8 (Wootz Smash), slot 1, Krieg clears hazard flag 0x800 (always MoveAwayFrom)
+key = "character"
+flag = "ai_wootz_armor"
+vanilla_id = 0xD
+test = "eq"
+
+[[quirk]]
+at = 0x80011EE4                      # CpuAI::CheckItemDodge 80011E98: Usopp, flag-0x8000 item within 0x190 / 0x1F4 -> 80012538
+key = "character"
+flag = "ai_item_8000_seeker"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x800120B8                      # CpuAI::CheckItemDodgeBoss 80012070: Usopp, flag-0x8000 item within 0x190
+key = "character"
+flag = "ai_item_8000_seeker"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x800157F0                      # CpuAI::BeginApproach 800156D4: Usopp and a flag-0x8000 target -> approach mode +0x20 = 0
+key = "character"
+flag = "ai_item_8000_seeker"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x8001B85C                      # AiItem::FindCloserThanOpponent 8001B83C: Usopp searches with mask 0x2718422 (others 0x2710422)
+key = "character"
+flag = "ai_item_8000_seeker"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x8001C30C                      # AiPlan::ChooseItemOrOpponent 8001C0B8: Usopp, mask 0x2718422 (8001C314-8001C330)
+key = "character"
+flag = "ai_item_8000_seeker"
+vanilla_id = 3
+test = "eq"
+
+[[quirk]]
+at = 0x8001EAFC                      # AiPlan::ChooseTarget 8001E4C4 after its switch: 9 Crocodile HP test (8001EBD8), 3 Usopp item search (8001EB14)
+key = "character"
+flag = "ai_low_hp_target_mode_2|ai_item_8000_seeker"
+vanilla_id = [9, 3]
+test = "tree"                        # cmpwi 9 beq / blt, cmpwi 3 beq (8001EB08); default 8001EC1C
+span = [0x8001EAFC, 0x8001EB0C]
+
+[[quirk]]
+at = 0x8001F064                      # AiPlan::ChooseTargetAndAttack 8001EC98: Crocodile HP test (IsChara9PartBit2Visible gets the AI status, 8001F080 / 8001F098)
+key = "character"
+flag = "ai_low_hp_target_mode_2"
+vanilla_id = 9
+test = "eq"
+
+[[quirk]]
+at = 0x8001F460                      # AiPlan::IsCharaId0To5Or10 8001F45C (caller ReactToItem 80012764): the seven Straw Hats stop at an AI-flag 0x4000 item
+key = "character"
+flag = "ai_item_4000_stop"
+vanilla_id = [0, 1, 2, 3, 4, 5, 10]
+test = "tree"                        # cmpwi 0xA beq / bge, cmpwi 6 bge (8001F46C), cmpwi 0 bge (8001F474); true path 8001F480
+span = [0x8001F460, 0x8001F480]
+
+[[quirk]]
+at = 0x8001F590                      # AiPlan::IsLowerValueChara3 8001F574 (caller TryEvadeThreat 800114A4): Usopp and HP percent (status +0x74) below the opponent's
+key = "character"
+flag = "ai_evade_when_hp_lower"
+vanilla_id = 3
+test = "eq"
+
+# ---------------------------------------------------------------- R10e: support object types (vault: entities/support-data, "Object type of a support")
+# key "object_type": the 16-bit object-type id of a type record (+0x08, getter 800C9260), not a registry index. The runtime
+# keeps one flag bit per type id (0x10000 bits) and sets "support_actor" for 0x2000-0x203B and for the `type` of every
+# support registry entry. Extended support types start at 0x203F (0x203C-0x203E are placeholder records, 0x2025 is
+# taken by StageObj::Setup), so the eight range blocks become a flag test instead of a wider cmpwi 0x203B.
+# Each block: cmpwi 0x2000 / blt, mr, bl 800C9260 (pure getter, re-reads the type), cmpwi 0x203B / ble;
+# not a support -> the li rX,1 at span end (at + 0x18), support -> at + 0x1C.
+
+[[quirk]]
+at = 0x8011A620                      # Support::SetManualControl: cmpwi 0x2000 (0x8011A620), cmpwi 0x203B (0x8011A630)
+key = "object_type"
+flag = "support_actor"
+vanilla_id = [0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+              0x200A, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2010, 0x2011, 0x2012, 0x2013,
+              0x2014, 0x2015, 0x2016, 0x2017, 0x2018, 0x2019, 0x201A, 0x201B, 0x201C, 0x201D,
+              0x201E, 0x201F, 0x2020, 0x2021, 0x2022, 0x2023, 0x2024, 0x2025, 0x2026, 0x2027,
+              0x2028, 0x2029, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x202F, 0x2030, 0x2031,
+              0x2032, 0x2033, 0x2034, 0x2035, 0x2036, 0x2037, 0x2038, 0x2039, 0x203A, 0x203B]
+test = "tree"
+span = [0x8011A620, 0x8011A638]
+
+[[quirk]]
+at = 0x8011BB7C                      # Support::UpdateActionObjects 8011B9C0: cmpwi 0x2000 (0x8011BB7C), cmpwi 0x203B (0x8011BB8C)
+key = "object_type"
+flag = "support_actor"
+vanilla_id = [0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+              0x200A, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2010, 0x2011, 0x2012, 0x2013,
+              0x2014, 0x2015, 0x2016, 0x2017, 0x2018, 0x2019, 0x201A, 0x201B, 0x201C, 0x201D,
+              0x201E, 0x201F, 0x2020, 0x2021, 0x2022, 0x2023, 0x2024, 0x2025, 0x2026, 0x2027,
+              0x2028, 0x2029, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x202F, 0x2030, 0x2031,
+              0x2032, 0x2033, 0x2034, 0x2035, 0x2036, 0x2037, 0x2038, 0x2039, 0x203A, 0x203B]
+test = "tree"
+span = [0x8011BB7C, 0x8011BB94]
+
+[[quirk]]
+at = 0x8011CDD0                      # Support::OnObjectEvent 8011C7BC: cmpwi 0x2000 (0x8011CDD0), cmpwi 0x203B (0x8011CDE0)
+key = "object_type"
+flag = "support_actor"
+vanilla_id = [0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+              0x200A, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2010, 0x2011, 0x2012, 0x2013,
+              0x2014, 0x2015, 0x2016, 0x2017, 0x2018, 0x2019, 0x201A, 0x201B, 0x201C, 0x201D,
+              0x201E, 0x201F, 0x2020, 0x2021, 0x2022, 0x2023, 0x2024, 0x2025, 0x2026, 0x2027,
+              0x2028, 0x2029, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x202F, 0x2030, 0x2031,
+              0x2032, 0x2033, 0x2034, 0x2035, 0x2036, 0x2037, 0x2038, 0x2039, 0x203A, 0x203B]
+test = "tree"
+span = [0x8011CDD0, 0x8011CDE8]
+
+[[quirk]]
+at = 0x8011E9BC                      # Support::UpdateStationaryType 8011E934: cmpwi 0x2000 (0x8011E9BC), cmpwi 0x203B (0x8011E9CC)
+key = "object_type"
+flag = "support_actor"
+vanilla_id = [0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+              0x200A, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2010, 0x2011, 0x2012, 0x2013,
+              0x2014, 0x2015, 0x2016, 0x2017, 0x2018, 0x2019, 0x201A, 0x201B, 0x201C, 0x201D,
+              0x201E, 0x201F, 0x2020, 0x2021, 0x2022, 0x2023, 0x2024, 0x2025, 0x2026, 0x2027,
+              0x2028, 0x2029, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x202F, 0x2030, 0x2031,
+              0x2032, 0x2033, 0x2034, 0x2035, 0x2036, 0x2037, 0x2038, 0x2039, 0x203A, 0x203B]
+test = "tree"
+span = [0x8011E9BC, 0x8011E9D4]
+
+[[quirk]]
+at = 0x8011F6CC                      # Support::UpdateLeapType 8011F67C: cmpwi 0x2000 (0x8011F6CC), cmpwi 0x203B (0x8011F6DC)
+key = "object_type"
+flag = "support_actor"
+vanilla_id = [0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+              0x200A, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2010, 0x2011, 0x2012, 0x2013,
+              0x2014, 0x2015, 0x2016, 0x2017, 0x2018, 0x2019, 0x201A, 0x201B, 0x201C, 0x201D,
+              0x201E, 0x201F, 0x2020, 0x2021, 0x2022, 0x2023, 0x2024, 0x2025, 0x2026, 0x2027,
+              0x2028, 0x2029, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x202F, 0x2030, 0x2031,
+              0x2032, 0x2033, 0x2034, 0x2035, 0x2036, 0x2037, 0x2038, 0x2039, 0x203A, 0x203B]
+test = "tree"
+span = [0x8011F6CC, 0x8011F6E4]
+
+[[quirk]]
+at = 0x8011FC84                      # Support::UpdateRunnerType 8011FBFC: cmpwi 0x2000 (0x8011FC84), cmpwi 0x203B (0x8011FC94)
+key = "object_type"
+flag = "support_actor"
+vanilla_id = [0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+              0x200A, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2010, 0x2011, 0x2012, 0x2013,
+              0x2014, 0x2015, 0x2016, 0x2017, 0x2018, 0x2019, 0x201A, 0x201B, 0x201C, 0x201D,
+              0x201E, 0x201F, 0x2020, 0x2021, 0x2022, 0x2023, 0x2024, 0x2025, 0x2026, 0x2027,
+              0x2028, 0x2029, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x202F, 0x2030, 0x2031,
+              0x2032, 0x2033, 0x2034, 0x2035, 0x2036, 0x2037, 0x2038, 0x2039, 0x203A, 0x203B]
+test = "tree"
+span = [0x8011FC84, 0x8011FC9C]
+
+[[quirk]]
+at = 0x801206AC                      # Support::UpdateRunnerType 8011FBFC (second block): cmpwi 0x2000 (0x801206AC), cmpwi 0x203B (0x801206BC)
+key = "object_type"
+flag = "support_actor"
+vanilla_id = [0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+              0x200A, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2010, 0x2011, 0x2012, 0x2013,
+              0x2014, 0x2015, 0x2016, 0x2017, 0x2018, 0x2019, 0x201A, 0x201B, 0x201C, 0x201D,
+              0x201E, 0x201F, 0x2020, 0x2021, 0x2022, 0x2023, 0x2024, 0x2025, 0x2026, 0x2027,
+              0x2028, 0x2029, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x202F, 0x2030, 0x2031,
+              0x2032, 0x2033, 0x2034, 0x2035, 0x2036, 0x2037, 0x2038, 0x2039, 0x203A, 0x203B]
+test = "tree"
+span = [0x801206AC, 0x801206C4]
+
+[[quirk]]
+at = 0x80122BA4                      # Support::UpdateAction 80122238: cmpwi 0x2000 (0x80122BA4), cmpwi 0x203B (0x80122BB4)
+key = "object_type"
+flag = "support_actor"
+vanilla_id = [0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+              0x200A, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2010, 0x2011, 0x2012, 0x2013,
+              0x2014, 0x2015, 0x2016, 0x2017, 0x2018, 0x2019, 0x201A, 0x201B, 0x201C, 0x201D,
+              0x201E, 0x201F, 0x2020, 0x2021, 0x2022, 0x2023, 0x2024, 0x2025, 0x2026, 0x2027,
+              0x2028, 0x2029, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x202F, 0x2030, 0x2031,
+              0x2032, 0x2033, 0x2034, 0x2035, 0x2036, 0x2037, 0x2038, 0x2039, 0x203A, 0x203B]
+test = "tree"
+span = [0x80122BA4, 0x80122BBC]
+
+[[limit]]
+at = [0x8011A84C, 0x801258DC]       # type == 0x2000 (kjg) only: GetIconTableEntry 8011A820 (icon rows 0x8033FB00, else 0x8033FB18), SetupSupportEntries 80125848 (own path 801258E8 adds the kjg1 record 0x2001 at 80125C20); every other type, extended ones included, takes the general path
+key = "object_type"
+vanilla = 0x2000
+
+[[limit]]
+at = [0x8012AABC, 0x8012AE94, 0x8012B054, 0x801EDFB8]   # >= 0x2000 tests: bank split of UnpackStageEffectAnime / UnpackStageAnime / UnpackStageModel (from 0x2000 no stage-pack bank), TreasureCharDataSupport::LoadModelCallback 801EDF8C (word +0x14); already include every type from 0x203F
+key = "object_type"
+vanilla = 0x2000
+
+[[limit]]
+at = [0x800D1EDC]                    # StageObj::Setup 800D1330: compare tree 800D1E5C-800D1EF0 over item types, 0x1105 and 0x2025 (a pairs-table hole); the registry never assigns 0x2025
+key = "object_type"
+vanilla = 0x2025
+
+[[limit]]
+at = [0x801258D0, 0x801258D8, 0x800611DC, 0x8006195C, 0x80062620, 0x8012B5DC]   # placeholder ids 0x203C / 0x203D (SetupSupportEntries, li r31) and 0x203E (li r4: UpdateEnemySpawner, ChooseEnemySpawnPoint, InitEnemySpawner, LoadObjPack); not tests, reserved, never a support type
+key = "object_type"
+vanilla = 0x203C
+
+# ---------------------------------------------------------------- R5af: readers of the side-blocked arrays (vault: references/character-ids, "Readers of the side-blocked arrays (R5af)")
+
+[[table]]
+name = "character.pause_name_picture" # 24 halfwords 0x60-0x77 (0x60 + id): name picture of the pause record line in group 0xB (TexMan::Get(0xB, n))
+key = "character"
+address = 0x80311990
+stride = 2
+rows = 24
+capacity = 256
+writable = false
+sites = [0x801617F4]                 # PauseRecord::Draw 80161688: lis r3,0x8031 801617F0 + addi r4,r3,0x1990, lhax 80161800 (id x 2); the only site
+end_sites = []
+data_refs = []
+anchors = []                         # the block starts at 0x80311980 (CompareBy* pointers), anchor of PauseRecord::Init 80161BB4; Init does not read +0x10
+no_mod = "rows of extended ids name pictures the pause.record_rows handler provides (group 0xB has 0xBD slots, 0x60-0x77 are the vanilla names)"
+
+[[unmapped]]
+at = 0x801EF088
+key = "character"
+reason = "TreasureCharMenu::SetCharaAvailable 801EF074(menu, slot, flag): cmplwi r4,0x18 returns for slot >= 0x18, then stores +0x38[slot] and rebuilds the slot bytes +0xF8 and the count byte +0x110 from the 24 words (li r0,6 801EF09C / mtctr, 6 passes unrolled by 4); called by TreasureCharData::Update 801ED520 for each closed position of character.treasure_order"
+fallback = "hook"
+hook = "treasure.character_wheel"
+entry = 0x801EF074
+proto = "void TreasureCharMenu::SetCharaAvailable(Task* menu, u32 slot, s32 flag)"
+kind = "internal"
+no_mod = "base body; with extended ids the handler sets the side-block slot and rebuilds the wheel list over vanilla and extended slots"
