@@ -94,6 +94,19 @@ target_include_directories(opga_hook_hub_tests PRIVATE
 target_compile_features(opga_hook_hub_tests PRIVATE cxx_std_20)
 add_test(NAME opga_hook_hub_tests COMMAND opga_hook_hub_tests)
 
+# The bundled-mod frame (runtime/src/mods/bundled/registry.cpp): two test mods turned on and off.
+add_executable(opga_bundled_mods_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/bundled_mods_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/bundled/registry.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/hook_hub.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp")
+target_include_directories(opga_bundled_mods_tests PRIVATE
+    "${MKW_TEST_RUNTIME_DIR}/include"
+    "${MKW_TEST_RUNTIME_DIR}/src"
+    "${MKW_TEST_RUNTIME_DIR}/tests")
+target_compile_features(opga_bundled_mods_tests PRIVATE cxx_std_20)
+add_test(NAME opga_bundled_mods_tests COMMAND opga_bundled_mods_tests)
+
 if(MKW_PLATFORM_MACOS)
     set(MKW_MEMORY_TEST_MAPPING_SOURCE "${MKW_TEST_RUNTIME_DIR}/src/guest_flat_memory_macos.cpp")
 else()

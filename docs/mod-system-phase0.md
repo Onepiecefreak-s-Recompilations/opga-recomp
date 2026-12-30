@@ -146,6 +146,18 @@ the macros' rows to another file. Exit 0 when the rows agree.
    point adapter, 0 on the game's code`. ctest `opga_hook_hub_tests`.
 8. **Bundled-mod frame (S-M).** `runtime/src/mods/bundled/registry.cpp`, `OPGA_BUNDLED_MOD`, `[mods]` config,
    `--disable-mod`.
+   As built: `OPGA_BUNDLED_MOD("<id>", "<name>", Subscribe)` (`runtime/include/mods/bundled.h`, one line per mod in
+   `runtime/src/mods/bundled/<id>.cpp`) registers `void Subscribe(mods::OwnerId)`. `mods::Boot(BootOptions)`
+   (`runtime/include/mods/boot.h`) runs, in order: the integrated fixes, `points::BindAll`, `bundled::Subscribe`, the
+   hub's freeze, the site layer's freeze. `bundled::Subscribe` gives every mod that is not turned off a `Tier::Bundled`
+   owner named by its id and calls its function, in id order (the bundled tier's load order); an id outside
+   `[a-z0-9-]`, a repeated id or a second call is a `HookError`. Turned off by `Config.toml` `[mods] disabled =
+   ["<id>", ...]` (new, empty in the default file, read once) plus every `--disable-mod <id>` / `--disable-mod=<id>` of
+   the command line (`main.cpp`; the runtime still refuses any other option); an id that names no bundled mod is logged
+   and ignored. A turned-off mod has no owner, so its points have no subscriber and a hub site only it used keeps no
+   layer and runs the game's code. Run log: `[mods] bundled mods: 0 on (none), 0 off (none)` until step 9 ports the
+   six. ctest `opga_bundled_mods_tests` (two test mods on and off, the unbound site running the body) and a
+   `runtime_config_tests` case for `[mods] disabled`.
 9. **Port the six modules (XL).** 9a shared points (card, `adventure.map.idle`, `scene.*`; delete
    `adventure_save_hooks.h`); 9b one mod per agent: model-outline, credits-skip, quick-start, adventure-autosave,
    cheats-menu, mouse-menus; each with its check verdict equal to the baseline.

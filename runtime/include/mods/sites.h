@@ -19,7 +19,7 @@
 //             game's code.
 //   thunk     a callback address of the thunk pool (phase 3); rejected by check-sites until then.
 //
-// Boot order (runtime/src/main.cpp): mods::Boot() binds the integrated fixes and the hook points, freezes the Hook Hub
+// Boot order (runtime/src/main.cpp, mods/boot.h): mods::Boot() binds the integrated fixes and the hook points, freezes the Hook Hub
 // (which attaches the hub sites) and calls Sites::Freeze(), which registers the OPGA_PLATFORM providers and the entries of the hub sites with the function registry; then
 // TranslatedFunctionRegistry::Finalize() publishes the registry and guest code starts.
 
@@ -91,9 +91,6 @@ void Freeze();
 bool Frozen();
 
 }  // namespace Sites
-
-// Start-up of the mod system (runtime/src/mods/boot.cpp): integrated fixes, then Sites::Freeze.
-void Boot();
 
 }  // namespace mods
 

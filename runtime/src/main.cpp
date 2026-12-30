@@ -63,7 +63,7 @@
 #include "guest_flat_memory.h"
 #include "gx_guest_write.h"
 #include "memory.h"
-#include "mods/sites.h"
+#include "mods/boot.h"
 #include "system_bridge.h"
 #include "ppc_runtime.h"
 #include "aurora_events.h"
@@ -1359,12 +1359,26 @@ int RuntimeMain(int argc, char** argv) {
     g_headless = std::any_of(argv + 1, argv + argc,
                              [](const char* arg) { return std::string_view(arg) == "--headless"; });
 
+    // `--disable-mod <id>` (or `--disable-mod=<id>`, repeatable): turns a bundled mod off for this run, on top of
+    // Config.toml [mods] disabled (mods/bundled.h; test runs).
+    std::vector<std::string> disabledModArguments;
+
     try {
         for (int i = 1; i < argc; ++i) {
-            if (std::string_view(argv[i]) != "--headless") {
-                throw std::invalid_argument(std::string("Unknown command-line option '") + argv[i] +
-                                            "'; the game runtime only accepts --headless, everything else goes through Config.toml.");
+            const std::string_view argument(argv[i]);
+            if (argument == "--headless") continue;
+            if (argument == "--disable-mod") {
+                if (i + 1 >= argc) throw std::invalid_argument("--disable-mod needs the id of a bundled mod");
+                disabledModArguments.emplace_back(argv[++i]);
+                continue;
             }
+            if (argument.rfind("--disable-mod=", 0) == 0) {
+                disabledModArguments.emplace_back(argument.substr(std::string_view("--disable-mod=").size()));
+                continue;
+            }
+            throw std::invalid_argument(std::string("Unknown command-line option '") + argv[i] +
+                                        "'; the game runtime only accepts --headless and --disable-mod <id>, everything "
+                                        "else goes through Config.toml.");
         }
         // OPUA: --headless runs without window, sound or dialogs on its own (upstream required an MKWii boot race).
         if (g_headless) {
@@ -1374,9 +1388,14 @@ int RuntimeMain(int argc, char** argv) {
         if (!g_headless && RuntimeConfigFile::DiscordPresenceEnabled()) {
             DiscordPresence::Initialize(RuntimeConfigFile::DiscordClientId(), "One Piece Grand Adventure");
         }
-        // The mod system binds its hook sites (runtime/include/mods/sites.h) while the registration phase is still
-        // open: integrated fixes, OPGA_PLATFORM providers, then Sites::Freeze, before the registry is published.
-        mods::Boot();
+        // The mod system binds its hook sites (runtime/include/mods/boot.h) while the registration phase is still
+        // open: integrated fixes, hook points, bundled mods, the Hook Hub's freeze, then Sites::Freeze (OPGA_PLATFORM
+        // providers and hub entries), before the registry is published.
+        mods::BootOptions modOptions;
+        modOptions.disabledMods = RuntimeConfigFile::DisabledMods();
+        modOptions.disabledMods.insert(modOptions.disabledMods.end(), disabledModArguments.begin(),
+                                       disabledModArguments.end());
+        mods::Boot(modOptions);
         SystemBridge::Initialize();
         TranslatedFunctionRegistry::Finalize();
 

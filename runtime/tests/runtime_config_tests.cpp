@@ -72,6 +72,17 @@ int main() {
             return 1;
     }
     {
+        std::istringstream input("[mods]\ndisabled = [\"cheats-menu\", \"mouse-menus\"]\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "mods.toml");
+        if (!Require(config.modsDisabled == std::optional<std::vector<std::string>>{{"cheats-menu", "mouse-menus"}},
+                     "[mods] disabled was not loaded")) return 1;
+    }
+    {
+        std::istringstream input("[mods]\ndisabled = \"cheats-menu\"\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "mods.toml");
+        if (!Require(!config.modsDisabled, "a [mods] disabled that is not a list was accepted")) return 1;
+    }
+    {
         std::istringstream input("[video]\nmetalfx_spatial_upscaling = true\n");
         const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "enabled.toml");
         if (!Require(config.metalFxSpatialUpscaling == std::optional<bool>{true},

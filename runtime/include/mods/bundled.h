@@ -1,0 +1,69 @@
+#pragma once
+
+// Bundled mods (docs/mod-system-design.md 9.6; mod system phase 0 step 8 in docs/mod-system-phase0.md): the runtime's
+// optional game features written as mods in C++ against the Hook Hub (mods/hook_hub.h). Each is one
+//
+//   OPGA_BUNDLED_MOD("cheats-menu", "Cheats menu", SubscribeCheatsMenu);
+//
+// line in runtime/src/mods/bundled/<id>.cpp, where `void SubscribeCheatsMenu(mods::OwnerId owner)` subscribes the
+// mod's handlers to hook points. At boot every bundled mod that is not turned off gets an owner of tier Bundled (its
+// id) and subscribes, in id order (that is the bundled tier's load order); then the hub freezes. A mod is turned off by
+// Config.toml `[mods] disabled = ["<id>", ...]` or by `--disable-mod <id>` on the command line (test runs); its hook
+// points then have no subscriber, and the hub sites only it used run the game's code. Ids are [a-z0-9-]; an id in the
+// disabled list that names no bundled mod is reported and ignored.
+
+#include "mods/hook_hub.h"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace mods {
+
+struct BundledMod {
+    const char* id;                    // "cheats-menu": the owner id, the key of [mods] disabled and --disable-mod
+    const char* name;                  // "Cheats menu": for the Mods page (phase 1) and the log
+    void (*subscribe)(OwnerId owner);  // subscribes the mod to hook points, before HookHub::Freeze
+};
+
+namespace bundled {
+
+// The OPGA_BUNDLED_MOD lines, by id.
+std::vector<const BundledMod*> All();
+const BundledMod* Find(std::string_view id);
+
+struct Selection {
+    std::vector<std::string> enabled;   // in load order (id order)
+    std::vector<std::string> disabled;  // bundled mods turned off
+    std::vector<std::string> unknown;   // ids of the disabled list that name no bundled mod
+};
+
+// Registers an owner and runs `subscribe` for every bundled mod whose id is not in `disabled`. Once, before
+// HookHub::Freeze (mods::Boot). A malformed or repeated id is a HookError.
+Selection Subscribe(const std::vector<std::string>& disabled);
+
+// Whether a bundled mod is on (after Subscribe).
+bool Enabled(std::string_view id);
+
+}  // namespace bundled
+
+namespace detail {
+void RegisterBundledMod(const BundledMod* mod);
+struct BundledModRegistrar {
+    explicit BundledModRegistrar(const BundledMod* mod) { RegisterBundledMod(mod); }
+};
+// Tests only: forget which mods Subscribe turned on (the OPGA_BUNDLED_MOD lines stay).
+void ResetBundledModsForTesting();
+}  // namespace detail
+
+}  // namespace mods
+
+#define OPGA_DETAIL_BUNDLED_CAT(a, b) a##b
+#define OPGA_DETAIL_BUNDLED_UNIQUE(a, b) OPGA_DETAIL_BUNDLED_CAT(a, b)
+
+// One bundled mod: its id, its display name and its subscribe function. At namespace scope, once per mod.
+#define OPGA_BUNDLED_MOD(id, name, subscribe)                                                                         \
+    static const ::mods::BundledMod OPGA_DETAIL_BUNDLED_UNIQUE(opga_bundled_mod_, __LINE__){id, name, &subscribe};  \
+    static const ::mods::detail::BundledModRegistrar OPGA_DETAIL_BUNDLED_UNIQUE(opga_bundled_mod_registrar_,        \
+                                                                                __LINE__)(                           \
+        &OPGA_DETAIL_BUNDLED_UNIQUE(opga_bundled_mod_, __LINE__))

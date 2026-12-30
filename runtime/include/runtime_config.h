@@ -76,6 +76,8 @@ struct RuntimeUserConfig {
     std::optional<bool> skipOpeningMovie;
     // [game] adventure_auto_save: saves during Grand Adventure (hle/opga/adventure_save.cpp). Off by default.
     std::optional<bool> adventureAutoSave;
+    // [mods] disabled: the bundled mods turned off, by id (mods/bundled.h). Read once, at startup.
+    std::optional<std::vector<std::string>> modsDisabled;
     std::optional<bool> showFps;
     // [video] model_outline: the dark line the game draws around models (hle/opga/model_outline.cpp). Off by default.
     std::optional<bool> modelOutline;
@@ -366,6 +368,9 @@ inline void EnsureConfigFile() {
               "# battle once the sea map is back, after moving to a new area and after an\n"
               "# adventure is cleared. \"Saving\" shows in a corner meanwhile; no windows.\n"
               "adventure_auto_save = false\n\n"
+              "[mods]\n"
+              "# Bundled mods to turn off, by id. Read once, at startup.\n"
+              "disabled = []\n\n"
               "[discord]\n"
               "# Rich Presence talks only to a locally-running Discord client.\n"
               "# Off until client_id is set: put a Discord application ID there\n"
@@ -496,6 +501,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.skipLogos = FindConfigValue<bool>(document, "game", "skip_logos");
     config.skipOpeningMovie = FindConfigValue<bool>(document, "game", "skip_opening_movie");
     config.adventureAutoSave = FindConfigValue<bool>(document, "game", "adventure_auto_save");
+    config.modsDisabled = FindConfigValue<std::vector<std::string>>(document, "mods", "disabled");
 
     config.keyboardPort = FindConfigInt(document, "keyboard", "port");
     config.keyboardCameraDrag = FindConfigValue<std::string>(document, "keyboard", "camera_drag");
@@ -1070,6 +1076,11 @@ inline std::filesystem::path ResolvedDvdRoot() {
     return {};
 }
 
+// [mods] disabled (mods/bundled.h); empty when the key is missing or not a list of strings.
+inline std::vector<std::string> DisabledMods() {
+    return Get().modsDisabled.value_or(std::vector<std::string>{});
+}
+
 inline bool DiscordPresenceEnabled(bool fallback = true) {
     return Get().discordPresenceEnabled.value_or(fallback);
 }
@@ -1126,6 +1137,13 @@ inline void LogLoadedConfig() {
             }
             if (config.textureReplacements) {
                 std::cout << " texture_replacements=" << (*config.textureReplacements ? "true" : "false");
+            }
+            if (config.modsDisabled) {
+                std::cout << " mods_disabled=[";
+                for (size_t i = 0; i < config.modsDisabled->size(); ++i) {
+                    std::cout << (i == 0 ? "" : ",") << (*config.modsDisabled)[i];
+                }
+                std::cout << "]";
             }
             if (config.cheatsMenu) {
                 std::cout << " cheats_menu=" << (*config.cheatsMenu ? "true" : "false");
