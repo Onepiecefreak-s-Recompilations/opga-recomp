@@ -5,6 +5,9 @@ namespace Translator.Core.Sites;
 /// runtime sources produces, built from the rows. Until the registration macros are ported (mod system phase 0,
 /// steps 6-11) both exist, and <see cref="CrossCheck"/> keeps them equal (docs/mod-system-phase0.md correction B8).
 /// </summary>
+/// <summary>One difference between <c>sites.toml</c> and the registration macros, at <paramref name="Address"/>.</summary>
+public sealed record SiteDifference(uint Address, string Message);
+
 public static class SitesNativeIndex
 {
     /// <summary>
@@ -42,9 +45,13 @@ public static class SitesNativeIndex
     /// Every difference between the rows and the registrations the runtime sources declare, one line each, naming
     /// the row (line, address, name) or the registration (file, symbol). Empty when they agree.
     /// </summary>
-    public static IReadOnlyList<string> CrossCheck(SitesManifest manifest, RuntimeNativeIndex scan)
+    public static IReadOnlyList<string> CrossCheck(SitesManifest manifest, RuntimeNativeIndex scan) =>
+        Differences(manifest, scan).Select(static difference => difference.Message).ToArray();
+
+    /// <summary><see cref="CrossCheck"/> with the address each difference belongs to.</summary>
+    public static IReadOnlyList<SiteDifference> Differences(SitesManifest manifest, RuntimeNativeIndex scan)
     {
-        var problems = new List<string>();
+        var problems = new List<SiteDifference>();
         var sites = manifest.Sites.ToDictionary(static site => site.Address);
         var effects = scan.Effects.ToDictionary(static entry => entry.Address);
         foreach (var group in scan.Registrations.GroupBy(static registration => registration.Address).OrderBy(static group => group.Key))
@@ -53,45 +60,45 @@ public static class SitesNativeIndex
             var where = string.Join(", ", registrations.Select(static registration => $"{registration.SourceFile} {registration.Symbol}"));
             if (registrations.Length > 1)
             {
-                problems.Add($"0x{group.Key:X8}: registered {registrations.Length} times in the runtime ({where}); one declaration per address");
+                problems.Add(new(group.Key, $"0x{group.Key:X8}: registered {registrations.Length} times in the runtime ({where}); one declaration per address"));
                 continue;
             }
             var registration = registrations[0];
             if (!sites.TryGetValue(group.Key, out var site))
             {
-                problems.Add($"0x{group.Key:X8} ({where}): registered in the runtime but has no sites.toml row");
+                problems.Add(new(group.Key, $"0x{group.Key:X8} ({where}): registered in the runtime but has no sites.toml row"));
                 continue;
             }
             var row = $"sites.toml:{site.Line}: 0x{site.Address:X8} {site.Name}";
             if (registration.IsTranslatedOverride)
-                problems.Add($"{row}: the runtime registers it with REGISTER_TRANSLATED_FUNCTION, which has no site form");
+                problems.Add(new(site.Address, $"{row}: the runtime registers it with REGISTER_TRANSLATED_FUNCTION, which has no site form"));
             if (site.Provider != registration.Symbol)
-                problems.Add($"{row}: provider '{site.Provider}', the runtime registers '{registration.Symbol}'");
+                problems.Add(new(site.Address, $"{row}: provider '{site.Provider}', the runtime registers '{registration.Symbol}'"));
             if (site.Source != registration.SourceFile)
-                problems.Add($"{row}: source '{site.Source}', the registration is in '{registration.SourceFile}'");
+                problems.Add(new(site.Address, $"{row}: source '{site.Source}', the registration is in '{registration.SourceFile}'"));
             if (site.ExcludesBaseTranslation != registration.ExcludesBaseTranslation)
             {
-                problems.Add($"{row}: " + (registration.ExcludesBaseTranslation
+                problems.Add(new(site.Address, $"{row}: " + (registration.ExcludesBaseTranslation
                     ? "the runtime drops the guest body (a non-_AS macro), the row keeps it"
-                    : "the runtime keeps the guest body (an _AS macro), the row drops it"));
+                    : "the runtime keeps the guest body (an _AS macro), the row drops it")));
             }
             if (!effects.TryGetValue(group.Key, out var effect))
             {
-                problems.Add($"{row}: the runtime derives no register effects for it");
+                problems.Add(new(site.Address, $"{row}: the runtime derives no register effects for it"));
             }
             else
             {
                 var declared = SiteEffects.FromContract(effect.Contract, effect.IsPrecise);
                 if (!declared.Equals(site.Effects))
                 {
-                    problems.Add($"{row}: effects {SitesManifest.FormatEffects(site.Effects)}, the runtime's are " +
-                        SitesManifest.FormatEffects(declared));
+                    problems.Add(new(site.Address, $"{row}: effects {SitesManifest.FormatEffects(site.Effects)}, the runtime's are " +
+                        SitesManifest.FormatEffects(declared)));
                 }
             }
         }
         var registered = scan.Registrations.Select(static registration => registration.Address).ToHashSet();
         foreach (var site in manifest.Sites.Where(site => !registered.Contains(site.Address)).OrderBy(static site => site.Address))
-            problems.Add($"sites.toml:{site.Line}: 0x{site.Address:X8} {site.Name}: no registration in the runtime sources");
+            problems.Add(new(site.Address, $"sites.toml:{site.Line}: 0x{site.Address:X8} {site.Name}: no registration in the runtime sources"));
         return problems;
     }
 

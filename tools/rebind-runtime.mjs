@@ -1,20 +1,20 @@
 // Re-points the vendored upstream runtime (written for Mario Kart Wii PAL) at OPGA addresses.
 //
-// The upstream runtime names guest code by MKWii PAL address in five forms:
-//   PPC_NATIVE_OVERRIDE[_VOID](ADDR, sym, ...)    HLE replacement, read by the translator (skips ADDR)
-//   REGISTER_NATIVE_*(0xADDR, sym)                 HLE replacement, read by the translator
+// The upstream runtime names guest code by MKWii PAL address in three forms:
 //   MKW_GUEST_FUNC(ADDR)                           native code calling translated guest code
 //   MKW_GADDR(ADDR) / MKW_GADDR_CT(ADDR)           guest function or data address used by HLE code
 // For each address this tool looks up the MKWii symbol (projects/mkwii-reference/MAP.txt), normalizes it to the
 // RVL SDK spelling and looks that up in the OPGA map (projects/<project>/MAP.txt).
 //   mapped     -> the address is replaced and a /*mkw:ADDR*/ marker is left behind (re-runs skip marked sites)
-//   unmapped registration -> OPGA_UNBOUND(MACRO, ADDR, ...) which compiles to nothing, so the translated SDK
-//                            code at OPGA's address runs instead (GX falls back to the FIFO path)
 //   unmapped address use  -> OPGA_TODO(MACRO, ADDR) (fatal at run time when reached, listed in the report)
-// Re-running after the OPGA map or the overrides improve resolves OPGA_TODO / OPGA_UNBOUND sites back into the
-// original macro, so the vendored runtime can be rebound incrementally.
+// Re-running after the OPGA map or the overrides improve resolves OPGA_TODO sites back into the original macro, so
+// the vendored runtime can be rebound incrementally.
+// HLE registrations (PPC_NATIVE_OVERRIDE[_VOID], REGISTER_NATIVE_*) are not rebound here any more: since the mod
+// system's phase 0 their OPGA address is declared by a row of projects/<project>/sites.toml (its mkw field keeps the
+// MKWii address), which the translator cross-checks against the macro and tools/check-sites.mjs checks against the
+// maps. Move a registration by editing both.
 // Overrides: projects/<project>/rebind_overrides.tsv ("MKWADDR<TAB>OPGAADDR|unbound<TAB>note") wins over name matching.
-// The report (projects/<project>/rebind_report.md) groups TODO and unbound rows per SDK library, one worker batch each.
+// The report (projects/<project>/rebind_report.md) groups TODO rows per SDK library, one worker batch each.
 //
 // usage: node rebind-runtime.mjs <Recomp root> [--project opga] [--dry-run]
 import fs from 'node:fs';
@@ -65,23 +65,19 @@ for (const d of ['runtime/src', 'runtime/include', 'runtime/game']) walk(path.jo
 // runtime/src/hle/opga/ holds OPGA-native HLE written against OPGA addresses: never rebind it.
 for (let i = files.length - 1; i >= 0; i--) if (/[\\/]hle[\\/]opga[\\/]/.test(files[i])) files.splice(i, 1);
 
-const report = { mapped: [], unbound: [], todo: [] };
+const report = { mapped: [], todo: [] };
 // Every site, in any of its four spellings, is normalized to (macro, 0x-prefix, MKWii address) and re-emitted from
 // the current map + overrides, so reruns converge:
 //   pristine   MACRO(ADDR            mapped   MACRO(OPGA /*mkw:ADDR*/
-//   unbound    OPGA_UNBOUND(MACRO, ADDR      todo     OPGA_TODO(MACRO, ADDR
+//   todo       OPGA_TODO(MACRO, ADDR
 // A native GOQEAF address in a shared file is written MACRO(ADDR /*opga*/ and left alone; without the marker it would be
 // taken for an MKWii address and poisoned.
-const REG = 'PPC_NATIVE_OVERRIDE(?:_VOID)?|REGISTER_NATIVE_(?:FUNCTION(?:_AS)?|WRAPPER_AS|REPLACEMENT_AS)';
 const USE = 'MKW_GUEST_FUNC|MKW_GADDR_CT|MKW_GADDR';
 const H = '[0-9A-Fa-f]{8}';
 const site = new RegExp(
-  `OPGA_UNBOUND[(](${REG}), ((?:0x)?)(${H})` +                       // 1 macro, 2 zx, 3 mkw
-  `|OPGA_TODO[(](${USE}), (${H})` +                                 // 4 macro, 5 mkw
-  `|(?<![A-Za-z_])(${REG}|${USE})([ ]*[(][ ]*)((?:0x)?)(${H})(?! /[*]opga[*]/)(?: /[*]mkw:(${H})[*]/)?`, // 6 macro, 7 open, 8 zx, 9 addr, 10 mkw
+  `OPGA_TODO[(](${USE}), (${H})` +                                  // 1 macro, 2 mkw
+  `|(?<![A-Za-z_])(${USE})([ ]*[(][ ]*)((?:0x)?)(${H})(?! /[*]opga[*]/)(?: /[*]mkw:(${H})[*]/)?`, // 3 macro, 4 open, 5 zx, 6 addr, 7 mkw
   'g');
-const isReg = m => /^(PPC_NATIVE_OVERRIDE|REGISTER_NATIVE_)/.test(m);
-const boundOpga = new Map(); // OPGA address -> first registration site (a guest address can only have one native)
 files.sort();
 let changedFiles = 0;
 for (const f of files) {
@@ -89,26 +85,16 @@ for (const f of files) {
   const orig = fs.readFileSync(f, 'utf8');
   const src = orig.split('\n').map(line => {
     if (/^\s*#\s*define/.test(line)) return line;
-    return line.replace(site, (m, m1, z1, a1, m4, a5, m6, open7, z8, a9, k10) => {
+    return line.replace(site, (m, m1, a2, m3, open4, z5, a6, k7) => {
       let macro, zx, mkwAddr;
-      if (m1) { macro = m1; zx = z1; mkwAddr = a1; }
-      else if (m4) { macro = m4; zx = ''; mkwAddr = a5; }
-      else { macro = m6; zx = z8; mkwAddr = k10 ?? a9; }
+      if (m1) { macro = m1; zx = ''; mkwAddr = a2; }
+      else { macro = m3; zx = z5; mkwAddr = k7 ?? a6; }
       mkwAddr = mkwAddr.toUpperCase();
       const res = resolve(mkwAddr);
-      if (res.addr && isReg(macro)) {
-        const prev = boundOpga.get(res.addr);
-        if (prev && prev !== rel + ':' + mkwAddr) {
-          report.unbound.push({ mkw: mkwAddr, name: res.name, macro, file: rel, why: `duplicate of ${prev} at ${res.addr}` });
-          return `OPGA_UNBOUND(${macro}, ${zx}${mkwAddr}`;
-        }
-        boundOpga.set(res.addr, rel + ':' + mkwAddr);
-      }
       if (res.addr) {
         report.mapped.push({ mkw: mkwAddr, opga: res.addr, name: res.name, macro, file: rel, how: res.how });
         return `${macro}(${zx}${res.addr} /*mkw:${mkwAddr}*/`;
       }
-      if (isReg(macro)) { report.unbound.push({ mkw: mkwAddr, name: res.name, macro, file: rel, why: res.how }); return `OPGA_UNBOUND(${macro}, ${zx}${mkwAddr}`; }
       report.todo.push({ mkw: mkwAddr, name: res.name, macro, file: rel, why: res.how });
       return `OPGA_TODO(${macro}, ${mkwAddr}`;
     });
@@ -133,22 +119,18 @@ const libOf = x => {
 const libOrder = [...LIBS.map(([l]) => l), 'other'];
 const byLib = rows => { const g = new Map(); for (const r of rows) { const l = libOf(r); if (!g.has(l)) g.set(l, []); g.get(l).push(r); } return libOrder.filter(l => g.has(l)).map(l => [l, g.get(l)]); };
 const todoRows = uniq(report.todo, x => x.mkw + x.file);
-const libCount = new Map(); for (const l of libOrder) libCount.set(l, { todo: new Set(), unbound: 0 });
+const libCount = new Map(); for (const l of libOrder) libCount.set(l, { todo: new Set() });
 for (const r of todoRows) libCount.get(libOf(r)).todo.add(r.mkw);
-for (const r of report.unbound) libCount.get(libOf(r)).unbound++;
 const tbl = rows => ['| MKWii | symbol | macro | file | why |', '|---|---|---|---|---|', ...rows.map(x => `| ${x.mkw} | ${x.name || '?'} | ${x.macro} | ${x.file} | ${x.why} |`)];
 const lines = [`# ${project} runtime rebind report`, '', `Generated by \`tools/rebind-runtime.mjs --project ${project}\`. Upstream MKWii PAL address -> ${project} address.`, '',
-  `- mapped sites: ${report.mapped.length} (${uniq(report.mapped, x => x.mkw).length} distinct addresses)`,
-  `- unbound registrations (translated SDK code runs instead): ${report.unbound.length}`,
+  `- mapped address uses: ${report.mapped.length} (${uniq(report.mapped, x => x.mkw).length} distinct addresses); HLE registrations are rows of sites.toml`,
   `- TODO address uses (OPGA_TODO, fatal when reached): ${report.todo.length} (${uniq(report.todo, x => x.mkw).length} distinct)`, '',
   '## Open rows per library', '', 'One worker rebind batch per library. Resolve a row with a `rebind_overrides.tsv` line that cites the game\'s instruction.', '',
-  '| library | TODO (distinct) | unbound |', '|---|---|---|',
-  ...libOrder.filter(l => libCount.get(l).todo.size || libCount.get(l).unbound).map(l => `| ${l} | ${libCount.get(l).todo.size} | ${libCount.get(l).unbound} |`), '',
+  '| library | TODO (distinct) |', '|---|---|',
+  ...libOrder.filter(l => libCount.get(l).todo.size).map(l => `| ${l} | ${libCount.get(l).todo.size} |`), '',
   '## TODO address uses', '',
   ...byLib(todoRows).flatMap(([l, rows]) => [`### ${l} (${new Set(rows.map(r => r.mkw)).size})`, '', ...tbl(rows), '']),
-  '## Unbound registrations', '',
-  ...byLib(report.unbound).flatMap(([l, rows]) => [`### ${l} (${rows.length})`, '', ...tbl(rows), '']),
   '## Mapped', '', '| MKWii | OPGA | symbol | how |', '|---|---|---|---|',
   ...uniq(report.mapped, x => x.mkw).sort((a, b) => a.opga.localeCompare(b.opga)).map(x => `| ${x.mkw} | ${x.opga} | ${x.name} | ${x.how} |`), ''];
 if (!dry) fs.writeFileSync(path.join(root, proj, 'rebind_report.md'), lines.join('\n'));
-console.log(JSON.stringify({ project, files: files.length, changedFiles, mapped: report.mapped.length, mappedDistinct: uniq(report.mapped, x => x.mkw).length, unbound: report.unbound.length, todo: report.todo.length, todoDistinct: uniq(report.todo, x => x.mkw).length, dry }));
+console.log(JSON.stringify({ project, files: files.length, changedFiles, mapped: report.mapped.length, mappedDistinct: uniq(report.mapped, x => x.mkw).length, todo: report.todo.length, todoDistinct: uniq(report.todo, x => x.mkw).length, dry }));

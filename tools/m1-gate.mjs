@@ -3,7 +3,8 @@
 //
 // M1 ("runtime SDK bindings re-pointed at GOQEAF, check-bindings clean") is finished when no runtime source still
 // carries an OPGA_TODO address (fatal when reached) or an OPGA_UNBOUND registration (an MKWii HLE that binds to
-// nothing), and every binding passes tools/check-bindings.mjs. Each site is resolved either with GOQEAF's address
+// nothing), and every hook site passes tools/check-sites.mjs (projects/opga/sites.toml; it replaced
+// tools/check-bindings.mjs in mod system phase 0, step 4). Each site is resolved either with GOQEAF's address
 // (projects/opga/sdk_names.tsv or rebind_overrides.tsv, citing the game's instruction) or by removing the code that
 // GOQEAF does not have (Wii-only layers, functions the game lacks, HLEs the translated code replaces).
 //
@@ -46,14 +47,14 @@ function scan() {
 
 function bindings() {
   try {
-    const out = execFileSync(process.execPath, [path.join(ROOT, 'tools', 'check-bindings.mjs')], { cwd: ROOT, encoding: 'utf8' });
+    const out = execFileSync(process.execPath, [path.join(ROOT, 'tools', 'check-sites.mjs')], { cwd: ROOT, encoding: 'utf8' });
     return JSON.parse(out.trim().split(/\r?\n/).pop());
   } catch (e) {
     const text = `${e.stdout || ''}`.trim().split(/\r?\n/).pop() || '';
     try {
       return JSON.parse(text);
     } catch {
-      return { bindings: 0, ok: 0, bad: -1, error: String(e.message || e).split('\n')[0] };
+      return { sites: 0, ok: 0, bad: -1, error: String(e.message || e).split('\n')[0] };
     }
   }
 }
@@ -75,7 +76,7 @@ try {
   if (process.argv.includes('--json')) {
     console.log(JSON.stringify({ finished, todo: todo.length, unbound: unbound.length, bindings: b, files: Object.fromEntries(files), sites }, null, 1));
   } else {
-    console.log(`M1 gate: ${finished ? 'FINISHED' : 'not finished'} — OPGA_TODO ${todo.length} (${new Set(todo.map((s) => s.mkw)).size} distinct), OPGA_UNBOUND ${unbound.length}, check-bindings ${b.ok}/${b.bindings} ok, ${b.bad} bad${b.error ? ` (${b.error})` : ''}`);
+    console.log(`M1 gate: ${finished ? 'FINISHED' : 'not finished'} — OPGA_TODO ${todo.length} (${new Set(todo.map((s) => s.mkw)).size} distinct), OPGA_UNBOUND ${unbound.length}, check-sites ${b.ok}/${b.sites} ok, ${b.bad} bad${b.error ? ` (${b.error})` : ''}`);
     for (const [file, e] of files.slice(0, 12)) console.log(`  ${String(e.todo + e.unbound).padStart(3)}  ${file} (todo ${e.todo}, unbound ${e.unbound})`);
     if (files.length > 12) console.log(`  ... ${files.length - 12} more files`);
   }

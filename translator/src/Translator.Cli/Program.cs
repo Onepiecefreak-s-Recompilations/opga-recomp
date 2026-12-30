@@ -140,6 +140,7 @@ return command switch
     "emit-build-shards" => RunEmitBuildShards(),
     "emit-native-index" => RunEmitNativeIndex(),
     "emit-sites" => RunEmitSites(),
+    "check-sites" => RunCheckSites(),
     _ => ShowHelp(command)
 };
 
@@ -241,6 +242,57 @@ RuntimeNativeIndex WithSites(RuntimeNativeIndex scan)
         throw new InvalidDataException($"runtime.sites names {sitesPath}, which does not exist.");
     return Translator.Core.Sites.SitesNativeIndex.Resolve(
         Translator.Core.Sites.SitesManifest.Load(sitesPath), scan, sitesPath);
+}
+
+// Mod system phase 0, step 4: check-sites (tools/check-sites.mjs runs it; it replaces tools/check-bindings.mjs).
+int RunCheckSites()
+{
+    var loaded = RequireProject();
+    var sitesPath = optionValues.GetValueOrDefault("--sites") ?? loaded.Runtime.Sites;
+    if (string.IsNullOrWhiteSpace(sitesPath))
+    {
+        Console.Error.WriteLine("[translator] check-sites needs --sites or runtime.sites in the project.");
+        return 2;
+    }
+    var mapPath = optionValues.GetValueOrDefault("--map") ?? loaded.Translation.FunctionMapPath;
+    if (string.IsNullOrWhiteSpace(mapPath))
+    {
+        Console.Error.WriteLine("[translator] check-sites needs --map or translation.function_map in the project.");
+        return 2;
+    }
+    var projectDirectory = Path.GetDirectoryName(Path.GetFullPath(loaded.SourcePath))!;
+    var vault = optionValues.GetValueOrDefault("--vault") ?? Path.Combine(root, "..", "..", "wiki");
+    try
+    {
+        var scan = RuntimeNativeIndexBuilder.Build(
+            optionValues.GetValueOrDefault("--native-source-dir") ?? loaded.Runtime.NativeRegistrationRoot);
+        var result = Translator.Core.Sites.SitesChecker.Check(new Translator.Core.Sites.SitesCheckOptions(
+            Path.GetFullPath(sitesPath),
+            scan,
+            mapPath,
+            optionValues.GetValueOrDefault("--mkw-map") ?? Path.Combine(root, "projects", "mkwii-reference", "MAP.txt"),
+            Path.Combine(projectDirectory, "rebind_overrides.tsv"),
+            Path.Combine(projectDirectory, "native_entries.tsv"),
+            Directory.Exists(vault) ? Path.GetFullPath(vault) : null));
+        if (enabledFlags.Contains("--json"))
+        {
+            Console.WriteLine(Translator.Core.Sites.SitesChecker.Json(result));
+        }
+        else
+        {
+            foreach (var row in result.Rows.Where(row => enabledFlags.Contains("--list") || !row.Ok))
+                Console.WriteLine(Translator.Core.Sites.SitesChecker.ListLine(row));
+            foreach (var problem in result.Problems)
+                Console.WriteLine($"BAD {problem}");
+            Console.WriteLine(Translator.Core.Sites.SitesChecker.SummaryJson(result));
+        }
+        return result.Bad == 0 ? 0 : 1;
+    }
+    catch (Exception ex) when (ex is IOException or InvalidDataException)
+    {
+        Console.Error.WriteLine($"[translator] check-sites failed: {ex.Message}");
+        return 2;
+    }
 }
 
 // Mod system phase 0, step 2: the initial sites.toml from the registration macros (temporary, goes with them).
@@ -2050,7 +2102,8 @@ static string[] KnownCommands() => new[]
     "translate-recursive",
     "emit-build-shards",
     "emit-native-index",
-    "emit-sites"
+    "emit-sites",
+    "check-sites"
 };
 
 /// <summary>
@@ -2092,6 +2145,16 @@ static (string? Positional, CommandOption[] Options)? CommandSpec(string command
         new("--map", "path"),
         new("--vault", "path"),
         new("--out", "path")
+    }),
+    "check-sites" => (null, new CommandOption[]
+    {
+        new("--sites", "path"),
+        new("--native-source-dir", "path"),
+        new("--map", "path"),
+        new("--mkw-map", "path"),
+        new("--vault", "path"),
+        new("--list"),
+        new("--json")
     }),
     _ => null
 };

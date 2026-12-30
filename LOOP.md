@@ -31,7 +31,7 @@ prompt works too. Cloud routines cannot reach Ghidra, Dolphin or the disc dump, 
 | `node programs/Recomp/tools/status.mjs` | metrics block in STATUS.md (map, rebind, translate, compile, last run) |
 | `powershell -File programs/Recomp/tools/build.ps1 [-Stage map|rebind|translate|configure|compile]` | pipeline; logs in `build/logs/` |
 | `powershell -File programs/Recomp/tools/run.ps1 -Seconds 20 [-Headless]` | bounded run; `build/logs/run.log` |
-| `node programs/Recomp/tools/check-bindings.mjs [--list]` | every HLE binding sits on a function start whose OPGA name matches the MKWii symbol, or on a cited override; no address bound twice |
+| `node programs/Recomp/tools/check-sites.mjs [--list] [--ghidra]` | every row of `projects/opga/sites.toml` (the hook sites: SDK `platform` replacements and game-function `wrap`s) sits on a function start and carries its MAP name, matches the MKWii symbol of its `mkw` address or a cited override, and equals the registration macro on its address; one row per address. `--ghidra` also asks Ghidra (`opga`) that a function starts there. Replaces `check-bindings.mjs` |
 
 A crash naming a guest address `0xF0xxxxxx` is an `OPGA_TODO` poison: the runtime used an MKWii address
 `0x80xxxxxx` that has no OPGA counterpart yet (`projects/opga/rebind_report.md`).
@@ -55,7 +55,9 @@ A crash naming a guest address `0xF0xxxxxx` is an `OPGA_TODO` poison: the runtim
    - Wii-only runtime layer → its GameCube counterpart (aurora `lib/dolphin/`: PAD, SI, CARD, AR / ARQ, VI)
    - OPGA-specific engine or CRI middleware behaviour → OPGA HLE in `runtime/src/hle/opga/`
    - wrong lifted instruction → translator + a translator test
-6. **Prove it.** Rerun the failing check; it passes now. After any rebind change, `check-bindings.mjs` must exit 0.
+6. **Prove it.** Rerun the failing check; it passes now. After any rebind or HLE-registration change,
+   `check-sites.mjs` must exit 0 (a moved or new registration also needs its `sites.toml` row; in phase 0
+   `translator emit-sites` writes the file from the macros).
    Mark the ledger point done with the command and result, then spawn `opga-verifier` with the id.
 7. **Record.**
    - `node programs/Recomp/tools/status.mjs` (metrics block), then edit STATUS.md: milestone state, new current
