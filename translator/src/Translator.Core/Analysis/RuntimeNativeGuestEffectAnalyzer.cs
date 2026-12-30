@@ -101,7 +101,7 @@ public static class RuntimeNativeGuestEffectAnalyzer
         }
     }
 
-    private sealed record FunctionDefinition(string ReturnRepresentation, string Arguments, string Body, string ContextName);
+    internal sealed record FunctionDefinition(string ReturnRepresentation, string Arguments, string Body, string ContextName);
 
     private static bool TryAnalyzeRegisteredFunction(
         string source,
@@ -275,7 +275,7 @@ public static class RuntimeNativeGuestEffectAnalyzer
         return (true, false);
     }
 
-    private static bool TryParseStubTail(string tail, bool isVoid, out string returnType, out string arguments)
+    internal static bool TryParseStubTail(string tail, bool isVoid, out string returnType, out string arguments)
     {
         returnType = "void";
         arguments = string.Empty;
@@ -295,7 +295,7 @@ public static class RuntimeNativeGuestEffectAnalyzer
         return true;
     }
 
-    private static bool TryExtractFunction(string source, string symbol, out FunctionDefinition definition)
+    internal static bool TryExtractFunction(string source, string symbol, out FunctionDefinition definition)
     {
         var regex = new Regex($@"(?:extern\s+\""C\""\s+)?(?<return>[A-Za-z_][A-Za-z0-9_:<>\s*&]*?)\b{Regex.Escape(symbol)}\s*\((?<args>[^)]*)\)\s*(?:noexcept\s*)?\{{", RegexOptions.CultureInvariant);
         foreach (Match match in regex.Matches(source))
@@ -316,7 +316,7 @@ public static class RuntimeNativeGuestEffectAnalyzer
         return false;
     }
 
-    private static GuestAbiContract CompleteContextContract(GuestCallBoundaryFlags extra = GuestCallBoundaryFlags.None) =>
+    internal static GuestAbiContract CompleteContextContract(GuestCallBoundaryFlags extra = GuestCallBoundaryFlags.None) =>
         new(uint.MaxValue, uint.MaxValue, (1u << 3) | (1u << 4),
             uint.MaxValue, uint.MaxValue, 1u << 1,
             byte.MaxValue, byte.MaxValue, true, true, true, true, true, true,
