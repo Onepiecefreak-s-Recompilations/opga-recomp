@@ -129,7 +129,15 @@ public sealed record SitesManifest(int Schema, IReadOnlyList<SiteRow> Sites)
 
     public static SitesManifest Parse(string text, string sourceName = "sites.toml")
     {
-        var document = SitesToml.Parse(text, sourceName);
+        TomlTable document;
+        try
+        {
+            document = SitesToml.Parse(text, sourceName);
+        }
+        catch (TomlException ex)
+        {
+            throw new InvalidDataException(ex.Message, ex);
+        }
         var errors = new List<string>();
         void Fail(int line, string message) => errors.Add($"{sourceName}:{line}: {message}");
 

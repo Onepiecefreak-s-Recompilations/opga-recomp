@@ -306,6 +306,8 @@ public sealed class SitesManifestTests
     [Fact]
     public void TomlSyntaxErrorsSurfaceAsFormatErrors()
     {
-        Assert.Throws<TomlException>(() => SitesManifest.Parse("schema = 1\n[[site]\n"));
+        var error = Assert.Throws<InvalidDataException>(() => SitesManifest.Parse("schema = 1\n[[site]\n"));
+        Assert.IsType<TomlException>(error.InnerException);
+        Assert.StartsWith("sites.toml:2:", error.Message);
     }
 }

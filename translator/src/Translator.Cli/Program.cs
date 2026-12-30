@@ -64,8 +64,8 @@ var canonicalIrStore = new CanonicalIrStore();
 // recursive ABI cache in one stable pass.
 var inferredGuestAbi = new Lazy<InferredGuestFunctionAbiProvider>(() =>
     new InferredGuestFunctionAbiProvider(image.Value, canonicalIrStore));
-var runtimeNativeIndex = new Lazy<RuntimeNativeIndex>(() => RuntimeNativeIndexBuilder.Resolve(
-    RequireProject().Runtime.NativeRegistrationRoot, RequireProject().Runtime.NativeIndex, Console.Error));
+var runtimeNativeIndex = new Lazy<RuntimeNativeIndex>(() => WithSites(RuntimeNativeIndexBuilder.Resolve(
+    RequireProject().Runtime.NativeRegistrationRoot, RequireProject().Runtime.NativeIndex, Console.Error)));
 // Void-stub signatures are only trusted as declared guest ABIs when the stub
 // lives under runtime.native_abi_directories (the vetted set); everywhere else
 // the C++ signature is documentation and the inferred ABI stays authoritative.
@@ -166,7 +166,7 @@ int RunEmitBuildShards()
             : Path.GetFullPath(nativeIndexOption);
         if (!Directory.Exists(nativeSourcePath) && !File.Exists(nativeIndexPath))
             throw new DirectoryNotFoundException(nativeSourcePath);
-        var nativeIndex = RuntimeNativeIndexBuilder.Resolve(nativeSourcePath, nativeIndexPath, Console.Error);
+        var nativeIndex = WithSites(RuntimeNativeIndexBuilder.Resolve(nativeSourcePath, nativeIndexPath, Console.Error));
         var result = TranslatedBuildShardEmitter.Emit(new TranslatedBuildShardOptions(
             Path.GetFullPath(baseMetadata),
             Path.GetFullPath(baseFunctions),
@@ -228,6 +228,19 @@ int RunEmitNativeIndex()
     Console.WriteLine($"  registrations/void-stub ABIs/effects: {index.Registrations.Length:N0}/{index.VoidStubAbis.Length:N0}/{index.Effects.Length:N0}");
     Console.WriteLine($"  source digest: {digest}");
     return 0;
+}
+
+// The project's sites.toml, when it names one, replaces the regex scan of the runtime sources as the translator's
+// native index. Phase 0 keeps both: the rows must equal the registration macros (a difference names the rows and
+// fails the run), so codegen does not change (docs/mod-system-phase0.md step 3).
+RuntimeNativeIndex WithSites(RuntimeNativeIndex scan)
+{
+    if (project?.Runtime.Sites is not { } sitesPath)
+        return scan;
+    if (!File.Exists(sitesPath))
+        throw new InvalidDataException($"runtime.sites names {sitesPath}, which does not exist.");
+    return Translator.Core.Sites.SitesNativeIndex.Resolve(
+        Translator.Core.Sites.SitesManifest.Load(sitesPath), scan, sitesPath);
 }
 
 // Mod system phase 0, step 2: the initial sites.toml from the registration macros (temporary, goes with them).
