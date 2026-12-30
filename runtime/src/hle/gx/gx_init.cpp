@@ -89,7 +89,7 @@ extern "C" uint32_t GX__Init_8016b850(uint32_t fifoBase, uint32_t fifoSize)
 
     return kFifoObjAddr;
 }
-PPC_NATIVE_OVERRIDE(80210A14 /*mkw:8016B850*/, GX__Init_8016b850, uint32_t, (uint32_t fifoBase, uint32_t fifoSize), (fifoBase, fifoSize));
+OPGA_PLATFORM(0x80210A14 /*mkw:8016B850*/, GX__Init_8016b850);
 
 // ============================================================================
 // FIFO Management
@@ -98,10 +98,10 @@ PPC_NATIVE_OVERRIDE(80210A14 /*mkw:8016B850*/, GX__Init_8016b850, uint32_t, (uin
 extern "C" void GX__InitFifoBase_8016c7c8(uint32_t fa, uint32_t ba, uint32_t s) { GXInitFifoBase((GXFifoObj*)GuestToHostPtr(fa, sizeof(GXFifoObj)), GuestToHostPtr(ba, s), s); }
 
 extern "C" void GX__SetCPUFifo_8016c94c(uint32_t fa) { GX_SYNC_INLINE(); GXSetCPUFifo((GXFifoObj*)GuestToHostPtr(fa, sizeof(GXFifoObj))); }
-PPC_NATIVE_OVERRIDE_VOID(80211B68 /*mkw:8016C94C*/, GX__SetCPUFifo_8016c94c, (uint32_t fa), (fa));
+OPGA_PLATFORM(0x80211B68 /*mkw:8016C94C*/, GX__SetCPUFifo_8016c94c);
 
 extern "C" void GX__SetGPFifo_8016cb2c(uint32_t fa) { GX_SYNC_INLINE(); GXSetGPFifo((GXFifoObj*)GuestToHostPtr(fa, sizeof(GXFifoObj))); }
-PPC_NATIVE_OVERRIDE_VOID(80211C90 /*mkw:8016CB2C*/, GX__SetGPFifo_8016cb2c, (uint32_t fa), (fa));
+OPGA_PLATFORM(0x80211C90 /*mkw:8016CB2C*/, GX__SetGPFifo_8016cb2c);
 
 // No __GXSaveFifo / GXGetCPUFifo(fifo) HLE: GOQEAF has no __GXSaveFifo (GXSetGPFifo ends with blr at 80211E2C and
 // GXSetBreakPtCallback starts at 80211E30), and its GXGetCPUFifo (8021209C) is the GameCube form that takes no
@@ -156,7 +156,7 @@ extern "C" void __GX__PEInit_8016ee14()
         }
     } catch (const ::Memory::AccessViolation&) {}
 }
-PPC_NATIVE_OVERRIDE_VOID(80213880 /*mkw:8016EE14*/, __GX__PEInit_8016ee14, (), ());
+OPGA_PLATFORM(0x80213880 /*mkw:8016EE14*/, __GX__PEInit_8016ee14);
 
 // ============================================================================
 // Display List Recording
@@ -174,4 +174,4 @@ extern "C" void GX__Flush_8016e654() {
     GX_DEFER_CALL0(GX__Flush_8016e654);
     GXFlush();
 }
-PPC_NATIVE_OVERRIDE_VOID(802130C0 /*mkw:8016E654*/, GX__Flush_8016e654, (), ());
+OPGA_PLATFORM(0x802130C0 /*mkw:8016E654*/, GX__Flush_8016e654);

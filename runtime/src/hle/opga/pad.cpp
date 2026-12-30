@@ -351,7 +351,7 @@ extern "C" uint32_t PAD__Init_HLE()
     });
     return ok ? 1u : 0u;
 }
-PPC_NATIVE_OVERRIDE(80205C2C, PAD__Init_HLE, uint32_t, (), ());
+OPGA_PLATFORM(0x80205C2C, PAD__Init_HLE);
 
 // u32 PADRead(PADStatus status[4]): returns the motor-support bits.
 extern "C" uint32_t PAD__Read_HLE(uint32_t statusArray)
@@ -430,7 +430,7 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusArray)
     }
     return motorBits;
 }
-PPC_NATIVE_OVERRIDE(80205D7C, PAD__Read_HLE, uint32_t, (uint32_t statusArray), (statusArray));
+OPGA_PLATFORM(0x80205D7C, PAD__Read_HLE);
 
 // void PADControlMotor(s32 chan, u32 command)
 extern "C" void PAD__ControlMotor_HLE(uint32_t chan, uint32_t command)
@@ -439,16 +439,16 @@ extern "C" void PAD__ControlMotor_HLE(uint32_t chan, uint32_t command)
     if (!g_rumbleEnabled.load(std::memory_order_relaxed) && command == PAD_MOTOR_RUMBLE) command = PAD_MOTOR_STOP;
     PADControlMotor(chan, command);
 }
-PPC_NATIVE_OVERRIDE_VOID(8020607C, PAD__ControlMotor_HLE, (uint32_t chan, uint32_t command), (chan, command));
+OPGA_PLATFORM(0x8020607C, PAD__ControlMotor_HLE);
 
 extern "C" uint32_t PAD__Reset_HLE(uint32_t mask)
 {
     return PADReset(mask) ? 1u : 0u;
 }
-PPC_NATIVE_OVERRIDE(80205A08, PAD__Reset_HLE, uint32_t, (uint32_t mask), (mask));
+OPGA_PLATFORM(0x80205A08, PAD__Reset_HLE);
 
 extern "C" uint32_t PAD__Recalibrate_HLE(uint32_t mask)
 {
     return PADRecalibrate(mask) ? 1u : 0u;
 }
-PPC_NATIVE_OVERRIDE(80205B18, PAD__Recalibrate_HLE, uint32_t, (uint32_t mask), (mask));
+OPGA_PLATFORM(0x80205B18, PAD__Recalibrate_HLE);

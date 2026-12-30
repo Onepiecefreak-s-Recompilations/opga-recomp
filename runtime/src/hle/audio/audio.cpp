@@ -136,7 +136,7 @@ extern "C" void OSInitAudioSystem_801A1358()
     }
 }
 
-PPC_NATIVE_OVERRIDE_VOID(801F67C0 /*mkw:801A1358*/, OSInitAudioSystem_801A1358, (), ());
+OPGA_PLATFORM(0x801F67C0 /*mkw:801A1358*/, OSInitAudioSystem_801A1358);
 
 extern "C" void OSStopAudioSystem_801A1520()
 {
@@ -150,7 +150,7 @@ extern "C" void OSStopAudioSystem_801A1520()
     AxDspHle::Stop();
 }
 
-PPC_NATIVE_OVERRIDE_VOID(801F697C /*mkw:801A1520*/, OSStopAudioSystem_801A1520, (), ());
+OPGA_PLATFORM(0x801F697C /*mkw:801A1520*/, OSStopAudioSystem_801A1520);
 
 
 
@@ -183,7 +183,7 @@ extern "C" void AIInit_801240b0(uint32_t callback_stack_switch)
     }
 }
 
-PPC_NATIVE_OVERRIDE_VOID(80206ED4 /*mkw:801240B0*/, AIInit_801240b0, (uint32_t callback_stack_switch), (callback_stack_switch));
+OPGA_PLATFORM(0x80206ED4 /*mkw:801240B0*/, AIInit_801240b0);
 
 // GOQEAF has no AICheckInit, AIStopDMA, AIGetDMABytesLeft, AIGetDMAStartAddr or AIGetDMALength (dead-stripped):
 // AIStartDMA 80206ba4 ends at 80206bb8 and the next function is AISetStreamPlayState 80206bbc.
@@ -194,7 +194,7 @@ extern "C" void DSPInit_8015d444()
     RT_LOG(RT_TAG_AUDIO) << "DSPInit_8015d444 called: DSP hardware boundary initialized (HLE)" << std::endl;
 }
 
-PPC_NATIVE_OVERRIDE_VOID(8020935C /*mkw:8015D444*/, DSPInit_8015d444, (), ());
+OPGA_PLATFORM(0x8020935C /*mkw:8015D444*/, DSPInit_8015d444);
 
 // GOQEAF has no DSPCheckInit, DSPCancelTask or DSPAssertTask (dead-stripped): DSPInit 8020935c ends at 8020941c,
 // DSPAddTask starts at 80209420, and after it (ends 8020948c) come __DSP_debug_printf 80209490 and __DSPHandler
@@ -204,7 +204,7 @@ extern "C" uint32_t DSPAddTask_8015d50c(uint32_t task_ptr)
 {
     return AxDspHle::AddTask(task_ptr);
 }
-REGISTER_NATIVE_FUNCTION(0x80209420 /*mkw:8015D50C*/, DSPAddTask_8015d50c);
+OPGA_PLATFORM(0x80209420 /*mkw:8015D50C*/, DSPAddTask_8015d50c);
 
 extern "C" void __DSP_boot_task_8015dc60(uint32_t task_ptr)
 {
@@ -213,7 +213,7 @@ extern "C" void __DSP_boot_task_8015dc60(uint32_t task_ptr)
               << std::hex << task_ptr << std::dec << std::endl;
 }
 
-PPC_NATIVE_OVERRIDE_VOID(80209AA4 /*mkw:8015DC60*/, __DSP_boot_task_8015dc60, (uint32_t task_ptr), (task_ptr));
+OPGA_PLATFORM(0x80209AA4 /*mkw:8015DC60*/, __DSP_boot_task_8015dc60);
 
 
 // GOQEAF has no AX library (no "Dolphin SDK - AX" banner, so no __AXOutInitDSP): DSPAddTask 80209420 is called only
@@ -230,7 +230,7 @@ extern "C" void AIInitDMA_80123fcc(uint32_t start_addr, uint32_t length)
     g_ai.bytesLeft = g_ai.length;
 }
 
-PPC_NATIVE_OVERRIDE_VOID(80206B1C /*mkw:80123FCC*/, AIInitDMA_80123fcc, (uint32_t start_addr, uint32_t length), (start_addr, length));
+OPGA_PLATFORM(0x80206B1C /*mkw:80123FCC*/, AIInitDMA_80123fcc);
 
 
 
@@ -248,7 +248,7 @@ extern "C" uint32_t AIRegisterDMACallback_80123f88(uint32_t callback)
     }
     return old_callback;
 }
-PPC_NATIVE_OVERRIDE(80206AD8 /*mkw:80123F88*/, AIRegisterDMACallback_80123f88, uint32_t, (uint32_t callback), (callback));
+OPGA_PLATFORM(0x80206AD8 /*mkw:80123F88*/, AIRegisterDMACallback_80123f88);
 
 // AIStartDMA toggles the AI DMA control register on hardware. Keep the guest-visible
 // DMA state here and let the VI tick advance the hardware boundary.
@@ -266,7 +266,7 @@ extern "C" void AIStartDMA_80124048()
     }
 }
 
-PPC_NATIVE_OVERRIDE_VOID(80206BA4 /*mkw:80124048*/, AIStartDMA_80124048, (), ());
+OPGA_PLATFORM(0x80206BA4 /*mkw:80124048*/, AIStartDMA_80124048);
 
 extern "C" uint32_t AIGetDSPSampleRate_8012409c()
 {
@@ -274,31 +274,31 @@ extern "C" uint32_t AIGetDSPSampleRate_8012409c()
     // SDK AIGetDSPSampleRate returns AIDFR^1: 0 for 32 kHz, 1 for 48 kHz.
     return (g_ai.sampleRate == 48000u) ? 1u : 0u;
 }
-PPC_NATIVE_OVERRIDE(80206D84 /*mkw:8012409C*/, AIGetDSPSampleRate_8012409c, uint32_t, (), ());
+OPGA_PLATFORM(0x80206D84 /*mkw:8012409C*/, AIGetDSPSampleRate_8012409c);
 
 extern "C" void DSPSendMailToDSP_8015d430(uint32_t mail)
 {
     AxDspHle::SendMailToDSP(mail);
 }
-PPC_NATIVE_OVERRIDE_VOID(80209348 /*mkw:8015D430*/, DSPSendMailToDSP_8015d430, (uint32_t mail), (mail));
+OPGA_PLATFORM(0x80209348 /*mkw:8015D430*/, DSPSendMailToDSP_8015d430);
 
 extern "C" uint32_t DSPCheckMailToDSP_8015d3fc()
 {
     return AxDspHle::CheckMailToDSP();
 }
-PPC_NATIVE_OVERRIDE(80209310 /*mkw:8015D3FC*/, DSPCheckMailToDSP_8015d3fc, uint32_t, (), ());
+OPGA_PLATFORM(0x80209310 /*mkw:8015D3FC*/, DSPCheckMailToDSP_8015d3fc);
 
 extern "C" uint32_t DSPCheckMailFromDSP_8015d40c()
 {
     return AxDspHle::CheckMailFromDSP();
 }
-REGISTER_NATIVE_FUNCTION(0x80209320 /*mkw:8015D40C*/, DSPCheckMailFromDSP_8015d40c);
+OPGA_PLATFORM(0x80209320 /*mkw:8015D40C*/, DSPCheckMailFromDSP_8015d40c);
 
 extern "C" uint32_t DSPReadMailFromDSP_8015d41c()
 {
     return AxDspHle::ReadMailFromDSP();
 }
-REGISTER_NATIVE_FUNCTION(0x80209330 /*mkw:8015D41C*/, DSPReadMailFromDSP_8015d41c);
+OPGA_PLATFORM(0x80209330 /*mkw:8015D41C*/, DSPReadMailFromDSP_8015d41c);
 
 // Each delivered block runs the AI DMA callback and deferred AX task callbacks before the
 // next block, preserving the SoundThread/DSP interleave order real hardware provides.

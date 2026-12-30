@@ -108,6 +108,18 @@ the macros' rows to another file. Exit 0 when the rows agree.
    the freeze. `runtime/tests/sites_tests.cpp` (ctest `opga_sites_tests`) covers the layer against a fake registry.
 6. **Port the 226 platform registrations (M, parallel by directory).** Codemod to `OPGA_PLATFORM`; verify link, ctest,
    m6-m9, controls-check, exit-save-check.
+   As built: one codemod over 31 files of `runtime/src/hle`: 214 `PPC_NATIVE_OVERRIDE[_VOID]` and 7
+   `REGISTER_NATIVE_FUNCTION` lines became `OPGA_PLATFORM(0xADDRESS, fn)`, `OSFatal`'s `REGISTER_NATIVE_FUNCTION_AS` and
+   the 4 `hle/opga/dvd.cpp` `REGISTER_NATIVE_WRAPPER_AS` lines `OPGA_PLATFORM_BASE` (the wrappers call
+   `Sites::Base(mods::site::sdk_DVD...)` instead of `NextTranslation`). None sat inside a namespace. The translator now
+   reads each provider's own definition for its effects instead of the macro's argument list; the two agreed on 225 of
+   226 (same register classes, return kind and `CpuContext*` name). `LCQueueWait_HLE_801a1988(CpuContext*)` had an
+   unnamed context parameter, which would have read as a typed r3 argument, so it is named (`[[maybe_unused]]
+   CpuContext* ctx`) and its contract stays the empty precise one. `sites.toml` is unchanged: its `signature` fields
+   keep the guest prototypes the old argument lists documented, so `emit-sites` lists 19 `~ signature` rows (a
+   hand-written field; 0 rows missing, 0 extra). With no `PPC_NATIVE_OVERRIDE_VOID` left the scan has no void-stub ABIs
+   (they were only read for the empty `native_abi_directories`). `generated/` differs from step 0 only in
+   `shards.cmake` (+1 line) and `sites/sites_table.cpp` (the 226 rows link their `opga_platform_0x...` provider).
 7. **Hook Hub (L, parallel with 6).** `runtime/include/mods/hook_hub.h`, `runtime/src/mods/hook_hub.cpp`, points in
    `runtime/src/mods/points/<group>.cpp`; kinds event / filter / phased filter / veto / provider / list; tiers; freeze;
    host tests `hook_hub_tests.cpp`.

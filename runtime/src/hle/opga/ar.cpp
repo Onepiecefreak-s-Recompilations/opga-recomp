@@ -141,21 +141,18 @@ extern "C" uint32_t ARInit_HLE_80207514(uint32_t stackIndexAddr, uint32_t numEnt
     Memory::Write32(kArInitFlag, 1);
     return kArStackStart;
 }
-PPC_NATIVE_OVERRIDE(80207514, ARInit_HLE_80207514, uint32_t, (uint32_t stackIndexAddr, uint32_t numEntries),
-                    (stackIndexAddr, numEntries));
+OPGA_PLATFORM(0x80207514, ARInit_HLE_80207514);
 
 // void ARStartDMA(u32 type, u32 mainmem_addr, u32 aram_addr, u32 length)
 extern "C" void ARStartDMA_HLE_80207424(uint32_t type, uint32_t mainAddress, uint32_t aramAddress, uint32_t length) {
     if (Transfer(type, mainAddress, aramAddress, length)) LogTransfer("ARStartDMA", type, mainAddress, aramAddress, length);
     InvokeGuestCallback(Memory::Read32(kArCallback), false, 0);
 }
-PPC_NATIVE_OVERRIDE_VOID(80207424, ARStartDMA_HLE_80207424,
-                         (uint32_t type, uint32_t mainAddress, uint32_t aramAddress, uint32_t length),
-                         (type, mainAddress, aramAddress, length));
+OPGA_PLATFORM(0x80207424, ARStartDMA_HLE_80207424);
 
 // u32 ARGetDMAStatus(void)
 extern "C" uint32_t ARGetDMAStatus_HLE_802073e8() { return 0; }
-PPC_NATIVE_OVERRIDE(802073E8, ARGetDMAStatus_HLE_802073e8, uint32_t, (), ());
+OPGA_PLATFORM(0x802073E8, ARGetDMAStatus_HLE_802073e8);
 
 // void ARQPostRequest(ARQRequest* request, u32 owner, u32 type, u32 priority, u32 source, u32 dest, u32 length,
 //                     ARQCallback callback)
@@ -179,10 +176,7 @@ extern "C" void ARQPostRequest_HLE_802090c4(uint32_t request, uint32_t owner, ui
     if (Transfer(type, mainAddress, aramAddress, length)) LogTransfer("ARQPostRequest", type, mainAddress, aramAddress, length);
     InvokeGuestCallback(callback, true, request);
 }
-PPC_NATIVE_OVERRIDE_VOID(802090C4, ARQPostRequest_HLE_802090c4,
-                         (uint32_t request, uint32_t owner, uint32_t type, uint32_t priority, uint32_t source,
-                          uint32_t dest, uint32_t length, uint32_t callback),
-                         (request, owner, type, priority, source, dest, length, callback));
+OPGA_PLATFORM(0x802090C4, ARQPostRequest_HLE_802090c4);
 
 // Host view of ARAM for the GameCube AX mixer (hle/audio/ax_gc.cpp): the DSP accelerator reads voice samples from it.
 extern "C" uint8_t* OPGA_AramHost(uint32_t* size)

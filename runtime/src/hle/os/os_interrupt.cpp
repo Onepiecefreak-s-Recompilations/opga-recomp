@@ -386,15 +386,15 @@ extern "C" uint32_t SetInterruptMask_801a66e0(uint32_t mask, uint32_t enable)
     return 0;
 }
 
-PPC_NATIVE_OVERRIDE(801FA238 /*mkw:801A65AC*/, OS__DisableInterrupts_801a65ac, int32_t, (), ());
-PPC_NATIVE_OVERRIDE(801FA24C /*mkw:801A65C0*/, OSEnableInterrupts_Guest_801a65c0, int32_t, (), ());
-PPC_NATIVE_OVERRIDE(801FA260 /*mkw:801A65D4*/, OSRestoreInterrupts_Guest_801a65d4, int32_t, (int32_t level), (level));
-PPC_NATIVE_OVERRIDE(801FA2B4 /*mkw:801A661C*/, OS____InterruptInit_801a661c, uint32_t, (uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6, uint32_t r7, uint32_t r8), (r3, r4, r5, r6, r7, r8));
-PPC_NATIVE_OVERRIDE(801FA328 /*mkw:801A66E0*/, SetInterruptMask_801a66e0, uint32_t, (uint32_t mask, uint32_t enable), (mask, enable));
-PPC_NATIVE_OVERRIDE(801F5BB8 /*mkw:801A00E0*/, OS__ExceptionInit_801a00e0, uint32_t, (uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6, uint32_t r7, uint32_t r8, uint32_t r20), (r3, r4, r5, r6, r7, r8, r20));
-PPC_NATIVE_OVERRIDE(8022ECC4 /*mkw:80168FA0*/, EXIInit_80168fa0, uint32_t, (), ());
-REGISTER_NATIVE_FUNCTION(0x801FA284 /*mkw:801A65F8*/, __OSSetInterruptHandler_801a65f8_hle);
-REGISTER_NATIVE_FUNCTION(0x801FA688 /*mkw:801A69BC*/, __OSUnmaskInterrupts_801a69bc_hle);
+OPGA_PLATFORM(0x801FA238 /*mkw:801A65AC*/, OS__DisableInterrupts_801a65ac);
+OPGA_PLATFORM(0x801FA24C /*mkw:801A65C0*/, OSEnableInterrupts_Guest_801a65c0);
+OPGA_PLATFORM(0x801FA260 /*mkw:801A65D4*/, OSRestoreInterrupts_Guest_801a65d4);
+OPGA_PLATFORM(0x801FA2B4 /*mkw:801A661C*/, OS____InterruptInit_801a661c);
+OPGA_PLATFORM(0x801FA328 /*mkw:801A66E0*/, SetInterruptMask_801a66e0);
+OPGA_PLATFORM(0x801F5BB8 /*mkw:801A00E0*/, OS__ExceptionInit_801a00e0);
+OPGA_PLATFORM(0x8022ECC4 /*mkw:80168FA0*/, EXIInit_80168fa0);
+OPGA_PLATFORM(0x801FA284 /*mkw:801A65F8*/, __OSSetInterruptHandler_801a65f8_hle);
+OPGA_PLATFORM(0x801FA688 /*mkw:801A69BC*/, __OSUnmaskInterrupts_801a69bc_hle);
 
 // OS____MaskInterrupts (0x801a693c): stubbed out because its verification loop reads MMIO
 // registers we don't emulate, which would spin forever.
@@ -425,7 +425,7 @@ extern "C" uint32_t OS____MaskInterrupts_801a693c(uint32_t mask, uint32_t unmask
     return old_mask;
 }
 
-PPC_NATIVE_OVERRIDE(801FA600 /*mkw:801A693C*/, OS____MaskInterrupts_801a693c, uint32_t, (uint32_t mask, uint32_t unmask), (mask, unmask));
+OPGA_PLATFORM(0x801FA600 /*mkw:801A693C*/, OS____MaskInterrupts_801a693c);
 
 // ----------------------------------------------------------------------------
 // EXISelect / EXIDeselect - HLE Stubs (0x801689d0 / 0x80168b00)
@@ -462,8 +462,8 @@ extern "C" uint32_t EXISelect_801689d0(uint32_t channel, uint32_t device, uint32
 EXI_CHANNEL_STUB(EXIDeselect_80168b00, 10, "channel=")
 
 // Register the functions
-PPC_NATIVE_OVERRIDE(8022E6D8 /*mkw:801689D0*/, EXISelect_801689d0, uint32_t, (uint32_t channel, uint32_t device, uint32_t frequency), (channel, device, frequency));
-PPC_NATIVE_OVERRIDE(8022E804 /*mkw:80168B00*/, EXIDeselect_80168b00, uint32_t, (uint32_t channel), (channel));
+OPGA_PLATFORM(0x8022E6D8 /*mkw:801689D0*/, EXISelect_801689d0);
+OPGA_PLATFORM(0x8022E804 /*mkw:80168B00*/, EXIDeselect_80168b00);
 
 // ----------------------------------------------------------------------------
 // SetExiInterruptMask (0x80167e78): stubbed no-op, our fake EXI devices need no interrupt masking.
@@ -477,7 +477,7 @@ extern "C" void SetExiInterruptMask_80167e78(uint32_t channel, uint32_t exi_stru
 }
 
 // Register the function
-PPC_NATIVE_OVERRIDE_VOID(8022DA7C /*mkw:80167E78*/, SetExiInterruptMask_80167e78, (uint32_t channel, uint32_t exi_struct_ptr), (channel, exi_struct_ptr));
+OPGA_PLATFORM(0x8022DA7C /*mkw:80167E78*/, SetExiInterruptMask_80167e78);
 
 // ----------------------------------------------------------------------------
 // EXI Transaction Stubs (Imm, Dma, Sync, Unlock)
@@ -564,10 +564,10 @@ EXI_CHANNEL_STUB(EXIUnlock_80169260, 5, "chan=")
 // OSSetPowerCallback HLE removed: the power-button / STM API is RVL-only. GOQEAF has no PowerCallback function and no
 // Hollywood register access at all (no lis 0xCD00 anywhere in main.dol), so __OSDefaultPowerCallback and its SDA globals do not exist.
 
-PPC_NATIVE_OVERRIDE(8022DB70 /*mkw:80167F68*/, EXIImm_80167f68, uint32_t, (uint32_t channel, uint32_t buffer, uint32_t length, uint32_t type, uint32_t callback), (channel, buffer, length, type, callback));
-PPC_NATIVE_OVERRIDE(8022DE6C /*mkw:80168288*/, EXIDma_80168288, uint32_t, (uint32_t channel, uint32_t buffer, uint32_t length, uint32_t type, uint32_t callback), (channel, buffer, length, type, callback));
-PPC_NATIVE_OVERRIDE(8022DF58 /*mkw:80168380*/, EXISync_80168380, uint32_t, (uint32_t channel), (channel));
-PPC_NATIVE_OVERRIDE(8022EF8C /*mkw:80169260*/, EXIUnlock_80169260, uint32_t, (uint32_t channel), (channel));
+OPGA_PLATFORM(0x8022DB70 /*mkw:80167F68*/, EXIImm_80167f68);
+OPGA_PLATFORM(0x8022DE6C /*mkw:80168288*/, EXIDma_80168288);
+OPGA_PLATFORM(0x8022DF58 /*mkw:80168380*/, EXISync_80168380);
+OPGA_PLATFORM(0x8022EF8C /*mkw:80169260*/, EXIUnlock_80169260);
 
 // IPCWriteReg / IPCReadReg / IPCCltInit HLEs removed: IPC (Broadway <-> IOS) is Wii-only. GOQEAF has no IPC library and
 // never addresses the Hollywood IPC registers (no lis 0xCD00 in main.dol; the SDK MMIO it uses is 0xCC00xxxx, e.g.

@@ -330,7 +330,7 @@ extern "C" void OSSetAlarm_HLE_801a0870(CpuContext* ctx)
 
     OS__RestoreInterrupts_801a65d4(level);
 }
-PPC_NATIVE_OVERRIDE_VOID(801F62D0 /*mkw:801A0870*/, OSSetAlarm_HLE_801a0870, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x801F62D0 /*mkw:801A0870*/, OSSetAlarm_HLE_801a0870);
 
 extern "C" void OS_HLE_ProcessAlarms(int maxToProcess)
 {

@@ -53,7 +53,7 @@ extern "C" void GX__ClearVtxDesc_8016dc34() {
     // GXClearVtxDesc resets descriptors only; array base/stride state persists.
     GXClearVtxDesc();
 }
-PPC_NATIVE_OVERRIDE_VOID(80212780 /*mkw:8016DC34*/, GX__ClearVtxDesc_8016dc34, (), ());
+OPGA_PLATFORM(0x80212780 /*mkw:8016DC34*/, GX__ClearVtxDesc_8016dc34);
 
 extern "C" void GX__SetVtxDesc_8016d3a4(uint32_t a, uint32_t t) {
     GX_DEFER_CALL(GX__SetVtxDesc_8016d3a4, a, t);
@@ -68,7 +68,7 @@ extern "C" void GX__SetVtxDesc_8016d3a4(uint32_t a, uint32_t t) {
     if(IsMatrixIndexAttr((GXAttr)attr)) return;
     GXSetVtxDesc((GXAttr)a, (t==GX_INDEX8||t==GX_INDEX16)?GX_DIRECT:(GXAttrType)t);
 }
-PPC_NATIVE_OVERRIDE_VOID(802120AC /*mkw:8016D3A4*/, GX__SetVtxDesc_8016d3a4, (uint32_t a, uint32_t t), (a, t));
+OPGA_PLATFORM(0x802120AC /*mkw:8016D3A4*/, GX__SetVtxDesc_8016d3a4);
 
 extern "C" void GX__SetVtxDescv_8016d608(uint32_t la) {
     if(!la) return; uint32_t p=la;
@@ -83,7 +83,7 @@ extern "C" void GX__SetVtxDescv_8016d608(uint32_t la) {
         for (const auto& [a, t] : list) GX__SetVtxDesc_8016d3a4(a, t);
     });
 }
-PPC_NATIVE_OVERRIDE_VOID(80212318 /*mkw:8016D608*/, GX__SetVtxDescv_8016d608, (uint32_t la), (la));
+OPGA_PLATFORM(0x80212318 /*mkw:8016D608*/, GX__SetVtxDescv_8016d608);
 
 // No GXGetVtxDesc / GXGetVtxDescv HLE: GOQEAF does not link them (__GXCalculateVLim ends at 8021277C and
 // GXClearVtxDesc starts at 80212780).
@@ -113,7 +113,7 @@ extern "C" void GX__SetVtxAttrFmt_8016dc68(uint32_t vf, uint32_t a, uint32_t c, 
     }
     GXSetVtxAttrFmt((GXVtxFmt)vf, (GXAttr)a, (GXCompCnt)c, (GXCompType)t, (u8)fr);
 }
-PPC_NATIVE_OVERRIDE_VOID(802127B8 /*mkw:8016DC68*/, GX__SetVtxAttrFmt_8016dc68, (uint32_t vf, uint32_t a, uint32_t c, uint32_t t, uint32_t fr), (vf, a, c, t, fr));
+OPGA_PLATFORM(0x802127B8 /*mkw:8016DC68*/, GX__SetVtxAttrFmt_8016dc68);
 
 extern "C" void GX__SetVtxAttrFmtv_8016de08(uint32_t vf, uint32_t la) {
     if(!la) return; uint32_t p=la;
@@ -128,7 +128,7 @@ extern "C" void GX__SetVtxAttrFmtv_8016de08(uint32_t vf, uint32_t la) {
         for (const auto& [a, c, t, fr] : list) GX__SetVtxAttrFmt_8016dc68(vf, a, c, t, fr);
     });
 }
-PPC_NATIVE_OVERRIDE_VOID(80212A14 /*mkw:8016DE08*/, GX__SetVtxAttrFmtv_8016de08, (uint32_t vf, uint32_t la), (vf, la));
+OPGA_PLATFORM(0x80212A14 /*mkw:8016DE08*/, GX__SetVtxAttrFmtv_8016de08);
 
 // No GXGetVtxAttrFmt / GXGetVtxAttrFmtv HLE: GOQEAF does not link them (__GXSetVAT ends at 80212D18 and GXSetArray
 // starts at 80212D1C).
@@ -146,7 +146,7 @@ extern "C" void GX__SetArray_8016e32c(uint32_t a, uint32_t ba, uint32_t str) {
     const uint32_t attr = CanonicalVtxAttr(a);
     if(attr<26){ g_hleGxState.vtxArray[attr].base=ba; g_hleGxState.vtxArray[attr].stride=str; }
 }
-PPC_NATIVE_OVERRIDE_VOID(80212D1C /*mkw:8016E32C*/, GX__SetArray_8016e32c, (uint32_t a, uint32_t ba, uint32_t str), (a, ba, str));
+OPGA_PLATFORM(0x80212D1C /*mkw:8016E32C*/, GX__SetArray_8016e32c);
 
 // No HLE at the MKWii GXSetArray jump-table label 8016E1C4: GOQEAF GXSetArray (80212D1C) is one function and is
 // bound above.
@@ -159,7 +159,7 @@ extern "C" void GX__SetNumTexGens_8016e5a4(uint32_t n) {
     GX_DEFER_CALL(GX__SetNumTexGens_8016e5a4, n);
     GXSetNumTexGens((u8)n);
 }
-PPC_NATIVE_OVERRIDE_VOID(80212FF0 /*mkw:8016E5A4*/, GX__SetNumTexGens_8016e5a4, (uint32_t n), (n));
+OPGA_PLATFORM(0x80212FF0 /*mkw:8016E5A4*/, GX__SetNumTexGens_8016e5a4);
 
 extern "C" void GX__SetTexCoordGen2_8016e37c(uint32_t dc, uint32_t f, uint32_t sp, uint32_t m, uint32_t n, uint32_t pm) {
     GX_DEFER_CALL(GX__SetTexCoordGen2_8016e37c, dc, f, sp, m, n, pm);
@@ -176,7 +176,7 @@ extern "C" void GX__SetTexCoordGen2_8016e37c(uint32_t dc, uint32_t f, uint32_t s
     }
     GXSetTexCoordGen2((GXTexCoordID)dc, (GXTexGenType)f, (GXTexGenSrc)sp, m, (GXBool)n, pm);
 }
-PPC_NATIVE_OVERRIDE_VOID(80212D70 /*mkw:8016E37C*/, GX__SetTexCoordGen2_8016e37c, (uint32_t dc, uint32_t f, uint32_t sp, uint32_t m, uint32_t n, uint32_t pm), (dc, f, sp, m, n, pm));
+OPGA_PLATFORM(0x80212D70 /*mkw:8016E37C*/, GX__SetTexCoordGen2_8016e37c);
 
 extern "C" void GX__EnableTexOffsets_8016f37c(uint32_t coord, uint32_t lineEnable, uint32_t pointEnable) {
     GX_DEFER_CALL(GX__EnableTexOffsets_8016f37c, coord, lineEnable, pointEnable);
@@ -184,19 +184,19 @@ extern "C" void GX__EnableTexOffsets_8016f37c(uint32_t coord, uint32_t lineEnabl
                        lineEnable ? GX_TRUE : GX_FALSE,
                        pointEnable ? GX_TRUE : GX_FALSE);
 }
-PPC_NATIVE_OVERRIDE_VOID(80213B4C /*mkw:8016F37C*/, GX__EnableTexOffsets_8016f37c, (uint32_t coord, uint32_t lineEnable, uint32_t pointEnable), (coord, lineEnable, pointEnable));
+OPGA_PLATFORM(0x80213B4C /*mkw:8016F37C*/, GX__EnableTexOffsets_8016f37c);
 
 extern "C" void GX__SetLineWidth_8016f314(uint32_t width, uint32_t texOffsets) {
     GX_DEFER_CALL(GX__SetLineWidth_8016f314, width, texOffsets);
     GXSetLineWidth(static_cast<u8>(width), static_cast<GXTexOffset>(texOffsets));
 }
-PPC_NATIVE_OVERRIDE_VOID(80213ACC /*mkw:8016F314*/, GX__SetLineWidth_8016f314, (uint32_t width, uint32_t texOffsets), (width, texOffsets));
+OPGA_PLATFORM(0x80213ACC /*mkw:8016F314*/, GX__SetLineWidth_8016f314);
 
 extern "C" void GX__SetPointSize_8016f348(uint32_t pointSize, uint32_t texOffsets) {
     GX_DEFER_CALL(GX__SetPointSize_8016f348, pointSize, texOffsets);
     GXSetPointSize(static_cast<u8>(pointSize), static_cast<GXTexOffset>(texOffsets));
 }
-PPC_NATIVE_OVERRIDE_VOID(80213B0C /*mkw:8016F348*/, GX__SetPointSize_8016f348, (uint32_t pointSize, uint32_t texOffsets), (pointSize, texOffsets));
+OPGA_PLATFORM(0x80213B0C /*mkw:8016F348*/, GX__SetPointSize_8016f348);
 
 // ============================================================================
 // Begin/End Drawing
@@ -266,7 +266,7 @@ static void GxBeginImpl(uint32_t t, uint32_t vf, uint32_t nv) {
     g_hleGxState.fifoPendingDrawBytes = 0;
     GxStream::PrepareImmediateDirectDraw();
 }
-PPC_NATIVE_OVERRIDE_VOID(80213974 /*mkw:8016F0F0*/, GX__Begin_8016f0f0, (uint32_t t, uint32_t vf, uint32_t nv), (t, vf, nv));
+OPGA_PLATFORM(0x80213974 /*mkw:8016F0F0*/, GX__Begin_8016f0f0);
 
 // No GXEnd / GXDrawSphere HLE: MKWii 80044B30 / 80048C30 are MKWii game-code copies of GXEnd, which is inline in
 // this SDK (no GXEnd body found in GOQEAF's GX range). GOQEAF does not link the GXDraw object (GXSetFieldMode ends

@@ -77,9 +77,9 @@ extern "C" void OS__SetCurrentContext_801a1e70(uint32_t contextAddr)
     }
 }
 
-PPC_NATIVE_OVERRIDE_VOID(801F75BC /*mkw:801A2098*/, OS__ClearContext_801a2098, (uint32_t contextAddr), (contextAddr));
-PPC_NATIVE_OVERRIDE_VOID(801F73C4 /*mkw:801A1E70*/, OS__SetCurrentContext_801a1e70, (uint32_t contextAddr), (contextAddr));
-REGISTER_NATIVE_FUNCTION(0x801FC4A0 /*mkw:801A98B0*/, OS__GetCurrentThread_801a98b0_hle);
+OPGA_PLATFORM(0x801F75BC /*mkw:801A2098*/, OS__ClearContext_801a2098);
+OPGA_PLATFORM(0x801F73C4 /*mkw:801A1E70*/, OS__SetCurrentContext_801a1e70);
+OPGA_PLATFORM(0x801FC4A0 /*mkw:801A98B0*/, OS__GetCurrentThread_801a98b0_hle);
 
 // OSLoadContext (0x801A1F58): restores CPU state from a guest OSContext and jumps to SRR0 by hand,
 // since the real function's privileged mtspr/rfi can't be translated.
@@ -164,4 +164,4 @@ extern "C" [[noreturn]] void OS__LoadContext_801a1f58(CpuContext* ctx)
     std::abort();
 }
 
-PPC_NATIVE_OVERRIDE_VOID(801F74AC /*mkw:801A1F58*/, OS__LoadContext_801a1f58, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x801F74AC /*mkw:801A1F58*/, OS__LoadContext_801a1f58);

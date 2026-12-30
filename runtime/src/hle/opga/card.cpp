@@ -69,16 +69,15 @@ extern "C" void Card_HLE_DeliverCallbacks() {
 }
 
 extern "C" void CARDInit_HLE_8020adc8() { CardBridge::Init(); }
-PPC_NATIVE_OVERRIDE_VOID(8020ADC8, CARDInit_HLE_8020adc8, (), ());
+OPGA_PLATFORM(0x8020ADC8, CARDInit_HLE_8020adc8);
 
 extern "C" int32_t CARDGetResultCode_HLE_8020afd0(int32_t chan) { return CardBridge::ResultCode(chan); }
-PPC_NATIVE_OVERRIDE(8020AFD0, CARDGetResultCode_HLE_8020afd0, int32_t, (int32_t chan), (chan));
+OPGA_PLATFORM(0x8020AFD0, CARDGetResultCode_HLE_8020afd0);
 
 extern "C" int32_t CARDProbeEx_HLE_8020dd1c(int32_t chan, uint32_t memSize, uint32_t sectorSize) {
     return CardBridge::ProbeEx(chan, memSize, sectorSize);
 }
-PPC_NATIVE_OVERRIDE(8020DD1C, CARDProbeEx_HLE_8020dd1c, int32_t, (int32_t chan, uint32_t memSize, uint32_t sectorSize),
-                    (chan, memSize, sectorSize));
+OPGA_PLATFORM(0x8020DD1C, CARDProbeEx_HLE_8020dd1c);
 
 // s32 CARDMountAsync(s32 chan, void* workArea, CARDCallback detachCallback, CARDCallback attachCallback)
 extern "C" int32_t CARDMountAsync_HLE_8020e424(int32_t chan, uint32_t workArea, uint32_t detachCallback,
@@ -87,54 +86,46 @@ extern "C" int32_t CARDMountAsync_HLE_8020e424(int32_t chan, uint32_t workArea, 
     (void)detachCallback;  // the host card is never pulled out
     return CompleteAsync(chan, CardBridge::MountAsync(chan), attachCallback);
 }
-PPC_NATIVE_OVERRIDE(8020E424, CARDMountAsync_HLE_8020e424, int32_t,
-                    (int32_t chan, uint32_t workArea, uint32_t detachCallback, uint32_t attachCallback),
-                    (chan, workArea, detachCallback, attachCallback));
+OPGA_PLATFORM(0x8020E424, CARDMountAsync_HLE_8020e424);
 
 extern "C" int32_t CARDUnmount_HLE_8020e660(int32_t chan) { return CardBridge::Unmount(chan); }
-PPC_NATIVE_OVERRIDE(8020E660, CARDUnmount_HLE_8020e660, int32_t, (int32_t chan), (chan));
+OPGA_PLATFORM(0x8020E660, CARDUnmount_HLE_8020e660);
 
 // s32 CARDCheckExAsync(s32 chan, s32* xferBytes, CARDCallback callback); CARDCheckAsync 8020DC28 calls it.
 extern "C" int32_t CARDCheckExAsync_HLE_8020d698(int32_t chan, uint32_t xferBytes, uint32_t callback) {
     return CompleteAsync(chan, CardBridge::CheckExAsync(chan, xferBytes), callback);
 }
-PPC_NATIVE_OVERRIDE(8020D698, CARDCheckExAsync_HLE_8020d698, int32_t, (int32_t chan, uint32_t xferBytes, uint32_t callback),
-                    (chan, xferBytes, callback));
+OPGA_PLATFORM(0x8020D698, CARDCheckExAsync_HLE_8020d698);
 
 extern "C" int32_t CARDFormatAsync_HLE_8020eea8(int32_t chan, uint32_t callback) {
     return CompleteAsync(chan, CardBridge::FormatAsync(chan), callback);
 }
-PPC_NATIVE_OVERRIDE(8020EEA8, CARDFormatAsync_HLE_8020eea8, int32_t, (int32_t chan, uint32_t callback), (chan, callback));
+OPGA_PLATFORM(0x8020EEA8, CARDFormatAsync_HLE_8020eea8);
 
 extern "C" int32_t CARDFreeBlocks_HLE_8020b000(int32_t chan, uint32_t bytesNotUsed, uint32_t filesNotUsed) {
     return CardBridge::FreeBlocks(chan, bytesNotUsed, filesNotUsed);
 }
-PPC_NATIVE_OVERRIDE(8020B000, CARDFreeBlocks_HLE_8020b000, int32_t,
-                    (int32_t chan, uint32_t bytesNotUsed, uint32_t filesNotUsed), (chan, bytesNotUsed, filesNotUsed));
+OPGA_PLATFORM(0x8020B000, CARDFreeBlocks_HLE_8020b000);
 
 extern "C" int32_t CARDOpen_HLE_8020f364(int32_t chan, uint32_t fileName, uint32_t fileInfo) {
     return CardBridge::Open(chan, fileName, fileInfo);
 }
-PPC_NATIVE_OVERRIDE(8020F364, CARDOpen_HLE_8020f364, int32_t, (int32_t chan, uint32_t fileName, uint32_t fileInfo),
-                    (chan, fileName, fileInfo));
+OPGA_PLATFORM(0x8020F364, CARDOpen_HLE_8020f364);
 
 extern "C" int32_t CARDClose_HLE_8020f480(uint32_t fileInfo) { return CardBridge::Close(fileInfo); }
-PPC_NATIVE_OVERRIDE(8020F480, CARDClose_HLE_8020f480, int32_t, (uint32_t fileInfo), (fileInfo));
+OPGA_PLATFORM(0x8020F480, CARDClose_HLE_8020f480);
 
 // s32 CARDCreateAsync(s32 chan, const char* fileName, u32 size, CARDFileInfo* fileInfo, CARDCallback callback)
 extern "C" int32_t CARDCreateAsync_HLE_8020f60c(int32_t chan, uint32_t fileName, uint32_t size, uint32_t fileInfo,
                                                 uint32_t callback) {
     return CompleteAsync(chan, CardBridge::CreateAsync(chan, fileName, size, fileInfo), callback);
 }
-PPC_NATIVE_OVERRIDE(8020F60C, CARDCreateAsync_HLE_8020f60c, int32_t,
-                    (int32_t chan, uint32_t fileName, uint32_t size, uint32_t fileInfo, uint32_t callback),
-                    (chan, fileName, size, fileInfo, callback));
+OPGA_PLATFORM(0x8020F60C, CARDCreateAsync_HLE_8020f60c);
 
 extern "C" int32_t CARDDeleteAsync_HLE_80210030(int32_t chan, uint32_t fileName, uint32_t callback) {
     return CompleteAsync(chan, CardBridge::DeleteAsync(chan, fileName), callback);
 }
-PPC_NATIVE_OVERRIDE(80210030, CARDDeleteAsync_HLE_80210030, int32_t, (int32_t chan, uint32_t fileName, uint32_t callback),
-                    (chan, fileName, callback));
+OPGA_PLATFORM(0x80210030, CARDDeleteAsync_HLE_80210030);
 
 // s32 CARDReadAsync(CARDFileInfo* fileInfo, void* buf, s32 length, s32 offset, CARDCallback callback)
 extern "C" int32_t CARDReadAsync_HLE_8020fb14(uint32_t fileInfo, uint32_t buffer, int32_t length, int32_t offset,
@@ -143,9 +134,7 @@ extern "C" int32_t CARDReadAsync_HLE_8020fb14(uint32_t fileInfo, uint32_t buffer
     const int32_t returned = CardBridge::ReadAsync(fileInfo, buffer, length, offset);
     return chan == 0 || chan == 1 ? CompleteAsync(chan, returned, callback) : returned;
 }
-PPC_NATIVE_OVERRIDE(8020FB14, CARDReadAsync_HLE_8020fb14, int32_t,
-                    (uint32_t fileInfo, uint32_t buffer, int32_t length, int32_t offset, uint32_t callback),
-                    (fileInfo, buffer, length, offset, callback));
+OPGA_PLATFORM(0x8020FB14, CARDReadAsync_HLE_8020fb14);
 
 extern "C" int32_t CARDWriteAsync_HLE_8020fe78(uint32_t fileInfo, uint32_t buffer, int32_t length, int32_t offset,
                                                uint32_t callback) {
@@ -153,18 +142,14 @@ extern "C" int32_t CARDWriteAsync_HLE_8020fe78(uint32_t fileInfo, uint32_t buffe
     const int32_t returned = CardBridge::WriteAsync(fileInfo, buffer, length, offset);
     return chan == 0 || chan == 1 ? CompleteAsync(chan, returned, callback) : returned;
 }
-PPC_NATIVE_OVERRIDE(8020FE78, CARDWriteAsync_HLE_8020fe78, int32_t,
-                    (uint32_t fileInfo, uint32_t buffer, int32_t length, int32_t offset, uint32_t callback),
-                    (fileInfo, buffer, length, offset, callback));
+OPGA_PLATFORM(0x8020FE78, CARDWriteAsync_HLE_8020fe78);
 
 extern "C" int32_t CARDGetStatus_HLE_80210338(int32_t chan, int32_t fileNo, uint32_t stat) {
     return CardBridge::GetStatus(chan, fileNo, stat);
 }
-PPC_NATIVE_OVERRIDE(80210338, CARDGetStatus_HLE_80210338, int32_t, (int32_t chan, int32_t fileNo, uint32_t stat),
-                    (chan, fileNo, stat));
+OPGA_PLATFORM(0x80210338, CARDGetStatus_HLE_80210338);
 
 extern "C" int32_t CARDSetStatusAsync_HLE_8021044c(int32_t chan, int32_t fileNo, uint32_t stat, uint32_t callback) {
     return CompleteAsync(chan, CardBridge::SetStatusAsync(chan, fileNo, stat), callback);
 }
-PPC_NATIVE_OVERRIDE(8021044C, CARDSetStatusAsync_HLE_8021044c, int32_t,
-                    (int32_t chan, int32_t fileNo, uint32_t stat, uint32_t callback), (chan, fileNo, stat, callback));
+OPGA_PLATFORM(0x8021044C, CARDSetStatusAsync_HLE_8021044c);

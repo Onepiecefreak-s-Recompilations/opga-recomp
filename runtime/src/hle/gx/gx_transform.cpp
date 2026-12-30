@@ -42,13 +42,13 @@ extern "C" void GX__SetViewportJitter_80173378(float l, float t, float w, float 
     g_viewportState[0]=l; g_viewportState[1]=t; g_viewportState[2]=w; g_viewportState[3]=h; g_viewportState[4]=nz; g_viewportState[5]=fz;
     GxWorker::Run([=] { GXSetViewportJitter(l, t, w, h, nz, fz, f); });
 }
-PPC_NATIVE_OVERRIDE_VOID(80216F94 /*mkw:80173378*/, GX__SetViewportJitter_80173378, (float l, float t, float w, float h, float nz, float fz, uint32_t f), (l, t, w, h, nz, fz, f));
+OPGA_PLATFORM(0x80216F94 /*mkw:80173378*/, GX__SetViewportJitter_80173378);
 
 extern "C" void GX__SetViewport_801733b4(float l, float t, float w, float h, float nz, float fz) {
     g_viewportState[0]=l; g_viewportState[1]=t; g_viewportState[2]=w; g_viewportState[3]=h; g_viewportState[4]=nz; g_viewportState[5]=fz;
     GxWorker::Run([=] { GXSetViewport(l, t, w, h, nz, fz); });
 }
-PPC_NATIVE_OVERRIDE_VOID(80216FEC /*mkw:801733B4*/, GX__SetViewport_801733b4, (float l, float t, float w, float h, float nz, float fz), (l, t, w, h, nz, fz));
+OPGA_PLATFORM(0x80216FEC /*mkw:801733B4*/, GX__SetViewport_801733b4);
 
 // No GXGetViewportv / GXSetZScaleOffset HLE: GOQEAF does not link them (GXSetViewport 80216FEC ends at 80217030
 // and GXSetScissor starts at 80217034).
@@ -60,7 +60,7 @@ extern "C" void GX__SetScissorBoxOffset_801734e0(int32_t xo, int32_t yo) {
         if (gd) Memory::Write16(gd + 2, 0);
     } catch (...) {}
 }
-PPC_NATIVE_OVERRIDE_VOID(802170AC /*mkw:801734E0*/, GX__SetScissorBoxOffset_801734e0, (int32_t xo, int32_t yo), (xo, yo));
+OPGA_PLATFORM(0x802170AC /*mkw:801734E0*/, GX__SetScissorBoxOffset_801734e0);
 
 // ============================================================================
 // Scissor
@@ -80,7 +80,7 @@ extern "C" void GX__SetScissor_80173430(uint32_t l, uint32_t t, uint32_t w, uint
     // so re-issuing the current viewport would be duplicate work.
     GxWorker::Run([l, t, w, h] { GXSetScissor(l, t, w, h); });
 }
-PPC_NATIVE_OVERRIDE_VOID(80217034 /*mkw:80173430*/, GX__SetScissor_80173430, (uint32_t l, uint32_t t, uint32_t w, uint32_t h), (l, t, w, h));
+OPGA_PLATFORM(0x80217034 /*mkw:80173430*/, GX__SetScissor_80173430);
 
 // ============================================================================
 // Projection
@@ -92,7 +92,7 @@ extern "C" void GX__SetProjection_8017301c(uint32_t ma, uint32_t pt) {
     GxWorker::Run([mtx = std::to_array(m), pt]() mutable { GXSetProjection(mtx.data(), (GXProjectionType)pt); });
     UpdateProjectionVectorFromMatrix(m, (GXProjectionType)pt);
 }
-PPC_NATIVE_OVERRIDE_VOID(80216C4C /*mkw:8017301C*/, GX__SetProjection_8017301c, (uint32_t ma, uint32_t pt), (ma, pt));
+OPGA_PLATFORM(0x80216C4C /*mkw:8017301C*/, GX__SetProjection_8017301c);
 
 extern "C" void GX__SetProjectionv_80173080(uint32_t pa) {
     const uint32_t* raw=(const uint32_t*)GuestToHostPtr(pa, 28); float v[7];
@@ -103,7 +103,7 @@ extern "C" void GX__SetProjectionv_80173080(uint32_t pa) {
     GxWorker::Run([mtx = std::to_array(m), pt]() mutable { GXSetProjection(mtx.data(), pt); });
     UpdateProjectionVectorFromProjV(v);
 }
-PPC_NATIVE_OVERRIDE_VOID(80216CF0 /*mkw:80173080*/, GX__SetProjectionv_80173080, (uint32_t pa), (pa));
+OPGA_PLATFORM(0x80216CF0 /*mkw:80173080*/, GX__SetProjectionv_80173080);
 
 // No GXGetProjectionv HLE: GOQEAF does not link it (the GXSetProjectionv body ends at 80216D78 and GXLoadPosMtxImm
 // starts at 80216D7C).
@@ -117,7 +117,7 @@ extern "C" void GX__LoadPosMtxImm_8017310c(uint32_t ma, uint32_t id) {
     SwapBeF32ArrayToHost(raw, m, 12);
     GxWorker::Run([mtx = std::to_array(m), id]() mutable { GXLoadPosMtxImm((float(*)[4])mtx.data(), id); });
 }
-PPC_NATIVE_OVERRIDE_VOID(80216D7C /*mkw:8017310C*/, GX__LoadPosMtxImm_8017310c, (uint32_t ma, uint32_t id), (ma, id));
+OPGA_PLATFORM(0x80216D7C /*mkw:8017310C*/, GX__LoadPosMtxImm_8017310c);
 
 // No GXLoadPosMtxIndx HLE: GOQEAF does not link it (GXLoadPosMtxImm 80216D7C is followed by GXLoadNrmMtxImm
 // 80216DCC).
@@ -127,7 +127,7 @@ extern "C" void GX__LoadNrmMtxImm_80173188(uint32_t ma, uint32_t id) {
     SwapBeF32ArrayToHost(raw, m, 12);
     GxWorker::Run([mtx = std::to_array(m), id]() mutable { GXLoadNrmMtxImm((float(*)[4])mtx.data(), id); });
 }
-PPC_NATIVE_OVERRIDE_VOID(80216DCC /*mkw:80173188*/, GX__LoadNrmMtxImm_80173188, (uint32_t ma, uint32_t id), (ma, id));
+OPGA_PLATFORM(0x80216DCC /*mkw:80173188*/, GX__LoadNrmMtxImm_80173188);
 
 // No GXLoadNrmMtxIndx3x3 HLE: GOQEAF does not link it (GXLoadNrmMtxImm 80216DCC is followed by GXSetCurrentMtx
 // 80216E1C).
@@ -138,10 +138,10 @@ extern "C" void GX__LoadTexMtxImm_80173234(uint32_t ma, uint32_t id, uint32_t t)
     SwapBeF32ArrayToHost(raw,l,c);
     GxWorker::Run([mtx = std::to_array(l), id, t]() mutable { GXLoadTexMtxImm(mtx.data(), id, (GXTexMtxType)t); });
 }
-PPC_NATIVE_OVERRIDE_VOID(80216E50 /*mkw:80173234*/, GX__LoadTexMtxImm_80173234, (uint32_t ma, uint32_t id, uint32_t t), (ma, id, t));
+OPGA_PLATFORM(0x80216E50 /*mkw:80173234*/, GX__LoadTexMtxImm_80173234);
 
 extern "C" void GX__SetCurrentMtx_80173214(uint32_t id) {
     GX_DEFER_CALL(GX__SetCurrentMtx_80173214, id);
     GXSetCurrentMtx(id);
 }
-PPC_NATIVE_OVERRIDE_VOID(80216E1C /*mkw:80173214*/, GX__SetCurrentMtx_80173214, (uint32_t id), (id));
+OPGA_PLATFORM(0x80216E1C /*mkw:80173214*/, GX__SetCurrentMtx_80173214);

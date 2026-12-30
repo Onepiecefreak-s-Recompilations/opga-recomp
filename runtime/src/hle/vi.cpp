@@ -603,7 +603,7 @@ extern "C" void VIInit_HLE_801b94a4(CpuContext* ctx)
 {
     SeedViStateForInit(ctx, "VIInit_801b94a4");
 }
-PPC_NATIVE_OVERRIDE_VOID(802032EC /*mkw:801B94A4*/, VIInit_HLE_801b94a4, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x802032EC /*mkw:801B94A4*/, VIInit_HLE_801b94a4);
 
 // -----------------------------------------------------------------------------
 // VISetPreRetraceCallback (0x801B90F4)
@@ -621,7 +621,7 @@ extern "C" void VISetPreRetraceCallback_HLE_801b90f4(CpuContext* ctx)
     }
     ViSetR3(ctx, prev);
 }
-PPC_NATIVE_OVERRIDE_VOID(80202FB8 /*mkw:801B90F4*/, VISetPreRetraceCallback_HLE_801b90f4, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x80202FB8 /*mkw:801B90F4*/, VISetPreRetraceCallback_HLE_801b90f4);
 
 // -----------------------------------------------------------------------------
 // VISetPostRetraceCallback (0x801B9138)
@@ -639,7 +639,7 @@ extern "C" void VISetPostRetraceCallback_HLE_801b9138(CpuContext* ctx)
     }
     ViSetR3(ctx, prev);
 }
-PPC_NATIVE_OVERRIDE_VOID(80202FFC /*mkw:801B9138*/, VISetPostRetraceCallback_HLE_801b9138, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x80202FFC /*mkw:801B9138*/, VISetPostRetraceCallback_HLE_801b9138);
 
 // GOQEAF's April 2004 VI has no VIGetDTVStatus: VIGetTvFormat (80204BF8) is followed by
 // __VIDisplayPositionToXY (80204C60). OS font (801F9994 / 801F9D1C / 801F9F98) and
@@ -688,7 +688,7 @@ extern "C" void VIConfigure_HLE_801b9f6c(CpuContext* ctx)
 
     ViSetR3(ctx, 0);
 }
-PPC_NATIVE_OVERRIDE_VOID(80203C64 /*mkw:801B9F6C*/, VIConfigure_HLE_801b9f6c, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x80203C64 /*mkw:801B9F6C*/, VIConfigure_HLE_801b9f6c);
 
 extern "C" void VIFlush_HLE_801ba9a4(CpuContext* ctx)
 {
@@ -725,7 +725,7 @@ extern "C" void VIFlush_HLE_801ba9a4(CpuContext* ctx)
 
     ViSetR3(ctx, 0);
 }
-PPC_NATIVE_OVERRIDE_VOID(80204800 /*mkw:801BA9A4*/, VIFlush_HLE_801ba9a4, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x80204800 /*mkw:801BA9A4*/, VIFlush_HLE_801ba9a4);
 
 extern "C" void VISetNextFrameBuffer_HLE_801baab8(CpuContext* ctx)
 {
@@ -740,7 +740,7 @@ extern "C" void VISetNextFrameBuffer_HLE_801baab8(CpuContext* ctx)
     }
     ViSetR3(ctx, 0);
 }
-PPC_NATIVE_OVERRIDE_VOID(80204930 /*mkw:801BAAB8*/, VISetNextFrameBuffer_HLE_801baab8, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x80204930 /*mkw:801BAAB8*/, VISetNextFrameBuffer_HLE_801baab8);
 
 // VIGetNextFrameBuffer was dead-stripped from GOQEAF: VISetNextFrameBuffer (80204930..80204998)
 // is followed directly by VISetBlack (8020499C), and only VIFlush (80204904) reads bufAddr
@@ -757,7 +757,7 @@ extern "C" void VISetBlack_HLE_801bab2c(CpuContext* ctx)
     }
     ViSetR3(ctx, 0);
 }
-PPC_NATIVE_OVERRIDE_VOID(8020499C /*mkw:801BAB2C*/, VISetBlack_HLE_801bab2c, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x8020499C /*mkw:801BAB2C*/, VISetBlack_HLE_801bab2c);
 
 extern "C" void VIGetRetraceCount_HLE_801baba4(CpuContext* ctx)
 {
@@ -770,7 +770,7 @@ extern "C" void VIGetRetraceCount_HLE_801baba4(CpuContext* ctx)
     ViSetR3(ctx, count);
     VI_HLE_PollRetrace(ctx);
 }
-PPC_NATIVE_OVERRIDE_VOID(80204A18 /*mkw:801BABA4*/, VIGetRetraceCount_HLE_801baba4, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x80204A18 /*mkw:801BABA4*/, VIGetRetraceCount_HLE_801baba4);
 
 extern "C" void VIGetNextField_HLE_801babac(CpuContext* ctx)
 {
@@ -783,7 +783,7 @@ extern "C" void VIGetNextField_HLE_801babac(CpuContext* ctx)
     ViSetR3(ctx, fieldOdd ? 1 : 0);
     VI_HLE_PollRetrace(ctx);
 }
-PPC_NATIVE_OVERRIDE_VOID(80204AC4 /*mkw:801BABAC*/, VIGetNextField_HLE_801babac, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x80204AC4 /*mkw:801BABAC*/, VIGetNextField_HLE_801babac);
 
 extern "C" void VIGetCurrentLine_HLE_801bac48(CpuContext* ctx)
 {
@@ -806,7 +806,7 @@ extern "C" void VIGetCurrentLine_HLE_801bac48(CpuContext* ctx)
     }
     ViSetR3(ctx, line);
 }
-PPC_NATIVE_OVERRIDE_VOID(80204B60 /*mkw:801BAC48*/, VIGetCurrentLine_HLE_801bac48, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x80204B60 /*mkw:801BAC48*/, VIGetCurrentLine_HLE_801bac48);
 
 extern "C" void VIWaitForRetrace_HLE_801b99ec(CpuContext* ctx)
 {
@@ -853,4 +853,4 @@ extern "C" void VIWaitForRetrace_HLE_801b99ec(CpuContext* ctx)
     }
     ViSetR3(cpu, 0);
 }
-PPC_NATIVE_OVERRIDE_VOID(8020379C /*mkw:801B99EC*/, VIWaitForRetrace_HLE_801b99ec, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x8020379C /*mkw:801B99EC*/, VIWaitForRetrace_HLE_801b99ec);

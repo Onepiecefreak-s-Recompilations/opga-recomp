@@ -759,7 +759,7 @@ extern "C" void DVDInit_8015EA1C()
     g_dvdInitialized = true;
     initializing = false;
 }
-PPC_NATIVE_OVERRIDE_VOID(801FFC68 /*mkw:8015EA1C*/, DVDInit_8015EA1C, (), ());
+OPGA_PLATFORM(0x801FFC68 /*mkw:8015EA1C*/, DVDInit_8015EA1C);
 
 // FST-only DVD functions run translated so mods can override them safely.
 
@@ -861,9 +861,7 @@ extern "C" int32_t DVD__ReadAsyncPrio_HLE_8015e74c(uint32_t fileInfoPtr,
     QueueDvdCompletion(fileInfoPtr, bytesRead, callbackPtr);
     return bytesRead >= 0 ? 1 : 0;
 }
-PPC_NATIVE_OVERRIDE(801FF860 /*mkw:8015E74C*/, DVD__ReadAsyncPrio_HLE_8015e74c, int32_t,
-         (uint32_t f, uint32_t b, int32_t l, int32_t o, uint32_t cb, int32_t p),
-         (f, b, l, o, cb, p));
+OPGA_PLATFORM(0x801FF860 /*mkw:8015E74C*/, DVD__ReadAsyncPrio_HLE_8015e74c);
 
 // 0x801628CC -> DVDReadAbsAsyncPrio (internal)
 // HLE: read the absolute disc byte range now, complete the command later (QueueDvdCompletion). Callers: DVDReadAsyncPrio (801FF860), DVDReadPrio
@@ -894,9 +892,7 @@ extern "C" int32_t DVD__ReadAbsAsyncPrio_HLE_801628cc(uint32_t cmdBlockPtr,
     QueueDvdCompletion(cmdBlockPtr, bytesRead, callbackPtr);
     return bytesRead >= 0 ? 1 : 0;
 }
-PPC_NATIVE_OVERRIDE(802018A4 /*mkw:801628CC*/, DVD__ReadAbsAsyncPrio_HLE_801628cc, int32_t,
-         (uint32_t cb, uint32_t b, int32_t l, int32_t o, uint32_t cbfn, int32_t p),
-         (cb, b, l, o, cbfn, p));
+OPGA_PLATFORM(0x802018A4 /*mkw:801628CC*/, DVD__ReadAbsAsyncPrio_HLE_801628cc);
 
 
 // ============================================================================
@@ -918,7 +914,7 @@ extern "C" int32_t DVDLowInquiry_80165A30(uint32_t driveInfoPtr, uint32_t callba
     CompleteDvdCancelState();
     return 1;
 }
-PPC_NATIVE_OVERRIDE(801FED0C /*mkw:80165A30*/, DVDLowInquiry_80165A30, int32_t, (uint32_t b, uint32_t c), (b, c));
+OPGA_PLATFORM(0x801FED0C /*mkw:80165A30*/, DVDLowInquiry_80165A30);
 
 // 0x80164AAC -> DVDLowReadDiskID
 // GOQEAF's DVDLowReadDiskID (801FEB50) issues DI command 0xA8000040 for 0x20 bytes at disc offset 0 (DICMDBUF0-2,
@@ -931,7 +927,7 @@ extern "C" int32_t DVDLowReadDiskID_80164AAC(uint32_t diskIdPtr, uint32_t callba
     CompleteDvdCancelState();
     return 1;
 }
-PPC_NATIVE_OVERRIDE(801FEB50 /*mkw:80164AAC*/, DVDLowReadDiskID_80164AAC, int32_t, (uint32_t p, uint32_t c), (p, c));
+OPGA_PLATFORM(0x801FEB50 /*mkw:80164AAC*/, DVDLowReadDiskID_80164AAC);
 
 // Host files need no head positioning.
 extern "C" int32_t DVDLowSeek_801664E0(uint32_t offset, uint32_t callback) {
@@ -940,7 +936,7 @@ extern "C" int32_t DVDLowSeek_801664E0(uint32_t offset, uint32_t callback) {
     CompleteDvdCancelState();
     return 1;
 }
-PPC_NATIVE_OVERRIDE(801FEA90 /*mkw:801664E0*/, DVDLowSeek_801664E0, int32_t, (uint32_t o, uint32_t c), (o, c));
+OPGA_PLATFORM(0x801FEA90 /*mkw:801664E0*/, DVDLowSeek_801664E0);
 
 // 0x80166330 -> DVDLowRead(addr, length, offset, cb)
 // The offset is a disc byte offset: GOQEAF's command issue (801FE668) writes offset >> 2 into DICMDBUF1. The DVD
@@ -952,7 +948,7 @@ extern "C" int32_t DVDLowRead_80166330(uint32_t buffer, uint32_t length, uint32_
     CompleteDvdCancelState();
     return completion.returnValue;
 }
-PPC_NATIVE_OVERRIDE(801FE7F8 /*mkw:80166330*/, DVDLowRead_80166330, int32_t, (uint32_t b, uint32_t l, uint32_t o, uint32_t c), (b, l, o, c));
+OPGA_PLATFORM(0x801FE7F8 /*mkw:80166330*/, DVDLowRead_80166330);
 
 // DVDLowUnencryptedRead, __DVDCheckDevice and DVDLowClearCoverInterrupt are RVL-only (IOS DI
 // ioctls). GOQEAF's low layer (801FE668..801FF098) has DVDLowRead / Seek / WaitCoverClose 801FEB24

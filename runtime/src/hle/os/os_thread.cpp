@@ -378,7 +378,7 @@ extern "C" void OSCreateThread_HLE_801a9e84(CpuContext* ctx)
         cpu->gpr[3] = 0; // Return failure
     }
 }
-PPC_NATIVE_OVERRIDE_VOID(801FCA1C /*mkw:801A9E84*/, OSCreateThread_HLE_801a9e84, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x801FCA1C /*mkw:801A9E84*/, OSCreateThread_HLE_801a9e84);
 
 extern "C" void OSExitThread_HLE_801aa0f0(CpuContext* ctx)
 {
@@ -404,7 +404,7 @@ extern "C" void OSExitThread_HLE_801aa0f0(CpuContext* ctx)
 
     OS__RestoreInterrupts_801a65d4(irqState);
 }
-PPC_NATIVE_OVERRIDE_VOID(801FCC04 /*mkw:801AA0F0*/, OSExitThread_HLE_801aa0f0, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x801FCC04 /*mkw:801AA0F0*/, OSExitThread_HLE_801aa0f0);
 
 extern "C" void OSCancelThread_HLE_801aa1d4(CpuContext* ctx)
 {
@@ -446,7 +446,7 @@ extern "C" void OSCancelThread_HLE_801aa1d4(CpuContext* ctx)
 
     OS__RestoreInterrupts_801a65d4(irqState);
 }
-PPC_NATIVE_OVERRIDE_VOID(801FCCE8 /*mkw:801AA1D4*/, OSCancelThread_HLE_801aa1d4, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x801FCCE8 /*mkw:801AA1D4*/, OSCancelThread_HLE_801aa1d4);
 
 // OSJoinThread / OSDetachThread HLEs removed: GOQEAF has neither. OSCancelThread 801fcce8 is followed directly by
 // OSResumeThread 801fcea4, OSSleepThread 801fd29c has no OSThread.o caller and OSWakeupThread 801fd388 is reached in
@@ -556,4 +556,4 @@ extern "C" void OSResumeThread_HLE_801aa58c(CpuContext* ctx)
     
     OS__RestoreInterrupts_801a65d4(irqState);
 }
-PPC_NATIVE_OVERRIDE_VOID(801FCEA4 /*mkw:801AA58C*/, OSResumeThread_HLE_801aa58c, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x801FCEA4 /*mkw:801AA58C*/, OSResumeThread_HLE_801aa58c);

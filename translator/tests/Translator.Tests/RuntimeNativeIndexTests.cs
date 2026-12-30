@@ -116,7 +116,10 @@ public sealed class RuntimeNativeIndexTests
         var sources = Path.Combine(ProjectPathsForTests.FindRepositoryRoot(), "runtime", "src");
         var built = RuntimeNativeIndexBuilder.Build(sources);
         Assert.NotEmpty(built.Registrations);
-        Assert.NotEmpty(built.VoidStubAbis);
+        // Mod system phase 0 step 6 ported every PPC_NATIVE_OVERRIDE_VOID to OPGA_PLATFORM, so the runtime has no
+        // void-stub argument lists left; the hub bindings of the integrated fixes are in the index instead.
+        Assert.Empty(built.VoidStubAbis);
+        Assert.NotEmpty(built.SiteAttachments);
         Assert.NotEmpty(built.Effects);
 
         var path = Path.Combine(Path.GetTempPath(), $"mkw-native-index-{Guid.NewGuid():N}.json");

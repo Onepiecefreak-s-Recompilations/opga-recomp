@@ -61,7 +61,7 @@ extern "C" void OSFatal_HLE_801a4ec4(CpuContext* ctx) {
     std::exit(EXIT_FAILURE);
 }
 
-REGISTER_NATIVE_FUNCTION_AS(0x801F8EF4 /*mkw:801A4EC4*/, OSFatal_HLE_801a4ec4, "OSFatal_HLE_801a4ec4");
+OPGA_PLATFORM_BASE(0x801F8EF4 /*mkw:801A4EC4*/, OSFatal_HLE_801a4ec4);
 
 // GKI_delay (RVL Bluetooth stack) is gone: GOQEAF is a GameCube game with no BTE/GKI code and no BTA/GKI strings.
 
@@ -91,8 +91,8 @@ extern "C" uint32_t HLE_VIGetTvFormat_801bacd8()
     return ::GuestRegion::CurrentFacts().viTvFormat;
 }
 
-REGISTER_NATIVE_FUNCTION(0x80230304 /*mkw:801B2DE0*/, SIInit_801b2de0);
-PPC_NATIVE_OVERRIDE_VOID(80231100 /*mkw:801B3ACC*/, HLE_SISetSamplingRate_801b3acc, (uint32_t msec), (msec));
+OPGA_PLATFORM(0x80230304 /*mkw:801B2DE0*/, SIInit_801b2de0);
+OPGA_PLATFORM(0x80231100 /*mkw:801B3ACC*/, HLE_SISetSamplingRate_801b3acc);
 
 // OS____InitMemoryProtection (0x801A7DFC): real version touches MMU/MMIO we don't emulate;
 // no-op and return success so boot doesn't stall.
@@ -103,7 +103,7 @@ extern "C" uint32_t OS____InitMemoryProtection_801a7dfc(uint32_t r3, uint32_t r4
     return 0;
 }
 
-PPC_NATIVE_OVERRIDE(801FAC88 /*mkw:801A7DFC*/, OS____InitMemoryProtection_801a7dfc, uint32_t, (uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6, uint32_t r7, uint32_t r8), (r3, r4, r5, r6, r7, r8));
+OPGA_PLATFORM(0x801FAC88 /*mkw:801A7DFC*/, OS____InitMemoryProtection_801a7dfc);
 
 // OSGetConsoleType: always a retail console. GOQEAF's own function (801F5674) returns BootInfo consoleType
 // (0x8000002C, seeded by system_bridge.cpp) and 0x10000002 (a dev kit) when that is 0. A production GameCube is
@@ -121,7 +121,7 @@ extern "C" uint32_t OS__GetConsoleType_8019f33c(uint32_t /*r4*/, uint32_t /*r5*/
 }
 
 // Register the function
-PPC_NATIVE_OVERRIDE(801F5674 /*mkw:8019F33C*/, OS__GetConsoleType_8019f33c, uint32_t, (uint32_t r4, uint32_t r5, uint32_t r6, uint32_t r7, uint32_t r8, uint32_t r31), (r4, r5, r6, r7, r8, r31));
+OPGA_PLATFORM(0x801F5674 /*mkw:8019F33C*/, OS__GetConsoleType_8019f33c);
 
 // OSGetResetCode (0x801a8a50): real version reads MMIO 0xCC003024; we always report
 // Cold Boot (0).
@@ -137,7 +137,7 @@ extern "C" uint32_t OSGetResetCode_801a8a50()
 }
 
 // Register the function
-PPC_NATIVE_OVERRIDE(801FB2E0 /*mkw:801A8A50*/, OSGetResetCode_801a8a50, uint32_t, (), ());
+OPGA_PLATFORM(0x801FB2E0 /*mkw:801A8A50*/, OSGetResetCode_801a8a50);
 
 // __OSInitSTM and its STM globals are gone: STM (/dev/stm/*) is an IOS device, and GOQEAF's 2004 GameCube OS has
 // no IOS (main.dol has no "/dev/" string; its only "stm" strings are CRI ADX/Sofdec stream messages).
@@ -148,7 +148,7 @@ extern "C" void OS____PSInit_801a04a0()
     RT_LOG(RT_TAG_OS) << "OS____PSInit_801a04a0 called (stubbed)" << std::endl;
 }
 
-PPC_NATIVE_OVERRIDE_VOID(801F5F84 /*mkw:801A04A0*/, OS____PSInit_801a04a0, (), ());
+OPGA_PLATFORM(0x801F5F84 /*mkw:801A04A0*/, OS____PSInit_801a04a0);
 
 
 
@@ -176,25 +176,25 @@ extern "C" void PPCSync_8012e59c()
     // and the runtime's own cross-thread state uses C++ atomics, so there is no
     // guest-visible reordering for this barrier to prevent.
 }
-PPC_NATIVE_OVERRIDE_VOID(801F5470 /*mkw:8012E59C*/, PPCSync_8012e59c, (), ());
+OPGA_PLATFORM(0x801F5470 /*mkw:8012E59C*/, PPCSync_8012e59c);
 
 PPC_SPR_STUB_BODY(PPCMtmmcr0_8012e5b8, "PPCMtmmcr0 called (stubbed) - Move To MMCR0")
-PPC_NATIVE_OVERRIDE_VOID(801F548C /*mkw:8012E5B8*/, PPCMtmmcr0_8012e5b8, (), ());
+OPGA_PLATFORM(0x801F548C /*mkw:8012E5B8*/, PPCMtmmcr0_8012e5b8);
 
 PPC_SPR_STUB_BODY(PPCMtmmcr1_8012e5c0, "PPCMtmmcr1 called (stubbed) - Move To MMCR1")
-PPC_NATIVE_OVERRIDE_VOID(801F5494 /*mkw:8012E5C0*/, PPCMtmmcr1_8012e5c0, (), ());
+OPGA_PLATFORM(0x801F5494 /*mkw:8012E5C0*/, PPCMtmmcr1_8012e5c0);
 
 PPC_SPR_STUB_BODY(PPCMtpmc1_8012e5c8, "PPCMtpmc1 called (stubbed) - Move To PMC1")
-PPC_NATIVE_OVERRIDE_VOID(801F549C /*mkw:8012E5C8*/, PPCMtpmc1_8012e5c8, (), ());
+OPGA_PLATFORM(0x801F549C /*mkw:8012E5C8*/, PPCMtpmc1_8012e5c8);
 
 PPC_SPR_STUB_BODY(PPCMtpmc2_8012e5d0, "PPCMtpmc2 called (stubbed) - Move To PMC2")
-PPC_NATIVE_OVERRIDE_VOID(801F54A4 /*mkw:8012E5D0*/, PPCMtpmc2_8012e5d0, (), ());
+OPGA_PLATFORM(0x801F54A4 /*mkw:8012E5D0*/, PPCMtpmc2_8012e5d0);
 
 PPC_SPR_STUB_BODY(PPCMtpmc3_8012e5d8, "PPCMtpmc3 called (stubbed) - Move To PMC3")
-PPC_NATIVE_OVERRIDE_VOID(801F54AC /*mkw:8012E5D8*/, PPCMtpmc3_8012e5d8, (), ());
+OPGA_PLATFORM(0x801F54AC /*mkw:8012E5D8*/, PPCMtpmc3_8012e5d8);
 
 PPC_SPR_STUB_BODY(PPCMtpmc4_8012e5e0, "PPCMtpmc4 called (stubbed) - Move To PMC4")
-PPC_NATIVE_OVERRIDE_VOID(801F54B4 /*mkw:8012E5E0*/, PPCMtpmc4_8012e5e0, (), ());
+OPGA_PLATFORM(0x801F54B4 /*mkw:8012E5E0*/, PPCMtpmc4_8012e5e0);
 
 extern "C" uint32_t PPCMfhid2_8012e630_impl()
 {
@@ -208,7 +208,7 @@ extern "C" uint32_t PPCMfhid2_8012e630_impl()
 }
 // HID2.LCE (0x10000000) is reported set: the locked cache is always usable here (LCEnable is a stub, the
 // 16 KiB at 0xE0000000 is always mapped). THPVideoDecode checks it first and fails with error 0x1C without it.
-PPC_NATIVE_OVERRIDE(801F5504 /*mkw:8012E630*/, PPCMfhid2_8012e630_impl, uint32_t, (), ());
+OPGA_PLATFORM(0x801F5504 /*mkw:8012E630*/, PPCMfhid2_8012e630_impl);
 
 extern "C" void PPCMthid2_8012e638(CpuContext* ctx)
 {
@@ -220,15 +220,15 @@ extern "C" void PPCMthid2_8012e638(CpuContext* ctx)
         RT_LOG(RT_TAG_OS) << "PPCMthid2 set HID2=0x" << std::hex << cpu->hid2 << std::dec << std::endl;
     }
 }
-PPC_NATIVE_OVERRIDE_VOID(801F550C /*mkw:8012E638*/, PPCMthid2_8012e638, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x801F550C /*mkw:8012E638*/, PPCMthid2_8012e638);
 
 // PPCMfwpar is not in GOQEAF (dead-stripped): PPCMthid2 801f550c is followed directly by PPCMtwpar 801f5514.
 
 PPC_SPR_STUB_BODY(PPCMtwpar_8012e64c,
                   "PPCMtwpar called (stubbed) - Move To Write Pipe Address Register")
-PPC_NATIVE_OVERRIDE_VOID(801F5514 /*mkw:8012E64C*/, PPCMtwpar_8012e64c, (), ());
+OPGA_PLATFORM(0x801F5514 /*mkw:8012E64C*/, PPCMtwpar_8012e64c);
 
 PPC_SPR_STUB_BODY(PPCDisableSpeculation_8012e654, "PPCDisableSpeculation called (stubbed)")
-PPC_NATIVE_OVERRIDE_VOID(801F551C /*mkw:8012E654*/, PPCDisableSpeculation_8012e654, (), ());
+OPGA_PLATFORM(0x801F551C /*mkw:8012E654*/, PPCDisableSpeculation_8012e654);
 
 // PPCMthid4 is gone: HID4 is a Broadway (Wii) register. GOQEAF's PPCArch.o (801f5438-801f5548) has no HID4 access.

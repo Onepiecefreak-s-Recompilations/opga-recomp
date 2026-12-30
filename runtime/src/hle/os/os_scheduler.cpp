@@ -376,7 +376,7 @@ extern "C" void SelectThread_801a9c08(CpuContext* ctx)
     OS__LoadContext_801a1f58(cpu);
 }
 
-PPC_NATIVE_OVERRIDE_VOID(801FC7C4 /*mkw:801A9C08*/, SelectThread_801a9c08, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x801FC7C4 /*mkw:801A9C08*/, SelectThread_801a9c08);
 
 // ============================================================================
 // OSWakeupThread HLE - drain a thread queue and mark threads runnable
@@ -497,7 +497,7 @@ void OS_HLE_WakeupThreadNoReschedule(CpuContext* ctx, uint32_t waitQueue)
     cpu->gpr[3] = savedR3;
 }
 
-PPC_NATIVE_OVERRIDE_VOID(801FD388 /*mkw:801AAAA4*/, OSWakeupThread_HLE_801aaaa4, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x801FD388 /*mkw:801AAAA4*/, OSWakeupThread_HLE_801aaaa4);
 
 extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* ctx);
 

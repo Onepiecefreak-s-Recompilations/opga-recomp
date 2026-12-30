@@ -291,7 +291,7 @@ extern "C" void GX__InitTexObj_801707f8(uint32_t oa, uint32_t da, uint32_t w, ui
     });
 }
 
-PPC_NATIVE_OVERRIDE_VOID(80214EB0 /*mkw:801707F8*/, GX__InitTexObj_801707f8, (uint32_t oa, uint32_t da, uint32_t w, uint32_t h, uint32_t f, uint32_t ws, uint32_t wt, uint32_t m), (oa, da, w, h, f, ws, wt, m));
+OPGA_PLATFORM(0x80214EB0 /*mkw:801707F8*/, GX__InitTexObj_801707f8);
 
 // No HLE at the MKWii GXInitTexObj jump-table labels (80170938 switch, cases 8017093C-801709A0): GOQEAF GXInitTexObj
 // (80214EB0) is one function and is bound above.
@@ -323,7 +323,7 @@ extern "C" void GX__InitTexObjCI_80170a04(uint32_t oa, uint32_t da, uint32_t w, 
     });
 }
 
-PPC_NATIVE_OVERRIDE_VOID(802150FC /*mkw:80170A04*/, GX__InitTexObjCI_80170a04, (uint32_t oa, uint32_t da, uint32_t w, uint32_t h, uint32_t f, uint32_t ws, uint32_t wt, uint32_t m, uint32_t tl), (oa, da, w, h, f, ws, wt, m, tl));
+OPGA_PLATFORM(0x802150FC /*mkw:80170A04*/, GX__InitTexObjCI_80170a04);
 
 extern "C" void GX__InitTexObjLOD_80170a4c(uint32_t oa, uint32_t mif, uint32_t maf, float mil, float mal, float lb, uint32_t bc, uint32_t el, uint32_t ma) {
     const float fmal = std::isfinite(mal) && mal >= 0.f ? mal : 0.f, fmil = std::isfinite(mil) && mil >= 0.f ? std::min(mil, fmal) : 0.f;
@@ -336,7 +336,7 @@ extern "C" void GX__InitTexObjLOD_80170a4c(uint32_t oa, uint32_t mif, uint32_t m
     });
 }
 
-PPC_NATIVE_OVERRIDE_VOID(80215144 /*mkw:80170A4C*/, GX__InitTexObjLOD_80170a4c, (uint32_t oa, uint32_t mif, uint32_t maf, float mil, float mal, float lb, uint32_t bc, uint32_t el, uint32_t ma), (oa, mif, maf, mil, mal, lb, bc, el, ma));
+OPGA_PLATFORM(0x80215144 /*mkw:80170A4C*/, GX__InitTexObjLOD_80170a4c);
 
 extern "C" void GX__InitTexObjWrapMode_80170b50(uint32_t oa, uint32_t ws, uint32_t wt) {
     InitTexObjSplit(oa, [=] {
@@ -733,13 +733,13 @@ extern "C" void GX__LoadTexObj_80170f2c(uint32_t oa, uint32_t tid) {
     });
     try { uint32_t gd = Memory::Read32(kGXDataPtrAddr); if (gd) { Memory::Write32(gd + GxDataOffset(0x5FCu), Memory::Read32(gd + GxDataOffset(0x5FCu)) | 1u); Memory::Write16(gd + 2, 0); } } catch (...) {}
 }
-PPC_NATIVE_OVERRIDE_VOID(80215444 /*mkw:80170F2C*/, GX__LoadTexObj_80170f2c, (uint32_t oa, uint32_t tid), (oa, tid));
+OPGA_PLATFORM(0x80215444 /*mkw:80170F2C*/, GX__LoadTexObj_80170f2c);
 
 extern "C" void GX__LoadTexObjPreLoaded_80170dc8(uint32_t oa, uint32_t region, uint32_t tid) {
     (void)region;
     GX__LoadTexObj_80170f2c(oa, tid);
 }
-PPC_NATIVE_OVERRIDE_VOID(802152C8 /*mkw:80170DC8*/, GX__LoadTexObjPreLoaded_80170dc8, (uint32_t oa, uint32_t region, uint32_t tid), (oa, region, tid));
+OPGA_PLATFORM(0x802152C8 /*mkw:80170DC8*/, GX__LoadTexObjPreLoaded_80170dc8);
 
 // ============================================================================
 // Texture Object Getters
@@ -792,7 +792,7 @@ extern "C" void GX__InitTlutObj_80170f80(uint32_t oa, uint32_t da, uint32_t f, u
     if (!ValidateTlutData(oa, meta)) return;
     GXInitTlutObj(obj, GuestToHostPtr(da), (GXTlutFmt)f, (u16)e); MarkHostTlutObjConstructed(oa);
 }
-PPC_NATIVE_OVERRIDE_VOID(80215498 /*mkw:80170F80*/, GX__InitTlutObj_80170f80, (uint32_t oa, uint32_t da, uint32_t f, uint32_t e), (oa, da, f, e));
+OPGA_PLATFORM(0x80215498 /*mkw:80170F80*/, GX__InitTlutObj_80170f80);
 
 static void LoadTlutImpl(uint32_t oa, uint32_t tl) { std::lock_guard<std::mutex> guard(g_tlutObjMutex); if (tl >= kMaxTluts) { RT_LOGF(RT_TAG_GX, "GXLoadTlut: invalid TLUT index %u (oa=0x%08X)\n", tl, oa); return; } auto metaIt = g_TlutObjMeta.find(oa); if (metaIt != g_TlutObjMeta.end() && metaIt->second.dirty) { if (ValidateTlutData(oa, metaIt->second)) { GXTlutObj* rebuild = CreateHostTlutObj(oa); GXInitTlutObj(rebuild, GuestToHostPtr(metaIt->second.dataAddr), (GXTlutFmt)metaIt->second.format, metaIt->second.entries); MarkHostTlutObjConstructed(oa); } metaIt->second.dirty = false; } GXTlutObj* obj = GetHostTlutObj(oa); GXLoadTlut(obj, (GXTlut)tl); }
 
@@ -800,7 +800,7 @@ extern "C" void GX__LoadTlut_80170fa8(uint32_t oa, uint32_t tl) {
     GxWorker::Run([oa, tl] { LoadTlutImpl(oa, tl); });
     try { uint32_t gd = Memory::Read32(kGXDataPtrAddr); if (gd) Memory::Write16(gd + 2, 0); } catch (...) {}
 }
-PPC_NATIVE_OVERRIDE_VOID(802154D0 /*mkw:80170FA8*/, GX__LoadTlut_80170fa8, (uint32_t oa, uint32_t tl), (oa, tl));
+OPGA_PLATFORM(0x802154D0 /*mkw:80170FA8*/, GX__LoadTlut_80170fa8);
 
 // ============================================================================
 // Texture Invalidation and Coordinate Control
@@ -813,7 +813,7 @@ extern "C" void GX__InvalidateTexAll_80171110() {
     // revalidates reused guest buffers before serving cached texture handles.
     GXInvalidateTexAll();
 }
-PPC_NATIVE_OVERRIDE_VOID(80215694 /*mkw:80171110*/, GX__InvalidateTexAll_80171110, (), ());
+OPGA_PLATFORM(0x80215694 /*mkw:80171110*/, GX__InvalidateTexAll_80171110);
 
 // No GXSetTexCoordScaleManually / GXSetTexCoordBias HLE: GOQEAF does not link them (GXSetTlutRegionCallback 802156F0
 // runs straight into __SetSURegs 80215704).

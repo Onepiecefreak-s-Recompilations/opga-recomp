@@ -144,12 +144,12 @@ extern "C" void GX__SetDispCopySrc_8016f438(uint32_t l, uint32_t t, uint32_t w, 
     GX_DEFER_CALL(GX__SetDispCopySrc_8016f438, l, t, w, h);
     GXSetDispCopySrc((u16)l, (u16)t, (u16)w, (u16)h);
 }
-PPC_NATIVE_OVERRIDE_VOID(80213D58 /*mkw:8016F438*/, GX__SetDispCopySrc_8016f438, (uint32_t l, uint32_t t, uint32_t w, uint32_t h), (l, t, w, h));
+OPGA_PLATFORM(0x80213D58 /*mkw:8016F438*/, GX__SetDispCopySrc_8016f438);
 
 extern "C" void GX__SetDispCopyDst_8016f4b8(uint32_t w, uint32_t h) {
     GxWorker::Run([w, h] { GXSetDispCopyDst((u16)w, (u16)h); });
 }
-PPC_NATIVE_OVERRIDE_VOID(80213E50 /*mkw:8016F4B8*/, GX__SetDispCopyDst_8016f4b8, (uint32_t w, uint32_t h), (w, h));
+OPGA_PLATFORM(0x80213E50 /*mkw:8016F4B8*/, GX__SetDispCopyDst_8016f4b8);
 
 // ============================================================================
 // Texture Copy Source/Destination
@@ -160,14 +160,14 @@ extern "C" void GX__SetTexCopySrc_8016f478(uint32_t l, uint32_t t, uint32_t w, u
     g_texCopyState.srcLeft=(u16)l; g_texCopyState.srcTop=(u16)t;
     g_texCopyState.srcWidth=(u16)w; g_texCopyState.srcHeight=(u16)h;
 }
-PPC_NATIVE_OVERRIDE_VOID(80213DD4 /*mkw:8016F478*/, GX__SetTexCopySrc_8016f478, (uint32_t l, uint32_t t, uint32_t w, uint32_t h), (l, t, w, h));
+OPGA_PLATFORM(0x80213DD4 /*mkw:8016F478*/, GX__SetTexCopySrc_8016f478);
 
 extern "C" void GX__SetTexCopyDst_8016f4dc(uint32_t w, uint32_t h, uint32_t f, uint32_t m) {
     GxWorker::Run([w, h, f, m] { GXSetTexCopyDst((u16)w, (u16)h, (GXTexFmt)f, (GXBool)m); });
     g_texCopyState.dstWidth=(u16)w; g_texCopyState.dstHeight=(u16)h;
     g_texCopyState.dstFormat=f; g_texCopyState.dstMipmap=m;
 }
-PPC_NATIVE_OVERRIDE_VOID(80213E84 /*mkw:8016F4DC*/, GX__SetTexCopyDst_8016f4dc, (uint32_t w, uint32_t h, uint32_t f, uint32_t m), (w, h, f, m));
+OPGA_PLATFORM(0x80213E84 /*mkw:8016F4DC*/, GX__SetTexCopyDst_8016f4dc);
 
 extern "C" void GX__SetCopyFilter_8016fa40(uint32_t aa, uint32_t spa, uint32_t vf, uint32_t vfa) {
     uint8_t sp[12][2]={}, vfb[7]={};
@@ -181,12 +181,12 @@ extern "C" void GX__SetCopyFilter_8016fa40(uint32_t aa, uint32_t spa, uint32_t v
         GXSetCopyFilter((GXBool)aa, reinterpret_cast<u8(*)[2]>(spCopy.data()), (GXBool)vf, vfCopy.data());
     });
 }
-PPC_NATIVE_OVERRIDE_VOID(80214174 /*mkw:8016FA40*/, GX__SetCopyFilter_8016fa40, (uint32_t aa, uint32_t spa, uint32_t vf, uint32_t vfa), (aa, spa, vf, vfa));
+OPGA_PLATFORM(0x80214174 /*mkw:8016FA40*/, GX__SetCopyFilter_8016fa40);
 
 extern "C" void GX__SetDispCopyGamma_8016fc24(uint32_t g) {
     GxWorker::Run([g] { GXSetDispCopyGamma((GXGamma)g); });
 }
-PPC_NATIVE_OVERRIDE_VOID(8021437C /*mkw:8016FC24*/, GX__SetDispCopyGamma_8016fc24, (uint32_t g), (g));
+OPGA_PLATFORM(0x8021437C /*mkw:8016FC24*/, GX__SetDispCopyGamma_8016fc24);
 
 // ============================================================================
 // Copy Execution
@@ -216,7 +216,7 @@ extern "C" void GX__CopyDisp_8016fc38(uint32_t da, uint32_t c) {
     VI_HLE_PresentFrame(/*presentedXfb=*/true, /*paceToRetrace=*/true);
 }
 
-PPC_NATIVE_OVERRIDE_VOID(80214390 /*mkw:8016FC38*/, GX__CopyDisp_8016fc38, (uint32_t da, uint32_t c), (da, c));
+OPGA_PLATFORM(0x80214390 /*mkw:8016FC38*/, GX__CopyDisp_8016fc38);
 
 
 extern "C" void GX__CopyTex_8016fd74(uint32_t da, uint32_t c) {
@@ -257,4 +257,4 @@ extern "C" void GX__CopyTex_8016fd74(uint32_t da, uint32_t c) {
                                g_texCopyState.dstFormat, GX_FALSE, 0));
     GXSetTexCopySrc(rawSrcLeft, rawSrcTop, rawSrcWidth, rawSrcHeight);
 }
-PPC_NATIVE_OVERRIDE_VOID(802144F8 /*mkw:8016FD74*/, GX__CopyTex_8016fd74, (uint32_t da, uint32_t c), (da, c));
+OPGA_PLATFORM(0x802144F8 /*mkw:8016FD74*/, GX__CopyTex_8016fd74);

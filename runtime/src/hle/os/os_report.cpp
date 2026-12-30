@@ -202,4 +202,4 @@ extern "C" void OS__Report_801a25d0(CpuContext* ctx)
     HLE_LogOSReport(ctx, fmt_str);
 }
 
-PPC_NATIVE_OVERRIDE_VOID(801F7A10 /*mkw:801A25D0*/, OS__Report_801a25d0, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x801F7A10 /*mkw:801A25D0*/, OS__Report_801a25d0);

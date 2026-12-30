@@ -66,4 +66,4 @@ extern "C" void salInitDsp_HLE_8024f384(CpuContext* ctx)
     ctx->gpr[3] = 1;
     RT_LOG(RT_TAG_AUDIO) << "salInitDsp_HLE_8024f384: DSP task 0x8038F1A0 booted, init callback delivered" << std::endl;
 }
-PPC_NATIVE_OVERRIDE_VOID(8024F384, salInitDsp_HLE_8024f384, (CpuContext* ctx), (ctx));
+OPGA_PLATFORM(0x8024F384, salInitDsp_HLE_8024f384);
