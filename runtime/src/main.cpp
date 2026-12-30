@@ -1336,6 +1336,12 @@ static void TerminateHandler() {
 }
 
 // Runtime entry point: loads the configuration, brings up aurora and runs the game.
+// A command line the runtime refuses: reported and exit code 1, before anything starts (no popup, no fatal log, no
+// teardown of parts that never ran).
+struct CommandLineError : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
+
 int RuntimeMain(int argc, char** argv) {
     // Must run before the transcript duplicates stdout/stderr: it decides what
     // those descriptors are mirrored to now that the products are GUI-subsystem.
@@ -1363,12 +1369,24 @@ int RuntimeMain(int argc, char** argv) {
     // Config.toml [mods] disabled (mods/bundled.h; test runs).
     std::vector<std::string> disabledModArguments;
 
+    // What the error paths below may tear down: only the parts that were started (aurora: g_auroraInitialized).
+    // Tearing down the GX worker, the fibers or aurora before they ran faulted (0xC0000005 after a refused option).
+    bool gxWorkerStarted = false, fibersStarted = false;
+    const auto tearDownStarted = [&] {
+        if (fibersStarted) Fiber::GuestFiberManager::Shutdown();
+        const bool auroraUp = g_auroraInitialized.load(std::memory_order_acquire);
+        if (auroraUp) WindowPlacementPersistence::Flush(true);
+        if (gxWorkerStarted) GxWorker::Stop();
+        if (auroraUp) aurora_shutdown();
+        DiscordPresence::Shutdown();
+    };
+
     try {
         for (int i = 1; i < argc; ++i) {
             const std::string_view argument(argv[i]);
             if (argument == "--headless") continue;
             if (argument == "--disable-mod") {
-                if (i + 1 >= argc) throw std::invalid_argument("--disable-mod needs the id of a bundled mod");
+                if (i + 1 >= argc) throw CommandLineError("--disable-mod needs the id of a bundled mod");
                 disabledModArguments.emplace_back(argv[++i]);
                 continue;
             }
@@ -1376,7 +1394,7 @@ int RuntimeMain(int argc, char** argv) {
                 disabledModArguments.emplace_back(argument.substr(std::string_view("--disable-mod=").size()));
                 continue;
             }
-            throw std::invalid_argument(std::string("Unknown command-line option '") + argv[i] +
+            throw CommandLineError(std::string("Unknown command-line option '") + argv[i] +
                                         "'; the game runtime only accepts --headless and --disable-mod <id>, everything "
                                         "else goes through Config.toml.");
         }
@@ -1531,6 +1549,7 @@ int RuntimeMain(int argc, char** argv) {
         g_auroraInitialized.store(true, std::memory_order_release);
         GxWorker::SetWaitCallback(ServiceGuestTimingDuringAuroraFrameWait);
         GxWorker::Start();
+        gxWorkerStarted = true;
 
         auto entry = ResolveEntry();
         InitializePersistentCpuContext();
@@ -1539,6 +1558,7 @@ int RuntimeMain(int argc, char** argv) {
         
         // Initialize the fiber-based threading system
         Fiber::GuestFiberManager::Initialize();
+        fibersStarted = true;
         
         CpuContextScope cpuScope(&cpu);
 
@@ -1564,6 +1584,11 @@ int RuntimeMain(int argc, char** argv) {
         SetRuntimeExitCodeImpl(0);
         ShutdownProcessTranscript();
         return 0;
+    } catch (const CommandLineError& ex) {
+        // Not a fatal error of a run: no SetRuntimeExitCodeImpl, so AtExitHandler shows no popup and writes no fatal log.
+        std::cerr << "Runtime error: " << ex.what() << std::endl;
+        ShutdownProcessTranscript();
+        return 1;
     } catch (const Memory::AccessViolation& ex) {
         std::cerr << "Runtime error: " << ex.what() << std::endl;
         DumpAccessViolationReport(ex, currentEntryLabel);
@@ -1575,11 +1600,7 @@ int RuntimeMain(int argc, char** argv) {
         ShowRuntimeFatalPopup("a guest memory access was out of bounds", details.str());
         WriteFatalLogImpl("access_violation", details.str());
         SetRuntimeExitCodeImpl(1);
-        Fiber::GuestFiberManager::Shutdown();
-        WindowPlacementPersistence::Flush(true);
-        GxWorker::Stop();
-        aurora_shutdown();
-        DiscordPresence::Shutdown();
+        tearDownStarted();
         ShutdownProcessTranscript();
         return 1;
     } catch (const std::exception& ex) {
@@ -1588,11 +1609,7 @@ int RuntimeMain(int argc, char** argv) {
         ShowRuntimeFatalPopup("a runtime exception occurred", ex.what());
         WriteFatalLogImpl("exception");
         SetRuntimeExitCodeImpl(1);
-        Fiber::GuestFiberManager::Shutdown();
-        WindowPlacementPersistence::Flush(true);
-        GxWorker::Stop();
-        aurora_shutdown();
-        DiscordPresence::Shutdown();
+        tearDownStarted();
         ShutdownProcessTranscript();
         return 1;
     }
