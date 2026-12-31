@@ -2991,8 +2991,9 @@ list wins (decisions E1-E7 of the phase-2 plan, then what the steps added). As i
 20. **Test-only environment variables** (none is a user setting):
     - `OPGA_TEST_DISC_APF`, `OPGA_TEST_DISC_FILES`: the extracted disc's `oga2.apf` and `files/` folder for the unit
       tests, read from the environment, with the workspace's `data/extract` paths compiled in as defaults
-      (`runtime/cmake/PlatformTests.cmake`); a test that needs the disc is skipped without it. `OPGA_TEST_DISC_DOL`
-      (`main.dol` for `opga_tables_tests`) is only a compile definition, not read from the environment.
+      (`runtime/cmake/PlatformTests.cmake`) by the fsm_writer, afs_writer, pack_edit and bank_compose tests; a test that needs
+      the disc is skipped without it. `opga_tables_tests` takes `OPGA_TEST_DISC_DOL` (`main.dol`) and
+      `OPGA_TEST_DISC_FILES` only as compile definitions; it reads no environment variable.
     - `OPGA_TEST_TABLE_PROBE=<schema>[:<row>][,...]`: logs `[mods] table probe (<moment>) <schema> row <r> <column> =
       <value>` from guest RAM after the DOL load (mods on or off) and at the first GXCopyDisp ("first frame").
     - `OPGA_TEST_MENU_PROBE=1`: adds the runtime-tier `menu.update` subscriber `runtime:menu-probe`, which logs slot,
