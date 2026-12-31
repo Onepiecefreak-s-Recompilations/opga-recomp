@@ -5,7 +5,8 @@
 // step 8). The AI system calls it with "[AI] P%d cpu level %d" (0x802E6708) from AISystem::SetPlayerCpuLevel 8001FF84
 // (at 8001FFC0; CharaAction::SetupFighter 80035F48 passes the battle's CPU level 0-3), "[AI] cpu level #2 %dP %d"
 // (0x802E66E0) from AISystem::SetCpuLevel 8001F6B4 (at 8001F774), and AISystem's mode, create and destroy lines; stage
-// gimmicks (800B3634 ...) and two Init / Exit functions call it too.
+// gimmicks (800B3634 ..., Load 800B57C4), Update 800D54E0 / 800D6A1C, Exit 800D6BC0 and Init 800D6C14 call it too
+// (full list: vault entities/battle-flow-and-hud "Battle points in the recompilation").
 //
 // With OPGA_TRACE_AI=1 the handler formats the call as the game would have printed it (the OSReport formatter: integer
 // arguments r4-r10 then the stack, doubles f1-f8) and writes the line to stdout, then runs the game's stub. It is a
