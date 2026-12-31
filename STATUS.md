@@ -210,7 +210,7 @@ order (in order in a second run with the module on, and in two runs with it off)
 frames (three minutes) and the game offers no way out. `hle/opga/credits.cpp` sets that counter to its last frame when the left
 mouse button is pressed, so the music fade, the unlock notices and the way to the main menu are the game's own. The pad
 button mapped to the same GameCube control as the left mouse button does the same (A unless remapped, any port; `tools/credits-check.mjs`
-tries it on 17 emulated pads). The other mouse buttons, keys and pad buttons do not skip, nor does either while F10 is open. Off with `OPGA_HLE_CREDITS_SKIP=0`.
+tries it on 17 emulated pads). The other mouse buttons, keys and pad buttons do not skip, nor does either while F10 is open. Since the mod system's phase 0 it is the bundled mod `credits-skip` (`runtime/src/mods/bundled/credits-skip.cpp`): off with `--disable-mod credits-skip` or `[mods] disabled` (the switch `OPGA_HLE_CREDITS_SKIP` is gone).
 `OPGA_TEST_CREDITS=1` opens the credits at the first top menu, `=2` with an unlock notice pending. Skipped at frame 796 and played in
 full, the save record and its copy (17,456 bytes) are identical in both modes, and the main menu comes up about 5 s after the click
 (about 12 s with the notice). A memory-card save made afterwards is the same file, byte for byte, after skipped and after full credits when it is written at the
@@ -641,8 +641,9 @@ starts on NO; A on NO checks the card again ("Checking Memory Card in Slot A ...
   dashed at 1x; the 2D logo 0.2 % of pixels apart), the Sea Map with 120 FPS interpolation at a claimed 144 Hz,
   `prompts-check.mjs game xbox360` (Command Chart and clash icons); no validation errors. Compatibility mode (`OPGA_TEST_COMPAT=1`) at 4x on all three: same route, no errors (`build/logs/issue3/msaa_compat`). Only 1x and 4x exist in WebGPU / Dawn; 2x and 8x were tried and dropped (Vulkan ends at startup). Logs and shots:
   `build/logs/issue3/`.
-- **Quicker start**: `runtime/src/hle/opga/quick_start.cpp`, `[game] auto_load_save`, `skip_logos` and
-  `skip_opening_movie`, all on by default. Wraps `8007C488` / `8007BB60` (boot-load window hidden; answers given through
+- **Quicker start**: `runtime/src/hle/opga/quick_start.cpp` (since the mod system's phase 0 the bundled mod
+  `quick-start`, `runtime/src/mods/bundled/quick-start.cpp`, with `[mods.quick-start]`), `[game] auto_load_save`,
+  `skip_logos` and `skip_opening_movie`, all on by default. Wraps `8007C488` / `8007BB60` (boot-load window hidden; answers given through
   flow +0x10 / +0x14 for 0xF YES, 5 A, 0x2A YES, 0x2C A; text 4 ended at once; any other text shows the window),
   `8016E938` (after a boot without data, starts a mode-3 card task, the game's auto save, that writes record 0 with
   0x14 YES and 0x11 A answered) and `8006D934` (autoload result 0 passed on as 1 or 3, logo result 1 as 3; clear
@@ -653,7 +654,42 @@ starts on NO; A on NO checks the card again ("Checking Memory Card in Slot A ...
   0x21, nothing written), a broken card (128 files, aurora reports -6: window with the format question 0xA, nothing
   formatted); the verifier added no card (`Card A` a file: window with 0x1F).
 - `tools/run.ps1` and `tools/instance.mjs` turn the quicker start off for the timed routes of the check tools
-  (`run.ps1 -QuickStart`, or a `[game]` table in the extra TOML, keeps it).
+  (`run.ps1 -QuickStart`, or a `[game]` table in the extra TOML, keeps it; since phase 0 of the mod system a
+  `[mods.quick-start]` table).
+
+### Mod system, phase 0: the substrate (2026-12-30 / 31, branch `feature/mod-system`)
+
+Plan and as-built notes per step: `docs/mod-system-phase0.md`; design `docs/mod-system-design.md` (17.4 lists where the
+build differs). What exists now:
+
+- **Hook sites.** `projects/opga/sites.toml`: 279 rows, one per address where host code meets a guest function, 226
+  `platform` (SDK replacements; the provider is an `OPGA_PLATFORM` / `OPGA_PLATFORM_BASE` line,
+  `runtime/include/mods/site_adapter.h`; 5 keep the translated body) and 53 `wrap` (`provider = "hub"`). It is the
+  translator's only view of the runtime (`translate-recursive`, `emit-build-shards`, which also writes the site table
+  `generated/build_shards/sites/`); `node tools/check-sites.mjs` (in `m1-gate`) checks every row against `MAP.txt`, the
+  MKWii map, the vault and the code in `runtime/src`.
+- **Hook Hub** (`runtime/include/mods/hook_hub.h`): 27 typed hook points in `runtime/src/mods/points/`, tiers runtime /
+  bundled / user, frozen at boot (`mods::Boot` in `main.cpp`, before the function registry is published). The four
+  integrated fixes (menu pictures, stream stop, sound mode, heap watch) are its runtime tier on their wrap sites and
+  keep their `OPGA_HLE_<X>` switches.
+- **Bundled mods** (`runtime/src/mods/bundled/`): `cheats-menu`, `mouse-menus`, `credits-skip`, `quick-start`,
+  `adventure-autosave`, `model-outline`, all on by default. `Config.toml` `[mods] disabled = [...]` and
+  `--disable-mod <id>` turn one off; their options are `[mods.quick-start]`, `[mods.adventure-autosave]`,
+  `[mods.model-outline]`. An older `Config.toml` is migrated once when the runtime reads it (the old `[game]` /
+  `[video]` keys move there, logged as `[runtime-config] Config.toml: ... moved to ...`). Their old `OPGA_HLE_<X>`
+  switches are gone.
+- **The old override system is gone**: `PPC_NATIVE_OVERRIDE`, `REGISTER_NATIVE_*`, priorities and
+  `FunctionKind::ModTranslated`, `NextTranslation` / `BaseTranslation` (now `GuestFunctions::Entry`), the native
+  index (`emit-native-index`, `runtime/native-index.json` and its launcher identity), `check-bindings.mjs`,
+  `native_entries.tsv`, `emit-sites`.
+- Checked after step 11 (P109, `build/logs/p109/`): build and ctest (298 + 14 aurora `_NOT_BUILT`, as before), dotnet
+  test 831/831, launcher self-tests, check-sites 279/279, m1 / m3 / m10 FINISHED, credits 25/25, controls 3837/3885 (the
+  48 stale prompt lines, the same ones), exit-save 18/18, cli-check 3/3, model outline on / off / turned off and an
+  old-style `Config.toml` in instance runs (same log lines `[hub] frozen ...` / `[sites] frozen ...` as step 9). Not run
+  by P109: the checks that move the developer's memory card aside (m6-m9, cheats, adventure-save, mouse-menus).
+
+Next: phase 1 of the design (18.1): mod discovery, `mod.toml`, load order, the Mods page in the F10 overlay, the load
+report, the set-hash cache, aurora texture layers per mod, whole-file `files/`.
 
 ## Current blocker
 

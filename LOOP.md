@@ -31,7 +31,7 @@ prompt works too. Cloud routines cannot reach Ghidra, Dolphin or the disc dump, 
 | `node programs/Recomp/tools/status.mjs` | metrics block in STATUS.md (map, rebind, translate, compile, last run) |
 | `powershell -File programs/Recomp/tools/build.ps1 [-Stage map|rebind|translate|configure|compile]` | pipeline; logs in `build/logs/` |
 | `powershell -File programs/Recomp/tools/run.ps1 -Seconds 20 [-Headless]` | bounded run; `build/logs/run.log` |
-| `node programs/Recomp/tools/check-sites.mjs [--list] [--ghidra]` | every row of `projects/opga/sites.toml` (the hook sites: SDK `platform` replacements and game-function `wrap`s) sits on a function start and carries its MAP name, matches the MKWii symbol of its `mkw` address or a cited override, and equals the registration macro on its address; one row per address. `--ghidra` also asks Ghidra (`opga`) that a function starts there. Replaces `check-bindings.mjs` |
+| `node programs/Recomp/tools/check-sites.mjs [--list] [--ghidra]` | every row of `projects/opga/sites.toml` (the hook sites: SDK `platform` replacements and game-function `wrap`s) sits on a function start and carries its MAP name, matches the MKWii symbol of its `mkw` address or a cited override, and equals the code: a platform row the `OPGA_PLATFORM` line on its address (provider, source, `base`, the provider's register effects), a wrap row (`provider = "hub"`) the Hook Hub binding in its source; one row per address. `--ghidra` also asks Ghidra (`opga`) that a function starts there |
 
 A crash naming a guest address `0xF0xxxxxx` is an `OPGA_TODO` poison: the runtime used an MKWii address
 `0x80xxxxxx` that has no OPGA counterpart yet (`projects/opga/rebind_report.md`).
@@ -54,11 +54,13 @@ A crash naming a guest address `0xF0xxxxxx` is an `OPGA_TODO` poison: the runtim
    - MKWii address with no OPGA match → `projects/opga/rebind_overrides.tsv` + `build.ps1 -Stage rebind`
    - Wii-only runtime layer → its GameCube counterpart (aurora `lib/dolphin/`: PAD, SI, CARD, AR / ARQ, VI)
    - OPGA-specific engine or CRI middleware behaviour → OPGA HLE in `runtime/src/hle/opga/`
+   - an optional game feature → a bundled mod in `runtime/src/mods/bundled/` on hook points
+     (`runtime/src/mods/points/`, `docs/mod-system-design.md` 9.6 and A.19)
    - wrong lifted instruction → translator + a translator test
 6. **Prove it.** Rerun the failing check; it passes now. After any rebind or HLE-registration change,
-   `check-sites.mjs` must exit 0 (a moved or new registration also needs its `sites.toml` row; in phase 0
-   `translator emit-sites` lists what the macros declare against the file and `--merge` adds missing rows, never
-   rewriting the hand-written ones; a wrap row bound at run time by `Sites::Attach` says `provider = "hub"`).
+   `check-sites.mjs` must exit 0 (a moved or new provider also needs its `sites.toml` row, written by hand: an
+   `OPGA_PLATFORM` line is a `platform` row, a game function the runtime wraps is a `wrap` row with
+   `provider = "hub"` bound through the Hook Hub; then `build.ps1 -Stage translate`).
    Mark the ledger point done with the command and result, then spawn `opga-verifier` with the id.
 7. **Record.**
    - `node programs/Recomp/tools/status.mjs` (metrics block), then edit STATUS.md: milestone state, new current

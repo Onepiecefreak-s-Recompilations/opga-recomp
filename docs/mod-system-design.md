@@ -1,6 +1,7 @@
 # Mod system: design
 
-Status: design only, nothing here is built yet (2026-12-30). The reverse-engineering research is closed (18.2): its
+Status: phase 0 (the substrate, 18.1) is built (2026-12-31, branch `feature/mod-system`); where it differs from the
+sections below, 17.4 lists it. Phases 1-9 are design only. The reverse-engineering research is closed (18.2): its
 results are in the body, in `projects/opga/tables.toml` and in the hook catalogue of Appendix A; the checks it leaves
 for the implementation are listed in 18.2. It answers STATUS item I8 ("optional launcher with settings and mods") for
 the mod half.
@@ -1143,7 +1144,7 @@ Every subscriber belongs to a tier. Tiers order chains and decide what may be at
 | Tier | Who | Attaches to | Can be turned off |
 |---|---|---|---|
 | `platform` | SDK HLE: OS, GX, VI, AX / MusyX `sal`, DVD, CARD, PAD, AR, C stdio (226 replacements today) | `platform` sites only, one provider each | no |
-| `runtime` | the integrated fixes of 9.6.1 (menu pictures reload, CRI stream stop, sound mode on load, heap failure report, and the new MusyX deferred-pop fix): part of the runtime, not mods | the sites of the functions they fix, ordered first (`sound_mode.cpp` is the `platform` provider of `SoundMode` `80231208` in the SDK area, which reads OSGetSoundMode `801FBEC8`, vault: entities/function-map, entities/main-dol-layout) | as today: their `OPGA_HLE_<X>` test switches; never on the Mods page |
+| `runtime` | the integrated fixes of 9.6.1 (menu pictures reload, CRI stream stop, sound mode on load, heap failure report, and the new MusyX deferred-pop fix): part of the runtime, not mods | the sites of the functions they fix, ordered first (as built, `sound_mode.cpp` wraps `SoundMode::IsStereo` and `Sound::SetOutputMode` on two `wrap` hub sites like the other fixes, 17.4 item 1; vault: entities/function-map, entities/main-dol-layout) | as today: their `OPGA_HLE_<X>` test switches; never on the Mods page |
 | `bundled` | the runtime's optional game features, now mods in C++: `cheats-menu`, `mouse-menus`, `adventure-autosave`, `quick-start`, `credits-skip`, `model-outline` | hook points like any mod | yes, on the Mods page |
 | `user` | mods from `mods/` | hook points | yes |
 
@@ -1155,7 +1156,7 @@ test that the API is enough: if the cheats menu cannot be written as a mod, a ho
 The bundled mods' switches move from `[game]` keys and `OPGA_HLE_<X>` variables to the Mods page and `[mods] disabled = [...]`
 in `Config.toml`; their own settings move to `[mods.<id>]` (section 11.4). A one-time migration reads the old
 `[game]` keys (`cheats_menu`, `mouse_menus`, `adventure_auto_save`, `auto_load_save`, `skip_logos`,
-`skip_opening_movie`) and `[video] model_outline` and writes the new ones.
+`skip_opening_movie`) and `[video] model_outline` and writes the new ones (as built in phase 0: 17.4 item 9).
 
 #### 9.6.1 Integrated runtime changes (not mods)
 
@@ -1167,7 +1168,7 @@ the Mods page, and keep their behaviour, their settings and their switches. They
 | Button prompts: the game's button pictures show the bound keyboard or gamepad buttons | `runtime/src/button_prompts.cpp` | host code on aurora's texture loads, no guest site; `[video] button_prompts` / `keyboard_prompts` |
 | Fix: Battle menu pictures reload | `runtime/src/hle/opga/menu_pictures.cpp` | `runtime` tier on its `wrap` sites; `OPGA_HLE_MENU_PICTURES` |
 | Fix: CRI stream stop | `runtime/src/hle/opga/stream_stop.cpp` | `runtime` tier on its `wrap` sites; `OPGA_HLE_STREAM_STOP` |
-| Fix: sound mode on load | `runtime/src/hle/opga/sound_mode.cpp` | `platform` provider of its SDK sites; `OPGA_HLE_SOUND_MODE` |
+| Fix: sound mode on load | `runtime/src/hle/opga/sound_mode.cpp` | `runtime` tier on its `wrap` sites (as built, 17.4 item 1); `OPGA_HLE_SOUND_MODE` |
 | Fix: heap failure report | `runtime/src/hle/opga/heap_watch.cpp` | `runtime` tier on its `wrap` sites; `OPGA_HLE_HEAP_WATCH` |
 | Fix: MusyX deferred group pop (new, 11.2) | not written yet; `SoundBank::PopGroup` `80231520` (vault: references/musyx-banks) | `runtime` tier on a `wrap` site of `80231520` (`sound.pop_group`, A.17): a drained deferred pop calls `ClearFxBase` with the deferred group's word instead of the caller's |
 | Host settings: aspect ratio, graphics options, music / effects / voice volume, key bindings, mouse camera drag, rumble, Discord status, FPS counter | `runtime_config.h`, `settings_overlay.cpp`, `dynamic_aspect.cpp`, `audio_categories.cpp`, `input_mapping.cpp`, `discord_presence.cpp` ... | host code and `Config.toml` / F10 settings; mods cannot change them (section 16) |
@@ -2521,7 +2522,7 @@ The new substrate replaces the old one completely; nothing of the old one stays 
 | function kinds Base / ModTranslated / Native, priorities, `moduleId`, winner selection | `runtime/include/guest_abi/dispatch.h:23-32`, `runtime/src/abi_bridge.cpp:101-143,328-370` | one declaration per address; chains in the Hook Hub |
 | `GuestFunctions::NextTranslation` / `BaseTranslation` | `abi_bridge.cpp:441-474`, `runtime/include/guest_function_imports.h:12-36` | `vanilla()` / `next()` inside a chain; `base_<addr>` emitted by the translator |
 | hand-made chaining between modules | `runtime/src/hle/opga/adventure_save_hooks.h` | ordinary chains |
-| regex scan of the runtime source, native index, derived register effects | `translator/src/Translator.Core/GeneratedMarkers.cs`, `RuntimeNativeIndex.cs`, `Analysis/RuntimeNativeGuestEffectAnalyzer.cs`; `projects/opga/recomp.yml` `runtime.native_registration_root` | the translator reads `projects/opga/sites.toml` |
+| regex scan of the runtime source, native index, derived register effects | `translator/src/Translator.Core/GeneratedMarkers.cs`, `RuntimeNativeIndex.cs`, `Analysis/RuntimeNativeGuestEffectAnalyzer.cs`; `projects/opga/recomp.yml` `runtime.native_registration_root` | the translator reads `projects/opga/sites.toml`; as built the scan and the analyzer stay as `check-sites`' comparison of the rows with the code (17.4 item 15) |
 | `native_entries.tsv`, `check-bindings.mjs` | `projects/opga/`, `tools/` | `sites.toml`, `check-sites` |
 | leftovers of the base's mod pipeline (`FunctionKind::ModTranslated`, the "Retro Rewind" comment) | `abi_bridge.cpp:361-363` | nothing |
 | `OPGA_HLE_<X>=0` switches of the bundled mods (`CHEATS`, `MOUSE_MENUS`, `ADVENTURE_SAVE`, `CREDITS_SKIP`, `MODEL_OUTLINE`) | those modules, `runtime/src/hle/opga/opga_hle_switch.h` | Mods page, `[mods] disabled`, `--disable-mod <id>` for test runs; the integrated changes keep theirs (9.6.1) |
@@ -2540,7 +2541,7 @@ Counted 2026-12-29: 279 registrations in 41 files under `runtime/src`.
 | `hle/gx/*` | 92 | `platform` sites |
 | `hle/vi.cpp`, `hle/audio/audio.cpp`, `hle/storage/dvd.cpp`, `hle/c_stdio.cpp` | 33 | `platform` sites |
 | `hle/opga/card.cpp`, `pad.cpp`, `ar.cpp`, `dvd.cpp` (status polls), `musyx.cpp` | 30 | `platform` sites |
-| `hle/opga/menu_pictures.cpp`, `stream_stop.cpp`, `sound_mode.cpp`, `heap_watch.cpp` | 13 | stay integrated runtime changes (9.6.1): `runtime` tier on their `wrap` sites, `sound_mode.cpp` on its `platform` sites; behaviour and switches unchanged |
+| `hle/opga/menu_pictures.cpp`, `stream_stop.cpp`, `sound_mode.cpp`, `heap_watch.cpp` | 13 | stay integrated runtime changes (9.6.1): `runtime` tier on their `wrap` sites (`sound_mode.cpp` too, 17.4 item 1); behaviour and switches unchanged |
 | `hle/opga/cheats_menu.cpp` | 9 | bundled mod `cheats-menu` (Appendix A.18) |
 | `hle/opga/mouse_menus.cpp` | 17 | bundled mod `mouse-menus` (A.18); the 17 per-screen wrappers become the pointer-target adapters of 12.1 item 7, the arrow (`mouse_pointer.cpp`) stays host code behind `ui.pointer` |
 | `hle/opga/adventure_save.cpp` | 6 | bundled mod `adventure-autosave` (A.18) |
@@ -2557,7 +2558,7 @@ mods; anything in game code (`800067A0`-`801F5438`, the Ganbarion library and CR
 1. Translator reads `sites.toml`; `check-sites` written; all 279 registrations listed as rows (226 `platform`, 53
    `wrap`), generated adapters for both. The build then produces the same program as today with the old macros still
    in place as thin shims onto the new sites, and the milestone gates (`tools/m*-gate.mjs`) and module checks
-   (`tools/*-check.mjs`) pass unchanged.
+   (`tools/*-check.mjs`) pass unchanged. (As built there was no shim stage: 17.4 item 8.)
 2. Hook Hub with tiers and freeze; the four integrated fixes moved onto their sites unchanged (9.6.1), the six feature
    modules rewritten as bundled mods on hook points; the module checks pass again.
 3. Shims, macros, priorities, `NextTranslation`, the regex scan and the bundled mods' `OPGA_HLE_<X>` switches deleted; config
@@ -2566,6 +2567,72 @@ mods; anything in game code (`800067A0`-`801F5438`, the Ganbarion library and CR
 Only then does work on user mods (section 18) begin. Because this diverges the runtime and translator from the
 wiicompiled base that other recompilations share, the shared recompilation vault records the decision on the OPGA
 project page.
+
+### 17.4 Phase 0 as built
+
+Phase 0 was built on branch `feature/mod-system` in the steps of `docs/mod-system-phase0.md` (2026-12-30 to
+2026-12-31; each step's "As built" note there). Where the result differs from sections 9 and 17 above, this list wins
+(corrections B1-B14 of the phase-0 plan, then what steps 10 and 11 added):
+
+1. **Sound mode on load is a `wrap` hub site** (B1): `sound_mode.cpp` wraps `SoundMode::IsStereo` and
+   `Sound::SetOutputMode` and calls the game's code below it, so its two rows are `kind = "wrap"`, `provider = "hub"`,
+   in the `runtime` tier (`HookHub::AttachRuntime`), like the other three integrated fixes. 9.6, 9.6.1 and 17.2 called
+   it a `platform` provider.
+2. **`base = true` on platform rows** (B2): the translated body stays for the provider, which reaches it with
+   `Sites::Base(site)`. Five rows: the four `hle/opga/dvd.cpp` status wrappers and `OSFatal`.
+3. **Effects.** Wrap rows keep `effects = "full"` in phase 0 (B3; their handlers still take the guest context);
+   `"eabi"` parses and is rejected until a translator supports it. Platform rows carry the effects of their provider.
+4. **Bound at link time** (B4) means a link-time check: the generated `sites_table.cpp` references
+   `opga_platform_0x<address>` for every platform row, so a row without its `OPGA_PLATFORM` line fails the link, and
+   `Sites::Freeze` refuses a provider without a row, a second native on an address and a stale table. Calls keep the
+   function registry and its guards; there is no `platform::<name>` symbol and no generated typed adapter (the
+   `OPGA_PLATFORM` expansion reads the arguments, `abi_bridge.h` `AbiCall`).
+5. **Thunks** parse (`kind = "thunk"`) and `check-sites` rejects them until mod RAM exists (phase 3, B5).
+6. **The Ghidra check is opt-in** (`tools/check-sites.mjs --ghidra`, B6).
+7. **Hook points of the bundled mods** are built on the sites the modules used before (B7): Appendix A.19.
+8. **No shim stage** (B8, replaces 17.3 step 1): the old macros kept registering until their last user was ported;
+   during steps 3-10 the translator cross-checked the rows against them.
+9. **Settings** (B9, step 10): the two switches of before, `[game] cheats_menu` and `mouse_menus`, became
+   `[mods] disabled = ["cheats-menu", "mouse-menus"]` (a `false` joins the list); the options moved 1:1, same key, to
+   `[mods.<id>]`: `[mods.quick-start] auto_load_save`, `skip_logos`, `skip_opening_movie`,
+   `[mods.adventure-autosave] adventure_auto_save`, `[mods.model-outline] model_outline` (still live from F10 >
+   Graphics). All six bundled mods are on by default. The runtime moves the old keys once, when it reads a
+   `Config.toml` that still has them (`runtime_config.h` `MigrateLegacyModKeys`: a key the new place already has is
+   dropped, a moved key keeps its comment, each move is logged) and writes the file back; the launcher writes the new
+   keys and adds no default beside an old key it finds (`RuntimeConfiguration.EnsureFeatureDefaults`).
+10. **`--disable-mod <id>`** on the command line (B10) turns a bundled mod off for one run; it replaced the bundled
+    mods' `OPGA_HLE_CHEATS`, `OPGA_HLE_MOUSE_MENUS`, `OPGA_HLE_ADVENTURE_SAVE`, `OPGA_HLE_CREDITS_SKIP` and
+    `OPGA_HLE_MODEL_OUTLINE` (step 10). `tools/run.ps1` passes `OPGA_RUN_EXTRA_ARGS` for check runs.
+11. **The native-index machinery is gone** (B11): `emit-native-index`, `runtime/native-index.json`, its digest in
+    `launcher/build-cache.sh` and `ToolkitFingerprint.cs` (translation identity `opga-translation-v2` /
+    `opga-toolkit-translation-v2`: the project, its `sites.toml` included, instead of `runtime/src`), the extraction
+    steps of `Build-Installer.ps1`, `build-appimage.sh` and `macos/build-setup-pkg.command`, and `--native-source-dir`
+    of the local-build scripts.
+12. **Function kinds** (B12): `FunctionKind` keeps `BaseTranslated` and `Native`; `ModTranslated`, priorities and
+    `moduleId` are gone from the runtime and from the generated registration records (`BulkTranslatedFunctionRecord`
+    lost its `priority` / `moduleId` fields, the emitter its `0u, 0ull`). An address's entry is its native over its
+    body; of two natives the first stays and `Sites::Freeze` refuses the second.
+13. **`GuestFunctions::Entry(addr)`** (B13) replaces `BaseTranslation`, `NextTranslation`, `MKW_GUEST_NEXT` and
+    `OpgaGuest::CallBase`: the entry registered at the address once `mods::Boot` bound the sites, called without the
+    dispatcher's guards (`MKW_GUEST_FUNC` uses it for translated bodies; a provider runs the body below its own site
+    with `Sites::Base`, a runtime-tier handler with `HookHub::Next`). Generated symbol names stay `func_XXXXXXXX`;
+    there is no `base_<addr>` / `site_<addr>` (9.1).
+14. **Every site address stays dynamic** for the translator (B14), so codegen did not change: a site's body (when
+    kept) is registered but left out of the generated indirect-dispatch table, and a hub row nobody binds still gets
+    its entry, calling the body.
+15. **The translation reads only `sites.toml`** (step 11): `translate-recursive` and `emit-build-shards` no longer read
+    `runtime/src` (`recomp.yml` `runtime:` has only `sites`; a project without it, a generic DOL, has no host code at
+    any address). The regex scan of the runtime sources survives in one place, `check-sites`
+    (`translator/src/Translator.Core/Sites/RuntimeSourceScan.cs`): it compares every platform row with the
+    `OPGA_PLATFORM` line on its address (provider, source, `base`, and the register effects of the provider's
+    definition, `RuntimeNativeGuestEffectAnalyzer`) and every wrap row with the Hook Hub binding in its `source`, so a
+    row and the code it names cannot drift apart. 17.1 listed the analyzer as removed; it stays, as that check.
+    `native_entries.tsv`, `check-bindings.mjs`, `emit-sites` and its generator are gone; a row off a `MAP.txt` function
+    start is an error.
+16. **Generated output.** After step 11 `generated/` differs from the phase-0 baseline (step 0) in
+    `build_shards/shards.cmake`, `build_shards/sites/` and the 16 `build_shards/base_registration/*.cpp` tables (their
+    records lost `0u, 0ull`, so their content-addressed names changed); `generated/functions` and the base and
+    dispatch shards are byte-identical.
 
 ## 18. Implementation plan
 

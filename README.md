@@ -82,9 +82,9 @@ and page corners) and the YES / NO windows. Lists that keep the chosen line in t
 the voice, gallery and costume lists) are not moved by pointing: a click picks a line and the wheel scrolls. The arrow
 hides in fights and as soon as a key or a gamepad is used, and screens with nothing to choose (story text, "press A")
 keep the left click as A. The menus follow the controller port
-the keyboard and mouse drive (F10 > Controls; most menus read controller 1). Turn it off with `mouse_menus = false`
-under `[game]` in `Config.toml` (`runtime/src/mouse_pointer.cpp`, `runtime/src/hle/opga/mouse_menus.cpp`; checked
-by `node tools/mouse-menus-check.mjs all`). The arrow was drawn for this feature by
+the keyboard and mouse drive (F10 > Controls; most menus read controller 1). It is the bundled mod `mouse-menus`; turn it off with
+`disabled = ["mouse-menus"]` under `[mods]` in `Config.toml` (`runtime/src/mouse_pointer.cpp`,
+`runtime/src/mods/bundled/mouse-menus.cpp`; checked by `node tools/mouse-menus-check.mjs all`). The arrow was drawn for this feature by
 [Melad1590](https://github.com/Melad1590).
 
 The middle mouse button alone presses nothing: the game has no lock-on. Esc is START only while the F10 menu is closed;
@@ -107,13 +107,14 @@ in the shape of that button.
 **A Cheats item in the battle pause menu** (not in the game). Pause during a battle and pick **Cheats** to switch Infinite
 HP, Infinite Gauge, No Knockdown and Always Defense Break for player 1, and Infinite time, which stops a timed battle's
 clock from counting down. A toggles the highlighted cheat, B goes back.
-The cheats start off and stay as set from battle to battle until the game is closed. Turn the item off with
-`cheats_menu = false` under `[game]` in `Config.toml`. It is the Dolphin patch BP-001 (`programs/CheatsMenu`) done by the
-runtime (`runtime/src/hle/opga/cheats_menu.cpp`): the game stays the retail `main.dol`, and the labels are made in the
+The cheats start off and stay as set from battle to battle until the game is closed. It is the bundled mod
+`cheats-menu`; turn it off with `disabled = ["cheats-menu"]` under `[mods]` in `Config.toml`. It is the Dolphin patch
+BP-001 (`programs/CheatsMenu`) done by the runtime (`runtime/src/mods/bundled/cheats-menu.cpp`): the game stays the retail `main.dol`, and the labels are made in the
 game's own menu font from its words in memory, so no game art is shipped.
 
-**A quicker start** (not in the game). Three settings under `[game]` in `Config.toml`, all on by default; with all
-three set to `false` the start is the game's own (`runtime/src/hle/opga/quick_start.cpp`):
+**A quicker start** (not in the game). Three settings under `[mods.quick-start]` in `Config.toml`, all on by default;
+with all three set to `false`, or the bundled mod turned off (`disabled = ["quick-start"]` under `[mods]`), the start
+is the game's own (`runtime/src/mods/bundled/quick-start.cpp`):
 - `auto_load_save`: the save is loaded at power-on without the memory-card screens. With no save on the card, the game
   starts without data and a new save is created right away; a corrupt save is deleted the game's own way (aurora keeps
   the file in `Card A/_deleted`) and replaced by a new one. Any other problem (no card, a broken card, no free space,
@@ -123,8 +124,8 @@ three set to `false` the start is the game's own (`runtime/src/hle/opga/quick_st
   still plays the movie when left alone for 30 seconds, as in the game.
 
 **Auto Save during Grand Adventure** (not in the game; off by default). The game saves an adventure only when you pick
-Save on the map menu, and its own Auto Save never runs on the sea map. With `adventure_auto_save = true` under `[game]`
-in `Config.toml`, and the game's own **Options > Auto Save** on, the runtime also saves the adventure, map progress
+Save on the map menu, and its own Auto Save never runs on the sea map. With `adventure_auto_save = true` under
+`[mods.adventure-autosave]` in `Config.toml`, and the game's own **Options > Auto Save** on, the runtime also saves the adventure, map progress
 included, the way the map menu's Save does:
 - after each battle, once you are back on the sea map;
 - after moving to another area (the next sea chart, or an area picked on the World Map);
@@ -133,12 +134,21 @@ included, the way the map menu's Save does:
 It uses the normal save file and shows no questions: the word "Saving" appears in the bottom right corner, in the
 game's own font and drawn by the game, until the save is done. A memory-card problem (no card, no free space, a write
 error) still shows the game's own memory-card window. With the setting off, the game saves as it always did
-(`runtime/src/hle/opga/adventure_save.cpp`; check: `node tools/adventure-save-check.mjs all`).
+(`runtime/src/mods/bundled/adventure-autosave.cpp`; check: `node tools/adventure-save-check.mjs all`).
 
 **No dark outline around characters** (a choice the game does not offer). The GameCube version draws a thin dark
 green-brown line around characters and other models (a screen pass over the frame's alpha). It is off by default;
-**F10 > Graphics > Outline around models**, or `model_outline = true` under `[video]`, brings the original look back
-at once (`runtime/src/hle/opga/model_outline.cpp`).
+**F10 > Graphics > Outline around models**, or `model_outline = true` under `[mods.model-outline]`, brings the original
+look back at once (`runtime/src/mods/bundled/model-outline.cpp`).
+
+**Bundled mods.** The Cheats item, point and click in menus, the credits skip, the quicker start, Auto Save during
+Grand Adventure and the outline switch are the runtime's bundled mods (`runtime/src/mods/bundled/`, built on the hook
+points of the mod system, `docs/mod-system-design.md` 9.6): `cheats-menu`, `mouse-menus`, `credits-skip`,
+`quick-start`, `adventure-autosave` and `model-outline`. All six are on by default; `disabled = [...]` under `[mods]`
+in `Config.toml` turns any of them off by id, from the next start, and `--disable-mod <id>` on the command line for
+one run. A `Config.toml` of an earlier version keeps its choices: the runtime moves its old keys (`[game]`
+`cheats_menu`, `mouse_menus`, `auto_load_save`, `skip_logos`, `skip_opening_movie`, `adventure_auto_save`, `[video]`
+`model_outline`) to `[mods]` / `[mods.<id>]` the first time it reads the file.
 
 **An in-game settings bar.** Press **F10** in the game window for the runtime settings bar: resolution, graphics
 (display mode, aspect ratio, VSync, FPS counter, the outline around models, edge smoothing (4x multisample

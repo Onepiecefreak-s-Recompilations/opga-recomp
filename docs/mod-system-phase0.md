@@ -184,8 +184,43 @@ the macros' rows to another file. Exit 0 when the rows agree.
    ctest `opga_mod_points_tests` (every group's adapter and actions on a fake registry and real MEM1, and
    model-outline on and off). `generated/` differs from step 0 only in `shards.cmake` and `sites/sites_table.cpp`.
 10. **Config migration (M).** Old keys to `[mods.<id>]`; F10 and launcher; remove the bundled mods' `OPGA_HLE_<X>`.
+    As built: the two switches of before (`[game] cheats_menu`, `mouse_menus`) are `[mods] disabled` (a `false` adds
+    `cheats-menu` / `mouse-menus` to the list); the options keep their key under `[mods.<id>]`: `[mods.quick-start]`
+    `auto_load_save`, `skip_logos`, `skip_opening_movie`, `[mods.adventure-autosave] adventure_auto_save`,
+    `[mods.model-outline] model_outline` (F10 > Graphics writes it there; the other options have no F10 control and
+    their unused setters went). `runtime_config.h` `MigrateLegacyModKeys` runs on every parse: a document with an old
+    key is rewritten (toml11, comments kept, the moved key takes its comment along, an emptied `[game]` goes; a key
+    the new place has is dropped, the new one wins), the moves are logged (`[runtime-config] Config.toml: [game]
+    cheats_menu = false moved to [mods] disabled ("cheats-menu")`) and `LoadConfigFile` writes the file back once.
+    The launcher's `EnsureFeatureDefaults` writes `[mods.quick-start]` and adds no default beside a key still under
+    `[game]`; the `cheats_menu` default went (the mod is on unless listed). `CheatsMenu::Enabled` is the mod being on;
+    `AdventureSave::Enabled` the mod on and its option. `tools/run.ps1` and `tools/instance.mjs` write
+    `[mods.quick-start]` (and look for it in the extra TOML), `adventure-save-check.mjs` writes
+    `[mods.adventure-autosave]`. ctest `runtime_config_tests` reads an old-style and a new-style `Config.toml` to the
+    same mod state.
 11. **Delete the old system (M-L).** Macros, trampolines' registration, priorities, `NextTranslation` /
     `BaseTranslation`, native index in translator / launcher / tools, `native_entries.tsv`, `check-bindings.mjs`.
+    As built: runtime: `PPC_NATIVE_OVERRIDE[_VOID]`, `REGISTER_NATIVE_*`, `REGISTER_TRANSLATED_FUNCTION` and the
+    registering `AbiTrampoline`s are gone (the argument marshalling stays as `AbiCall<Sig>::InvokeCpu`, used by
+    `OPGA_PLATFORM`); `FunctionKind` is `BaseTranslated` / `Native`, the winner of an address its native, and a second
+    native is no longer dropped as a "duplicate" (only the same function registered twice is), so `Sites::Freeze`
+    sees it; `GuestFunctions::Entry(addr)` replaces `BaseTranslation` / `NextTranslation` / `MKW_GUEST_NEXT`, and
+    `OpgaGuest::CallBase` (unused) went. Translator: `SiteIndex` (`Sites/SiteIndex.cs`, the rows of `sites.toml`) is
+    the only input about host code of `translate-recursive` and `emit-build-shards` (no `--native-source-dir` /
+    `--native-index`; a project without `runtime.sites` has none); `RuntimeNativeIndex`, `RuntimeNativeIndexFile`,
+    `emit-native-index`, `RuntimeNativeFunctionAbiProvider` (void-stub ABIs), `emit-sites` and `SitesGenerator`
+    (with its stale `hle/opga/*.cpp` paths) are deleted, and `recomp.yml` `runtime:` has only `sites`. The scan of
+    `runtime/src` stays for `check-sites` only (`Sites/RuntimeSourceScan.cs`: `OPGA_PLATFORM` lines, the providers'
+    effects, hub bindings) and `native_entries.tsv` with it went (a row off a MAP start is an error). The emitter
+    writes `BulkTranslatedFunctionRecord`s without `priority` / `moduleId`: `generated/` differs from step 0 in
+    `shards.cmake`, `sites/` and the 16 `base_registration` tables, which equal step 0 byte for byte with `0u, 0ull,`
+    put back (`build/logs/p109/s11-generated-diff.txt`); the other 148 files are identical. Launcher: the native-index
+    steps of `Build-Installer.ps1`, `build-appimage.sh`, `macos/build-setup-pkg.command`, the native-index identity
+    of `build-cache.sh` (now `opga-translation-v2`) and `ToolkitFingerprint.cs` (`opga-toolkit-translation-v2`: a
+    runtime source change no longer touches the translation identity, a `sites.toml` change does) and
+    `--native-source-dir` of the local-build scripts are gone. CI's tools job runs `check-sites.mjs`.
 12. **Records (S).** Design corrections (B), `STATUS.md`, `translator/README.md`, `LOOP.md`, `CONTRIBUTING.md`, vault.
+    As built: design 17.4 ("Phase 0 as built") lists the corrections and what steps 10 and 11 added; README,
+    CONTRIBUTING, LOOP and STATUS name the new keys, paths and checks; the vaults record the step.
 
 Order: 1-4 in sequence; 5; then 6 and 7 in parallel; 8 after 7; 9a then 9b in parallel; 10, 11, 12 in sequence.

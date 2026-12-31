@@ -20,7 +20,9 @@ Project rules that every change follows:
 - Every game address in runtime code comes from `projects/opga/MAP.txt` or `projects/opga/rebind_overrides.tsv`,
   never typed in by hand without a note saying where it was read.
 - Read the game's code (Ghidra) before guessing at runtime behaviour, and compare against Dolphin when the two disagree.
-- Run `node tools/check-bindings.mjs` after touching HLE bindings.
+- Run `node tools/check-sites.mjs` after touching an HLE provider or a hook site: every `OPGA_PLATFORM` line and Hook
+  Hub binding needs its row in `projects/opga/sites.toml`, and every row its code (`docs/mod-system-phase0.md`
+  section C).
 
 ## If you use AI tools
 
