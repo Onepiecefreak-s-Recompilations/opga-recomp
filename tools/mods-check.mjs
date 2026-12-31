@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 5,
+// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 6,
 // docs/mod-system-phase2.md).
 //
 //   node tools/mods-check.mjs [all | game | page] [exe]      (default build/native/opga-recomp.exe)
@@ -78,6 +78,18 @@
 //     and the row 11 line (read back from guest RAM) before the game's first milestone, the summary "2 cell(s) of 1
 //     schema(s)", both probes with the new values and the report rows with the game's values 0x80A1 and 0x8090; with it
 //     off, no cell is written and both probes show 0x80A1 and 0x8090.
+//   - hidden (phase 2 step 6): runtime/tests/mods/game-hidden (hide-entries) has content/remove.toml hiding
+//     top.card_collection and grand_battle.training (vault entities/top-menu, entities/grand-battle-menu).
+//     OPGA_TEST_MENU_PROBE=1 logs the slot, entry id, state and help word each time the cursor of either list stands on
+//     another slot, with the record's entry lists (+0x15D8, +0x1600). The route: START at 20 s, DOWN through the main
+//     menu, A on Grand Battle, DOWN through its list, B back to the main menu (which selects slot 1 again). With the mod
+//     on the main menu cursor goes grand_adventure, grand_battle, treasure, options and wraps, the Grand Battle cursor
+//     skips training, no probe line names a hidden entry or state 0, every help word is the slot's id + 1, the record
+//     holds the fresh card's pairs in every line, and the log has "[mods] menu.top: 4 of 5 entries shown ..." and
+//     "[mods] menu.grand_battle: 5 of 6 ..."; with it off, all entries and the same record. The main menu screenshot
+//     (2.5 s after the first probe line, cursor on slot 0) differs from the run without the mod in the bottom slot
+//     (Options there without the mod, empty with it; mean difference >= 12) and not in the first two (<= 8).
+//     Screenshots: build/logs/mods-check/hidden_{on,off}_{2.5,14,27}.png (main menu, Grand Battle, main menu again).
 //
 // `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
 // runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
@@ -338,6 +350,30 @@ test('table patches (phase 2 step 5): planned at boot, the later mod wins a cell
   if ((res.report.match(/^\| `(stage\.music|arena\.ladder)` \|/gm) ?? []).length !== 4) p.push('the report does not list exactly 4 table values');
   if (!/- \*\*error\*\* `table-a`: patches\/music\.patch\.toml:\d+: no schema 'stage\.sounds' \(this runtime has arena\.ladder, character\.start_exp, character\.start_stats, stage\.music\); row skipped/.test(res.report)) p.push('no error for the unknown schema');
   if (!/- \*\*error\*\* `table-b`: patches\/override\.patch\.toml:\d+: stage\.music track = 0x7000 is out of range 0x8000 to 0x9FFF; cell skipped/.test(res.report)) p.push('no error for the track out of range');
+  return [p, res];
+});
+
+test('hidden content (phase 2 step 6): content/remove.toml, the union, an unknown id, a list that would lose every entry', () => {
+  const p = [];
+  const { userData } = makeRoot('hidden', ['hidden'], ['hide-a', 'hide-b']);
+  let res = run(userData);
+  common(res, 0, p);
+  expectRow(res.report, 'hide-a', 'on', p);
+  expectRow(res.report, 'hide-b', 'on', p);
+  for (const row of ['| `menu.top` | `top.card_collection` | `hide-a`, `hide-b` |',
+    '| `menu.grand_battle` | `grand_battle.training` | `hide-a` |']) {
+    if (!res.report.includes(`\n${row}\n`)) p.push(`report has no row ${row}`);
+  }
+  if ((res.report.match(/^\| `menu\.(top|grand_battle)` \|/gm) ?? []).length !== 2) p.push('the report does not list exactly 2 hidden entries');
+  if (!/- \*\*error\*\* `hide-a`: content\/remove\.toml:1: 'top\.nope' names no menu entry \(skipped\); the entries are top\.grand_adventure, /.test(res.report)) p.push('no error for the unknown id top.nope');
+  if (!/- \*\*warning\*\* `hide-a`: content\/remove\.toml:2: 'stages': hiding these comes with their registries in a later phase \(ignored\)/.test(res.report)) p.push('no warning for stages');
+  if (!/^\[mods\] hidden content: 2 menu entries \(top\.card_collection, grand_battle\.training\)$/m.test(res.output)) p.push('no "[mods] hidden content: 2 menu entries" summary line');
+  // hide-rest with hide-a would hide all five main menu entries: refused, the Grand Battle entry still hidden.
+  setEnabled(userData, ['hide-a', 'hide-rest']);
+  res = run(userData);
+  common(res, 0, p);
+  if (!/- \*\*error\*\*: menu\.top: the mods that are on \(hide-a, hide-rest\) hide every entry; the list needs one, so none of its entries is hidden/.test(res.report)) p.push('no error for the main menu without entries');
+  if ((res.report.match(/^\| `menu\.(top|grand_battle)` \|/gm) ?? []).length !== 1 || !res.report.includes('\n| `menu.grand_battle` | `grand_battle.training` | `hide-a` |\n')) p.push('with hide-rest: not exactly the Grand Battle row');
   return [p, res];
 });
 
@@ -970,6 +1006,97 @@ gameTest('table: table-music sets stage.music for fsm_a and row 11 in guest RAM;
   console.log(`      mod off: ${shown(off) || 'no probe lines'}`);
   return [p, { ...on, seconds: on.seconds + off.seconds }];
 });
+
+// ---- hidden menu entries (phase 2 step 6) ----
+
+// The fresh card's record (InitDefaults 80076B04 / 80076610; vault entities/top-menu, entities/grand-battle-menu): the
+// five {id, state} words at +0x15D8 (Card Collection, id 3, locked) and the six at +0x1600 (Special Game, id 5, locked).
+const pairsHex = (states) => states.map((s, id) => id.toString(16).padStart(8, '0') + s.toString(16).padStart(8, '0')).join('').toUpperCase();
+const RECORD_TOP = pairsHex([0, 0, 0, 2, 0]);
+const RECORD_BATTLE = pairsHex([0, 0, 0, 0, 0, 2]);
+// After the card question: START on the title at 20 s (the title takes START from about 18 s on this route), then `top`
+// presses of DOWN on the main menu one second apart from 24 s, A on Grand Battle at 31 s, and `battle` presses of DOWN
+// in the Grand Battle list one second apart from 38 s; B at 45 s goes back to the main menu (ReactivateMainMenu 801CD9BC),
+// which selects slot 1 again.
+const hiddenRoute = (top, battle) => {
+  const downs = (from, n) => Array.from({ length: n }, (_, i) => `${from + i}:DOWN:0.2`);
+  return [CARD_ROUTE, '20:START:0.2', ...downs(24, top), '31:A:0.2', ...downs(38, battle), '45:B:0.2'].join(';');
+};
+const probeRows = (out, point) => [...out.matchAll(new RegExp(`^\\[mods\\] menu probe ${point.replace('.', '\\.')} slot (\\d+) id (\\S+) state (\\d+) help (\\d+) record (.*)$`, 'gm'))]
+  .map((m) => ({ slot: Number(m[1]), id: m[2], state: Number(m[3]), help: Number(m[4]), record: m[5] }));
+
+gameTest('hidden: hide-entries hides top.card_collection and grand_battle.training; the cursor never stands on them, the record is untouched; off: all entries', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('hidden', 'game-hidden', ['hide-entries'], { skipLogos: true, skipMovie: true });
+  const menuUp = /^\[mods\] menu probe menu\.top slot 0 /m;
+  const shots = (prefix) => ({ prefix, times: [2.5, 14, 27] });
+  const env = { OPGA_TEST_MENU_PROBE: '1' };
+  const expectRecord = (rows, label) => {
+    const want = `+0x15D8 ${RECORD_TOP} +0x1600 ${RECORD_BATTLE}`;
+    const bad = rows.filter((r) => r.record !== want);
+    if (!rows.length || bad.length) p.push(`${label}: record +0x15D8 / +0x1600 is not the fresh card's (${bad[0]?.record ?? 'no probe line'})`);
+  };
+  // Each slot's help text entry shows its entry's help: word 0 = the game's id + 1 (KSMenuObj::HelpCreate 801C4D14).
+  const expectHelp = (rows, list, label) => {
+    const bad = rows.filter((r) => r.help !== list.indexOf(r.id.replace(/^(top|grand_battle)\./, '')) + 1);
+    if (bad.length) p.push(`${label}: slot ${bad[0].slot} (${bad[0].id}) has help word ${bad[0].help}`);
+  };
+  const TOP_IDS = ['grand_adventure', 'grand_battle', 'treasure', 'card_collection', 'options'];
+  const BATTLE_IDS = ['versus', 'arena', 'tournament', 'training', 'records', 'special_game'];
+  const walk = (rows) => rows.map((r) => `${r.slot}:${r.id.replace(/^(top|grand_battle)\./, '')}`).join(' ');
+
+  const on = await runGameTwice(userData, { headless: false, until: menuUp, shots: shots('hidden_on_'), pad: hiddenRoute(5, 5), killMs: 75000, extraEnv: env });
+  gameCommon(on, p);
+  if (!on.seen) p.push('mod on: the main menu never took input');
+  const onTop = probeRows(on.output, 'menu.top'), onBattle = probeRows(on.output, 'menu.grand_battle');
+  console.log(`      mod on: main menu ${walk(onTop)} | Grand Battle ${walk(onBattle)}`);
+  const wantTop = ['grand_adventure', 'grand_battle', 'treasure', 'options', 'grand_adventure', 'grand_battle', 'grand_battle'];
+  if (walk(onTop) !== wantTop.map((id, i) => `${[0, 1, 2, 3, 0, 1, 1][i]}:${id}`).join(' ')) p.push(`mod on: the main menu cursor went ${walk(onTop)}`);
+  const wantBattle = ['versus', 'arena', 'tournament', 'records', 'special_game', 'versus'];
+  if (walk(onBattle) !== wantBattle.map((id, i) => `${[0, 1, 2, 3, 4, 0][i]}:${id}`).join(' ')) p.push(`mod on: the Grand Battle cursor went ${walk(onBattle)}`);
+  if ([...onTop, ...onBattle].some((r) => r.id === 'top.card_collection' || r.id === 'grand_battle.training' || r.state === 0)) p.push('mod on: the cursor stood on a hidden entry');
+  expectRecord([...onTop, ...onBattle], 'mod on');
+  expectHelp(onTop, TOP_IDS, 'mod on, main menu');
+  expectHelp(onBattle, BATTLE_IDS, 'mod on, Grand Battle');
+  for (const line of ['[mods] menu.top: 4 of 5 entries shown (hidden: top.card_collection)',
+    '[mods] menu.grand_battle: 5 of 6 entries shown (hidden: grand_battle.training)',
+    '[mods] hidden content: 2 menu entries (top.card_collection, grand_battle.training)']) {
+    if (!on.output.split(/\r?\n/).includes(line)) p.push(`mod on: no "${line}"`);
+  }
+  for (const row of ['| `menu.top` | `top.card_collection` | `hide-entries` |', '| `menu.grand_battle` | `grand_battle.training` | `hide-entries` |']) {
+    if (!on.report.includes(`\n${row}\n`)) p.push(`mod on: the report has no row ${row}`);
+  }
+
+  writeGameConfig(userData, [], { skipLogos: true, skipMovie: true });
+  const off = await runGameTwice(userData, { headless: false, until: menuUp, shots: shots('hidden_off_'), pad: hiddenRoute(6, 6), killMs: 75000, extraEnv: env });
+  gameCommon(off, p);
+  if (!off.seen) p.push('mod off: the main menu never took input');
+  const offTop = probeRows(off.output, 'menu.top'), offBattle = probeRows(off.output, 'menu.grand_battle');
+  console.log(`      mod off: main menu ${walk(offTop)} | Grand Battle ${walk(offBattle)}`);
+  if (walk(offTop) !== '0:grand_adventure 1:grand_battle 2:treasure 3:card_collection 4:options 0:grand_adventure 1:grand_battle 1:grand_battle') p.push(`mod off: the main menu cursor went ${walk(offTop)}`);
+  if (walk(offBattle) !== '0:versus 1:arena 2:tournament 3:training 4:records 5:special_game 0:versus') p.push(`mod off: the Grand Battle cursor went ${walk(offBattle)}`);
+  expectRecord([...offTop, ...offBattle], 'mod off');
+  expectHelp(offTop, TOP_IDS, 'mod off, main menu');
+  expectHelp(offBattle, BATTLE_IDS, 'mod off, Grand Battle');
+  if (/^\[mods\] menu\.(top|grand_battle): /m.test(off.output)) p.push('mod off: a list was arranged');
+  if (!off.report.includes('## Hidden content\n\nNone.\n')) p.push('mod off: the report lists hidden content');
+
+  // The main menu with the cursor on slot 0: the bottom slot (Options without the mod, empty with it) differs, the
+  // first two slots do not.
+  const pair = (t) => [on.captured.find((f) => f.endsWith(`hidden_on_${t}.png`)), off.captured.find((f) => f.endsWith(`hidden_off_${t}.png`))];
+  const [mainOn, mainOff] = pair(2.5);
+  if (!mainOn || !mainOff) p.push('no pair of main menu screenshots');
+  else {
+    const bottom = boxDifference(mainOn, mainOff, HIDDEN_BOTTOM_SLOT), top = boxDifference(mainOn, mainOff, HIDDEN_TOP_SLOTS);
+    console.log(`      main menu: bottom slot ${bottom?.toFixed(1)}, first slots ${top?.toFixed(1)} (mean difference per channel)`);
+    if (bottom === null || bottom < 12) p.push(`main menu: the bottom slot differs by only ${bottom?.toFixed(1)} from the run without the mod`);
+    if (top === null || top > 8) p.push(`main menu: the first slots differ by ${top?.toFixed(1)}`);
+  }
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+// Boxes on the main menu screenshot (fractions of the window): the label of slot 4 and the labels of slots 0-1.
+const HIDDEN_BOTTOM_SLOT = [0.02, 0.72, 0.45, 0.8];
+const HIDDEN_TOP_SLOTS = [0.02, 0.2, 0.45, 0.4];
 
 // ---- the Mods page (step 4) ----
 

@@ -17,6 +17,7 @@ one or more cases into a temporary mods root, writes a temporary `Config.toml` (
 | `id-mismatch` | the folder `folder-name` with `id = "other-id"` | error |
 | `archive` | `packed-mod.opgamod` (not a real zip) | error: archives are not supported yet |
 | `tables` | `table-a`, `table-b` (loads after `table-a`), each with `patches/*.patch.toml` | both on; the report's "Table patches" lists `stage.music` row 0 from `table-a` and again from `table-b` over it, and `arena.ladder` row 37; errors for the unknown schema `stage.sounds` (row skipped) and the track 0x7000 (cell skipped) (phase 2 step 5) |
+| `hidden` | `hide-a`, `hide-b`, `hide-rest`, each with `content/remove.toml` | `hide-a` and `hide-b` on: "Hidden content" lists `top.card_collection` (both mods) and `grand_battle.training`; an error for `top.nope`, a warning for `stages`. Then `hide-a` and `hide-rest` on: all five main menu entries would be hidden, so an error and only the Grand Battle row (phase 2 step 6) |
 
 Two cases are for the game runs of `node tools/mods-check.mjs all` (phase 1 step 3); the headless cases only see
 their manifests. The check adds the payload to its temporary copy, so no large or binary file is committed:
@@ -31,6 +32,7 @@ their manifests. The check adds the payload to its temporary copy, so no large o
 | `game-pack` | `pack-logo` | nothing (its `packs/oga2.apf/buff/top_main.pac/pack.toml` is committed): a `patch` of `logo.gmf` (entry 19) that sets the first 0x2000 bytes of the title logo's image data (0x23020 of the unpacked entry) to 0xFF | `buff/top_main.pac` rebuilt (1 entry operation), `[mods] oga2.apf:/buff/top_main.pac from pack-logo`, the logo's top 16 texel rows white on the title screen (phase 2 step 3) |
 | `game-bank` | `face-swap` | `files/oga2.apf/buff/eventface.nxd/3.pac`: slot 6 of the disc's `buff/eventface.nxd` (`icon01_zor_normal.tpl`, 0x1800-byte slots at 0x1E61800 of `oga2.apf`) without its trailing zeros | the bank composed (1 slot replaced), `[mods] oga2.apf:/buff/eventface.nxd#3 from face-swap` when a new Grand Adventure (Luffy) shows its first scene, Zolo's face beside Luffy's first line (phase 2 step 4) |
 | `game-table` | `table-music` | nothing (its `patches/music.patch.toml` is committed): `stage.music` row `vanilla:fsm_a` = `vanilla:bgm_tours` (0x80BF) and row 11 = 0x80BD | `[mods] table stage.music row 0 track = 0x80BF (table-music)` and the row 11 line, read back from guest RAM after the DOL load; `OPGA_TEST_TABLE_PROBE` shows both values at the first frame, and 0x80A1 / 0x8090 with the mod off (phase 2 step 5) |
+| `game-hidden` | `hide-entries` | nothing (its `content/remove.toml` is committed): hides `top.card_collection` and `grand_battle.training` | four main menu entries and five Grand Battle entries, the cursor never on a hidden one, the record's entry lists unchanged (phase 2 step 6) |
 
 One case is for the Mods page run of `node tools/mods-check.mjs page` (phase 1 step 4), together with
 `bad-manifest` for a row in error:

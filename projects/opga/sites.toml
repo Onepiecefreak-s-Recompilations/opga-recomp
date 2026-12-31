@@ -250,6 +250,42 @@ users     = ["bundled:adventure-autosave"]
 vault     = "entities/grand-adventure"
 
 [[site]]
+address   = 0x801B0234
+name      = "game.KSBattleMenu::RefreshGameStates"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/menu.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:hidden-content"]
+vault     = "entities/grand-battle-menu"
+
+[[site]]
+address   = 0x801B03BC
+name      = "game.KSBattleMenu::Resume"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/menu.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:hidden-content"]
+vault     = "entities/grand-battle-menu"
+
+[[site]]
+address   = 0x801B04B4
+name      = "game.KSBattleMenu::Init"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/menu.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:hidden-content"]
+vault     = "entities/grand-battle-menu"
+
+[[site]]
 address   = 0x801B0690
 name      = "game.KSBattleMenu::DrawPortraits"
 kind      = "wrap"
@@ -310,6 +346,18 @@ users     = ["runtime:menu-pictures"]
 vault     = "entities/main-dol-layout"
 
 [[site]]
+address   = 0x801B171C
+name      = "game.KSBattleMenu::ShowHelpText"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/menu.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:hidden-content"]
+vault     = "entities/grand-battle-menu"
+
+[[site]]
 address   = 0x801B8FD4
 name      = "game.KSCharSelectCursor::Update"
 kind      = "wrap"
@@ -356,6 +404,18 @@ effects   = "full"
 thread    = "game"
 users     = ["bundled:mouse-menus"]
 vault     = "entities/stage-select"
+
+[[site]]
+address   = 0x801CCD48
+name      = "game.KSTopMenu::SetupMainMenuItems"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/menu.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:hidden-content"]
+vault     = "entities/top-menu"
 
 [[site]]
 address   = 0x801CE2D4
@@ -416,6 +476,30 @@ effects   = "full"
 thread    = "game"
 users     = ["bundled:credits-skip"]
 vault     = "entities/menu-index"
+
+[[site]]
+address   = 0x801D37B4
+name      = "game.KSTopMenu::StateBuildMainMenu"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/menu.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:hidden-content"]
+vault     = "entities/top-menu"
+
+[[site]]
+address   = 0x801D38F8
+name      = "game.KSTopMenu::StateSlideInMainMenu"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/menu.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:hidden-content"]
+vault     = "entities/top-menu"
 
 [[site]]
 address   = 0x801D5D10

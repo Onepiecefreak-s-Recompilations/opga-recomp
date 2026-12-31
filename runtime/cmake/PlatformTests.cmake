@@ -200,6 +200,22 @@ target_compile_definitions(opga_tables_tests PRIVATE "OPGA_TEST_DISC_DOL=\"${MKW
 target_compile_features(opga_tables_tests PRIVATE cxx_std_20)
 add_test(NAME opga_tables_tests COMMAND opga_tables_tests)
 
+# Hidden content (runtime/src/mods/content_remove.cpp, docs/mod-system-phase2.md step 6): content/remove.toml, its ids
+# and the union, the refusal of a list without entries, the arrangement of a list's slots (mods/menu_entries.h) and
+# the report's "Hidden content" section.
+add_executable(opga_content_remove_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/content_remove_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/content_remove.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/loader.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/report.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/file_layers.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/manifest.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/version.cpp")
+target_include_directories(opga_content_remove_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+target_include_directories(opga_content_remove_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_content_remove_tests PRIVATE cxx_std_20)
+add_test(NAME opga_content_remove_tests COMMAND opga_content_remove_tests)
+
 if(MKW_PLATFORM_MACOS)
     set(MKW_MEMORY_TEST_MAPPING_SOURCE "${MKW_TEST_RUNTIME_DIR}/src/guest_flat_memory_macos.cpp")
 else()

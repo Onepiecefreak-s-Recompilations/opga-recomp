@@ -1,0 +1,6 @@
+[mod]
+id = "hide-a"
+name = "Hide A"
+version = "1.0.0"
+api = "1"
+description = "Headless check: content/remove.toml hides two menu entries, names an unknown one and a key of a later phase."

@@ -1,0 +1,2 @@
+# Phase 2 step 6: hidden menu entries (design 7.3). The save record is not touched.
+menu_entries = ["top.card_collection", "grand_battle.training"]

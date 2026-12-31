@@ -19,8 +19,8 @@
 // RenderReport is the Markdown of Logs/mods-report.md: the mods root and the set hash, the bundled mods on and off,
 // the user mods with state, version and reason, the load order, the file overrides, the archive entries and pack edits
 // (phase 2) and the texture layers (a game run fills them; --mods-check starts neither the DVD layer nor aurora), the
-// table patches (phase 2 step 5: planned by every start, with the game's values once they apply), the errors and
-// warnings, and the notes. It holds no time stamp, so the same mods and Config.toml give the same file.
+// table patches (phase 2 step 5: planned by every start, with the game's values once they apply), the hidden content
+// (phase 2 step 6), the errors and warnings, and the notes. It holds no time stamp, so the same mods and Config.toml give the same file.
 
 #include "mods/loader.h"
 
@@ -83,6 +83,13 @@ struct TablePatch {
     bool applied = false; // written into guest RAM as the cell's final value
 };
 
+// A menu entry the mods that are on hide (phase 2 step 6: content/remove.toml, mods/content_remove.h).
+struct HiddenEntry {
+    std::string point;              // the list point, "menu.top"
+    std::string id;                 // the entry, "top.card_collection"
+    std::vector<std::string> mods;  // the mods that hide it, in load order
+};
+
 // A mod's textures/ folder registered with aurora (phase 1 step 3, D5).
 struct TextureLayer {
     std::string mod;                  // the mod's id
@@ -110,6 +117,7 @@ struct BootResult {
     std::vector<ArchiveEntry> archiveEntries;    // phase 2: entries of composed archives (DVDInit of a game run)
     std::vector<PackEdit> packEdits;             // phase 2 step 3: entry operations of the rebuilt packs (same run)
     std::vector<TablePatch> tablePatches;        // phase 2 step 5: planned by Boot, applied after the DOL load
+    std::vector<HiddenEntry> hiddenEntries;      // phase 2 step 6: content/remove.toml of the mods that are on
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }

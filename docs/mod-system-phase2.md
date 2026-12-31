@@ -464,6 +464,80 @@ schemas in `runtime/src/mods/schemas/`; header `runtime/include/mods/tables.h`; 
   the main menu shows four entries (screenshot), the cursor never lands on the hidden one, and the save record bytes
   at +0x15D8 are unchanged. With the mod off there are five.
 
+As built (`runtime/src/mods/points/menu.{h,cpp}`, `runtime/include/mods/menu_entries.h`,
+`runtime/include/mods/content_remove.h`, `runtime/src/mods/content_remove.cpp`, `runtime/src/mods/hidden_content.cpp`,
+`boot.cpp`, `report.{h,cpp}`; research in the vault: entities/top-menu, entities/grand-battle-menu, entities/menu-framework,
+"How the list is built and used" and "Hiding an entry"):
+- **No state hides an entry.** State 0 only makes the cursor step over a slot (`ListMoveVertical` `801C35F8`); the label
+  is still drawn and A still works. Both menus copy the record's {id, state} pairs into work items once per build, so
+  the list points permute that copy and never the record: shown entries first in list order, hidden ones last with
+  state 0, every id once, the counts stay 5 / 6 (the red label is texture base + count + id). Sprite flag 0x2000000
+  (`KSSprite::Draw` `801C5CE4` skips it) goes on the label model of each hidden slot and off the others. The remaining
+  entries close up into the top slots, each in its slot's place (the slots' stair-step x offsets stay); the bottom
+  slots are empty.
+- **Sites** (seven `wrap` rows, `provider = "hub"`, `source = "mods/points/menu.cpp"`, `users = ["runtime:hidden-content"]`;
+  all MAP.txt starts, `check-sites` 286/286):
+  - `menu.top`: after `KSTopMenu::SetupMainMenuItems` `801CCD48` (the only reader of record +0x15D8; called by
+    `Create` `801CF608` before the pac and `RefreshAfterCardLoad` `801CEBD0`): the permutation and the flags, and
+    `ListRefreshItemTextures` `801C3178`(work +0x4F68) when the pac is loaded (+0x04) and a slot holds another id than
+    before the call. After `StateBuildMainMenu` `801D37B4` (each frame of the state): once the help line exists
+    (+0x4EB8), word 0 of slot k's help entry (+0x4B98 + 0x14 k, written k + 1 by `HelpCreate` `801C4D14`) = id + 1, and
+    when a word changed `HelpSetText` `801C4C90`(work +0x4B94, current index). Before `StateSlideInMainMenu`
+    `801D38F8`: +0x20 (set by `ReactivateMainMenu` `801CD9BC`, "select slot 1") is cleared when slot 1 does not hold id 1.
+  - `menu.grand_battle`: after `KSBattleMenu::Init` `801B04B4` (work = *(returned task + 0x14); its `SetupSprites`
+    `801AD17C` has run) and `RefreshGameStates` `801B0234`(task): the permutation and the flags; after a refresh that
+    changed a loaded slot's id, `KSSprite::SetNodeTexture` `801C515C`(label, 2, 0x58 + id, 1). After
+    `KSBattleMenu::Resume` `801B03BC`(task) (beyond the research: Resume, called when Grand Battle is chosen on the
+    main menu, runs `SetupSprites` again, which sets the label models up with their own flags) the flag goes back on
+    every slot of state 0. After `ShowHelpText` `801B171C`(work): entries 0-5 of +0x87C get word 0 = id + 1 and
+    `ScrollTelop::SetText` `8019A670`(*(work + 0xB9C), work + 0x87C) runs again; entries 6-13 (special games) stay.
+  - The main menu's `SetupSprites` `801CC920` (from `ReactivateMainMenu`) does not touch the label sprites +0x1C20 ..
+    +0x1FA4 (Ghidra), so their flags survive the way back from Grand Battle.
+- **List entries** are the game's ids with stable names (`menu_entries.h`): `top.grand_adventure` 0, `top.grand_battle`
+  1, `top.treasure` 2, `top.card_collection` 3, `top.options` 4; `grand_battle.versus` 0, `.arena` 1, `.tournament` 2,
+  `.training` 3, `.records` 4, `.special_game` 5. A subscriber hides an entry by removing it and may move the others; an
+  added id is ignored with a hub note (new entries need the mod screens); a result with nothing shown keeps the game's
+  list (note), as does a work whose slots do not hold each id once (a save edited by hand). The adapters log
+  `[mods] menu.top: 4 of 5 entries shown (hidden: top.card_collection)` when they change a list.
+- **`content/remove.toml`**: `menu_entries = [...]`. An unknown id is a report error and skipped; a value that is not a
+  string, a `menu_entries` that is not a list or a file that does not parse is an error; `characters`, `stages`,
+  `adventure_events` (design 7.3, later phases) and unknown keys are warnings. Boot reads the file of every mod that is
+  on, before the hub freezes, and merges them as a union (each entry with the mods that hide it, load order). A union
+  that hides every entry of a list is refused: an error names the list and the mods, and that list stays the game's.
+  With something hidden the runtime-tier owner `runtime:hidden-content` subscribes to the two list points and removes
+  the ids; with nothing hidden no adapter is linked and the game's code runs as before. The report's new section
+  "Hidden content" has one row per entry (list, entry, mods), and the stderr summary a line `[mods] hidden content: ...`.
+- **Probe** (tests only): `OPGA_TEST_MENU_PROBE=1` adds the runtime-tier `menu.update` subscriber `runtime:menu-probe`.
+  Each time the cursor of either list stands on another slot it logs `[mods] menu probe <point> slot <k> id <entry>
+  state <s> help <word> record +0x15D8 <40 bytes> +0x1600 <48 bytes>` (the record from *(0x803F85F0), `PrjRecord::GetCurrent`
+  `80076ED0`). It fires before `ListHandleInput` `801C320C`, so it sees a move one frame late.
+- **Unit tests**: `opga_content_remove_tests` (new): the ids, the remove.toml parse (repeat, unknown id with the list
+  of ids, a number, not a list, later and unknown keys, bad TOML, empty), `CollectRemove`, the union and the refusal of
+  a list without entries, `Arrange` (one and two hidden, a move, unchanged, ignored adds, nothing shown, slots in
+  another order, every id once for all 63 shown sets of Grand Battle), the help word, the report section and the
+  summary line. `opga_mod_points_tests`: the seven adapters on MEM1 (slots, states, flags, the texture refresh only for
+  a loaded slot whose id changed, the help words 1 2 3 5 4 and 1 2 3 5 6 4 with the guest calls, +0x20 kept and
+  cleared, Init's return value kept, Resume's flags, hiding everything, an unknown id in the slots). ctest 305 passed
+  plus the 14 aurora `NOT_BUILT`.
+- **Checks** (`tools/mods-check.mjs`): headless `hidden` (the union of `hide-a` and `hide-b`, the error for `top.nope`,
+  the warning for `stages`; with `hide-rest` the main menu list is refused and only the Grand Battle row stays). Game
+  `hidden` on a fresh card (`OPGA_TEST_USER_DATA_DIR` roots): `hide-entries` hides `top.card_collection` and
+  `grand_battle.training`. The route START (20 s), five DOWNs on the main menu, A on Grand Battle, five DOWNs, B back.
+  With the mod on the probe shows the main menu slots 0 grand_adventure, 1 grand_battle, 2 treasure, 3 options, 0, 1
+  and after B slot 1 grand_battle again, the Grand Battle slots 0 versus, 1 arena, 2 tournament, 3 records,
+  4 special_game, 0 versus; no line names a hidden entry or state 0; every help word is id + 1; every line's record holds
+  the fresh card's pairs (`+0x15D8` ids 0-4 with Card Collection locked, `+0x1600` ids 0-5 with Special Game locked),
+  the same as with the mod off. With it off: five and six entries. The main menu screenshots (cursor on slot 0) differ in
+  the bottom slot (mean 22-32 per channel) and not in the first two (1-2). Screenshots:
+  `build/logs/mods-check/hidden_on_2.5.png` (four entries), `hidden_off_2.5.png` (five), `hidden_on_14.png` /
+  `hidden_off_14.png` (Grand Battle without / with Training), `hidden_on_27.png` (the main menu after B, Grand Battle
+  selected, still four entries).
+- **The 3D labels**: flag 0x2000000 keeps the label models (`font.gmf`, sprite type 2) of both menus off the screen;
+  the screenshots above show no label in the hidden slots, so no other pass draws them.
+- **Not covered by a game run**: the way back after a battle or a special game (`OpenAtSubMode` `801AFC4C` puts the
+  cursor on row 0, which is always shown), Options' card load (`RefreshAfterCardLoad`), hiding Grand Battle itself
+  (+0x20 cleared; unit test only), and the GB texture refresh (a record whose ids are not in order).
+
 ### Step 7: docs
 
 - `docs/mod-system-design.md` 17.6 "Phase 2 as built" (E1-E7 and what changed while building), with pointers from

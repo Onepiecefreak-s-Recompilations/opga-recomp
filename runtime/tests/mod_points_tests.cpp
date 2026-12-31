@@ -39,7 +39,8 @@
 extern "C" bool g_opgaTraceNative = false;
 extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
 
-// --- the site table: the bundled mods' 40 wrap rows and the heap watch's 2, in address order ----------------------
+// --- the site table: the bundled mods' 40 wrap rows and the heap watch's 2, in address order, then the 7 of the menu
+// lists (phase 2 step 6) ----------------------
 
 #define TEST_SITES(X)                                                                          \
     X(0, 0x8003EA30u, "game.CharaDamage::DamageMain", game_CharaDamage__DamageMain)                \
@@ -83,9 +84,16 @@ extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
     X(38, 0x802BBEE4u, "game.Mem::AllocHandleFromHeap", game_Mem__AllocHandleFromHeap)             \
     X(39, 0x802BC2C4u, "game.Mem::AllocFromHeap", game_Mem__AllocFromHeap)                         \
     X(40, 0x802CC200u, "game.TexMan::Get", game_TexMan__Get)                                       \
-    X(41, 0x802E13F8u, "game.GcOutline::Draw", game_GcOutline__Draw)
+    X(41, 0x802E13F8u, "game.GcOutline::Draw", game_GcOutline__Draw) \
+    X(42, 0x801B0234u, "game.KSBattleMenu::RefreshGameStates", game_KSBattleMenu__RefreshGameStates) \
+    X(43, 0x801B03BCu, "game.KSBattleMenu::Resume", game_KSBattleMenu__Resume) \
+    X(44, 0x801B04B4u, "game.KSBattleMenu::Init", game_KSBattleMenu__Init) \
+    X(45, 0x801B171Cu, "game.KSBattleMenu::ShowHelpText", game_KSBattleMenu__ShowHelpText) \
+    X(46, 0x801CCD48u, "game.KSTopMenu::SetupMainMenuItems", game_KSTopMenu__SetupMainMenuItems) \
+    X(47, 0x801D37B4u, "game.KSTopMenu::StateBuildMainMenu", game_KSTopMenu__StateBuildMainMenu) \
+    X(48, 0x801D38F8u, "game.KSTopMenu::StateSlideInMainMenu", game_KSTopMenu__StateSlideInMainMenu)
 
-constexpr size_t kSiteCount = 42;
+constexpr size_t kSiteCount = 49;
 
 namespace mods::detail {
 SiteEntry opga_site_slots[kSiteCount] = {};
@@ -498,6 +506,178 @@ void Menu() {
     Check(seen.size() == std::size(screens), "menu.update: one event per screen function");
 }
 
+// ------------------------------------------------------------------------------- menu.top, menu.grand_battle (step 6)
+
+constexpr uint32_t kNoDraw = 0x2000000u;
+
+// The game's copy of the record: ids 0 .. count - 1 in order, the given states (+8), each label sprite's flags 9.
+void FillSlots(uint32_t items, uint32_t labels, const std::vector<uint32_t>& states) {
+    for (uint32_t k = 0; k < states.size(); ++k) {
+        Memory::Write32(items + 0x2C * k, k);
+        Memory::Write32(items + 0x2C * k + 8, states[k]);
+        Memory::Write32(labels + 0xB4 * k, 9);
+    }
+}
+std::vector<uint32_t> Words(uint32_t base, uint32_t stride, uint32_t count) {
+    std::vector<uint32_t> words;
+    for (uint32_t k = 0; k < count; ++k) words.push_back(Memory::Read32(base + stride * k));
+    return words;
+}
+std::vector<bool> Hidden(uint32_t labels, uint32_t count) {
+    std::vector<bool> hidden;
+    for (uint32_t k = 0; k < count; ++k) hidden.push_back((Memory::Read32(labels + 0xB4 * k) & kNoDraw) != 0);
+    return hidden;
+}
+void LoadLabels(uint32_t labels, uint32_t count) {
+    for (uint32_t k = 0; k < count; ++k) {
+        Memory::Write32(labels + 0xB4 * k + 8, 2);
+        Memory::Write32(labels + 0xB4 * k + 0x24, 0x81F00000u + k);
+    }
+}
+
+void MenuLists() {
+    bool hideAll = false;
+    Boot([&](OwnerId owner) {
+        points::menu::top.Subscribe(owner, [&](points::menu::TopMenu&, points::menu::TopList::Edit& edit) {
+            if (hideAll) {
+                for (const char* id : {"top.grand_adventure", "top.grand_battle", "top.treasure", "top.card_collection",
+                                       "top.options"}) {
+                    edit.Remove(id);
+                }
+                return;
+            }
+            edit.Remove("top.card_collection");
+        });
+        points::menu::grandBattle.Subscribe(owner, [](points::menu::BattleMenu&, points::menu::GrandBattleList::Edit& edit) {
+            edit.Remove("grand_battle.training");
+        });
+    });
+    const uint32_t kTop = 0x80900000u, kItems = kTop + 0x4940, kLabels = kTop + 0x1C20;
+    // The game's SetupMainMenuItems: the record's pairs into the items (Card Collection locked), the label models.
+    g_bodyHooks[0x801CCD48u] = [&](CpuContext*) { FillSlots(kItems, kLabels, {1, 1, 1, 2, 1}); };
+    CpuContext cpu = NewCpu();
+    cpu.gpr[3] = kTop;
+    g_log.clear();
+    Call(0x801CCD48u, cpu);
+    Check(Words(kItems, 0x2C, 5) == std::vector<uint32_t>{0, 1, 2, 4, 3}, "menu.top: Card Collection moves to the last slot");
+    Check(Words(kItems + 8, 0x2C, 5) == std::vector<uint32_t>{1, 1, 1, 1, 0},
+          "menu.top: shown entries keep their state, the hidden one gets 0");
+    Check(Hidden(kLabels, 5) == std::vector<bool>{false, false, false, false, true}, "menu.top: the last label is not drawn");
+    Check(!Logged("guest 801C3178(80904F68)"), "menu.top: no texture refresh before the pac is loaded");
+
+    // RefreshAfterCardLoad with the scene up: the same arrangement again, no texture refresh.
+    Memory::Write32(kTop + 4, 1);
+    LoadLabels(kLabels, 5);
+    g_log.clear();
+    Call(0x801CCD48u, cpu);
+    Check(Words(kItems, 0x2C, 5) == std::vector<uint32_t>{0, 1, 2, 4, 3} && !Logged("guest 801C3178(80904F68)"),
+          "menu.top: the same slots after a card load, the labels kept");
+    // A scene whose slots held the game's order: the labels follow the new ids.
+    for (uint32_t k = 0; k < 5; ++k) Memory::Write32(kItems + 0x2C * k, k);
+    g_log.clear();
+    Call(0x801CCD48u, cpu);
+    Check(Logged("guest 801C3178(80904F68)"), "menu.top: ListRefreshItemTextures when a loaded slot changed its id");
+
+    // StateBuildMainMenu: the help line exists; the table's word 0 = id + 1 per slot, the shown line set again.
+    for (uint32_t k = 0; k < 5; ++k) Memory::Write32(kTop + 0x4B98 + 0x14 * k, k + 1);
+    Memory::Write32(kTop + 0x4B94, 3);
+    Memory::Write32(kTop + 0x4EB8, 0x81E00000u);
+    g_log.clear();
+    Call(0x801D37B4u, cpu);
+    Check(Words(kTop + 0x4B98, 0x14, 5) == std::vector<uint32_t>{1, 2, 3, 5, 4}, "menu.top: help table words id + 1");
+    Check(Logged("guest 801C4C90(80904B94,00000003)"), "menu.top: HelpSetText of the shown entry");
+    g_log.clear();
+    Call(0x801D37B4u, cpu);
+    Check(!Logged("guest 801C4C90(80904B94,00000003)"), "menu.top: the table is right, no second HelpSetText");
+    Memory::Write32(kTop + 0x4EB8, 0);
+    for (uint32_t k = 0; k < 5; ++k) Memory::Write32(kTop + 0x4B98 + 0x14 * k, k + 1);
+    Call(0x801D37B4u, cpu);
+    Check(Memory::Read32(kTop + 0x4B98 + 0x14 * 3) == 4, "menu.top: no help line yet, the table is left alone");
+
+    // StateSlideInMainMenu: "cursor on Grand Battle" stays while slot 1 holds id 1.
+    Memory::Write32(kTop + 0x20, 1);
+    Call(0x801D38F8u, cpu);
+    Check(Memory::Read32(kTop + 0x20) == 1, "menu.top: +0x20 kept, Grand Battle is in slot 1");
+    Memory::Write32(kItems + 0x2C, 2);
+    Call(0x801D38F8u, cpu);
+    Check(Memory::Read32(kTop + 0x20) == 0, "menu.top: +0x20 cleared, slot 1 holds another entry");
+
+    // A subscriber that hides every entry: the game's list stays.
+    hideAll = true;
+    Memory::Write32(kTop + 4, 0);
+    Call(0x801CCD48u, cpu);
+    Check(Words(kItems, 0x2C, 5) == std::vector<uint32_t>{0, 1, 2, 3, 4} &&
+              Words(kItems + 8, 0x2C, 5) == std::vector<uint32_t>{1, 1, 1, 2, 1} &&
+              Hidden(kLabels, 5) == std::vector<bool>(5, false),
+          "menu.top: hiding every entry keeps the game's list");
+    bool noted = false;
+    for (const std::string& line : HookHub::Report()) noted = noted || line.find("every entry would be hidden") != std::string::npos;
+    Check(noted, "menu.top: hiding every entry is reported");
+    // Slots that are not each entry once (a save edited by hand): left alone.
+    hideAll = false;
+    g_bodyHooks[0x801CCD48u] = [&](CpuContext*) {
+        FillSlots(kItems, kLabels, {1, 1, 1, 1, 1});
+        Memory::Write32(kItems + 0x2C * 4, 7);
+    };
+    Call(0x801CCD48u, cpu);
+    Check(Words(kItems, 0x2C, 5) == std::vector<uint32_t>{0, 1, 2, 3, 7}, "menu.top: a list with an unknown id is left alone");
+
+    // KSBattleMenu::Init returns the task; work = task +0x14.
+    const uint32_t kTask = 0x80B00000u, kWork = 0x80B10000u, kBItems = kWork + 0xEA4, kBLabels = kWork + 0x28FC;
+    g_bodyHooks[0x801B04B4u] = [&](CpuContext* c) {
+        Memory::Write32(kTask + 0x14, kWork);
+        FillSlots(kBItems, kBLabels, {1, 1, 1, 1, 1, 2});
+        c->gpr[3] = kTask;
+    };
+    cpu.gpr[3] = 0;
+    Call(0x801B04B4u, cpu);
+    Check(cpu.gpr[3] == kTask, "menu.grand_battle: Init still returns its task");
+    Check(Words(kBItems, 0x2C, 6) == std::vector<uint32_t>{0, 1, 2, 4, 5, 3} &&
+              Words(kBItems + 8, 0x2C, 6) == std::vector<uint32_t>{1, 1, 1, 1, 2, 0},
+          "menu.grand_battle: Training last with state 0, Special Game keeps its lock");
+    Check(Hidden(kBLabels, 6) == std::vector<bool>{false, false, false, false, false, true},
+          "menu.grand_battle: the last label is not drawn");
+
+    // Resume: SetupSprites resets the label flags; the hidden slot's flag comes back.
+    g_bodyHooks[0x801B03BCu] = [&](CpuContext*) {
+        for (uint32_t k = 0; k < 6; ++k) Memory::Write32(kBLabels + 0xB4 * k, 1);
+    };
+    cpu.gpr[3] = kTask;
+    Call(0x801B03BCu, cpu);
+    Check(Hidden(kBLabels, 6) == std::vector<bool>{false, false, false, false, false, true} &&
+              Memory::Read32(kBLabels) == 1,
+          "menu.grand_battle: Resume, the flag again on the hidden slot only");
+
+    // ShowHelpText: entries 0-5 of the table get id + 1, the line set again.
+    for (uint32_t k = 0; k < 14; ++k) Memory::Write32(kWork + 0x87C + 0x14 * k, k + 1);
+    Memory::Write32(kWork + 0xB9C, 0x81D00000u);
+    cpu.gpr[3] = kWork;
+    g_log.clear();
+    Call(0x801B171Cu, cpu);
+    Check(Words(kWork + 0x87C, 0x14, 7) == std::vector<uint32_t>{1, 2, 3, 5, 6, 4, 7},
+          "menu.grand_battle: help words id + 1 for the six rows, the special games untouched");
+    Check(Logged("guest 8019A670(81D00000," + Hex(kWork + 0x87C) + ")"), "menu.grand_battle: ScrollTelop::SetText again");
+
+    // RefreshGameStates: the same arrangement, no texture; from the game's order, the changed loaded labels.
+    g_bodyHooks[0x801B0234u] = [&](CpuContext*) {
+        for (uint32_t k = 0; k < 6; ++k) Memory::Write32(kBItems + 0x2C * k, k);
+    };
+    LoadLabels(kBLabels, 6);
+    cpu.gpr[3] = kTask;
+    g_log.clear();
+    Call(0x801B0234u, cpu);
+    Check(Words(kBItems, 0x2C, 6) == std::vector<uint32_t>{0, 1, 2, 4, 5, 3} &&
+              !Logged("guest 801C515C(" + Hex(kBLabels + 0xB4 * 3) + ",00000002,0000005C,00000001)"),
+          "menu.grand_battle: RefreshGameStates, the same slots, no texture");
+    for (uint32_t k = 0; k < 6; ++k) Memory::Write32(kBItems + 0x2C * k, k);
+    g_log.clear();
+    Call(0x801B0234u, cpu);
+    Check(Logged("guest 801C515C(" + Hex(kBLabels + 0xB4 * 3) + ",00000002,0000005C,00000001)") &&
+              Logged("guest 801C515C(" + Hex(kBLabels + 0xB4 * 5) + ",00000002,0000005B,00000001)") &&
+              !Logged("guest 801C515C(" + Hex(kBLabels) + ",00000002,00000058,00000001)"),
+          "menu.grand_battle: label textures 0x58 + id on the slots whose id changed");
+}
+
 // -------------------------------------------------------------------------------------------------------- adventure
 
 void Adventure() {
@@ -687,6 +867,7 @@ int main() {
         Scene();
         Card();
         Menu();
+        MenuLists();
         Adventure();
         Battle();
         GfxAndInput();

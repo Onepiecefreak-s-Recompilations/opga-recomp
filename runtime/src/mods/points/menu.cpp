@@ -1,17 +1,28 @@
-// Group menu (mods/points/menu.h): the top menu's mode and auto-save test, the texture lookup, the battle pause menu's
-// item list, input and selectors, and menu.update on the per-frame process of each screen (the sea map's is in group
-// adventure, which fires adventure.map.idle first).
+// Group menu (mods/points/menu.h): the entry lists of the main menu and the Grand Battle menu (menu.top,
+// menu.grand_battle), the top menu's mode and auto-save test, the texture lookup, the battle pause menu's item list,
+// input and selectors, and menu.update on the per-frame process of each screen (the sea map's is in group adventure,
+// which fires adventure.map.idle first).
 #include "mods/points/menu.h"
 
 #include "memory.h"
+#include "mods/menu_entries.h"
+#include "mods/points/guest.h"
 #include "mods/points/points.h"
 #include "mods/sites.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
 
+OPGA_SITE(game_KSTopMenu__SetupMainMenuItems)     // 801CCD48
+OPGA_SITE(game_KSTopMenu__StateBuildMainMenu)     // 801D37B4
+OPGA_SITE(game_KSTopMenu__StateSlideInMainMenu)   // 801D38F8
+OPGA_SITE(game_KSBattleMenu__RefreshGameStates)   // 801B0234
+OPGA_SITE(game_KSBattleMenu__Resume)              // 801B03BC
+OPGA_SITE(game_KSBattleMenu__Init)                // 801B04B4
+OPGA_SITE(game_KSBattleMenu__ShowHelpText)        // 801B171C
 OPGA_SITE(game_KSTopMenu__Create)                 // 801CF608
 OPGA_SITE(game_KSTopMenu__DispatchMode)           // 801CEC28
 OPGA_SITE(game_KSTopMenu__StateAutoSave)          // 801CE744
@@ -38,6 +49,8 @@ OPGA_SITE(game_ConfirmMessage__Update)            // 801D62C0
 
 namespace mods::points::menu {
 
+TopList top("menu.top");
+GrandBattleList grandBattle("menu.grand_battle");
 FilterPoint<TopMenuCreate, uint32_t> topMode("menu.top.mode");
 FilterPoint<TopMenu, bool> topAutoSave("menu.top.auto_save");
 PhasedFilterPoint<TopMenu> topAutoSaveTest("menu.top.auto_save_test");
@@ -96,6 +109,186 @@ void DispatchModeAdapter(CpuContext* cpu) {
 void StateAutoSaveAdapter(CpuContext* cpu) {
     TopMenu ctx{cpu, cpu->gpr[3]};
     topAutoSaveTest.Run(ctx, [cpu](TopMenu&) { Sites::Base(site::game_KSTopMenu__StateAutoSave)(cpu); });
+}
+
+// ------------------------------------------------------------------------------------ menu.top, menu.grand_battle
+
+namespace entries = mods::menu_entries;
+
+constexpr uint32_t kItemSize = 0x2C, kItemState = 8, kSpriteSize = 0xB4, kHelpEntrySize = 0x14;
+constexpr uint32_t kSpriteKind = 8, kSpriteObject = 0x24, kSpriteModel = 2;
+constexpr uint32_t kNoDraw = 0x2000000;  // KSSprite::Draw 801C5CE4 skips the sprite (vault menu-framework)
+// KSTopMenu work (vault entities/top-menu)
+constexpr uint32_t kTopPacLoaded = 0x04, kTopCursorOnBattle = 0x20, kTopLabels = 0x1C20, kTopItems = 0x4940;
+constexpr uint32_t kTopHelp = 0x4B94, kTopHelpTable = 0x4B98, kTopHelpLine = 0x4EB8, kTopList = 0x4F68;
+// KSBattleMenu work (vault entities/grand-battle-menu)
+constexpr uint32_t kBattleWork = 0x14, kBattleHelpTable = 0x87C, kBattleHelpLine = 0xB9C, kBattleItems = 0xEA4;
+constexpr uint32_t kBattleLabels = 0x28FC, kBattleLabelGroup = 2, kBattleLabelBase = 0x58;
+// Game functions
+constexpr uint32_t kListRefreshItemTextures = 0x801C3178, kHelpSetText = 0x801C4C90, kSetNodeTexture = 0x801C515C;
+constexpr uint32_t kScrollTelopSetText = 0x8019A670;
+
+std::vector<uint32_t> SlotIds(uint32_t items, size_t count) {
+    std::vector<uint32_t> ids;
+    for (size_t k = 0; k < count; ++k) ids.push_back(Memory::Read32(items + kItemSize * static_cast<uint32_t>(k)));
+    return ids;
+}
+
+// A slot of state 0 is a hidden one (the game writes 1 or 2): its label is not drawn.
+void SetLabelFlags(uint32_t items, uint32_t labels, size_t count) {
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t sprite = labels + kSpriteSize * k;
+        const uint32_t flags = Memory::Read32(sprite);
+        const bool hidden = Memory::Read32(items + kItemSize * k + kItemState) == 0;
+        Memory::Write32(sprite, hidden ? flags | kNoDraw : flags & ~kNoDraw);
+    }
+}
+
+// Runs the list point on the slots the game just filled and writes the arrangement into the work items: shown
+// entries first with their state, hidden ones last with state 0; then the label flags. True when the slots changed.
+template <typename Ctx>
+bool ArrangeSlots(const ListPoint<Ctx, uint32_t>& point, Ctx& ctx, const entries::MenuList& list, uint32_t items,
+                  uint32_t labels) {
+    const std::vector<uint32_t> ids = SlotIds(items, list.Count());
+    if (!entries::SlotsAreEntries(list, ids)) {
+        HookHub::Note(std::string("list ") + list.point +
+                      ": the game's slots do not hold each entry once; the list is left as the game made it");
+        return false;
+    }
+    std::vector<typename ListPoint<Ctx, uint32_t>::Item> listItems;
+    for (const uint32_t id : ids) listItems.push_back({list.Id(id), id});
+    point.Apply(ctx, listItems);
+    std::vector<std::string> edited;
+    for (const auto& item : listItems) edited.push_back(item.id);
+    const entries::Arrangement arranged = entries::Arrange(list, ids, edited);
+    for (const std::string& note : arranged.notes) HookHub::Note(note);
+    if (!arranged.changed) return false;
+    std::vector<uint32_t> states(list.Count(), 1);
+    for (uint32_t k = 0; k < list.Count(); ++k) states[ids[k]] = Memory::Read32(items + kItemSize * k + kItemState);
+    std::string hidden;
+    for (uint32_t k = 0; k < list.Count(); ++k) {
+        const uint32_t id = arranged.ids[k];
+        Memory::Write32(items + kItemSize * k, id);
+        Memory::Write32(items + kItemSize * k + kItemState, k < arranged.visible ? states[id] : 0);
+        if (k >= arranged.visible) hidden += (hidden.empty() ? "" : ", ") + list.Id(id);
+    }
+    SetLabelFlags(items, labels, list.Count());
+    std::fprintf(stderr, "[mods] %s: %zu of %zu entries shown (hidden: %s)\n", list.point, arranged.visible,
+                 list.Count(), hidden.empty() ? "none" : hidden.c_str());
+    return true;
+}
+
+// Word 0 of each slot's help table entry = its id + 1 (mods/menu_entries.h HelpWord). True when a word changed.
+bool RewriteHelp(uint32_t table, uint32_t items, size_t count) {
+    bool changed = false;
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t id = Memory::Read32(items + kItemSize * k);
+        if (id >= count) continue;
+        const uint32_t entry = table + kHelpEntrySize * k;
+        if (Memory::Read32(entry) == entries::HelpWord(id)) continue;
+        Memory::Write32(entry, entries::HelpWord(id));
+        changed = true;
+    }
+    return changed;
+}
+
+bool LabelModelsLoaded(uint32_t labels, size_t count) {
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t sprite = labels + kSpriteSize * k;
+        if (Memory::Read32(sprite + kSpriteKind) != kSpriteModel || Memory::Read32(sprite + kSpriteObject) == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// SetupMainMenuItems 801CCD48(work): the only reader of record +0x15D8 (Create before the pac, RefreshAfterCardLoad
+// with the scene up). When the scene exists and a slot got another id than it had, its label texture follows.
+void SetupMainMenuItemsAdapter(CpuContext* cpu) {
+    const uint32_t work = cpu->gpr[3];
+    const size_t count = entries::TopList().Count();
+    const std::vector<uint32_t> before = work != 0 ? SlotIds(work + kTopItems, count) : std::vector<uint32_t>{};
+    Sites::Base(site::game_KSTopMenu__SetupMainMenuItems)(cpu);
+    if (work == 0) return;
+    TopMenu ctx{cpu, work};
+    ArrangeSlots(top, ctx, entries::TopList(), work + kTopItems, work + kTopLabels);
+    if (Memory::Read32(work + kTopPacLoaded) != 0 && SlotIds(work + kTopItems, count) != before &&
+        LabelModelsLoaded(work + kTopLabels, count)) {
+        detail::CallGuest(*cpu, kListRefreshItemTextures, {work + kTopList});
+    }
+}
+
+// StateBuildMainMenu 801D37B4(work), each frame of the state: once the help line exists (+0x4EB8, created by
+// HelpCreate 801C4D14, which writes entry k = {k + 1, -1}), each slot's entry shows its id's help; the line shown is
+// set again from the corrected table.
+void StateBuildMainMenuAdapter(CpuContext* cpu) {
+    const uint32_t work = cpu->gpr[3];
+    Sites::Base(site::game_KSTopMenu__StateBuildMainMenu)(cpu);
+    if (work == 0 || Memory::Read32(work + kTopHelpLine) == 0) return;
+    if (RewriteHelp(work + kTopHelpTable, work + kTopItems, entries::TopList().Count())) {
+        detail::CallGuest(*cpu, kHelpSetText, {work + kTopHelp, Memory::Read32(work + kTopHelp)});
+    }
+}
+
+// StateSlideInMainMenu 801D38F8(work) selects slot 1 when +0x20 is set (back from Grand Battle, ReactivateMainMenu
+// 801CD9BC); with Grand Battle elsewhere the default, slot 0, is selected instead.
+void StateSlideInMainMenuAdapter(CpuContext* cpu) {
+    const uint32_t work = cpu->gpr[3];
+    if (work != 0 && Memory::Read32(work + kTopCursorOnBattle) != 0 &&
+        Memory::Read32(work + kTopItems + kItemSize) != 1) {
+        Memory::Write32(work + kTopCursorOnBattle, 0);
+    }
+    Sites::Base(site::game_KSTopMenu__StateSlideInMainMenu)(cpu);
+}
+
+uint32_t BattleWork(uint32_t task) { return task != 0 ? Memory::Read32(task + kBattleWork) : 0; }
+
+// KSBattleMenu::Init 801B04B4() returns the task; the items are filled and the sprites set up (SetupSprites 801AD17C)
+// before the pac is requested, and UpdateWaitLoad 801AFA4C later puts label texture 0x58 + item id on each slot.
+void BattleMenuInitAdapter(CpuContext* cpu) {
+    Sites::Base(site::game_KSBattleMenu__Init)(cpu);
+    const uint32_t work = BattleWork(cpu->gpr[3]);
+    if (work == 0) return;
+    BattleMenu ctx{cpu, work};
+    ArrangeSlots(grandBattle, ctx, entries::GrandBattleList(), work + kBattleItems, work + kBattleLabels);
+}
+
+// RefreshGameStates 801B0234(task), after a card load in Options: the items again, no sprite or texture work.
+void BattleMenuRefreshAdapter(CpuContext* cpu) {
+    const uint32_t work = BattleWork(cpu->gpr[3]);
+    const size_t count = entries::GrandBattleList().Count();
+    const std::vector<uint32_t> before = work != 0 ? SlotIds(work + kBattleItems, count) : std::vector<uint32_t>{};
+    Sites::Base(site::game_KSBattleMenu__RefreshGameStates)(cpu);
+    if (work == 0) return;
+    BattleMenu ctx{cpu, work};
+    ArrangeSlots(grandBattle, ctx, entries::GrandBattleList(), work + kBattleItems, work + kBattleLabels);
+    const std::vector<uint32_t> after = SlotIds(work + kBattleItems, count);
+    if (after == before || !LabelModelsLoaded(work + kBattleLabels, count)) return;
+    for (uint32_t k = 0; k < count; ++k) {
+        if (after[k] == before[k]) continue;
+        detail::CallGuest(*cpu, kSetNodeTexture,
+                          {work + kBattleLabels + kSpriteSize * k, kBattleLabelGroup, kBattleLabelBase + after[k], 1});
+    }
+}
+
+// Resume 801B03BC(task) runs SetupSprites 801AD17C again, which sets the label models up with their own flags.
+void BattleMenuResumeAdapter(CpuContext* cpu) {
+    const uint32_t work = BattleWork(cpu->gpr[3]);
+    Sites::Base(site::game_KSBattleMenu__Resume)(cpu);
+    if (work == 0) return;
+    SetLabelFlags(work + kBattleItems, work + kBattleLabels, entries::GrandBattleList().Count());
+}
+
+// ShowHelpText 801B171C(work): the help line (+0xB9C) is created or faded in and shows entry 0; entries 0-5 of its
+// table belong to the rows, 6-13 to the special games.
+void BattleMenuHelpAdapter(CpuContext* cpu) {
+    const uint32_t work = cpu->gpr[3];
+    Sites::Base(site::game_KSBattleMenu__ShowHelpText)(cpu);
+    if (work == 0) return;
+    const uint32_t line = Memory::Read32(work + kBattleHelpLine);
+    if (RewriteHelp(work + kBattleHelpTable, work + kBattleItems, entries::GrandBattleList().Count()) && line != 0) {
+        detail::CallGuest(*cpu, kScrollTelopSetText, {line, work + kBattleHelpTable});
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------- textures
@@ -219,6 +412,20 @@ void ConfirmMessageAdapter(CpuContext* c) {
 }  // namespace mods::points::menu
 
 void mods::points::BindMenu() {
+    HookHub::BindSite(site::game_KSTopMenu__SetupMainMenuItems, &menu::SetupMainMenuItemsAdapter, "menu.top@801CCD48",
+                      {&menu::top});
+    HookHub::BindSite(site::game_KSTopMenu__StateBuildMainMenu, &menu::StateBuildMainMenuAdapter, "menu.top@801D37B4",
+                      {&menu::top});
+    HookHub::BindSite(site::game_KSTopMenu__StateSlideInMainMenu, &menu::StateSlideInMainMenuAdapter, "menu.top@801D38F8",
+                      {&menu::top});
+    HookHub::BindSite(site::game_KSBattleMenu__Init, &menu::BattleMenuInitAdapter, "menu.grand_battle@801B04B4",
+                      {&menu::grandBattle});
+    HookHub::BindSite(site::game_KSBattleMenu__RefreshGameStates, &menu::BattleMenuRefreshAdapter,
+                      "menu.grand_battle@801B0234", {&menu::grandBattle});
+    HookHub::BindSite(site::game_KSBattleMenu__Resume, &menu::BattleMenuResumeAdapter, "menu.grand_battle@801B03BC",
+                      {&menu::grandBattle});
+    HookHub::BindSite(site::game_KSBattleMenu__ShowHelpText, &menu::BattleMenuHelpAdapter, "menu.grand_battle@801B171C",
+                      {&menu::grandBattle});
     HookHub::BindSite(site::game_KSTopMenu__Create, &menu::TopMenuCreateAdapter, "menu.top.mode@801CF608", {&menu::topMode});
     HookHub::BindSite(site::game_KSTopMenu__DispatchMode, &menu::DispatchModeAdapter, "menu.top.auto_save@801CEC28",
                       {&menu::topAutoSave});

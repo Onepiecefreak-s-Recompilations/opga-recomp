@@ -340,6 +340,19 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    out << "\n## Hidden content\n\n";
+    if (result.hiddenEntries.empty()) {
+        out << "None.\n";
+    } else {
+        // Phase 2 step 6: the menu entries content/remove.toml hides (the union over the mods that are on).
+        out << "| List | Entry | Hidden by |\n| --- | --- | --- |\n";
+        for (const HiddenEntry& entry : result.hiddenEntries) {
+            std::string mods;
+            for (const std::string& mod : entry.mods) mods += (mods.empty() ? "" : ", ") + ReportCode(mod);
+            out << "| " << ReportCode(entry.point) << " | " << ReportCode(entry.id) << " | " << mods << " |\n";
+        }
+    }
+
     out << "\n## Texture layers\n\n";
     if (result.textureLayers.empty()) {
         out << "None.\n";
@@ -386,6 +399,12 @@ std::vector<std::string> SummaryLines(const BootResult& result) {
                     std::to_string(counts[static_cast<int>(ModState::Off)]) + " off, " +
                     std::to_string(counts[static_cast<int>(ModState::Error)]) + " error; set " +
                     (result.setHash.empty() ? "none" : result.setHash));
+    if (!result.hiddenEntries.empty()) {
+        std::string hidden;
+        for (const HiddenEntry& entry : result.hiddenEntries) hidden += (hidden.empty() ? "" : ", ") + entry.id;
+        lines.push_back("[mods] hidden content: " + std::to_string(result.hiddenEntries.size()) + " menu entr" +
+                        (result.hiddenEntries.size() == 1 ? "y" : "ies") + " (" + hidden + ")");
+    }
     constexpr size_t kMaxLines = 10;
     size_t shown = 0, more = 0;
     for (const ReportLine& line : plan.report) {

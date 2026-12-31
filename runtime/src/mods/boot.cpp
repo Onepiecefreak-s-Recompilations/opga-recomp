@@ -8,6 +8,7 @@
 #include "mods/boot.h"
 
 #include "mods/bundled.h"
+#include "mods/content_remove.h"
 #include "mods/hook_hub.h"
 #include "mods/integrated.h"
 #include "mods/points/points.h"
@@ -97,6 +98,14 @@ void Boot(const BootOptions& options) {
 
     // Phase 1 runs no mod code: a user mod gets its owner (for phase 3's subscriptions) but no handler yet.
     for (const PlannedMod* mod : result.Ordered()) HookHub::RegisterOwner(mod->id, Tier::User);
+    // Phase 2 step 6: content/remove.toml of the mods that are on, given to the menu lists before the freeze.
+    std::vector<content::RemoveRequest> removes;
+    for (const PlannedMod* mod : result.Ordered()) {
+        removes.push_back(content::CollectRemove(mod->path, mod->id, result.plan.report));
+    }
+    result.hiddenEntries = content::MergeRemoves(removes, result.plan.report);
+    content::SubscribeHiddenEntries(result.hiddenEntries);
+    content::SubscribeMenuProbe();
     HookHub::Freeze();
     Sites::Freeze();
 

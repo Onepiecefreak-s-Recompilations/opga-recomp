@@ -1,0 +1,6 @@
+[mod]
+id = "hide-entries"
+name = "Hide entries"
+version = "1.0.0"
+api = "1"
+description = "Game check: content/remove.toml hides Card Collection on the main menu and Training in Grand Battle."

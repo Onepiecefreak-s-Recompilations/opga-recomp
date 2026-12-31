@@ -13,6 +13,30 @@
 //   menu.top.auto_save_test  filter (phased) KSTopMenu::StateAutoSave 801CE744(work): the test (Auto Save on and the
 //                                            record changed: card task 8007C488(3)); the task it starts reaches
 //                                            card.task.start between the halves.
+//   menu.top                 list            KSTopMenu::SetupMainMenuItems 801CCD48(work), after the game copied the
+//                                            record's five {id, state} pairs (+0x15D8) into the work items (+0x4940,
+//                                            0x2C each: id +0, state +8); called by Create 801CF608 and
+//                                            RefreshAfterCardLoad 801CEBD0. Entries "top.<name>" (mods/menu_entries.h);
+//                                            an entry a subscriber removes is hidden. The adapter permutes only the
+//                                            items' words +0 / +8 (shown entries first, hidden ones last with state 0,
+//                                            which the cursor steps over), sets sprite flag 0x2000000 (not drawn) on
+//                                            the label models of the hidden slots (+0x1C20 + 0xB4 k) and puts the
+//                                            label textures on again (ListRefreshItemTextures 801C3178) when the scene
+//                                            exists and a slot's id changed. Never the record. Two more sites keep the
+//                                            menu consistent: after StateBuildMainMenu 801D37B4 the help table
+//                                            (+0x4B98, 0x14 per slot) gets word 0 = id + 1 for each slot and the shown
+//                                            line is set again (HelpSetText 801C4C90); before StateSlideInMainMenu
+//                                            801D38F8 "cursor on Grand Battle" (+0x20, set by ReactivateMainMenu
+//                                            801CD9BC) is cleared when slot 1 does not hold id 1, so slot 0 is selected.
+//   menu.grand_battle        list            KSBattleMenu::Init 801B04B4() (work = *(task r3 + 0x14) after it) and
+//                                            RefreshGameStates 801B0234(task): the record's six pairs (+0x1600) in the
+//                                            items +0xEA4. Entries "grand_battle.<name>"; the same permutation, the
+//                                            flag on the label models +0x28FC + 0xB4 k (again after Resume 801B03BC,
+//                                            whose SetupSprites 801AD17C resets them: a slot of state 0 is hidden), the
+//                                            label texture 0x58 + id again (KSSprite::SetNodeTexture 801C515C) when a
+//                                            loaded slot's id changed, and after ShowHelpText 801B171C entries 0-5 of
+//                                            the help table +0x87C get word 0 = id + 1 (ScrollTelop::SetText 8019A670
+//                                            again). Saves are untouched (E7).
 //   menu.texture             provider        TexMan::Get 802CC200(group, index): the texture record of a picture
 //                            (key: group << 16 | index, s16 each)  (*(*(0x803E3248 + 4 * group)) + index * 0x18);
 //                                            vanilla() runs the lookup.
@@ -102,6 +126,16 @@ struct Update {
     void ReplaceFrame() { replaced = true; }
 };
 
+struct BattleMenu {
+    CpuContext* cpu;
+    uint32_t work;  // KSBattleMenu work (task +0x14)
+};
+
+using TopList = ListPoint<TopMenu, uint32_t>;          // entries: the game's entry ids (mods/menu_entries.h)
+using GrandBattleList = ListPoint<BattleMenu, uint32_t>;
+
+extern TopList top;                                      // "menu.top"
+extern GrandBattleList grandBattle;                      // "menu.grand_battle"
 extern FilterPoint<TopMenuCreate, uint32_t> topMode;     // "menu.top.mode"
 extern FilterPoint<TopMenu, bool> topAutoSave;           // "menu.top.auto_save"
 extern PhasedFilterPoint<TopMenu> topAutoSaveTest;       // "menu.top.auto_save_test"

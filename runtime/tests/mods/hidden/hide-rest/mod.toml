@@ -1,0 +1,6 @@
+[mod]
+id = "hide-rest"
+name = "Hide the rest"
+version = "1.0.0"
+api = "1"
+description = "Headless check: with hide-a on, every entry of the main menu would be hidden; the list is refused."

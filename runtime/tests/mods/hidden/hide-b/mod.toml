@@ -1,0 +1,6 @@
+[mod]
+id = "hide-b"
+name = "Hide B"
+version = "1.0.0"
+api = "1"
+description = "Headless check: content/remove.toml hides an entry hide-a hides too."
