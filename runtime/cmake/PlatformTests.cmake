@@ -107,6 +107,18 @@ target_include_directories(opga_bundled_mods_tests PRIVATE
 target_compile_features(opga_bundled_mods_tests PRIVATE cxx_std_20)
 add_test(NAME opga_bundled_mods_tests COMMAND opga_bundled_mods_tests)
 
+# The mod loader core (runtime/src/mods/{version,manifest,loader}.cpp, docs/mod-system-phase1.md step 1): semver,
+# mod.toml, discovery, the load plan and the set hash, on mods folders the test writes under the temp directory.
+add_executable(opga_mod_loader_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/mod_loader_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/loader.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/manifest.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/version.cpp")
+target_include_directories(opga_mod_loader_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+target_include_directories(opga_mod_loader_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_mod_loader_tests PRIVATE cxx_std_20)
+add_test(NAME opga_mod_loader_tests COMMAND opga_mod_loader_tests)
+
 if(MKW_PLATFORM_MACOS)
     set(MKW_MEMORY_TEST_MAPPING_SOURCE "${MKW_TEST_RUNTIME_DIR}/src/guest_flat_memory_macos.cpp")
 else()
