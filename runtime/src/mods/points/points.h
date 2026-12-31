@@ -16,8 +16,11 @@
 //                    menu.top.auto_save_test, menu.texture, menu.pause, menu.pause.input, menu.pause.selector,
 //                    menu.update (17 screens)
 //   card       A.5   card.task.start, card.task.update, card.window, the action card.follow_up
-//   battle     A.8   battle.tick, battle.damage, battle.hit_result, battle.clock
+//   battle     A.8   battle.tick, battle.damage, battle.hit_result, battle.clock, battle.start, battle.round_start,
+//                    battle.ko, battle.end (phase 3 step 8)
 //   fighter    A.9   fighter.hit_reaction
+//   ai         A.12  ai.level (8005A3F4; phase 3 step 8)
+//   stage      A.13  stage.music (8004E428, 800A7364; phase 3 step 8)
 //   adventure  A.14  adventure.map.idle, adventure.map.area_entered, adventure.map.exit, adventure.credits.scroll,
 //                    adventure.credits.scroll_end, adventure.credits.end
 //   gfx        A.16  gfx.outline, the action gfx.clear_color
@@ -30,6 +33,8 @@ void BindMenu();
 void BindCard();
 void BindBattle();
 void BindFighter();
+void BindAi();
+void BindStage();
 void BindAdventure();
 void BindGfx();
 void BindHeap();
@@ -41,6 +46,8 @@ inline void BindAll() {
     BindCard();
     BindBattle();
     BindFighter();
+    BindAi();
+    BindStage();
     BindAdventure();
     BindGfx();
     BindHeap();

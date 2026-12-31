@@ -156,6 +156,31 @@ Field Writable(std::string name, M Ctx::*member) {
     return field;
 }
 
+// A writable integer field that takes only min..max: a write out of the range is the script's error ("<v> is out of
+// range (min to max)").
+template <typename Ctx, typename M>
+Field Writable(std::string name, M Ctx::*member, int64_t min, int64_t max) {
+    static_assert(std::is_integral_v<M>, "a ranged field is an integer");
+    Field field = Writable(std::move(name), member);
+    field.set = [member, min, max](void* ctx, const Value& value, std::string* why) {
+        if (std::holds_alternative<int64_t>(value)) {
+            const int64_t v = std::get<int64_t>(value);
+            if (v < min || v > max) {
+                if (why) {
+                    *why = std::to_string(v) + " is out of range (" + std::to_string(min) + " to " + std::to_string(max) +
+                           ")";
+                }
+                return false;
+            }
+        }
+        M converted{};
+        if (!FromValue(value, converted, why)) return false;
+        static_cast<Ctx*>(ctx)->*member = converted;
+        return true;
+    };
+    return field;
+}
+
 // A read-only field computed from the context (nil when the getter returns std::monostate).
 template <typename Ctx>
 Field Computed(std::string name, ValueType type, std::function<Value(const Ctx&)> get) {
@@ -203,6 +228,12 @@ struct SubscribeRequest {
     bool override = false;   // provider
 };
 
+// A check of the value a script returns from a filter, an after half or a provider, beyond its type (phase 3 step 8):
+// false with `why`, which completes "<point> returned <why>"; the script's error.
+using ValueCheck = std::function<bool(const Value& value, std::string* why)>;
+// Integers min..max: "<v>, which is out of range (min to max)", or with `what` "<v>, which is not <what>".
+ValueCheck IntegerRange(int64_t min, int64_t max, std::string what = {});
+
 struct Binding {
     std::string name;
     HookKind kind = HookKind::Event;
@@ -211,6 +242,7 @@ struct Binding {
     ValueType key = ValueType::Nil;    // provider
     bool listAdds = false;             // list: whether scripts may add entries
     std::string addRefusal;            // list: why an add is refused when listAdds is false
+    ValueCheck check;                  // filter / phased filter / provider: a script's value must pass it (or none)
     std::string since = "1." + std::to_string(kApiMinor);  // the API version that added it (design 15)
     // Subscribes on the typed point. False (and `why`) when the request does not fit (a key of the wrong type); a
     // HookError of the hub (after the freeze, a second provider of a key) passes through.

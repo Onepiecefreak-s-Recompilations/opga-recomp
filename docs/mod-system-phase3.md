@@ -906,6 +906,96 @@ fixtures `runtime/tests/mods/scripts-menu`; checks `tools/mods-check.mjs`):
   - it logs `battle.start` / `round_start` / `ko` or `end` once each;
   - with the mod off, the vanilla values show.
 
+As built (`runtime/src/mods/points/battle.{h,cpp}`, new groups `points/ai.{h,cpp}` and `points/stage.{h,cpp}`,
+`points/points.h`, `include/mods/script_bindings.h`, `src/mods/script_bindings.cpp`, `src/mods/script_api.cpp`,
+`src/hle/opga/ai_log.cpp`, `src/mods/integrated.h`, `src/mods/boot.cpp`; eight wrap rows in `projects/opga/sites.toml`;
+tests `runtime/tests/script_api_tests.cpp` `BattleBindings`, `tests/mod_points_harness.h`; fixture
+`runtime/tests/mods/battle-script`; checks `tools/mods-check.mjs`):
+
+- **The route** (decision 1): Versus works on a fresh test card once the bundled quick-start is off. The `battle` game case
+  writes `[mods] disabled = ["quick-start"]` into the root's Config.toml and plays `tools/m9-check.mjs`' Versus route
+  unchanged (times from the first PADRead): the card question LEFT A at 8-9 s, START / A / START through the logos, the
+  opening movie and the title at 16, 20 and 30 s, A 34, START 44, DOWN A on Grand Battle 47-48, Versus > Single Player
+  52-56, # of Wins 1 (60-66), Time Limit 60 (67.5-72), Proceed! (73.5-78), fighters and supports 82-102 (Luffy against
+  the CPU's pick), random stage 106-114. The fight starts at 123 s (the first battle trace with a clock) in both runs,
+  windowed. Player 1 then stands still; both runs ended by a KO of player 1 and the game's own end
+  (`Battle::SetBattleOver` from `BattleJob::Update`, reason `finished`). One run takes about 215 s; the case (two runs)
+  432 s.
+- **Points and sites** (all after the game's code of their site; vault entities/battle-flow-and-hud "Once-per-event
+  sites"):
+  - `battle.start` (event) on `Battle::Create` `800522C0`: `type`, `stage`, `adventure`, `wins_needed`, and the records
+    `p1` / `p2` `{character, support, costume, cpu}` from the parameter block (every field a word, `lwz` in the
+    BattleParam getters).
+  - `battle.round_start` (event) on `BattleMain::Create` `800A3D00`(mode): `round` (`GetRoundIndex`, parameter +0x17C),
+    `p1_wins`, `p2_wins`; not fired when the game's task allocation returned 0.
+  - `battle.ko` (event) on `BattleMain::CheckKnockout` `800A2958` when it returns non-zero: `round`, `winner` (work +8,
+    a word).
+  - `battle.end` (event) on `Battle::SetBattleOver` `800501D4`(void), only when the battle work's flags & 0x70000000 were
+    clear before the call (the game's own guard), so once per battle: `reason` from the return address (`main_menu`,
+    `fighter_select`, `forfeit` for the pause menu's calls at `800A40B0` / `800A40C8` / `800A40EC`, else `finished`),
+    `round`, `p1_wins`, `p2_wins`. The end record (+0x1CC) is not read: it is written about 400 ms later.
+  - `ai.level` (filter) on `BattleParam::GetPlayerCpuLevel` `8005A3F4` (RQ option a). Deviation: the plan named
+    `8001F6B4` / `80035F48`, which return nothing. **The value is the CPU level 0-3**, the scale of the game's
+    "[AI] P%d cpu level" line (the parameter word less 1: words 1-4). It runs only for a CPU (word 1-4), so a human (0)
+    and "no block" (-1) are never filtered; a result is kept within 0-3, and a script's result out of 0-3 is its error.
+    Every reader of the word sees the filtered level (`InitAiMan`, `SetupFighter`, the VS screen, `Battle::Setup`,
+    `StepStartRoundCall`).
+  - `stage.music` (filter) on two wrap rows: `Battle::StartStageBgm` `8004E428` sets a scope flag (restored, not
+    cleared, after it) and `BattleSound::PlayStream` `800A7364` filters r4 (the track, a stream id) only while it is set.
+    Battle work +0x490 keeps the game's track, so a later round's call matches the game's pick and the filtered track
+    plays on. Scripts may return 0x8000-0x9FFF (oga_bgm.afs stream ids); the value is masked to 16 bits for C++.
+  - Bound for scripts (beyond the four events): `battle.damage` (phased; `player`, `max_hp`, `hp_taken` read from the
+    CHARAPARAM, `amount` writable within -32768..32767), `battle.clock` (phased; `clock`, the float at controller +0xC,
+    writable in a before half and written back only when changed, so cheats-menu's own write stays as it was),
+    `battle.tick` (event; `remaining`, `elapsed` from parameter +0x194 / +0x198). `battle.hit_result` stays unbound (its
+    context is the game's hit objects); the step-5 fixtures that used `battle.damage` as the unbound example now use it.
+  - `Damage` gained `vanilla` (the game's r4), for the probe.
+- **The binding layer** gained ranges: `Writable(name, member, min, max)` (a write out of range is the script's error,
+  "field 'amount': 40000 is out of range (-32768 to 32767)") and `Binding::check` with `IntegerRange(min, max[, what])`
+  for a filter's, after half's or provider's result ("ai.level returned 4, which is out of range (0 to 3)",
+  "stage.music returned 40961, which is not a stream id of oga_bgm.afs (0x8000-0x9FFF)"); `script_api.cpp`'s
+  `ReadResult` applies it.
+- **Beyond the plan: the AI log.** No "[AI]" line exists in this build: `SetPlayerCpuLevel` `8001FF84` and
+  `SetCpuLevel` `8001F6B4` print through `DebugStub::CpuAILog` `8007763C`, whose retail body only saves r3-r10 (and
+  f1-f8) and returns (Ghidra `opga`, read-only). `hle/opga/ai_log.cpp` binds the eighth wrap row on it as the hub's runtime
+  tier (owner `runtime:ai-log`, like the integrated changes): with `OPGA_TRACE_AI=1` it formats the call with the
+  OSReport formatter and prints the game's line ("[AI] P2 cpu level 3"); without the switch it only passes the call on.
+- **The probe** `OPGA_TEST_BATTLE_PROBE=1` (`battle::SubscribeBattleProbe`, runtime owner `runtime:battle-probe`): each
+  damage call (`damage P<n> amount <game's> applied <final> hp_taken <t>/<max>`, from its after half, which runs last),
+  the four events, `ai.level` (the game's level per player, on change) and `stage.music` (the game's track).
+- **Generated code.** The translate stage was rerun for the eight new wrap rows; the calls to them now dispatch, as in
+  step 5. Nothing under `generated/` is committed. check-sites 296/296 (70 wrap rows).
+- **Tests** (`opga_script_api_tests` `BattleBindings`; the harness's site table gained the seven point sites, 58 rows):
+  - the damage fields and P1's -21 halved to -10 through `amount`, P2's damage and P1's healing kept;
+  - the clock written to controller +0xC before the game's step; the tick's clock fields;
+  - `ai.level`: P2's word 2 (level 1) to word 4, the human P1 not filtered, a bundled C++ filter (level + 7) kept at 3
+    and seen by the script after it, the site on the game's code without subscribers;
+  - `stage.music`: only the `PlayStream` call inside `StartStageBgm` filtered, the flag cleared after it, +0x490 kept;
+  - the events after the game's code: `battle.start`'s fields and records, no `round_start` for a failed allocation,
+    no `ko` while `CheckKnockout` returns 0, `battle.end` with reason `forfeit` from `800A40F0` and not again once the
+    battle work says over;
+  - the ranges (amount, level, track) as the script's errors with the game's values kept, a read-only `winner`;
+  - the bindings and kinds of the nine bound battle / AI / stage points, `battle.hit_result` unbound.
+- **Fixture** `battle-script`: halves P1's damage (`-((-amount) // 2)`), returns 3 from `ai.level`, 0x80BF from
+  `stage.music`, and logs each battle event once (plus its first three halvings and each level change).
+- **Checks** (`tools/mods-check.mjs`): the headless `battle-script` case (seven subscriptions, the load line) and the game
+  case `battle` (in `all` and `game`; quick-start off, windowed, probe, `OPGA_TRACE_AI=1`, `OPGA_TRACE_BATTLE=1`; the run
+  ends 3 s after the probe's `battle.end`). Results (P141):
+  - mod on: `battle.start type 1 stage 11 p1 character 0 cpu 0 p2 character 9 cpu 1`; one `round_start` (round 0, mode
+    0, wins 0-0); `ko round 0 winner 2`; `end reason finished round 0 wins 0-1`; 153 hits on P1, every one halved
+    (-30 -> -15), P1 KO'd at 2600 of 2600; "[AI] P1 cpu level 0", "[AI] P2 cpu level 3"; slot 0 played 0x80BF (two
+    voices) after the title's 0x80BD and the menus' 0x808E; battle-script's event lines once each, its row running;
+  - mod off: the same route, stage 3; 41 hits on P1 unchanged (-160, -100, -30 ...), KO by P2 (`winner 2`); "[AI] P2 cpu
+    level 0" (the CPU's word 1, the lowest level, on the fresh card); slot 0 played the stage's own track 0x8095; no
+    script line, no 0x80BF.
+  - The `all` run repeated it: on, stage 7, 146 hits on P1 all halved (-30 -> -15, -10 -> -5), the same events and
+    "[AI] P2 cpu level 3", 0x80BF on slot 0; off, stage 11, 62 hits unchanged, P2 level 0, slot 0 played 0x8090 (row 11
+    of the stage table, as the table case reads it).
+  - Regressions: build ok; ctest through `build/all.ps1` 310 passed plus the 14 aurora `NOT_BUILT`; check-sites 296/296;
+    m1-gate FINISHED; mods-check all 48/48 (29 headless with `battle-script`, 18 game and page cases with `battle`, the
+    dev UserData untouched); credits-check 25/25; cli-check 9/9; controls-check 3837/3885 (the 48 failures are all prompt
+    lines); m3-gate and m10-gate FINISHED.
+
 ### Step 9: the text service and a scripted pause item
 
 - `mods/text_service.*` (F11): the cheats-menu builder generalized.

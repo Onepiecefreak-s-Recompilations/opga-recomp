@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 6,
-// docs/mod-system-phase2.md; phase 3 steps 1, 2, 4, 5, 6 and 7, docs/mod-system-phase3.md).
+// docs/mod-system-phase2.md; phase 3 steps 1, 2 and 4 to 8, docs/mod-system-phase3.md).
 //
 //   node tools/mods-check.mjs [all | game | page | modram] [exe]      (default build/native/opga-recomp.exe)
 //
@@ -117,6 +117,15 @@
 //     and the three Scripts rows run with their subscriptions. With them off: the vanilla lists and no script line. The
 //     main menu screenshots (cursor on slot 0) differ in slots 2-3 and the bottom slot, not in the first two.
 //     Screenshots: build/logs/mods-check/scripts_menu_{on,off}_{2.5,14,27}.png.
+//   - battle (phase 3 step 8): runtime/tests/mods/battle-script (battle-script) on a fresh card with the bundled
+//     quick-start off ([mods] disabled), windowed, OPGA_TEST_BATTLE_PROBE=1 (mods/points/battle.h), OPGA_TRACE_AI=1
+//     (the AI log, hle/opga/ai_log.cpp) and OPGA_TRACE_BATTLE=1. The route is m9-check's Versus route (# of Wins 1,
+//     Time Limit 60, Luffy against the CPU's pick, random stage; the fight from about 122 s, player 1 idle); the run
+//     ends 3 s after the probe's battle.end. With the mod on: every hit on player 1 reaches the game halved
+//     (-((-amount) // 2)), "[AI] P2 cpu level 3", the script's stage.music call and an AX voice of slot 0 playing file
+//     0x80BF, battle.start / battle.end once (round_start at least once, the first round 0; ko at most once a round),
+//     battle-script's lines once each, its Scripts row running. Off: no script line, no hit changed, the game's CPU
+//     level (not 3) and stage track (not 0x80BF, played). About 7 minutes.
 //
 // The headless script cases (phase 3 step 4) run the fixtures runtime/tests/mods/scripts-*: script-good loads (exit 0,
 // a Scripts row "running"); script-syntax, script-error, script-loop (the 2 s load limit), script-capability (opga.mem
@@ -124,12 +133,13 @@
 // their file:line message: exit 1, the mod still on, a report error "scripts stopped: ...", a "### `<id>`: scripts
 // stopped" block and the stderr line; script-nocap ([scripts] without capabilities.scripts) is a mod in error with no
 // VM; script-error beside script-good stops alone.
-// Phase 3 step 5 adds script-hook-unknown (a subscription to battle.damage, not bound for scripts: it stops) and the
+// Phase 3 step 5 adds script-hook-unknown (a subscription to battle.hit_result, not bound for scripts: it stops) and the
 // headless scripts-api case: the four fixtures of runtime/tests/mods/scripts-api load and run with their subscriptions
-// in the report, script-scenes logs its load line (api 1.0, has scene.change / frame, not battle.damage) and
+// in the report, script-scenes logs its load line (api 1.0, has scene.change / frame, not battle.hit_result) and
 // script-options reads its options at top level.
 // Phase 3 step 7 adds the headless scripts-menu case: the three fixtures of runtime/tests/mods/scripts-menu load and run
 // with their list subscriptions (menu.top, menu.grand_battle) and script-menu-add's menu.top.mode (event).
+// Phase 3 step 8 adds the headless battle-script case: the fixture loads with its seven subscriptions and its load line.
 //
 // `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
 // runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
@@ -532,7 +542,7 @@ for (const [fixture, ids, needles] of [
   ['scripts-error', ['script-error'], ["scripts/main.luau:3: attempt to index nil with 'missing'"]],
   ['scripts-loop', ['script-loop'], ['scripts/main.luau:3: the entry chunk ran longer than 2000 ms (the load limit)']],
   ['scripts-capability', ['script-capability'], ['scripts/main.luau:2: capability memory_raw not declared']],
-  ['scripts-hook', ['script-hook-unknown'], ["scripts/main.luau:3: opga.hook.filter: there is no hook point 'battle.damage' for scripts"]],
+  ['scripts-hook', ['script-hook-unknown'], ["scripts/main.luau:3: opga.hook.filter: there is no hook point 'battle.hit_result' for scripts"]],
   ['scripts-sandbox', ['script-io', 'script-os', 'script-loadstring', 'script-require-out'],
     ["scripts/main.luau:2: attempt to index nil with 'open'", 'scripts/main.luau:2: attempt to call a nil value',
       'scripts/main.luau:2: attempt to call a nil value',
@@ -604,7 +614,7 @@ test('scripts-api: exit 0, the four API fixtures load with their subscriptions; 
     if (row[5] !== 'running') p.push(`${id}: state ${row[5]}`);
     if (row[4] !== want[id]) p.push(`${id}: subscriptions ${row[4]}, expected ${want[id]}`);
   }
-  if (!/^\[mod:script-scenes\] loaded: api 1\.0, scene\.change true, frame true, battle\.damage false$/m.test(res.output)) p.push('no load line of script-scenes');
+  if (!/^\[mod:script-scenes\] loaded: api 1\.0, scene\.change true, frame true, battle\.hit_result false$/m.test(res.output)) p.push('no load line of script-scenes');
   if (!/^\[mod:script-options\] options at load: fast=false level=3 mode=easy missing=nil$/m.test(res.output)) p.push('no options line of script-options');
   return [p, res];
 });
@@ -632,6 +642,25 @@ test('scripts-menu: exit 0, the three menu list fixtures load with their list su
   common(res, 0, p);
   expectMenuScriptRows(res.report, p);
   if (!/^\[mod:script-menu-order\] loaded: menu\.top true, menu\.grand_battle true, menu\.top\.mode true$/m.test(res.output)) p.push('no load line of script-menu-order');
+  return [p, res];
+});
+
+// Phase 3 step 8: battle-script's subscriptions (the battle, AI level and stage music bindings).
+const BATTLE_SCRIPT_SUBSCRIPTIONS = '7 (`battle.damage (phased filter)`, `ai.level (filter)`, `stage.music (filter)`, ' +
+  '`battle.start (event)`, `battle.round_start (event)`, `battle.ko (event)`, `battle.end (event)`)';
+test('battle-script: exit 0, the battle fixture loads with its seven subscriptions', () => {
+  const p = [];
+  const { userData } = makeRoot('battle-script', ['battle-script'], ['battle-script']);
+  const res = run(userData);
+  common(res, 0, p);
+  expectRow(res.report, 'battle-script', 'on', p);
+  const row = scriptRow(res.report, 'battle-script');
+  if (!row) p.push('no Scripts row for battle-script');
+  else {
+    if (row[5] !== 'running') p.push(`battle-script: state ${row[5]}`);
+    if (row[4] !== BATTLE_SCRIPT_SUBSCRIPTIONS) p.push(`battle-script: subscriptions ${row[4]}`);
+  }
+  if (!/^\[mod:battle-script\] loaded: battle\.damage true, ai\.level true, stage\.music true, battle\.start true$/m.test(res.output)) p.push('no load line of battle-script');
   return [p, res];
 });
 
@@ -1722,7 +1751,7 @@ gameTest('scripts-api: opga.log, scene.change, frame and opga.options in the gam
   const at = (re) => lines.findIndex((l) => re.test(l));
 
   // script-scenes: its load line, the action queued at load, then scene changes and frames in order.
-  const loadAt = at(/^\[mod:script-scenes\] loaded: api 1\.0, scene\.change true, frame true, battle\.damage false$/);
+  const loadAt = at(/^\[mod:script-scenes\] loaded: api 1\.0, scene\.change true, frame true, battle\.hit_result false$/);
   if (loadAt < 0) p.push('no load line of script-scenes');
   if (at(/^\[mod:script-scenes\] action ping 'load' queued in frame 0, ran in frame 1$/) < 0) p.push('the ping queued at load did not run at frame 1');
   const changes = lines.map((l) => l.match(/^\[mod:script-scenes\] scene\.change (\d+): from (\S+|\(\d+, \d+, \d+\)) to (\(\d+, \d+, \d+\)), branch 0x([0-9A-F]{2}), result (\d+)$/)).filter(Boolean);
@@ -1874,6 +1903,117 @@ gameTest('scripts-menu: a script moves Options above Treasure and removes Card C
 // The labels of slots 2 and 3 on the main menu screenshot (fractions of the window), between HIDDEN_TOP_SLOTS and
 // HIDDEN_BOTTOM_SLOT.
 const SCRIPTS_MENU_MIDDLE_SLOTS = [0.02, 0.42, 0.45, 0.7];
+
+// ---- phase 3 step 8: a battle route and the battle, AI level and stage music points ----
+
+// The Versus route of tools/m9-check.mjs "battle" (and cheats-check's ROUTE) on a fresh test card, with the bundled
+// quick-start off (in [mods] disabled), so the logos, the opening movie and the title run as in m9-check's dev setup:
+// the card question (LEFT, A), START / A / START through the logos, the movie and the title, the main menu's Grand
+// Battle, Versus > Single Player, # of Wins 1, Time Limit 60, Proceed!, Luffy against the CPU's pick, random stage. The
+// fight starts at about 122 s; player 1 stands still and the CPU attacks until the round ends (KO or time up), then the
+// game goes back to the character select (Battle::SetBattleOver from BattleJob::Update). Times count from the game's
+// first PADRead.
+const BATTLE_ROUTE = ['8:LEFT:0.2', '9:A:0.2', '16:START:0.2', '20:A:0.2', '30:START:0.2', '34:A:0.2', '44:START:0.2',
+  '47:DOWN:0.15', '48:A:0.2',                                                       // main menu -> Grand Battle
+  '52:A:0.2', '55:DOWN:0.15', '56:A:0.2',                                            // Versus -> Single Player
+  '60:DOWN:0.15', '61.5:DOWN:0.15', '63:A:0.15', '64.5:DOWN:0.15', '66:A:0.15',      // # of Wins -> 1
+  '67.5:DOWN:0.15', '69:A:0.15', '70.5:DOWN:0.15', '72:A:0.15',                      // Time Limit -> 60
+  '73.5:UP:0.15', '75:UP:0.15', '76.5:UP:0.15', '78:A:0.2',                          // Proceed!
+  '82:A:0.2', '86:A:0.2', '90:A:0.2', '94:A:0.2', '98:START:0.2', '102:A:0.2',       // fighters, supports
+  '106:A:0.2', '110:A:0.2', '114:A:0.2'].join(';');                                  // stage (random), go
+
+function writeBattleConfig(userData, enabled) {
+  fs.writeFileSync(path.join(userData, 'Config.toml'),
+    `# Written by tools/mods-check.mjs (the battle route: quick-start off)\n[paths]\ndvd_root = "${DISC.replaceAll('\\', '/')}"\nmods_root = "../mods"\n\n` +
+    `[mods]\ndisabled = ["quick-start"]\nenabled = [${enabled.map((id) => JSON.stringify(id)).join(', ')}]\n\n` +
+    '[video]\nwindow_width = 1280\nwindow_height = 960\n');
+}
+
+// The probe's lines (OPGA_TEST_BATTLE_PROBE, mods/points/battle.h) and the game's own.
+const probeDamage = (out) => [...out.matchAll(/^\[mods\] battle probe damage P(\d) amount (-?\d+) applied (-?\d+) hp_taken (-?\d+)\/(-?\d+)$/gm)]
+  .map((m) => ({ player: Number(m[1]), amount: Number(m[2]), applied: Number(m[3]), taken: Number(m[4]), max: Number(m[5]) }));
+const probeEvents = (out, name) => [...out.matchAll(new RegExp(`^\\[mods\\] battle probe ${name.replace('.', '\\.')} (.*)$`, 'gm'))].map((m) => m[1]);
+const cpuLevels = (out) => [...out.matchAll(/^\[AI\] P(\d) cpu level (\d+)/gm)].map((m) => `P${m[1]} ${m[2]}`);
+const streamSlots = (out) => [...out.matchAll(/^\[audio\] AX\(GC\): voice pb 0x[0-9A-F]+ -> music \(stream: slot (\d+) file (0x[0-9A-F]+)\)$/gm)]
+  .map((m) => ({ slot: Number(m[1]), file: m[2] }));
+const BATTLE_OVER = /^\[mods\] battle probe battle\.end /m;
+
+gameTest('battle: battle-script halves P1\'s damage, sets the CPU level to 3 and plays bgm_tours; battle events once each; off: vanilla', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('battle', 'battle-script', ['battle-script'], { skipLogos: false, skipMovie: false });
+  writeBattleConfig(userData, ['battle-script']);
+  const env = { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_BATTLE: '1', OPGA_TRACE_AI: '1' };
+  const options = { headless: false, until: BATTLE_OVER, afterMs: 3000, pad: BATTLE_ROUTE, killMs: 260000, extraEnv: env };
+  const lines = (out) => out.split(/\r?\n/);
+
+  // A battle summary of one run.
+  const summarize = (label, res) => {
+    const start = probeEvents(res.output, 'battle.start'), rounds = probeEvents(res.output, 'battle.round_start');
+    const kos = probeEvents(res.output, 'battle.ko'), ends = probeEvents(res.output, 'battle.end');
+    const damage = probeDamage(res.output).filter((d) => d.player === 1 && d.amount < 0);
+    const levels = cpuLevels(res.output), slots = streamSlots(res.output);
+    const traces = [...res.output.matchAll(/^\[opga\] battle t=(\d+)s retraces=\d+ start=([\d.-]+) remaining=([\d.-]+)/gm)];
+    const firstTrace = traces.find((m) => Number(m[2]) > 0);
+    console.log(`      ${label}: start ${start.join(' / ') || '-'}; rounds ${rounds.join(' / ') || '-'}; ko ${kos.join(' / ') || '-'}; end ${ends.join(' / ') || '-'}`);
+    console.log(`      ${label}: ${damage.length} hits on P1, amounts ${damage.slice(0, 8).map((d) => `${d.amount}->${d.applied}`).join(' ')}, ` +
+      `last hp taken ${damage.at(-1)?.taken ?? '-'}/${damage.at(-1)?.max ?? '-'}; cpu ${levels.join(', ') || '-'}; ` +
+      `music ${slots.map((s) => `slot ${s.slot} ${s.file}`).join(', ') || '-'}; fight from ${firstTrace ? `${firstTrace[1]} s` : '-'}; ${res.seconds.toFixed(1)} s`);
+    return { start, rounds, kos, ends, damage, levels, slots };
+  };
+  const once = (label, s) => {
+    if (s.start.length !== 1) p.push(`${label}: battle.start fired ${s.start.length} times`);
+    if (s.rounds.length < 1) p.push(`${label}: no battle.round_start`);
+    if (s.kos.length > s.rounds.length) p.push(`${label}: ${s.kos.length} battle.ko for ${s.rounds.length} rounds`);
+    if (s.ends.length !== 1) p.push(`${label}: battle.end fired ${s.ends.length} times`);
+    if (s.rounds.length && !/^round 0 /.test(s.rounds[0])) p.push(`${label}: the first round is ${s.rounds[0]}`);
+    if (s.ends.length && !/^reason finished /.test(s.ends[0])) p.push(`${label}: battle.end ${s.ends[0]}`);
+  };
+
+  const on = await runGameTwice(userData, options);
+  gameCommon(on, p);
+  if (!on.seen) p.push('mod on: the battle did not end (no battle.end)');
+  const sOn = summarize('mod on', on);
+  once('mod on', sOn);
+  const out = lines(on.output);
+  const has = (re) => out.some((l) => re.test(l));
+  if (!has(/^\[mod:battle-script\] loaded: battle\.damage true, ai\.level true, stage\.music true, battle\.start true$/)) p.push('mod on: no load line of battle-script');
+  for (const name of ['battle.start', 'battle.round_start', 'battle.end']) {
+    const n = out.filter((l) => l.startsWith(`[mod:battle-script] ${name}: `)).length;
+    if (n !== 1) p.push(`mod on: battle-script logged ${name} ${n} times`);
+  }
+  if (sOn.kos.length && out.filter((l) => l.startsWith('[mod:battle-script] battle.ko: ')).length !== 1) p.push('mod on: battle-script did not log battle.ko once');
+  // Halved: every hit on P1 reached the game as -((-amount) // 2).
+  if (sOn.damage.length < 3) p.push(`mod on: only ${sOn.damage.length} hits on P1`);
+  const notHalved = sOn.damage.filter((d) => d.applied !== -Math.floor(-d.amount / 2));
+  if (notHalved.length) p.push(`mod on: ${notHalved.length} hits on P1 not halved (${notHalved[0].amount} -> ${notHalved[0].applied})`);
+  if (!sOn.levels.includes('P2 3')) p.push(`mod on: no "[AI] P2 cpu level 3" (${sOn.levels.join(', ')})`);
+  if (sOn.levels.some((l) => l.startsWith('P1 ') && l !== 'P1 0')) p.push(`mod on: the human P1 got ${sOn.levels.join(', ')}`);
+  const music = has(/^\[mod:battle-script\] stage\.music: type \d+ stage \d+ track 0x[0-9A-F]+ -> 0x80BF$/);
+  if (!music) p.push('mod on: stage.music was not called');
+  if (!sOn.slots.some((s) => s.slot === 0 && s.file === '0x80BF')) p.push('mod on: no AX voice of slot 0 playing file 0x80BF');
+  const row = scriptRow(on.report, 'battle-script');
+  if (!row || row[5] !== 'running') p.push('mod on: the Scripts row of battle-script is not running');
+
+  // Off: the same route without the script; the probe's own values are the game's.
+  writeBattleConfig(userData, []);
+  const off = await runGameTwice(userData, options);
+  gameCommon(off, p);
+  if (!off.seen) p.push('mod off: the battle did not end (no battle.end)');
+  const sOff = summarize('mod off', off);
+  once('mod off', sOff);
+  if (/^\[mod:battle-script\]/m.test(off.output)) p.push('mod off: battle-script ran');
+  if (sOff.damage.length < 1) p.push('mod off: no hit on P1');
+  if (sOff.damage.some((d) => d.applied !== d.amount)) p.push('mod off: a hit on P1 was changed');
+  const vanillaLevel = sOff.levels.find((l) => l.startsWith('P2 '));
+  if (!vanillaLevel) p.push('mod off: no "[AI] P2 cpu level" line');
+  else if (vanillaLevel === 'P2 3') p.push('mod off: the vanilla CPU level is already 3, the check proves nothing');
+  const vanillaTrack = (off.output.match(/^\[mods\] battle probe stage\.music track (0x[0-9A-F]+)/m) ?? [])[1];
+  if (!vanillaTrack) p.push('mod off: the probe did not see the stage music');
+  else if (!sOff.slots.some((s) => s.file === vanillaTrack)) p.push(`mod off: no AX voice playing the vanilla track ${vanillaTrack}`);
+  if (vanillaTrack === '0x80BF') p.push('mod off: the vanilla stage music is already bgm_tours');
+  if (sOff.slots.some((s) => s.file === '0x80BF')) p.push('mod off: bgm_tours played');
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
 
 let failed = 0;
 const report = (c, problems, res) => {

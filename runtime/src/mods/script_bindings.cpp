@@ -59,6 +59,19 @@ std::string Describe(const Value& value) {
     }
 }
 
+ValueCheck IntegerRange(int64_t min, int64_t max, std::string what) {
+    return [min, max, what = std::move(what)](const Value& value, std::string* why) {
+        if (!std::holds_alternative<int64_t>(value)) return true;
+        const int64_t v = std::get<int64_t>(value);
+        if (v >= min && v <= max) return true;
+        if (why) {
+            const std::string range = "out of range (" + std::to_string(min) + " to " + std::to_string(max) + ")";
+            *why = std::to_string(v) + ", which is " + (what.empty() ? range : "not " + what);
+        }
+        return false;
+    };
+}
+
 void Register(Binding binding, SiteThread thread) {
     if (thread != SiteThread::Game) {
         throw HookError("script binding " + binding.name +

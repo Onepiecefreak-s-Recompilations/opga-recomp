@@ -6,7 +6,9 @@
 // point; opga.mem bounds and capability; opga.options mapping and a live change; the action queue; the game fiber
 // check; the host stack reserve and the measured cost of one nested Luau C call; the menu lists for scripts (phase 3
 // step 7: menu.top / menu.grand_battle edits after content/remove.toml's runtime owner, the refused add, the read-only
-// menu.top.mode, a list left empty kept as the game's with a warning).
+// menu.top.mode, a list left empty kept as the game's with a warning); the battle, AI level and stage music bindings
+// (phase 3 step 8: fields, the writable damage amount and clock, the ranges, the scope of stage.music, the once-per-event
+// guards).
 #include "mod_points_harness.h"
 
 #include "mods/content_remove.h"
@@ -495,7 +497,7 @@ void MenuLists() {
 void ApiHasAndVersion() {
     BootScripts({Mod("has", R"(
         opga.test.note(opga.api.version, opga.api.major, opga.api.minor)
-        for _, name in { "scene.change", "scene.result", "frame", "test.filter", "test.unbound", "battle.damage",
+        for _, name in { "scene.change", "scene.result", "frame", "test.filter", "test.unbound", "battle.hit_result",
                          "opga.log", "log", "opga.hook", "opga.options", "opga.actions.ping", "opga.mem", "save",
                          "opga.save", "input_host", "nope" } do
             opga.test.note(name, opga.api.has(name))
@@ -504,7 +506,7 @@ void ApiHasAndVersion() {
                  Mod("has-mem", R"(opga.test.note("mem", opga.api.has("opga.mem")))", true)});
     CheckS(Notes() ==
                "has: 1.0 1 0 | has: scene.change true | has: scene.result true | has: frame true | has: test.filter true | "
-               "has: test.unbound false | has: battle.damage false | has: opga.log true | has: log true | "
+               "has: test.unbound false | has: battle.hit_result false | has: opga.log true | has: log true | "
                "has: opga.hook true | has: opga.options true | has: opga.actions.ping true | has: opga.mem false | "
                "has: save false | has: opga.save false | has: input_host false | has: nope false | has-mem: mem true",
            "opga.api.has: " + Notes());
@@ -672,6 +674,209 @@ void FiberAndStack() {
     }
 }
 
+// --- phase 3 step 8: the battle, AI level and stage music bindings ----------------------------------------------
+
+constexpr uint32_t kParams = 0x80500000u, kBattleWork = 0x80510000u, kCp1 = 0x80520000u, kCp2 = 0x80521000u;
+constexpr uint32_t kRoundWork = 0x80522000u, kController = 0x80523000u;
+
+// The battle parameter block and work of a Versus battle: type 1, stage 0xE, wins 1, P1 Luffy (0) human, P2 Zoro (1) CPU
+// word 2; P1's CHARAPARAM 400 max HP, 30 taken.
+void SetupBattleMemory() {
+    Memory::Write32(mods::points::battle::kBattleParamPtr, kParams);
+    Memory::Write32(mods::points::battle::kBattleWorkPtr, kBattleWork);
+    Memory::Write32(kParams + 0x4, 1);
+    Memory::Write32(kParams + 0x8, 0);
+    Memory::Write32(kParams + 0x10, 0xE);
+    Memory::Write32(kParams + 0x18, 1);
+    Memory::Write32(kParams + 0x64, 0);
+    Memory::Write32(kParams + 0x68, 1);
+    Memory::Write32(kParams + 0x6C, 0x20);
+    Memory::Write32(kParams + 0x70, 0x21);
+    Memory::Write32(kParams + 0x74, 0);
+    Memory::Write32(kParams + 0x78, 1);
+    Memory::Write32(kParams + 0x7C, 0);
+    Memory::Write32(kParams + 0x80, 2);
+    Memory::Write32(kParams + 0x17C, 0);
+    Memory::Write32(kParams + 0x19C, 0);
+    Memory::Write32(kParams + 0x1A0, 0);
+    SetFloat(kParams + 0x194, 59.5f);
+    SetFloat(kParams + 0x198, 0.5f);
+    Memory::Write16(kCp1 + 0x132, 0);
+    Memory::Write16(kCp1 + 0x120, 400);
+    Memory::Write16(kCp1 + 0x122, 30);
+    Memory::Write16(kCp2 + 0x132, 1);
+    Memory::Write16(kCp2 + 0x120, 380);
+    Memory::Write16(kCp2 + 0x122, 0);
+}
+
+// One call of a battle site with r3 / r4 and the return address `lr`; returns r3 after it.
+uint32_t CallSite(uint32_t address, uint32_t r3, uint32_t r4 = 0, uint32_t lr = 0) {
+    CpuContext cpu = NewCpu();
+    cpu.gpr[3] = r3;
+    cpu.gpr[4] = r4;
+    cpu.lr = lr;
+    Call(address, cpu);
+    return cpu.gpr[3];
+}
+
+void BattleBindings() {
+    BootScripts({Mod("battle", R"(
+        opga.hook.filter("battle.damage", function(ctx)
+            opga.test.note("damage", ctx.player, ctx.max_hp, ctx.hp_taken, ctx.amount)
+            if ctx.player == 0 and ctx.amount < 0 then ctx.amount = -((-ctx.amount) // 2) end
+        end)
+        opga.hook.filter("battle.clock", { before = function(ctx) ctx.clock = 30.5 end })
+        opga.hook.event("battle.tick", function(ctx) opga.test.note("tick", ctx.remaining, ctx.elapsed) end)
+        opga.hook.filter("ai.level", function(ctx, level) opga.test.note("ai", ctx.player, level); return 3 end)
+        opga.hook.filter("stage.music", function(ctx, track)
+            opga.test.note("music", ctx.type, ctx.stage, string.format("0x%X", track)); return 0x80BF
+        end)
+        opga.hook.event("battle.start", function(ctx)
+            opga.test.note("start", ctx.type, ctx.stage, ctx.adventure, ctx.wins_needed, ctx.p1.character, ctx.p1.cpu,
+                ctx.p2.character, ctx.p2.support, ctx.p2.costume, ctx.p2.cpu)
+        end)
+        opga.hook.event("battle.round_start", function(ctx) opga.test.note("round", ctx.round, ctx.p1_wins, ctx.p2_wins) end)
+        opga.hook.event("battle.ko", function(ctx) opga.test.note("ko", ctx.round, ctx.winner) end)
+        opga.hook.event("battle.end", function(ctx) opga.test.note("end", ctx.reason, ctx.round, ctx.p1_wins, ctx.p2_wins) end)
+    )")});
+    SetupBattleMemory();
+    uint32_t seenR4 = 0;
+    g_bodyHooks[0x80092F88u] = [&](CpuContext* cpu) { seenR4 = cpu->gpr[4]; };
+
+    // battle.damage: P1's damage halved through the writable amount; P2's and P1's healing kept.
+    CallSite(0x80092F88u, kCp1, static_cast<uint32_t>(-21));
+    Check(seenR4 == static_cast<uint32_t>(-10), "battle.damage: P1's -21 becomes -10");
+    CallSite(0x80092F88u, kCp2, static_cast<uint32_t>(-21));
+    Check(seenR4 == static_cast<uint32_t>(-21), "battle.damage: P2's damage is kept");
+    CallSite(0x80092F88u, kCp1, 12);
+    Check(seenR4 == 12, "battle.damage: P1's healing is kept");
+
+    // battle.clock: the before half's clock is written to controller +0xC before the game's step.
+    float clockSeen = 0.0f;
+    SetFloat(kController + 0xC, 45.0f);
+    g_bodyHooks[0x800A2C38u] = [&](CpuContext*) { clockSeen = GetFloat(kController + 0xC); };
+    CallSite(0x800A2C38u, kController);
+    Check(clockSeen == 30.5f, "battle.clock: the script's clock reaches the game");
+    CallSite(0x800A2EBCu, kBattleWork);
+
+    // ai.level: a CPU's word 2 (level 1) becomes 3 (word 4); a human and no block are not filtered.
+    g_bodyHooks[0x8005A3F4u] = [](CpuContext* cpu) {
+        const uint32_t params = Memory::Read32(mods::points::battle::kBattleParamPtr);
+        cpu->gpr[3] = params == 0 ? static_cast<uint32_t>(-1) : Memory::Read32(params + 0x7C + 4 * cpu->gpr[3]);
+    };
+    Check(CallSite(0x8005A3F4u, 1) == 4, "ai.level: P2's level 1 becomes 3 (word 4)");
+    Check(CallSite(0x8005A3F4u, 0) == 0, "ai.level: the human P1 stays 0");
+
+    // stage.music: only PlayStream calls inside StartStageBgm are filtered.
+    std::vector<uint32_t> played;
+    g_bodyHooks[0x800A7364u] = [&](CpuContext* cpu) {
+        played.push_back(cpu->gpr[4]);
+        Check(cpu->gpr[3] == kBattleWork + 0x41C, "stage.music: PlayStream keeps its entry");
+    };
+    g_bodyHooks[0x8004E428u] = [](CpuContext* cpu) {
+        Check(mods::points::stage::detail::InStageBgmForTesting(), "stage.music: the scope flag is set in StartStageBgm");
+        CpuContext call = *cpu;
+        call.gpr[3] = kBattleWork + 0x41C;
+        call.gpr[4] = 0x80B5;
+        Call(0x800A7364u, call);
+        Memory::Write16(kBattleWork + 0x490, 0x80B5);  // the game's "already playing" copy
+    };
+    CallSite(0x8004E428u, 0);
+    Check(!mods::points::stage::detail::InStageBgmForTesting(), "stage.music: the scope flag is cleared after it");
+    CallSite(0x800A7364u, kBattleWork + 0x41C, 0x80AF);
+    CheckS(played.size() == 2 && played[0] == 0x80BF && played[1] == 0x80AF,
+           "stage.music: the stage's track is filtered, the call outside StartStageBgm is not");
+    Check(Memory::Read16(kBattleWork + 0x490) == 0x80B5, "stage.music: +0x490 keeps the game's track");
+
+    // The once-per-event points, each after the game's code.
+    g_bodyHooks[0x800522C0u] = [](CpuContext* cpu) { cpu->gpr[3] = 0x80530000u; };
+    CallSite(0x800522C0u, 0);
+    g_bodyHooks[0x800A3D00u] = [](CpuContext* cpu) { cpu->gpr[3] = cpu->gpr[3] == 7 ? 0 : 0x80531000u; };
+    CallSite(0x800A3D00u, 0);
+    CallSite(0x800A3D00u, 7);  // the allocation failed: no event
+    uint32_t knockout = 0;
+    g_bodyHooks[0x800A2958u] = [&](CpuContext* cpu) {
+        Memory::Write32(cpu->gpr[3] + 8, knockout ? 2 : 0);
+        cpu->gpr[3] = knockout;
+    };
+    CallSite(0x800A2958u, kRoundWork);
+    knockout = 2;
+    CallSite(0x800A2958u, kRoundWork);
+    g_bodyHooks[0x800501D4u] = [](CpuContext*) {
+        const uint32_t flags = Memory::Read32(kBattleWork);
+        if ((flags & 0x70000000u) == 0) Memory::Write32(kBattleWork, flags | 0x10000000u);
+    };
+    Memory::Write32(kParams + 0x1A0, 1);
+    CallSite(0x800501D4u, 0, 0, 0x800A40F0u);
+    CallSite(0x800501D4u, 0, 0, 0x800A26F0u);  // the guard: the battle is already over, no second event
+
+    const std::string want =
+        "battle: damage 0 400 30 -21 | battle: damage 1 380 0 -21 | battle: damage 0 400 30 12 | battle: tick 59.5 0.5 | "
+        "battle: ai 1 1 | battle: music 1 14 0x80B5 | battle: start 1 14 false 1 0 0 1 33 1 2 | battle: round 0 0 0 | "
+        "battle: ko 0 2 | battle: end forfeit 0 0 1";
+    CheckS(Notes() == want, "battle bindings: " + Notes());
+    CheckS(!VmOf("battle").Stopped(), "battle runs: " + StopOf("battle"));
+
+    // Ranges: an amount out of s16, a level out of 0-3 and a track out of 0x8000-0x9FFF stop the script; the game's
+    // values stand.
+    BootScripts({Mod("big-amount", R"(opga.hook.filter("battle.damage", function(ctx) ctx.amount = 40000 end))"),
+                 Mod("big-level", R"(opga.hook.filter("ai.level", function(ctx, level) return 4 end))"),
+                 Mod("bad-track", R"(opga.hook.filter("stage.music", function(ctx, track) return 0xA001 end))"),
+                 Mod("void-ko", R"(opga.hook.event("battle.ko", function(ctx) ctx.winner = 1 end))")});
+    SetupBattleMemory();
+    g_bodyHooks[0x80092F88u] = [&](CpuContext* cpu) { seenR4 = cpu->gpr[4]; };
+    g_bodyHooks[0x8005A3F4u] = [](CpuContext* cpu) { cpu->gpr[3] = Memory::Read32(kParams + 0x7C + 4 * cpu->gpr[3]); };
+    played.clear();
+    g_bodyHooks[0x800A7364u] = [&](CpuContext* cpu) { played.push_back(cpu->gpr[4]); };
+    g_bodyHooks[0x8004E428u] = [](CpuContext* cpu) {
+        CpuContext call = *cpu;
+        call.gpr[4] = 0x80B5;
+        Call(0x800A7364u, call);
+    };
+    g_bodyHooks[0x800A2958u] = [](CpuContext* cpu) {
+        Memory::Write32(cpu->gpr[3] + 8, 1);
+        cpu->gpr[3] = 2;
+    };
+    CallSite(0x80092F88u, kCp1, static_cast<uint32_t>(-21));
+    Check(seenR4 == static_cast<uint32_t>(-21), "an amount out of range keeps the game's");
+    Check(CallSite(0x8005A3F4u, 1) == 2, "a level out of range keeps the game's word 2");
+    CallSite(0x8004E428u, 0);
+    Check(played.size() == 1 && played[0] == 0x80B5, "a track out of range keeps the game's");
+    CallSite(0x800A2958u, kRoundWork);
+    CheckS(Has(StopOf("big-amount"), "field 'amount': 40000 is out of range (-32768 to 32767)"), "big-amount: " + StopOf("big-amount"));
+    CheckS(Has(StopOf("big-level"), "ai.level returned 4, which is out of range (0 to 3)"), "big-level: " + StopOf("big-level"));
+    CheckS(Has(StopOf("bad-track"), "stage.music returned 40961, which is not a stream id of oga_bgm.afs (0x8000-0x9FFF)"),
+           "bad-track: " + StopOf("bad-track"));
+    CheckS(Has(StopOf("void-ko"), "battle.ko: the field 'winner' is read-only"), "void-ko: " + StopOf("void-ko"));
+
+    // A C++ ai.level filter of the bundled tier runs before the script; its result is kept within 0-3 too.
+    BootScripts({Mod("level-plus", R"(opga.hook.filter("ai.level", function(ctx, level) opga.test.note("level", level) end))")},
+                [](OwnerId owner) {
+                    mods::points::ai::level.Subscribe(owner, [](mods::points::ai::Level&, int32_t level) { return level + 7; });
+                });
+    SetupBattleMemory();
+    g_bodyHooks[0x8005A3F4u] = [](CpuContext* cpu) { cpu->gpr[3] = Memory::Read32(kParams + 0x7C + 4 * cpu->gpr[3]); };
+    Check(CallSite(0x8005A3F4u, 1) == 4, "a C++ level of 8 is kept at 3 (word 4)");
+    CheckS(Notes() == "level-plus: level 8", "the script sees the bundled filter's value: " + Notes());
+    CheckS(!VmOf("level-plus").Stopped(), "level-plus runs (nil keeps the value): " + StopOf("level-plus"));
+
+    // With nothing subscribed the sites stay on the game's code.
+    BootScripts({});
+    SetupBattleMemory();
+    g_bodyHooks[0x8005A3F4u] = [](CpuContext* cpu) { cpu->gpr[3] = Memory::Read32(kParams + 0x7C + 4 * cpu->gpr[3]); };
+    Check(CallSite(0x8005A3F4u, 1) == 2, "without subscribers ai.level is the game's");
+    for (const char* name : {"battle.damage", "battle.tick", "battle.clock", "battle.start", "battle.round_start",
+                             "battle.ko", "battle.end", "ai.level", "stage.music"}) {
+        CheckS(b::Find(name) != nullptr, std::string("bound for scripts: ") + name);
+    }
+    Check(b::Find("battle.hit_result") == nullptr, "battle.hit_result is not bound");
+    const b::Binding* damageBinding = b::Find("battle.damage");
+    Check(damageBinding && damageBinding->kind == mods::HookKind::PhasedFilter, "battle.damage is a phased filter");
+    const b::Binding* levelBinding = b::Find("ai.level");
+    Check(levelBinding && levelBinding->kind == mods::HookKind::Filter && levelBinding->value == b::ValueType::Integer,
+          "ai.level is an integer filter");
+}
+
 }  // namespace
 
 int main() {
@@ -681,6 +886,7 @@ int main() {
         Kinds();
         PassThrough();
         MenuLists();
+        BattleBindings();
         ApiHasAndVersion();
         FrameBudget();
         Mem();

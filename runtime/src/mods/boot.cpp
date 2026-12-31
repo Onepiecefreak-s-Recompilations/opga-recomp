@@ -15,6 +15,7 @@
 #include "mods/integrated.h"
 #include "mods/mod_ram.h"
 #include "mods/options.h"
+#include "mods/points/battle.h"
 #include "mods/points/menu.h"
 #include "mods/points/points.h"
 #include "mods/script_api.h"
@@ -186,6 +187,7 @@ void Boot(const BootOptions& options) {
     integrated::AttachStreamStop();
     integrated::AttachSoundMode();
     integrated::AttachHeapWatch();
+    integrated::AttachAiLog();
     points::BindAll();
 
     std::vector<std::string> bundledIds;
@@ -215,6 +217,7 @@ void Boot(const BootOptions& options) {
     result.hiddenEntries = content::MergeRemoves(removes, result.plan.report);
     content::SubscribeHiddenEntries(result.hiddenEntries);
     content::SubscribeMenuProbe();
+    points::battle::SubscribeBattleProbe();
     // Phase 3 step 7: a menu list whose subscribers (scripts) leave no entry to show is a report warning.
     points::menu::SetWarningSink([](const std::string& text) { RecordRuntimeLine({ReportLine::Level::Warning, "", text}); });
     thunks::test::Arm();

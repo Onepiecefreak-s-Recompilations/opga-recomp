@@ -493,6 +493,7 @@ private:
         b::Value value;
         std::string why;
         if (!ApiReadValue(L, -1, binding_.value, value, why)) luaL_error(L, "%s returned: %s", name_.c_str(), why.c_str());
+        if (binding_.check && !binding_.check(value, &why)) luaL_error(L, "%s returned %s", name_.c_str(), why.c_str());
         out = std::move(value);
     }
 

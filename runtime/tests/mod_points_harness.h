@@ -9,6 +9,7 @@
 #include "mods/bundled.h"
 #include "mods/hook_hub.h"
 #include "mods/points/adventure.h"
+#include "mods/points/ai.h"
 #include "mods/points/battle.h"
 #include "mods/points/card.h"
 #include "mods/points/fighter.h"
@@ -18,6 +19,7 @@
 #include "mods/points/menu.h"
 #include "mods/points/points.h"
 #include "mods/points/scene.h"
+#include "mods/points/stage.h"
 #include "mods/site_adapter.h"
 #include "mods/sites.h"
 #include "mods/sites_backend.h"
@@ -42,7 +44,8 @@ extern "C" bool g_opgaTraceNative = false;
 extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
 
 // --- the site table: the bundled mods' 40 wrap rows and the heap watch's 2, in address order, then the 7 of the menu
-// lists (phase 2 step 6), the frame point and StartNextScene (phase 3 step 5) ----------------------
+// lists (phase 2 step 6), the frame point and StartNextScene (phase 3 step 5), the battle, AI level and stage music sites
+// (phase 3 step 8) ----------------------
 
 #define TEST_SITES(X)                                                                          \
     X(0, 0x8003EA30u, "game.CharaDamage::DamageMain", game_CharaDamage__DamageMain)                \
@@ -95,9 +98,16 @@ extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
     X(47, 0x801D37B4u, "game.KSTopMenu::StateBuildMainMenu", game_KSTopMenu__StateBuildMainMenu) \
     X(48, 0x801D38F8u, "game.KSTopMenu::StateSlideInMainMenu", game_KSTopMenu__StateSlideInMainMenu) \
     X(49, 0x8007F4BCu, "game.Main::UpdateSoundListener", game_Main__UpdateSoundListener) \
-    X(50, 0x80071DCCu, "game.PrjRoot::StartNextScene", game_PrjRoot__StartNextScene)
+    X(50, 0x80071DCCu, "game.PrjRoot::StartNextScene", game_PrjRoot__StartNextScene) \
+    X(51, 0x8004E428u, "game.Battle::StartStageBgm", game_Battle__StartStageBgm) \
+    X(52, 0x800501D4u, "game.Battle::SetBattleOver", game_Battle__SetBattleOver) \
+    X(53, 0x800522C0u, "game.Battle::Create", game_Battle__Create) \
+    X(54, 0x8005A3F4u, "game.BattleParam::GetPlayerCpuLevel", game_BattleParam__GetPlayerCpuLevel) \
+    X(55, 0x800A2958u, "game.BattleMain::CheckKnockout", game_BattleMain__CheckKnockout) \
+    X(56, 0x800A3D00u, "game.BattleMain::Create", game_BattleMain__Create) \
+    X(57, 0x800A7364u, "game.BattleSound::PlayStream", game_BattleSound__PlayStream)
 
-constexpr size_t kSiteCount = 51;
+constexpr size_t kSiteCount = 58;
 
 namespace mods::detail {
 SiteEntry opga_site_slots[kSiteCount] = {};

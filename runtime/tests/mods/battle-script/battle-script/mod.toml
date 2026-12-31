@@ -1,0 +1,12 @@
+[mod]
+id = "battle-script"
+name = "Script: battle"
+version = "1.0.0"
+api = "1"
+description = "The battle, AI level and stage music points (phase 3 step 8): halves the damage to player 1, sets the CPU level to 3, plays bgm_tours as the stage music, logs each battle event."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

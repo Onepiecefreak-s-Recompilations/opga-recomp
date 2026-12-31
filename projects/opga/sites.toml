@@ -29,6 +29,54 @@ users     = ["bundled:cheats-menu"]
 vault     = "references/moveset-files"
 
 [[site]]
+address   = 0x8004E428
+name      = "game.Battle::StartStageBgm"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/stage.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "entities/battle-flow-and-hud"
+
+[[site]]
+address   = 0x800501D4
+name      = "game.Battle::SetBattleOver"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "entities/battle-flow-and-hud"
+
+[[site]]
+address   = 0x800522C0
+name      = "game.Battle::Create"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "entities/battle-flow-and-hud"
+
+[[site]]
+address   = 0x8005A3F4
+name      = "game.BattleParam::GetPlayerCpuLevel"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/ai.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "entities/battle-flow-and-hud"
+
+[[site]]
 address   = 0x800543A0
 name      = "game.HitContMan::ResolveHitResult"
 kind      = "wrap"
@@ -63,6 +111,18 @@ effects   = "full"
 thread    = "game"
 users     = ["runtime:scripts"]
 vault     = "entities/menu-index"
+
+[[site]]
+address   = 0x8007763C
+name      = "game.DebugStub::CpuAILog"
+kind      = "wrap"
+provider  = "hub"
+source    = "hle/opga/ai_log.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:ai-log"]
+vault     = "entities/battle-flow-and-hud"
 
 [[site]]
 address   = 0x8007BB60
@@ -113,6 +173,18 @@ users     = ["bundled:cheats-menu"]
 vault     = "entities/battle-pause-menu-and-cheats"
 
 [[site]]
+address   = 0x800A2958
+name      = "game.BattleMain::CheckKnockout"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "entities/battle-flow-and-hud"
+
+[[site]]
 address   = 0x800A2C38
 name      = "game.BattleMain::UpdateTimer"
 kind      = "wrap"
@@ -135,6 +207,30 @@ effects   = "full"
 thread    = "game"
 users     = ["bundled:cheats-menu"]
 vault     = "entities/main-dol-layout"
+
+[[site]]
+address   = 0x800A3D00
+name      = "game.BattleMain::Create"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "entities/battle-flow-and-hud"
+
+[[site]]
+address   = 0x800A7364
+name      = "game.BattleSound::PlayStream"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/stage.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "entities/battle-flow-and-hud"
 
 [[site]]
 address   = 0x8015EA5C

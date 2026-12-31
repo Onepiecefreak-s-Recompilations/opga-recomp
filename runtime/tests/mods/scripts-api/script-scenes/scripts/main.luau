@@ -5,8 +5,8 @@ local function scene(s)
     return string.format("(%d, %d, %d)", s.type, s.sub, s.arg)
 end
 
-opga.log.info(string.format("loaded: api %s, scene.change %s, frame %s, battle.damage %s", opga.api.version,
-    tostring(opga.api.has("scene.change")), tostring(opga.api.has("frame")), tostring(opga.api.has("battle.damage"))))
+opga.log.info(string.format("loaded: api %s, scene.change %s, frame %s, battle.hit_result %s", opga.api.version,
+    tostring(opga.api.has("scene.change")), tostring(opga.api.has("frame")), tostring(opga.api.has("battle.hit_result"))))
 opga.actions.ping("load")
 
 local changes = 0
