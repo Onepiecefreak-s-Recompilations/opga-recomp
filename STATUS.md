@@ -731,8 +731,8 @@ slots), `4c36b30` + `0a1ec79` (table schemas and patches), `30e9d24` (hidden men
   (each with a stamp; rebuilt in memory at every start, rewritten only when it differs). Mod paths
   `files/oga2.apf/<path>`, `files/<name>.afs/<index>.<ext>` / `@<name>` (anything else appended),
   `files/oga2.apf/<bank>/<slot>.pac` / `+<name>.pac`. Past a writer limit (3,762 files or a walk deeper than 300 for
-  `oga2.apf`, 0x2000 entries for an AFS, the slot size for a bank) the composition is refused with a report error and
-  the archive is served as it is. With no mod folder for an archive nothing is composed.
+  `oga2.apf`, 0x2000 entries for an AFS) the composition is refused with a report error and the archive is served as it
+  is; a bank slot file larger than its slot is skipped with an error and the rest still composes. With no mod folder for an archive nothing is composed.
 - **Pack edits**: `packs/oga2.apf/<pack>/pack.toml` (and `packs/oga2.apf/<bank>/<slot>/pack.toml`) with `add`,
   `replace`, `remove` and `patch` rows; the rebuilt pack keeps unchanged chunks byte for byte and is a replaced
   `oga2.apf` entry. Overlapping patches of two mods are an error naming both.
@@ -748,8 +748,8 @@ slots), `4c36b30` + `0a1ec79` (table schemas and patches), `30e9d24` (hidden men
 - **Report**: new sections "Archive entries", "Pack edits", "Table patches" and "Hidden content".
 - **Checks.** `node tools/mods-check.mjs` adds the headless cases `tables` and `hidden` and the game cases `archive`,
   `archive-many`, `afs`, `pack`, `bank`, `table` and `hidden` (`OPGA_MODS_CHECK_ONLY=<case>` runs one game case).
-  Test-only switches: `OPGA_TEST_DISC_APF` / `OPGA_TEST_DISC_FILES` / `OPGA_TEST_DISC_DOL` (the disc for the unit
-  tests), `OPGA_TEST_TABLE_PROBE`, `OPGA_TEST_MENU_PROBE`.
+  Test-only switches: `OPGA_TEST_DISC_APF` / `OPGA_TEST_DISC_FILES` (the disc for the unit tests; `OPGA_TEST_DISC_DOL`
+  is a compile-time path only), `OPGA_TEST_TABLE_PROBE`, `OPGA_TEST_MENU_PROBE`.
 - Checked at step 6 (P124): mods-check all 27/27, check-sites 286/286, ctest 305 + 14 aurora `NOT_BUILT`, credits
   25/25, cli-check 8/8, controls 3837/3885 (the 48 stale prompt lines of the baseline), m1 / m3 / m10 FINISHED.
 

@@ -2989,9 +2989,10 @@ list wins (decisions E1-E7 of the phase-2 plan, then what the steps added). As i
     `index`, `streamId`, `slot` and `file`), "Pack edits", "Table patches" and "Hidden content". A `--mods-check` report
     has "Table patches" (planned values) and "Hidden content", but no archive entries or pack edits (no DVD layer).
 20. **Test-only environment variables** (none is a user setting):
-    - `OPGA_TEST_DISC_APF`, `OPGA_TEST_DISC_FILES`, `OPGA_TEST_DISC_DOL`: the extracted disc's `oga2.apf`, `files/`
-      folder and `main.dol` for the unit tests (`runtime/cmake/PlatformTests.cmake` compiles in the workspace's
-      `data/extract` paths as defaults); a test that needs the disc is skipped without it.
+    - `OPGA_TEST_DISC_APF`, `OPGA_TEST_DISC_FILES`: the extracted disc's `oga2.apf` and `files/` folder for the unit
+      tests, read from the environment, with the workspace's `data/extract` paths compiled in as defaults
+      (`runtime/cmake/PlatformTests.cmake`); a test that needs the disc is skipped without it. `OPGA_TEST_DISC_DOL`
+      (`main.dol` for `opga_tables_tests`) is only a compile definition, not read from the environment.
     - `OPGA_TEST_TABLE_PROBE=<schema>[:<row>][,...]`: logs `[mods] table probe (<moment>) <schema> row <r> <column> =
       <value>` from guest RAM after the DOL load (mods on or off) and at the first GXCopyDisp ("first frame").
     - `OPGA_TEST_MENU_PROBE=1`: adds the runtime-tier `menu.update` subscriber `runtime:menu-probe`, which logs slot,
@@ -3275,8 +3276,8 @@ is from the vault page in its row.
 | `screen:<id>` | provider (key: screen) | a mod screen built from the game's parts, its task processes through thunks (9.5), driven by the mod's script; with `override = true` it replaces a vanilla screen (12.1 items 2 and 4) | entities/menu-framework | 2026-12-30 (P99: 12.1) |
 
 As built in phase 2 (17.6 item 16): `menu.top` and `menu.grand_battle` are on the sites `801CCD48`, `801D37B4`,
-`801D38F8` (main menu) and `801B04B4`, `801B0234`, `801B03BC`, `801B171C` (Grand Battle); `801CF608` itself is not
-wrapped.
+`801D38F8` (main menu) and `801B04B4`, `801B0234`, `801B03BC`, `801B171C` (Grand Battle); `801CF608` (`KSTopMenu::Create`) is not a
+`menu.top` list site; its own wrap row carries `menu.top.mode` (phase 0, used by credits-skip).
 
 ### A.4 `select`: character and stage select
 
