@@ -23,6 +23,10 @@ Project rules that every change follows:
 - Run `node tools/check-sites.mjs` after touching an HLE provider or a hook site: every `OPGA_PLATFORM` line and Hook
   Hub binding needs its row in `projects/opga/sites.toml`, and every row its code (`docs/mod-system-phase0.md`
   section C).
+- Run `node tools/mods-check.mjs all` after touching the mod loader, the report, `[mods]` / `[paths] mods_root`
+  handling, the mod `files/` or texture layers or the F10 Mods page (`runtime/src/mods/`, `runtime/src/mods_page.cpp`,
+  `hle/storage/dvd.cpp`; `docs/mod-system-design.md` 17.5). It runs `--mods-check` and the game on temporary user
+  data folders (`OPGA_TEST_USER_DATA_DIR`); never point a check at your own `UserData`.
 
 ## If you use AI tools
 

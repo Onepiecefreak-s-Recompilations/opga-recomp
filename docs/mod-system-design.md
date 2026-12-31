@@ -1,10 +1,10 @@
 # Mod system: design
 
-Status: phase 0 (the substrate, 18.1) is built (2026-12-31, branch `feature/mod-system`); where it differs from the
-sections below, 17.4 lists it. Phases 1-9 are design only. The reverse-engineering research is closed (18.2): its
-results are in the body, in `projects/opga/tables.toml` and in the hook catalogue of Appendix A; the checks it leaves
-for the implementation are listed in 18.2. It answers STATUS item I8 ("optional launcher with settings and mods") for
-the mod half.
+Status: phase 0 (the substrate, 18.1) and phase 1 (the frame) are built (2026-12-31, branch `feature/mod-system`);
+where they differ from the sections below, 17.4 and 17.5 list it. Phases 2-9 are design only. The
+reverse-engineering research is closed (18.2): its results are in the body, in `projects/opga/tables.toml` and in the
+hook catalogue of Appendix A; the checks it leaves for the implementation are listed in 18.2. It answers STATUS item
+I8 ("optional launcher with settings and mods") for the mod half.
 
 Game facts come from the OPGA vault (`wiki/` in the workspace) and are cited as *(vault: page)*. Runtime facts are
 cited as `path:line` in this repository. No statement is marked **(verify)** any more; what still needs a run in the
@@ -119,19 +119,21 @@ defined result.
 
 The installed game is `<install>\game\opga-recomp.exe` with `assets\DATA\` beside it (`launcher/README.md:96-118`).
 Mods live in `<install>\game\mods\` (a `[paths] mods_root` key can move it; portable installs keep it under the
-portable root). Per-user state stays in the user data folder, which uninstalling and updating never touch:
+portable root). Per-user state stays in the user data folder, which uninstalling and updating never touch. As built
+in phase 1 (17.5 items 1-4): there is no `load_order.toml`; the enabled user mods and their order are
+`Config.toml` `[mods] enabled`, the bundled mods that are off `[mods] disabled`, and `[paths] mods_root` (relative to
+`Config.toml`) moves the folder from its default `<executable dir>/mods`. A `.opgamod` is listed but not loaded yet.
 
 ```
 <install>/game/
   opga-recomp.exe
   assets/DATA/                      extracted disc (unchanged)
   mods/
-    load_order.toml                 enabled mods and their order (written by the Mods page)
-    <mod-id>/                       a mod as a folder ...
-    <mod-id>.opgamod                ... or the same tree as a zip
+    <mod-id>/                       a mod as a folder (the folder name is the id, 17.5 item 3) ...
+    <mod-id>.opgamod                ... or the same tree as a zip (not loaded in phase 1)
 
 <user data>/                        %LOCALAPPDATA%\One Piece Grand Recompilation
-  Config.toml                       [mods] enabled, developer, mods_root
+  Config.toml                       [mods] enabled / disabled, [paths] mods_root (written by the Mods page)
   USA/Card A/                       vanilla GCI saves (unchanged)
   USA/ModSaves/Card A/<save>/       mod save store (section 13)
   Cache/mods/<set-hash>/            composed packs, converted audio and textures
@@ -216,6 +218,13 @@ card_errors = false               # may answer memory-card error texts (Appendix
    `Cache/mods/<set-hash>/`; an unchanged set starts as fast as without mods.
 6. Write `Logs/mods-report.md`, hand out thunks, subscribe every bundled module and mod, then freeze the Hook Hub
    (section 9.3). Guest code starts only after the freeze.
+
+As built in phase 1 (17.5 items 1-13): step 1 rejects a `.opgamod` (not loaded yet) and a folder whose name is not
+the id; step 2 reads `Config.toml` `[mods] enabled`, and a mod it does not list is `new` (off); the states are error /
+new / off / on; conflicts are judged before dependencies, dependency and `after` / `before` edges form cycles alike,
+and the sort takes, among the mods that are ready, the earliest in the user order. Step 5 hashes each file's path,
+size and time instead of its contents. In step 6 a user mod that is on gets a `Tier::User` owner but no subscription
+until phase 3.
 
 ### 5.5 Conflict model
 
@@ -339,6 +348,10 @@ left by Hook Hub events, so a scope can never leak past a battle or a screen.
 (`texture.hpp:46-105`). The user's own `texture_replacements` stay above all mods (priority 0 for the user, mods
 below), so a user pack still wins. The Dolphin naming means packs made for Dolphin work unchanged
 (vault: references/button-prompt-textures, references/title-logo-textures).
+
+As built in phase 1 (17.5 item 18): a mod's priority is `-1000 + position` (0 for the first mod that is on, so later
+mods win), below the user's folder (0) and the bundled button prompts (-1). Mod textures load whether or not
+`[video] texture_replacements` is on, and only for a mod that has a `textures/` folder.
 
 ## 7. Editing and removing existing content
 
@@ -2634,6 +2647,106 @@ Phase 0 was built on branch `feature/mod-system` in the steps of `docs/mod-syste
     records lost `0u, 0ull`, so their content-addressed names changed); `generated/functions` and the base and
     dispatch shards are byte-identical.
 
+### 17.5 Phase 1 as built
+
+Phase 1 was built on branch `feature/mod-system` in the steps of `docs/mod-system-phase1.md` (2026-12-31; plan
+`a2adcb8`, loader core `16aa230`, boot / report / cache / `--mods-check` `6df5b1a`, `files/` and texture layers
+`5b43dd9`, the Mods page `7fd55f9`; each step's "As built" note there). Where the result differs from sections 5 and 6
+above, this list wins (decisions D1-D7 of the phase-1 plan, then what the steps added):
+
+1. **The load order is in `Config.toml`** (D1), not in `mods/load_order.toml`, because the installed `game/` folder
+   may not be writable: `[mods] enabled = ["id", ...]` lists the user mods that are on, in the user's order; a mod in
+   the folder that it does not list is off and shown as new. `[mods] disabled` stays the bundled mods that are off
+   (17.4 item 9). A user id in `[mods] disabled` (or `--disable-mod`) is ignored with a report warning; a bundled id
+   in `[mods] enabled` is a warning; an enabled id with no folder is an error. The runtime never writes `enabled`
+   unasked: the default `Config.toml` documents both keys commented out (`runtime_config.h`).
+2. **`[paths] mods_root`** (D1) moves the mods folder; a relative value is relative to `Config.toml`, like `dvd_root`.
+   The default is `<executable dir>/mods`.
+3. **The folder name is the id** (D3): `mods/<id>/mod.toml` must say `id = "<id>"`. The id, folder, reserved-word,
+   bundled-id, duplicate, `api` and `game` rules are checked in `mods::Resolve`, not in the manifest parse, so a
+   manifest that parses survives in the plan (and on the Mods page) for a mod in error. The parse
+   (`mods/manifest.h`, toml11) requires `id`, `name`, `version` and `api`; `game` defaults to `GOQEAF`; its errors
+   name the file, the line and the key; unknown sections, keys and capabilities are warnings.
+4. **Folders only** (D2): a `*.opgamod` is listed as an error ("archive mods are not supported yet") and not loaded.
+   A folder beats an archive of the same name, which is ignored with a warning, as is a second archive of one name,
+   so the plan holds at most one entry per id.
+5. **States.** `error` (the manifest or a rule of item 3), `new` (good, not in `[mods] enabled`), `off` (enabled, but
+   a rule below turned it off; the reason is kept) and `on`. `--mods-check` succeeds when every id of
+   `[mods] enabled` is `on`.
+6. **Conflicts are judged on the set the user enabled**, before dependencies prune it: a declared `[conflicts]` pair
+   that are both enabled are both off, even if a dependency would have turned one of them off anyway.
+7. **Dependencies** turn a mod off when the dependency is missing, has an error, is an archive, does not satisfy the
+   requirement, is not enabled or is off, transitively until nothing changes. A dependency on a bundled mod's id turns
+   the dependent off: `[dependencies]` names user mods.
+8. **Cycles.** Dependency edges and `[order] after` / `before` edges (only between two mods that are on) form one
+   graph; its strongly connected components (Tarjan) with more than one mod, or a mod with an edge to itself, are
+   cycles, and every mod on one is turned off, then the dependency rule runs again, until no cycle is left. A
+   dependency on itself is therefore a cycle; `after` / `before` naming the mod itself is a warning and ignored.
+9. **The sort** is Kahn's algorithm that takes, among the mods whose predecessors are placed, the earliest in the
+   order of `[mods] enabled`. Later in the order wins (5.4 step 4).
+10. **Versions** (`mods/version.h`): `MAJOR[.MINOR[.PATCH]]` with missing parts 0 (`=1.2` means `=1.2.0`),
+    `-prerelease` ordered as semver 2.0.0, `+build` accepted and ignored in comparisons; a number with a leading zero
+    is rejected. A requirement is a comma-separated AND of `*`, `=`, `>`, `>=`, `<`, `<=`, `^`, `~` and a bare version
+    (`=`); the exclusive upper bound of `^` and `~` is computed on the numbers only.
+11. **`api`** is a string (`"1"`, `"1.2"`) or an integer; only its major is checked (`kModApiMajor = 1`).
+12. **The set hash** (D4) is FNV-1a 64 over the mods that are on, in load order: id, version, the bytes of
+    `mod.toml`, and every other file's relative path (forward slashes, sorted), size and last-write time. Strings are
+    hashed with a length prefix, numbers as 8 bytes little-endian; a size or time that cannot be read counts as 0
+    with a flag, so the fingerprint changes once it can be read. 16 lowercase hex digits; empty when no mod is on.
+    Phase 2, which first writes composed files, may switch to content hashes for the files it composes.
+13. **Boot** (`mods::Boot`): the user mods are planned before the bundled mods subscribe, and every mod that is on
+    gets a `Tier::User` owner, in load order, before `HookHub::Freeze`. Nothing subscribes for it until phase 3.
+    `mods::BootReport()` keeps the plan for the DVD layer, the texture layers and the Mods page.
+14. **The cache** is `Cache/mods/<set-hash>/set.toml` (the ordered ids and versions), rewritten and touched at every
+    start. Pruning only looks at folders named by 16 hex digits and keeps the current set and the two most recently
+    used by `set.toml` time. With no user mod on there is no set and no folder.
+15. **The report** `Logs/mods-report.md` has the mods root, the set hash, the bundled mods on and off, the user mods
+    with state, version and reason, the load order, the file overrides, the texture layers, errors and warnings, and
+    notes. It has no time stamp, so two starts of one set write the same file.
+16. **`--mods-check`** implies `--headless`: it boots the mod system, writes the report, prints its path and returns
+    after `mods::Boot`, before `SystemBridge::Initialize` (no aurora, window, sound, Discord or game). It exits 0 when
+    every enabled user mod loaded, else 1 without setting the runtime exit code (no popup, no fatal log). It starts no
+    DVD layer or aurora, so its report has no file overrides or texture layers. The launcher did not change.
+17. **`files/`** (D6, `mods/file_layers.h`, `hle/storage/dvd.cpp` `DVDInit`): each mod's `files/` is registered after
+    the disc's `files/` and `sys/` scans, in load order (later wins), with paths compared case-folded like the DVD
+    lookup. Skipped with a report line: a top-level `files/sys` (error: a mod cannot add to or replace the system
+    files); a folder whose name is a disc archive (`.afs` / `.apf`), only when the disc has that file (note: archive
+    entry edits come in phase 2); any other folder over a file and any file over a folder (warning: the FST cannot
+    hold both); a file over 4 GiB or unreadable. A whole archive as a plain file is a normal replacement. The log line
+    `[mods] /path from <id>` is written at the first read that starts in the file (`ReadDisc`), since `DVDOpen` and
+    `DVDConvertPathToEntrynum` run translated. The report has one override row per mod file (over the disc's file,
+    over an earlier mod's, or new), so a path two mods serve has two rows. With no user mod on, the read path tests
+    one empty vector.
+18. **Textures** (D5, `mods/texture_layers.h`): after `aurora_initialize`, each mod that is on and has a `textures/`
+    folder (aurora would create a missing one) is loaded with
+    `load_replacement_directory(dir, {.priority = -1000 + position})`, whatever `[video] texture_replacements` says;
+    the groups are released before `aurora_shutdown`. aurora needed no change. The report lists the texture count per
+    mod.
+19. **Bundled mod options** (D7, `mods/bundled.h`): `BundledModOption` (key, label, type bool, default, description,
+    and an optional `current` / `apply` pair for an option that takes effect at once), declared with
+    `OPGA_BUNDLED_MOD_WITH_OPTIONS` by `quick-start`, `adventure-autosave` and `model-outline`. Only model-outline's
+    switch has `current` / `apply`: it is live and stays in step with F10 > Graphics. User mods' `options.toml` is
+    phase 3 (11.4).
+20. **The Mods page** (F10 > Mods, `runtime/src/mods_page.cpp`): it reads `Config.toml` once, at its first draw
+    (`RuntimeConfigFile::FindModOption`), and then keeps its own copies of `[mods] enabled` (repeats collapsed),
+    `[mods] disabled` (unknown and user ids kept, in order) and the options; every change goes through
+    `RuntimeConfigFile::WriteSetting` and is logged as `[mods] Mods page: ...`. Installed rows are the enabled mods in
+    their order, then the others by folder name; an enabled id with no folder shows as a "missing" row; a mod in error
+    has its checkbox disabled. Rows show "(on after a restart)" style cues, the page "Restart to apply changes", and
+    the menu label becomes `Mods*` (`"Mods*###ModsMenu"`, so the popup id stays). "Open folder" creates the folder
+    first, then opens it with `SDL_OpenURL` and a percent-encoded `file://` URL; how that URL behaves with a space or
+    non-ASCII characters in the path is not verified. `settings_overlay::MarkTestItem` is public, and `menu.mods` and
+    the page's rows are test items for `OPGA_INPUT_SCRIPT`.
+21. **Checks.** `tools/mods-check.mjs` without a mode runs `--mods-check` on the fixtures of `runtime/tests/mods/`
+    (headless, temp roots); `game` starts the executable itself (not `tools/run.ps1`) on roots under
+    `build/mods-check-tmp` (a file override served and its log line; a magenta title logo from a texture mod, captured
+    with `tools/capture-window.ps1`; both gone with the mods off), answers the fresh card's boot question with
+    `OPGA_PAD_SCRIPT` and copies the shader caches; `page` drives the Mods page with `OPGA_INPUT_SCRIPT` and checks
+    `Config.toml`; `all` runs every case (18 at the end of step 4). All of them point the runtime at their own user
+    data with `OPGA_TEST_USER_DATA_DIR` (test runs only: it replaces `ApplicationDataDirectory`), so
+    `build/native/UserData` and its memory card are never touched. `tools/cli-check.mjs` has five `--mods-check`
+    cases.
+
 ## 18. Implementation plan
 
 ### 18.1 Phases
@@ -2641,7 +2754,7 @@ Phase 0 was built on branch `feature/mod-system` in the steps of `docs/mod-syste
 | Phase | Delivers | Needs |
 |---|---|---|
 | **0. Substrate** | `sites.toml`, translator and `check-sites`, Hook Hub, tiers, integrated fixes and bundled mods ported, old system deleted (section 17.3) | runtime and translator only |
-| **1. Frame** | mod discovery, manifest, order, Mods page, report, set-hash cache, aurora texture layers per mod, whole-file `files/` | phase 0 |
+| **1. Frame** | mod discovery, manifest, order, Mods page, report, set-hash cache, aurora texture layers per mod, whole-file `files/`. Done 2026-12-31, as built in 17.5 | phase 0 |
 | **2. Data** | composed `oga2.apf` / AFS / nxd, pack entry edits, table schemas for documented tables, remove (hide) for menu entries | R1 |
 | **3. Scripts and services** | Luau host, thunk pool, mod RAM, text service, sound service, options, first user hook points (battle, menu lists, stage music, AI level) | R6 (settled; the macOS run R6f is a check in 18.2) |
 | **4. Saves and ids** | registries with extended ids, `tables.toml` and table relocation in the translator, widened bounds, quirk flags, the extended record, mod save store, sanitising | R5 |

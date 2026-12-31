@@ -150,13 +150,24 @@ one run. A `Config.toml` of an earlier version keeps its choices: the runtime mo
 `cheats_menu`, `mouse_menus`, `auto_load_save`, `skip_logos`, `skip_opening_movie`, `adventure_auto_save`, `[video]`
 `model_outline`) to `[mods]` / `[mods.<id>]` the first time it reads the file.
 
+**Your own mods** (phase 1 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5). A mod is
+a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`; `[paths] mods_root` in
+`Config.toml` moves the folder (relative to `Config.toml`). `enabled = ["id", ...]` under `[mods]` lists the mods
+that are on, in load order (a later mod wins); a mod it does not list is new and off. So far a mod can replace or add
+whole disc files (`files/`, by disc path; archives inside `oga2.apf` and the `.afs` files come later) and textures
+(`textures/`, Dolphin naming, below your own `texture_replacements`). **F10 > Mods** turns bundled and installed
+mods on and off, sets the bundled mods' options and the load order, and opens the mods folder; changes apply at the
+next start. Every start writes `Logs/mods-report.md` (load order, states and reasons, file overrides, texture
+layers); `--mods-check` on the command line writes it without starting the game and exits 1 when an enabled mod did
+not load.
+
 **An in-game settings bar.** Press **F10** in the game window for the runtime settings bar: resolution, graphics
 (display mode, aspect ratio, VSync, FPS counter, the outline around models, edge smoothing (4x multisample
 anti-aliasing, on by default, `msaa` under `[video]`), and the graphics API: Automatic, Direct3D 12, Direct3D 11 or Vulkan on Windows; edge smoothing and
 the graphics API are used from the next start), controls (ports, button mapping, button icons,
 setting up a gamepad SDL does not recognise, vibration) and audio (Master, Music for background music, jingles and
-the movie, Sound Effects for menu, battle and field sounds, Voices for spoken lines, and Mute). Changes go to
-`Config.toml`.
+the movie, Sound Effects for menu, battle and field sounds, Voices for spoken lines, and Mute) and mods (see above).
+Changes go to `Config.toml`.
 
 **Offline only.** The game has no online features, so the runtime has no network stack and never connects to the
 internet.
@@ -244,6 +255,12 @@ dotnet test translator/Translator.sln -c Release
 Milestones M1, M3 and M6 to M10 have a gate script in `tools/` (`m1-gate.mjs`, `m3-gate.mjs`, `m6-gate.mjs` to
 `m10-gate.mjs`; `m6`-`m9` with an `m*-check.mjs` that makes the runs the gate judges); [STATUS.md](STATUS.md) says what
 each one checks and gives the evidence for the other milestones.
+
+The mod loader has its own check, `node tools/mods-check.mjs [all | game | page]`: without a mode it runs
+`--mods-check` on the fixtures of `runtime/tests/mods/`; `game` starts the game with a file mod and a texture mod and
+checks the log and a capture of the window; `page` drives F10 > Mods and checks the `Config.toml` it writes; `all`
+runs every case. Each run uses a user data folder of its own through `OPGA_TEST_USER_DATA_DIR` (test runs only), so
+`build/native/UserData` and its memory card are never touched.
 
 ### Layout
 

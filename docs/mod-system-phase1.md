@@ -1,5 +1,9 @@
 # Mod system phase 1: the frame
 
+Status: complete (2026-12-31, branch `feature/mod-system`): plan `a2adcb8`, step 1 `16aa230`, step 2 `6df5b1a`,
+step 3 `5b43dd9`, step 4 `7fd55f9`, docs (step 5) in the commit that adds this line. Where the build differs from
+the design, `docs/mod-system-design.md` 17.5 lists it.
+
 Phase 1 of `docs/mod-system-design.md` 18.1 adds the following, on branch `feature/mod-system` with one commit per
 verified step, on top of phase 0 (`docs/mod-system-phase0.md`):
 
@@ -81,6 +85,20 @@ New files:
 
 Check: ctest `mod_loader_tests`.
 
+As built (`runtime/src/mods/version.cpp`, `manifest.cpp`, `loader.cpp`; design 17.5 items 3-12):
+- States: error (the manifest or a per-mod rule), new (good, not in `[mods] enabled`), off (enabled, turned off by a
+  rule, with the reason) and on.
+- The id, folder, reserved, bundled, duplicate, `api` and `game` rules run in `Resolve`, not in the parse, so a
+  manifest that parses stays in the plan for the Mods page. `api` is a string or an integer; only its major counts.
+- Conflicts are judged on the enabled set before the dependency rule prunes it. A dependency on a bundled id turns the
+  dependent off.
+- Dependency and `after` / `before` edges both form cycles (Tarjan); a self-dependency is a cycle, a self
+  `after` / `before` a warning. The sort is Kahn's, taking the earliest mod in the user order among those ready.
+- Versions accept `+build` (ignored in comparisons) and reject leading zeros; `=1.2` means `=1.2.0`; the upper bound
+  of `^` / `~` is numeric only.
+- `SetHash` hashes strings with a length prefix and numbers as 8 bytes little-endian, files sorted by path, only mods
+  that are on.
+
 ### Step 2: boot, report, cache, `--mods-check`
 
 - `RuntimeConfigFile`: `EnabledMods()` (`[mods] enabled`) and `ModsRoot()` (`[paths] mods_root`, D1). Add both to the
@@ -108,6 +126,18 @@ Check: ctest `mod_loader_tests`.
   the report and the exit codes.
 
 Check: `node tools/mods-check.mjs`, `node tools/cli-check.mjs`, ctest.
+
+As built (`runtime/src/mods/report.cpp`, `boot.cpp`, `main.cpp`, `runtime_config.h`; design 17.5 items 1, 4, 13-16):
+- `--mods-check` implies `--headless` and returns after `mods::Boot`, before `SystemBridge::Initialize`; its exit 1
+  leaves the runtime exit code unset (no popup, no fatal log).
+- A user id in `[mods] disabled` (or `--disable-mod`) is a report warning and ignored.
+- Cache pruning only touches folders named by 16 hex digits and keeps the current set plus the two newest by
+  `set.toml` time. `SetHash` marks a size or time it cannot read.
+- A folder beats an `.opgamod` of the same name (the archive is ignored with a warning).
+- The report has no time stamp and ends with a Notes section.
+- The launcher did not change: it writes no `[mods] enabled` and no `mods_root`.
+- `OPGA_TEST_USER_DATA_DIR` (test runs only) replaces `ApplicationDataDirectory`, so the checks never touch
+  `build/native/UserData`. `tools/mods-check.mjs` had 14 cases, `tools/cli-check.mjs` gained five.
 
 ### Step 3: whole-file `files/` and texture layers
 
@@ -166,6 +196,20 @@ As built (`runtime/src/mods/file_layers.cpp`, `runtime/src/mods/texture_layers.c
   that `Config.toml` changed as expected.
 
 Check: `node tools/mods-check.mjs page`, `node tools/controls-check.mjs` (the overlay regression check), ctest.
+
+As built (`runtime/src/mods_page.cpp`, `mods/bundled.h`, `settings_overlay.cpp`; design 17.5 items 19-21):
+- `BundledModOption` has an optional `current` / `apply` pair; only model-outline's switch uses it, so it is live and
+  stays in step with F10 > Graphics. The other options apply at the next start.
+- The page reads `Config.toml` once, at its first draw (`FindModOption`), then keeps its own copies of the lists
+  (repeats in `[mods] enabled` collapsed). Every write is logged as `[mods] Mods page: ...`.
+- Installed rows: the enabled mods in their order, then the others by folder name; an enabled id without a folder is
+  a "missing" row; a mod in error has its checkbox disabled.
+- Restart cues per row, "Restart to apply changes" on the page, and the menu label `Mods*`
+  (`"Mods*###ModsMenu"`, so ImGui keeps the popup id).
+- "Open folder" creates the folder first. `SDL_OpenURL` with a percent-encoded `file://` URL is not verified for a
+  path with a space or non-ASCII characters.
+- `tools/mods-check.mjs all` passed 18/18 with the page case; controls-check 3837/3885 (the 48 stale prompt lines of
+  the baseline).
 
 ### Step 5: docs
 

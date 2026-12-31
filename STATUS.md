@@ -73,7 +73,7 @@ two Xbox pads; window sizes between 854x480 and 1920x1017, and from run 3804 on 
 | I5 | From the logs, not reported: long stretches at 14-49 FPS | software part fixed in 1.0.4; a new player log is needed | Run 3804: 300 seconds below 50 FPS, all but a few before t=673. It is the only log that starts with `frame_interpolation_fps=120` (at `resolution_multiplier=4`). Likely cause (inferred, the log does not name it): the GPU was asked for more than it can do, and the recompilation did not back off; see "Slow stretches with frame interpolation" below. 4x alone is not too much for this PC: the five runs at 4x without interpolation, all but two in a larger window, hold 60 | a player log of a build with the `[opga] slow` line shows 60 FPS with interpolation on, or names what the slow seconds wait for |
 | I6 | Request 1: keyboard, mouse and controller mapping, port choice | done, released in 1.2.0 | F10 > Controls maps every control for the keyboard, mouse and gamepads and moves devices between ports; the game's prompts show the mapped buttons. Found on the way: in 1.1.0 a gamepad on port 1 did nothing. See "Controls" below | the player confirms on 1.2.0 |
 | I7 | Request 3: skippable credits | done in 1.0.3 | A click of the left mouse button ends them; see "Skipping the credits" below. Since 2026-12-23 also the pad button mapped to the same control as the left mouse button (A by default) | the player confirms on 1.2.0 |
-| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
+| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`; since phase 1, 2026-12-31, folder mods in `mods/` with `[mods] enabled` and F10 > Mods), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
 
 **Freezes while shaders are built (I2, 2026-12-22).** A copy of the screen into a texture waits until every shader its
 pass uses is built (`requireReadyPipelines`: a skipped draw would stay missing in the copy). At the start of a battle the
@@ -688,8 +688,38 @@ build differs). What exists now:
   old-style `Config.toml` in instance runs (same log lines `[hub] frozen ...` / `[sites] frozen ...` as step 9). Not run
   by P109: the checks that move the developer's memory card aside (m6-m9, cheats, adventure-save, mouse-menus).
 
-Next: phase 1 of the design (18.1): mod discovery, `mod.toml`, load order, the Mods page in the F10 overlay, the load
-report, the set-hash cache, aurora texture layers per mod, whole-file `files/`.
+### Mod system, phase 1: the frame (2026-12-31, branch `feature/mod-system`)
+
+Plan and as-built notes per step: `docs/mod-system-phase1.md`; design `docs/mod-system-design.md` (17.5 lists where
+the build differs). Commits `a2adcb8` (plan), `16aa230` (loader core), `6df5b1a` (boot, report, cache,
+`--mods-check`), `5b43dd9` (`files/` and texture layers), `7fd55f9` (the Mods page). What exists now:
+
+- **User mods** are folders `mods/<id>/` with a `mod.toml` (`runtime/src/mods/manifest.cpp`, `version.cpp`,
+  `loader.cpp`): the folder name is the id; `Config.toml` `[mods] enabled = [...]` lists the mods that are on, in load
+  order (a mod it does not list is new and off); `[paths] mods_root` moves the folder (relative to `Config.toml`,
+  default `<executable dir>/mods`). `[mods] disabled` stays the bundled mods that are off. No `load_order.toml`, and
+  `*.opgamod` archives are listed but not loaded. Dependencies, `[conflicts]`, `[order] after / before` and cycles
+  decide which mods are on; every mod that is on gets a `Tier::User` owner before `HookHub::Freeze` (no scripts yet).
+- **Report and cache.** Every start writes `Logs/mods-report.md` (mods root, set hash, bundled and user mods with state
+  and reason, load order, file overrides, texture layers, errors, warnings, notes) and, with a user mod on,
+  `Cache/mods/<set-hash>/set.toml` (current set and the two most recent kept).
+- **`--mods-check`** boots the mod system only (implies `--headless`), writes the report, prints its path and exits
+  0 when every enabled mod loaded, else 1.
+- **`files/`** replaces or adds whole disc files in the DVD layer (`hle/storage/dvd.cpp` `DVDInit`, later mod wins,
+  `[mods] /path from <id>` logged at the first read); not under `/sys/`, and folders named like a disc archive wait
+  for phase 2. **`textures/`** is an aurora replacement source per mod at priority `-1000 + position`, below the
+  user's `texture_replacements` and the button prompts.
+- **F10 > Mods** (`runtime/src/mods_page.cpp`): the bundled mods with their switch and options (`[mods] disabled`,
+  `[mods.<id>]`; model-outline's stays live and in step with Graphics) and the installed mods with enable, Up / Down,
+  state and reason; the mods folder (Open folder), the set hash and the report. Changes apply at the next start.
+- **Checks.** `node tools/mods-check.mjs` (headless `--mods-check` cases on `runtime/tests/mods/`), `game` (a file
+  override and a texture mod in game runs), `page` (the Mods page by `OPGA_INPUT_SCRIPT`), `all`; they run on their
+  own user data through `OPGA_TEST_USER_DATA_DIR` (test runs only), never `build/native/UserData`.
+- Checked at step 4 (P116): build and ctest (299 + 14 aurora `_NOT_BUILT`), mods-check all 18/18, cli-check 8/8,
+  credits 25/25 (steps 2 and 3), controls 3837/3885 (the 48 stale prompt lines of the baseline).
+
+Next: phase 2 of the design (18.1): composed `oga2.apf` / AFS / nxd, pack entry edits, table schemas, remove (hide)
+for menu entries.
 
 ## Current blocker
 
