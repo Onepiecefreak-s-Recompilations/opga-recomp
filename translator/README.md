@@ -25,8 +25,11 @@ function) plus JSON metadata describing what was emitted.
 the guest symbol table and `RuntimeConfig.h`.
 
 3.  **`emit-build-shards --project <manifest>`** - packs the translated functions into
-content-addressed shards and emits the CMake build graph (`shards.cmake`) that `runtime/` includes.
-Native registrations in `runtime/src` decide which translations are excluded or overridden.
+content-addressed shards and emits the CMake build graph (`shards.cmake`) that `runtime/` includes,
+plus the site table of `sites.toml` (`sites/sites.h`, `sites/sites_table.cpp`). The rows of `sites.toml`
+(`runtime.sites`) are the translator's only view of host code: their addresses stay dynamically dispatched,
+a platform row without `base = true` drops its translated body, and calls to a site see the effects its
+row declares. The translator never reads the runtime's sources.
 
 4.  **CMake + Ninja with Clang** compiles `runtime/` plus the generated output into one executable.
 
@@ -59,7 +62,8 @@ the translator does not guess them.
 -  `translation.function_map.path` - optional symbol map used as the discovery oracle.
 -  `translation.allow_unsupported_instructions` - off by default; enabling it emits runtime traps
 instead of failing, and such a build can never ship.
--  `runtime.native_registration_root` - the runtime sources scanned for native registrations.
+-  `runtime.sites` - the hook sites (`projects/<project>/sites.toml`, docs/mod-system-phase0.md section C);
+optional for a generic DOL, which then has no host code at any address.
 -  `output.*` - where generated files go, relative to `output.root`.
 
 Relative paths resolve from `workspace_root`, which itself resolves from the manifest directory.
@@ -69,8 +73,10 @@ Relative paths resolve from `workspace_root`, which itself resolves from the man
 -  `info [--project path]`
 -  `translate-recursive <address> --project path [--outdir path] [--output-metadata path] [--production-source-bundle path] [--no-function-files] [--prune-stale] [--threads N]`
 -  `generate-data-init --project path`
--  `emit-build-shards --project path [--base-metadata path] [--base-functions-dir path] [--native-source-dir path] [--out path]`
--  `emit-native-index --project path --out path [--native-source-dir path]` - writes the serialized runtime native index
+-  `emit-build-shards --project path [--base-metadata path] [--base-functions-dir path] [--out path]`
+-  `check-sites --project path [--sites path] [--runtime-src path] [--map path] [--mkw-map path] [--vault path] [--list] [--json]` -
+checks every row of `sites.toml` against MAP.txt, the MKWii map, the vault and the runtime sources (their
+`OPGA_PLATFORM` lines, the effects of those providers, the Hook Hub's bindings); `tools/check-sites.mjs` runs it
 
 Any command prints its own option list with `--help`.
 

@@ -9,10 +9,9 @@
 //   unmapped address use  -> OPGA_TODO(MACRO, ADDR) (fatal at run time when reached, listed in the report)
 // Re-running after the OPGA map or the overrides improve resolves OPGA_TODO sites back into the original macro, so
 // the vendored runtime can be rebound incrementally.
-// HLE registrations (PPC_NATIVE_OVERRIDE[_VOID], REGISTER_NATIVE_*) are not rebound here any more: since the mod
-// system's phase 0 their OPGA address is declared by a row of projects/<project>/sites.toml (its mkw field keeps the
-// MKWii address), which the translator cross-checks against the macro and tools/check-sites.mjs checks against the
-// maps. Move a registration by editing both.
+// HLE providers are not rebound here: since the mod system's phase 0 their OPGA address is declared by a row of
+// projects/<project>/sites.toml (its mkw field keeps the MKWii address) and by the OPGA_PLATFORM line of the provider,
+// which tools/check-sites.mjs compares with each other and with the maps. Move a provider by editing both.
 // Overrides: projects/<project>/rebind_overrides.tsv ("MKWADDR<TAB>OPGAADDR|unbound<TAB>note") wins over name matching.
 // The report (projects/<project>/rebind_report.md) groups TODO rows per SDK library, one worker batch each.
 //

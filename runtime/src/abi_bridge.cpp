@@ -41,11 +41,6 @@ std::vector<TranslatedFunctionInfo>& Registry() {
     return entries;
 }
 
-size_t& PriorityOverrideCount() {
-    static size_t count = 0;
-    return count;
-}
-
 std::mutex& RegistryMutex() {
     static std::mutex mutex;
     return mutex;
@@ -90,63 +85,23 @@ const char* KindLabel(FunctionKind kind) {
     switch (kind) {
     case FunctionKind::BaseTranslated:
         return "base translated";
-    case FunctionKind::ModTranslated:
-        return "mod translated";
     case FunctionKind::Native:
         return "native";
     }
     return "unknown";
 }
 
-uint32_t DefaultPriorityForKind(FunctionKind kind) {
-    switch (kind) {
-    case FunctionKind::BaseTranslated:
-        return kBaseTranslatedFunctionPriority;
-    case FunctionKind::ModTranslated:
-        return kModTranslatedFunctionPriorityBase;
-    case FunctionKind::Native:
-        return kNativeFunctionPriority;
-    }
-    return 0;
-}
-
-uint32_t EffectivePriority(const TranslatedFunctionInfo& info) {
-    return info.priority != 0 ? info.priority : DefaultPriorityForKind(info.kind);
-}
-
-uint32_t KindTieBreaker(FunctionKind kind) {
-    switch (kind) {
-    case FunctionKind::BaseTranslated:
-        return 0;
-    case FunctionKind::ModTranslated:
-        return 1;
-    case FunctionKind::Native:
-        return 2;
-    }
-    return 0;
-}
-
+// The entry of an address: its native over its translated body. Of two natives the first stays; the site layer, the
+// only one that registers natives, refuses a second at its freeze (NativeRegistrationAddresses counts both).
 bool IsBetterCandidate(const TranslatedFunctionInfo& candidate, const TranslatedFunctionInfo& current) {
-    const uint32_t candidatePriority = EffectivePriority(candidate);
-    const uint32_t currentPriority = EffectivePriority(current);
-    if (candidatePriority != currentPriority) {
-        return candidatePriority > currentPriority;
-    }
-
-    const uint32_t candidateKindRank = KindTieBreaker(candidate.kind);
-    const uint32_t currentKindRank = KindTieBreaker(current.kind);
-    if (candidateKindRank != currentKindRank) {
-        return candidateKindRank > currentKindRank;
-    }
-
-    return candidate.moduleId > current.moduleId;
+    return candidate.kind == FunctionKind::Native && current.kind != FunctionKind::Native;
 }
 
+// The same function registered twice (a registration table linked twice) is dropped; anything else at an address
+// is kept, so a conflict stays visible.
 bool IsSameRegistration(const TranslatedFunctionInfo& a, const TranslatedFunctionInfo& b) {
-    return a.address == b.address &&
-           a.kind == b.kind &&
-           EffectivePriority(a) == EffectivePriority(b) &&
-           a.moduleId == b.moduleId;
+    return a.address == b.address && a.kind == b.kind && a.rawCpuInvoker == b.rawCpuInvoker &&
+           a.entryPoint == b.entryPoint;
 }
 
 void RebuildIndicesLocked() {
@@ -244,8 +199,8 @@ std::string ValidateGeneratedIndirectDispatchLocked() {
 
     for (const auto& [address, index] : AddressIndex()) {
         const auto& info = Registry()[index];
-        if ((info.kind == FunctionKind::BaseTranslated || info.kind == FunctionKind::ModTranslated) &&
-            info.rawCpuInvoker && !FindStaticIndirectDispatchEntry(table, address)) {
+        if (info.kind == FunctionKind::BaseTranslated && info.rawCpuInvoker &&
+            !FindStaticIndirectDispatchEntry(table, address)) {
             std::ostringstream message;
             message << "Generated indirect dispatch profile '" << table->profileName
                     << "' omits translated winner 0x" << std::hex << address;
@@ -312,8 +267,6 @@ void RegisterBulkTranslatedFunctions(const BulkTranslatedFunctionRecord* records
         TranslatedFunctionInfo info;
         info.address = record.address;
         info.name = record.name ? record.name : "";
-        info.moduleId = record.moduleId;
-        info.priority = record.priority;
         info.nonvolatileFprWriteMask = record.preservesNonvolatileFprs
             ? 0u
             : (record.nonvolatileFprWriteMask & kPpcAllNonvolatileFprMask);
@@ -334,7 +287,6 @@ void TranslatedFunctionRegistry::Register(TranslatedFunctionInfo info) {
                               "A translated function was registered after guest execution had already been finalized.");
         std::abort();
     }
-    info.priority = EffectivePriority(info);
 
     auto& entries = Registry();
     auto& addrIndex = AddressIndex();
@@ -357,11 +309,6 @@ void TranslatedFunctionRegistry::Register(TranslatedFunctionInfo info) {
     addressEntries[entries[index].address].push_back(index);
     auto bestAddressIt = addrIndex.find(entries[index].address);
     if (bestAddressIt == addrIndex.end() || IsBetterCandidate(entries[index], entries[bestAddressIt->second])) {
-        if (bestAddressIt != addrIndex.end()) {
-            // Expected on every mod entry - a Retro Rewind boot has thousands.
-            // Counted here and reported once by Finalize instead of per address.
-            ++PriorityOverrideCount();
-        }
         addrIndex[entries[index].address] = index;
     }
     if (entries[index].entryPoint) {
@@ -370,10 +317,6 @@ void TranslatedFunctionRegistry::Register(TranslatedFunctionInfo info) {
 }
 
 void TranslatedFunctionRegistry::Finalize() {
-    if (const size_t overrides = PriorityOverrideCount(); overrides != 0) {
-        RT_LOG(RT_TAG_RUNTIME) << overrides
-                  << " registration(s) took over an address by priority" << std::endl;
-    }
     std::string validationError;
     {
         std::lock_guard<std::mutex> lock(RegistryMutex());
@@ -438,22 +381,21 @@ namespace {
 
 } // namespace
 
-GuestFunctions::Entry GuestFunctions::BaseTranslation(uint32_t address) {
+GuestFunctions::EntryPoint GuestFunctions::Entry(uint32_t address) {
     {
         std::unique_lock<std::mutex> lock(RegistryMutex(), std::defer_lock);
         if (!RegistryFrozen().load(std::memory_order_acquire)) {
             lock.lock();
         }
-        for (const auto& entry : Registry()) {
-            if (entry.address == address && entry.kind == FunctionKind::BaseTranslated && entry.rawCpuInvoker) {
-                return entry.rawCpuInvoker;
-            }
+        const auto it = AddressIndex().find(address);
+        if (it != AddressIndex().end() && Registry()[it->second].rawCpuInvoker) {
+            return Registry()[it->second].rawCpuInvoker;
         }
     }
     ReportMissingGuestFunction(address);
 }
 
-GuestFunctions::Entry FindBaseTranslation(uint32_t address) {
+GuestFunctions::EntryPoint FindBaseTranslation(uint32_t address) {
     std::unique_lock<std::mutex> lock(RegistryMutex(), std::defer_lock);
     if (!RegistryFrozen().load(std::memory_order_acquire)) {
         lock.lock();
@@ -476,26 +418,6 @@ std::vector<uint32_t> NativeRegistrationAddresses() {
         if (entry.kind == FunctionKind::Native) addresses.push_back(entry.address);
     }
     return addresses;
-}
-
-GuestFunctions::Entry GuestFunctions::NextTranslation(uint32_t address) {
-    {
-        std::unique_lock<std::mutex> lock(RegistryMutex(), std::defer_lock);
-        if (!RegistryFrozen().load(std::memory_order_acquire)) {
-            lock.lock();
-        }
-        const TranslatedFunctionInfo* best = nullptr;
-        for (const auto& entry : Registry()) {
-            if (entry.address == address && entry.kind != FunctionKind::Native && entry.rawCpuInvoker &&
-                (!best || IsBetterCandidate(entry, *best))) {
-                best = &entry;
-            }
-        }
-        if (best) {
-            return best->rawCpuInvoker;
-        }
-    }
-    ReportMissingGuestFunction(address);
 }
 
 void TranslatedFunctionRegistry::BuildRawDispatchTableLocked() {

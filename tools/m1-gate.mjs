@@ -3,8 +3,7 @@
 //
 // M1 ("runtime SDK bindings re-pointed at GOQEAF, check-bindings clean") is finished when no runtime source still
 // carries an OPGA_TODO address (fatal when reached) or an OPGA_UNBOUND registration (an MKWii HLE that binds to
-// nothing), and every hook site passes tools/check-sites.mjs (projects/opga/sites.toml; it replaced
-// tools/check-bindings.mjs in mod system phase 0, step 4). Each site is resolved either with GOQEAF's address
+// nothing), and every hook site passes tools/check-sites.mjs (projects/opga/sites.toml). Each site is resolved either with GOQEAF's address
 // (projects/opga/sdk_names.tsv or rebind_overrides.tsv, citing the game's instruction) or by removing the code that
 // GOQEAF does not have (Wii-only layers, functions the game lacks, HLEs the translated code replaces).
 //

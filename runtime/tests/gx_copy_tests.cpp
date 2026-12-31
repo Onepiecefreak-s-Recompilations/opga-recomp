@@ -5,9 +5,8 @@
 #include "gx/texture.hpp"
 #include "__gx.h"
 
-// Exercise the wrappers without registering guest ABI entry points in the host fixture.
-#undef REGISTER_NATIVE_FUNCTION
-#define REGISTER_NATIVE_FUNCTION(address, fn)
+// Exercise the wrappers; their OPGA_PLATFORM lines only add providers to the site layer, which the fixture never
+// freezes.
 #include "../src/hle/gx/gx_copy.cpp"
 
 extern "C" void AuroraResetCopyProbesForTesting();

@@ -81,13 +81,7 @@ internal sealed class TranslationProjectConfig
             functionMapPath,
             dto.Translation?.AllowUnsupportedInstructions ?? false);
 
-        var abiDirectories = (dto.Runtime?.NativeAbiDirectories ?? [])
-            .Select(pathValue => ResolvePath(workspaceRoot, pathValue))
-            .ToArray();
         var runtime = new ProjectRuntime(
-            abiDirectories,
-            ResolvePath(workspaceRoot, dto.Runtime?.NativeRegistrationRoot ?? "runtime/src"),
-            ResolvePath(workspaceRoot, dto.Runtime?.NativeIndex ?? "runtime/native-index.json"),
             dto.Runtime?.Sites is { } sites ? ResolvePath(workspaceRoot, sites) : null);
         var outputRoot = ResolvePath(workspaceRoot, dto.Output?.Root ?? "generated");
         var output = new ProjectOutput(
@@ -359,19 +353,13 @@ internal sealed class TranslationProjectConfig
 
     private sealed class RuntimeDto
     {
-        public List<string>? NativeAbiDirectories { get; init; }
-        public string? NativeRegistrationRoot { get; init; }
-        public string? NativeIndex { get; init; }
         public string? Sites { get; init; }
 
         public static RuntimeDto From(YamlSection section)
         {
-            section.RejectUnknown("native_abi_directories", "native_registration_root", "native_index", "sites");
+            section.RejectUnknown("sites");
             return new RuntimeDto
             {
-                NativeAbiDirectories = section.Sequence("native_abi_directories"),
-                NativeRegistrationRoot = section.Scalar("native_registration_root"),
-                NativeIndex = section.Scalar("native_index"),
                 Sites = section.Scalar("sites"),
             };
         }
@@ -484,12 +472,9 @@ internal sealed record ProjectTranslation(
     IReadOnlyList<uint> EntryPoints,
     string? FunctionMapPath,
     bool AllowUnsupportedInstructions);
-internal sealed record ProjectRuntime(
-    IReadOnlyList<string> NativeAbiDirectories,
-    string NativeRegistrationRoot,
-    string NativeIndex,
-    // projects/<project>/sites.toml (mod system phase 0); null when the manifest names none.
-    string? Sites = null);
+// runtime.sites: projects/<project>/sites.toml, every address where host code meets a guest function (mod system
+// phase 0); null for a project without host code (a generic DOL).
+internal sealed record ProjectRuntime(string? Sites = null);
 internal sealed record ProjectOutput(
     string Root,
     string Functions,

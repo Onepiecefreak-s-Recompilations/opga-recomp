@@ -10,8 +10,7 @@
 // `OPGA_SITE(<identifier>)`, so a site that is not in the table fails the link.
 //
 //   platform  an SDK function; its one provider is an OPGA_PLATFORM / OPGA_PLATFORM_BASE line
-//             (mods/site_adapter.h), which the table links by name. During phase 0 the old registration macros
-//             (abi_bridge.h, hle_stubs.h) still provide the rows they declare (correction B8).
+//             (mods/site_adapter.h), which the table links by name.
 //   wrap      a game function whose body stays. A row with provider = "hub" is bound at run time: Sites::Attach
 //             gives it one handler, the outermost layer the Hook Hub resolved for it (mods/hook_hub.h: an
 //             integrated fix of design 9.6.1, then the adapter of its hook points), which reaches the game's code
@@ -51,7 +50,7 @@ struct Site {
     const char* provider;         // the row's provider
     const char* source;           // the row's source (relative to runtime/src)
     const char* signature;        // "raw" or a typed prototype
-    const PlatformProvider* platform;  // the row's OPGA_PLATFORM provider; null while an old macro provides it
+    const PlatformProvider* platform;  // the row's OPGA_PLATFORM provider (platform rows)
     SiteEntry entry;              // wrap / thunk rows: the entry Freeze registers (it calls the site's slot)
 };
 

@@ -4,8 +4,8 @@ using Translator.Core.Analysis;
 namespace Translator.Core;
 
 /// <summary>
-/// The one definition of every marker the translator writes into generated C++ and every macro
-/// spelling it reads back out of hand-written runtime C++. Emitter and parsers share these members
+/// The one definition of every marker the translator writes into generated C++ and every site
+/// binding check-sites reads out of hand-written runtime C++. Emitter and parsers share these members
 /// so copies can't drift the way hand-duplicated literals once did, silently dropping a registration.
 /// </summary>
 public static partial class GeneratedMarkers
@@ -54,45 +54,9 @@ public static partial class GeneratedMarkers
     public static partial Regex RegistrationLinePattern();
 
     // ---------------------------------------------------------------------
-    // Registration macros in hand-written runtime C++.
+    // Site bindings in hand-written runtime C++, which check-sites compares with sites.toml
+    // (Sites/RuntimeSourceScan.cs). The translation itself reads only sites.toml.
     // ---------------------------------------------------------------------
-
-    /// <summary>
-    /// <c>REGISTER_NATIVE_FUNCTION(0x…, symbol)</c> and its <c>_AS</c> alias form;
-    /// the <c>as</c> group tells the two apart. The runtime's <c>REGISTER_NATIVE_WRAPPER_AS</c>
-    /// and <c>REGISTER_NATIVE_REPLACEMENT_AS</c> spellings are the same alias form.
-    /// </summary>
-    [GeneratedRegex(@"REGISTER_NATIVE_(?:FUNCTION(?<as>_AS)?|(?:WRAPPER|REPLACEMENT)(?<as>_AS))\s*\(\s*0x(?<address>[0-9A-Fa-f]{8})\s*,\s*(?<symbol>[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant)]
-    public static partial Regex NativeFunctionRegistrationPattern();
-
-    [GeneratedRegex(@"REGISTER_TRANSLATED_FUNCTION\s*\(\s*0x(?<address>[0-9A-Fa-f]{8})\s*,\s*(?<symbol>[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant)]
-    public static partial Regex TranslatedFunctionRegistrationPattern();
-
-    /// <summary>
-    /// The registration half of <c>PPC_NATIVE_OVERRIDE</c>: address and symbol
-    /// only. Deliberately a prefix match, so an override whose argument list
-    /// contains a semicolon still registers.
-    /// </summary>
-    [GeneratedRegex(@"PPC_NATIVE_OVERRIDE(?:_VOID)?\s*\(\s*(?<address>[0-9A-Fa-f]{8})\s*,\s*(?<symbol>[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant)]
-    public static partial Regex NativeOverridePattern();
-
-    /// <summary>
-    /// The same macro read for its signature rather than its registration: the
-    /// effect analyzer needs the argument list, which only the full
-    /// statement-terminated form can capture.
-    /// </summary>
-    [GeneratedRegex(@"PPC_NATIVE_OVERRIDE(?<void>_VOID)?\s*\(\s*(?<address>[0-9A-Fa-f]{8})\s*,\s*(?<symbol>[A-Za-z_][A-Za-z0-9_]*)\s*,?\s*(?<tail>[^;]*?)\);", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
-    public static partial Regex NativeOverrideSignaturePattern();
-
-    /// <summary>
-    /// The void-stub form read for its declared host parameter list, which is
-    /// what the void-stub ABI provider infers argument registers from.
-    /// </summary>
-    [GeneratedRegex(@"PPC_NATIVE_OVERRIDE_VOID\s*\(\s*(?<addr>[0-9A-Fa-f]+)\s*,\s*[^,]+,\s*\((?<args>[^)]*)\)\s*,", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
-    public static partial Regex NativeOverrideVoidArgumentsPattern();
-
-    [GeneratedRegex(@"GX_FATAL_STUB\s*\(\s*(?<address>[0-9A-Fa-f]{8})", RegexOptions.CultureInvariant)]
-    public static partial Regex FatalStubPattern();
 
     /// <summary>
     /// <c>OPGA_PLATFORM(0x…, symbol)</c> and <c>OPGA_PLATFORM_BASE(0x…, symbol)</c> (runtime/include/mods/site_adapter.h):

@@ -84,7 +84,7 @@ public sealed record SiteRow(
     public bool ExcludesBaseTranslation => Kind == SiteKind.Platform && !Base;
 
     /// <summary>
-    /// <c>provider = "hub"</c>: no registration macro; the runtime binds the site at run time through the Hook Hub (<c>Sites::Attach</c>)
+    /// <c>provider = "hub"</c>: no provider line; the runtime binds the site at run time through the Hook Hub (<c>Sites::Attach</c>)
     /// from <see cref="Source"/> (wrap and thunk rows only; docs/mod-system-phase0.md section C).
     /// </summary>
     public bool IsHub => Provider == SitesManifest.HubProvider;
@@ -113,7 +113,7 @@ public sealed record SitesManifest(int Schema, IReadOnlyList<SiteRow> Sites)
     public const string ThunkNamePrefix = "thunk.";
 
     /// <summary>
-    /// The <c>provider</c> of a wrap or thunk row that no registration macro declares: the runtime attaches it at run
+    /// The <c>provider</c> of a wrap or thunk row, which has no provider line: the runtime attaches it at run
     /// time with <c>Sites::Attach</c> (the integrated fixes today, the Hook Hub's chains from phase 0 step 7).
     /// </summary>
     public const string HubProvider = "hub";

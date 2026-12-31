@@ -64,49 +64,20 @@ var canonicalIrStore = new CanonicalIrStore();
 // recursive ABI cache in one stable pass.
 var inferredGuestAbi = new Lazy<InferredGuestFunctionAbiProvider>(() =>
     new InferredGuestFunctionAbiProvider(image.Value, canonicalIrStore));
-var runtimeNativeIndex = new Lazy<RuntimeNativeIndex>(() => WithSites(RuntimeNativeIndexBuilder.Resolve(
-    RequireProject().Runtime.NativeRegistrationRoot, RequireProject().Runtime.NativeIndex, Console.Error)));
-// Void-stub signatures are only trusted as declared guest ABIs when the stub
-// lives under runtime.native_abi_directories (the vetted set); everywhere else
-// the C++ signature is documentation and the inferred ABI stays authoritative.
-var declaredNativeAbi = new Lazy<RuntimeNativeFunctionAbiProvider?>(() =>
-{
-    var runtime = RequireProject().Runtime;
-    if (runtime.NativeAbiDirectories.Count == 0)
-        return null;
-    var root = Path.GetFullPath(runtime.NativeRegistrationRoot);
-    var prefixes = runtime.NativeAbiDirectories
-        .Select(directory =>
-        {
-            var relative = Path.GetRelativePath(root, Path.GetFullPath(directory)).Replace('\\', '/');
-            return relative == "." ? "" : relative.TrimEnd('/') + "/";
-        })
-        .ToArray();
-    var scopedAddresses = runtimeNativeIndex.Value.Registrations
-        .Where(registration => prefixes.Any(prefix =>
-            registration.SourceFile.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
-        .Select(static registration => registration.Address)
-        .ToHashSet();
-    return RuntimeNativeFunctionAbiProvider.FromIndex(runtimeNativeIndex.Value, scopedAddresses);
-});
+// What the translation knows about host code: the rows of the project's sites.toml (Translator.Core.Sites.SiteIndex);
+// none for a project that names no sites.toml (a generic DOL).
+var siteIndex = new Lazy<Translator.Core.Sites.SiteIndex>(() => ProjectSites() is { } sitesPath
+    ? Translator.Core.Sites.SiteIndex.Load(sitesPath)
+    : new Translator.Core.Sites.SiteIndex([], []));
 var translator = new Lazy<FunctionTranslator>(() =>
-{
-    var inferredAbi = inferredGuestAbi.Value;
-    var providers = new List<IGuestFunctionAbiProvider>();
-    if (declaredNativeAbi.Value is { } nativeAbi)
-        providers.Add(nativeAbi);
-    providers.Add(inferredAbi);
-    var abiProvider = new CompositeGuestFunctionAbiProvider(providers.ToArray());
-    return new FunctionTranslator(image.Value, abiProvider);
-});
-// The runtime source index is built lazily once and shared by every consumer,
-// so ABI/effect analysis never rescans the C++ within one translator run.
+    new FunctionTranslator(image.Value, new CompositeGuestFunctionAbiProvider([inferredGuestAbi.Value])));
+// The effects calls to a site see, as its row declares them.
 var runtimeNativeGuestEffects = new Lazy<RuntimeNativeGuestEffectSet>(() =>
-    runtimeNativeIndex.Value.ToGuestEffectSet());
+    siteIndex.Value.ToGuestEffectSet());
 var baseTranslationExclusions = new Lazy<IReadOnlySet<uint>>(() =>
-    runtimeNativeIndex.Value.Registrations
-        .Where(static registration => registration.ExcludesBaseTranslation)
-        .Select(static registration => registration.Address)
+    siteIndex.Value.Bindings
+        .Where(static binding => binding.ExcludesBaseTranslation)
+        .Select(static binding => binding.Address)
         .ToHashSet());
 var leafInliningBlockedTargets = new Lazy<IReadOnlySet<uint>>(() =>
     BuildLeafInliningBlockedTargets(runtimeNativeGuestEffects.Value, baseTranslationExclusions.Value));
@@ -138,8 +109,6 @@ return command switch
     "generate-data-init" => RunGenerateDataInit(),
     "translate-recursive" => RunTranslateRecursive(firstCommandArgument),
     "emit-build-shards" => RunEmitBuildShards(),
-    "emit-native-index" => RunEmitNativeIndex(),
-    "emit-sites" => RunEmitSites(),
     "check-sites" => RunCheckSites(),
     _ => ShowHelp(command)
 };
@@ -154,28 +123,20 @@ int RunEmitBuildShards()
     var baseMetadata = optionValues.GetValueOrDefault("--base-metadata") ?? Path.Combine(root, "generated", "base_translation_output.json");
     var baseFunctions = optionValues.GetValueOrDefault("--base-functions-dir") ?? Path.Combine(root, "generated", "functions");
     var output = optionValues.GetValueOrDefault("--out") ?? Path.Combine(root, "generated", "build_shards");
-    var nativeSources = optionValues.GetValueOrDefault("--native-source-dir") ?? Path.Combine(root, "runtime", "src");
-    var nativeIndexOption = optionValues.GetValueOrDefault("--native-index");
 
     try
     {
-        var nativeSourcePath = Path.GetFullPath(nativeSources);
-        var nativeIndexPath = string.IsNullOrWhiteSpace(nativeIndexOption)
-            ? Path.Combine(
-                Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(nativeSourcePath))!,
-                RuntimeNativeIndexFile.DefaultFileName)
-            : Path.GetFullPath(nativeIndexOption);
-        if (!Directory.Exists(nativeSourcePath) && !File.Exists(nativeIndexPath))
-            throw new DirectoryNotFoundException(nativeSourcePath);
-        var scan = RuntimeNativeIndexBuilder.Resolve(nativeSourcePath, nativeIndexPath, Console.Error);
-        var nativeIndex = WithSites(scan);
-        var siteTable = SiteTable(scan);
+        var sitesPath = ProjectSites();
+        var sitesText = sitesPath is null ? null : File.ReadAllText(sitesPath);
+        var manifest = sitesText is null
+            ? new Translator.Core.Sites.SitesManifest(Translator.Core.Sites.SitesManifest.CurrentSchema, [])
+            : Translator.Core.Sites.SitesManifest.Parse(sitesText, Path.GetFileName(sitesPath!));
+        var siteTable = sitesText is null ? null : Translator.Core.Sites.SitesTableEmitter.Render(manifest, sitesText);
         var result = TranslatedBuildShardEmitter.Emit(new TranslatedBuildShardOptions(
             Path.GetFullPath(baseMetadata),
             Path.GetFullPath(baseFunctions),
             Path.GetFullPath(output),
-            nativeSourcePath,
-            NativeIndex: nativeIndex,
+            Translator.Core.Sites.SiteIndex.From(manifest),
             SiteTable: siteTable));
         Console.WriteLine("[translator] emitted stable translated build graph");
         Console.WriteLine($"  base functions: {result.BaseFunctionCount:N0}");
@@ -209,58 +170,19 @@ int RunEmitBuildShards()
     }
 }
 
-int RunEmitNativeIndex()
+// The project's sites.toml (runtime.sites): the translator's only view of host code (mod system phase 0, step 11), or
+// null when the project names none (a generic DOL: no host code at any address).
+string? ProjectSites()
 {
-    var output = optionValues.GetValueOrDefault("--out");
-    if (string.IsNullOrWhiteSpace(output))
-    {
-        Console.Error.WriteLine("[translator] emit-native-index needs --out.");
-        return 1;
-    }
-    var nativeSourcePath = Path.GetFullPath(
-        optionValues.GetValueOrDefault("--native-source-dir") ?? RequireProject().Runtime.NativeRegistrationRoot);
-    if (!Directory.Exists(nativeSourcePath))
-    {
-        Console.Error.WriteLine($"[translator] native source directory not found: {nativeSourcePath}");
-        return 1;
-    }
-
-    // Digest first: sources edited mid-scan leave a stale digest, which only forces a rescan.
-    var digest = RuntimeNativeIndexFile.ComputeSourceDigest(nativeSourcePath);
-    var index = RuntimeNativeIndexBuilder.Build(nativeSourcePath);
-    var outputPath = Path.GetFullPath(output);
-    var changed = RuntimeNativeIndexFile.Write(outputPath, index, digest);
-    Console.WriteLine($"[translator] native index {(changed ? "written" : "unchanged")}: {outputPath}");
-    Console.WriteLine($"  registrations/void-stub ABIs/effects: {index.Registrations.Length:N0}/{index.VoidStubAbis.Length:N0}/{index.Effects.Length:N0}");
-    Console.WriteLine($"  source digest: {digest}");
-    return 0;
-}
-
-// The project's sites.toml, when it names one, replaces the regex scan of the runtime sources as the translator's
-// native index. Phase 0 keeps both: the rows must equal the registration macros (a difference names the rows and
-// fails the run), so codegen does not change (docs/mod-system-phase0.md step 3).
-RuntimeNativeIndex WithSites(RuntimeNativeIndex scan)
-{
-    if (project?.Runtime.Sites is not { } sitesPath)
-        return scan;
+    if (RequireProject().Runtime.Sites is not { } sitesPath)
+        return null;
     if (!File.Exists(sitesPath))
         throw new InvalidDataException($"runtime.sites names {sitesPath}, which does not exist.");
-    return Translator.Core.Sites.SitesNativeIndex.Resolve(
-        Translator.Core.Sites.SitesManifest.Load(sitesPath), scan, sitesPath);
+    return sitesPath;
 }
 
-// The site table of the project's sites.toml for the runtime's site layer (mod system phase 0, step 5), or null when
-// the project names none. Which rows OPGA_PLATFORM provides is the scan's fact.
-IReadOnlyList<Translator.Core.Sites.SitesTableFile>? SiteTable(RuntimeNativeIndex scan)
-{
-    if (project?.Runtime.Sites is not { } sitesPath)
-        return null;
-    var text = File.ReadAllText(sitesPath);
-    return Translator.Core.Sites.SitesTableEmitter.Render(
-        Translator.Core.Sites.SitesManifest.Parse(text, Path.GetFileName(sitesPath)), scan, text);
-}
-
-// Mod system phase 0, step 4: check-sites (tools/check-sites.mjs runs it; it replaces tools/check-bindings.mjs).
+// check-sites (mod system phase 0, step 4; tools/check-sites.mjs runs it): the rows of sites.toml against MAP.txt, the
+// MKWii map, the vault and the runtime sources.
 int RunCheckSites()
 {
     var loaded = RequireProject();
@@ -280,15 +202,14 @@ int RunCheckSites()
     var vault = optionValues.GetValueOrDefault("--vault") ?? Path.Combine(root, "..", "..", "wiki");
     try
     {
-        var scan = RuntimeNativeIndexBuilder.Build(
-            optionValues.GetValueOrDefault("--native-source-dir") ?? loaded.Runtime.NativeRegistrationRoot);
+        var scan = Translator.Core.Sites.RuntimeSourceScan.Build(
+            optionValues.GetValueOrDefault("--runtime-src") ?? Path.Combine(root, "runtime", "src"));
         var result = Translator.Core.Sites.SitesChecker.Check(new Translator.Core.Sites.SitesCheckOptions(
             Path.GetFullPath(sitesPath),
             scan,
             mapPath,
             optionValues.GetValueOrDefault("--mkw-map") ?? Path.Combine(root, "projects", "mkwii-reference", "MAP.txt"),
             Path.Combine(projectDirectory, "rebind_overrides.tsv"),
-            Path.Combine(projectDirectory, "native_entries.tsv"),
             Directory.Exists(vault) ? Path.GetFullPath(vault) : null));
         if (enabledFlags.Contains("--json"))
         {
@@ -307,84 +228,6 @@ int RunCheckSites()
     catch (Exception ex) when (ex is IOException or InvalidDataException)
     {
         Console.Error.WriteLine($"[translator] check-sites failed: {ex.Message}");
-        return 2;
-    }
-}
-
-// Mod system phase 0, step 2 wrote the initial sites.toml from the registration macros. Since step 5 the file has
-// hand-written rows (provider = "hub"), so emit-sites never rewrites it: it lists the rows the macros declare and the
-// file lacks (+), the rows the file has and no macro declares (-; hub rows are expected and only counted), and the
-// fields of common rows that differ (~). --merge adds the + rows in address order and changes nothing else; --out
-// writes the macros' rows to another file. Exit 0 when the rows agree, 1 when they do not, 2 on an error.
-// Temporary: it goes with the macros (step 11).
-int RunEmitSites()
-{
-    var loaded = RequireProject();
-    var sitesPath = loaded.Runtime.Sites;
-    var output = optionValues.GetValueOrDefault("--out");
-    if (string.IsNullOrWhiteSpace(sitesPath) && string.IsNullOrWhiteSpace(output))
-    {
-        Console.Error.WriteLine("[translator] emit-sites needs runtime.sites in the project (or --out for a new file).");
-        return 2;
-    }
-    var mapPath = optionValues.GetValueOrDefault("--map") ?? loaded.Translation.FunctionMapPath;
-    if (string.IsNullOrWhiteSpace(mapPath))
-    {
-        Console.Error.WriteLine("[translator] emit-sites needs --map or translation.function_map in the project.");
-        return 2;
-    }
-    var vault = optionValues.GetValueOrDefault("--vault") ?? Path.Combine(root, "..", "..", "wiki");
-    try
-    {
-        var manifest = Translator.Core.Sites.SitesGenerator.Generate(new Translator.Core.Sites.SitesGeneratorOptions(
-            optionValues.GetValueOrDefault("--native-source-dir") ?? loaded.Runtime.NativeRegistrationRoot,
-            mapPath,
-            Directory.Exists(vault) ? vault : null));
-        Console.WriteLine($"[translator] the macros declare {manifest.Sites.Count:N0} rows (" + string.Join(", ", manifest.Sites
-            .GroupBy(static site => site.Kind).OrderBy(static group => group.Key)
-            .Select(static group => $"{group.Key.ToString().ToLowerInvariant()} {group.Count():N0}")) +
-            $"; platform with base {manifest.Sites.Count(static site => site.Base):N0})");
-        if (!Directory.Exists(vault))
-            Console.WriteLine($"  vault not found ({Path.GetFullPath(vault)}): wrap rows cite entities/main-dol-layout");
-        if (!string.IsNullOrWhiteSpace(output))
-        {
-            var outputPath = Path.GetFullPath(output);
-            if (!string.IsNullOrWhiteSpace(sitesPath) && string.Equals(outputPath, Path.GetFullPath(sitesPath), StringComparison.OrdinalIgnoreCase))
-            {
-                Console.Error.WriteLine("[translator] emit-sites --out may not name runtime.sites: it has hand-written rows (use --merge).");
-                return 2;
-            }
-            var changed = FileOutput.WriteTextIfChanged(outputPath, manifest.Serialize(Translator.Core.Sites.SitesGenerator.Header));
-            Console.WriteLine($"[translator] the macros' rows {(changed ? "written" : "unchanged")}: {outputPath}");
-            if (string.IsNullOrWhiteSpace(sitesPath))
-                return 0;
-        }
-
-        var currentPath = Path.GetFullPath(sitesPath!);
-        var text = File.ReadAllText(currentPath);
-        var current = Translator.Core.Sites.SitesManifest.Parse(text, Path.GetFileName(currentPath));
-        var diff = Translator.Core.Sites.SitesGenerator.Diff(current, manifest);
-        foreach (var row in diff.Missing)
-            Console.WriteLine($"+ {row.Address:X8} {row.Name} ({row.Provider}, {row.Source}): declared by a macro, no row");
-        foreach (var row in diff.Extra)
-            Console.WriteLine($"- {row.Address:X8} {row.Name} (sites.toml:{row.Line}): a row no macro declares and not provider = \"hub\"");
-        foreach (var change in diff.Changed)
-            Console.WriteLine($"~ {change.Row.Address:X8} {change.Row.Name} (sites.toml:{change.Row.Line}): {string.Join(", ", change.Fields)} differ from the macro");
-        Console.WriteLine($"[translator] {currentPath}: {current.Sites.Count:N0} rows; {diff.Missing.Count} missing, {diff.Extra.Count} " +
-            $"without a macro, {diff.Hub} provider = \"hub\", {diff.Changed.Count} with other fields");
-        if (enabledFlags.Contains("--merge") && diff.Missing.Count > 0)
-        {
-            var merged = Translator.Core.Sites.SitesGenerator.Merge(text, current, diff.Missing);
-            Translator.Core.Sites.SitesManifest.Parse(merged, Path.GetFileName(currentPath));  // still reads
-            File.WriteAllText(currentPath, merged);
-            Console.WriteLine($"[translator] added {diff.Missing.Count} row(s) to {currentPath}; no other row changed");
-            return diff.Extra.Count == 0 ? 0 : 1;
-        }
-        return diff.RowsAgree ? 0 : 1;
-    }
-    catch (Exception ex) when (ex is IOException or InvalidDataException)
-    {
-        Console.Error.WriteLine($"[translator] emit-sites failed: {ex.Message}");
         return 2;
     }
 }
@@ -2153,8 +1996,6 @@ static string[] KnownCommands() => new[]
     "generate-data-init",
     "translate-recursive",
     "emit-build-shards",
-    "emit-native-index",
-    "emit-sites",
     "check-sites"
 };
 
@@ -2182,27 +2023,12 @@ static (string? Positional, CommandOption[] Options)? CommandSpec(string command
     {
         new("--base-metadata", "path"),
         new("--base-functions-dir", "path"),
-        new("--native-source-dir", "path"),
-        new("--native-index", "path"),
         new("--out", "generated/build_shards")
-    }),
-    "emit-native-index" => (null, new CommandOption[]
-    {
-        new("--native-source-dir", "path"),
-        new("--out", "path", Required: true)
-    }),
-    "emit-sites" => (null, new CommandOption[]
-    {
-        new("--native-source-dir", "path"),
-        new("--map", "path"),
-        new("--vault", "path"),
-        new("--out", "path"),
-        new("--merge")
     }),
     "check-sites" => (null, new CommandOption[]
     {
         new("--sites", "path"),
-        new("--native-source-dir", "path"),
+        new("--runtime-src", "path"),
         new("--map", "path"),
         new("--mkw-map", "path"),
         new("--vault", "path"),
@@ -2391,7 +2217,7 @@ static int ParseInt(string text) =>
 
 /// <summary>
 /// Addresses a leaf splice must never cover: the decoded bytes aren't what the runtime
-/// executes there (native registration/fatal stub or exclusion).
+/// executes there (a site of sites.toml, or a body the translation drops).
 /// </summary>
 static IReadOnlySet<uint> BuildLeafInliningBlockedTargets(
     RuntimeNativeGuestEffectSet nativeGuestEffects,

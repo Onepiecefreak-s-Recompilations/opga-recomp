@@ -88,7 +88,8 @@ inline void ProviderFunction(CpuContext*) { g_log.push_back("platform"); }
 inline const mods::PlatformProvider kProvider{0x80001000u, "ProviderFunction", reinterpret_cast<void*>(&ProviderFunction),
                                               &ProviderFunction, true, false, "mods_test_support.h"};
 
-// 0 platform (OPGA_PLATFORM provider), 1 wrap on an old macro, 2-5 hub wrap sites A, B, C, E.
+// 0 platform (OPGA_PLATFORM provider), 1 wrap whose native is registered outside the site layer (a non-hub row),
+// 2-5 hub wrap sites A, B, C, E.
 inline const mods::Site kPlatform{0x80001000u, 0, "sdk.Platform", "sdk_Platform", mods::SiteKind::Platform,
                                   mods::SiteThread::Game, false, false, "ProviderFunction", "hle/os/x.cpp", "raw",
                                   &kProvider, nullptr};
@@ -127,7 +128,7 @@ const mods::detail::SiteRegistryBackend& mods::detail::DefaultRegistryBackend() 
             test::g_registered.push_back({address, name, entryPoint, invoker, fullFprMask});
         },
         [] {
-            std::vector<uint32_t> addresses{0x80002000u};  // the old macro's native
+            std::vector<uint32_t> addresses{0x80002000u};  // the native registered outside the site layer
             for (const auto& registration : test::g_registered) addresses.push_back(registration.address);
             return addresses;
         },

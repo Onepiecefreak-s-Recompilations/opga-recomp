@@ -2,7 +2,6 @@
 /build/
 /build-*/
 /generated/
-/runtime/native-index.json
 
 # Your own game files (extracted disc, SYSCONF, Dolphin DB). data/ may be a folder or a directory link.
 /data

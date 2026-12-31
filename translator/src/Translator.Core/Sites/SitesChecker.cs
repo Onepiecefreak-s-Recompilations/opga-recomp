@@ -7,19 +7,17 @@ namespace Translator.Core.Sites;
 
 /// <summary>What <see cref="SitesChecker"/> reads.</summary>
 /// <param name="SitesPath">The project's <c>sites.toml</c>.</param>
-/// <param name="NativeIndex">The runtime's registration macros (the regex scan), for the phase 0 cross-check.</param>
+/// <param name="Runtime">The runtime sources' OPGA_PLATFORM lines, provider effects and hub bindings.</param>
 /// <param name="FunctionMapPath">The project's <c>MAP.txt</c>.</param>
 /// <param name="MkwMapPath">The upstream MKWii symbol map (<c>projects/mkwii-reference/MAP.txt</c>).</param>
 /// <param name="OverridesPath">The project's <c>rebind_overrides.tsv</c> (may be missing).</param>
-/// <param name="NativeEntriesPath">The project's <c>native_entries.tsv</c> (may be missing).</param>
 /// <param name="VaultDirectory">The game's vault; when given, every row's <c>vault</c> page must exist.</param>
 public sealed record SitesCheckOptions(
     string SitesPath,
-    RuntimeNativeIndex NativeIndex,
+    RuntimeSourceScan Runtime,
     string FunctionMapPath,
     string MkwMapPath,
     string? OverridesPath,
-    string? NativeEntriesPath,
     string? VaultDirectory);
 
 /// <summary>One checked row: its problems (none = ok) and the evidence it was accepted on.</summary>
@@ -28,23 +26,22 @@ public sealed record SiteCheckRow(SiteRow Site, IReadOnlyList<string> Problems, 
     public bool Ok => Problems.Count == 0;
 }
 
-/// <summary>The rows, plus problems that belong to no row (a registration without a row, an unused native entry).</summary>
+/// <summary>The rows, plus problems that belong to no row (an OPGA_PLATFORM line or a hub binding without a row).</summary>
 public sealed record SitesCheckResult(IReadOnlyList<SiteCheckRow> Rows, IReadOnlyList<string> Problems)
 {
     public int Bad => Rows.Count(static row => !row.Ok) + Problems.Count;
 }
 
 /// <summary>
-/// <c>check-sites</c> (mod system phase 0, step 4; replaces <c>tools/check-bindings.mjs</c>). Every row of
-/// <c>sites.toml</c>:
+/// <c>check-sites</c> (mod system phase 0, step 4). Every row of <c>sites.toml</c>:
 /// <list type="bullet">
-/// <item>sits on a function start of <c>MAP.txt</c> (or, for an OPGA-native row without <c>mkw</c>, on a
-/// <c>native_entries.tsv</c> slot / thunk) and carries the MAP name (<c>sdk.</c> / <c>game.</c> + name);</item>
+/// <item>sits on a function start of <c>MAP.txt</c> and carries the MAP name (<c>sdk.</c> / <c>game.</c> + name);</item>
 /// <item>with <c>mkw</c>: its MAP name normalizes to the MKWii symbol of that address, or
 /// <c>rebind_overrides.tsv</c> maps the MKWii address to it (the override note is the evidence);</item>
-/// <item>equals the registration macro on its address (provider, source, base, effects; one per address), or, with
-/// <c>provider = "hub"</c> on a wrap or thunk row, has no macro and is bound by the Hook Hub (<c>HookHub::AttachRuntime</c>,
-/// <c>HookHub::BindSite</c> or <c>Sites::Attach</c>) in its <c>source</c>;</item>
+/// <item>a platform row equals the <c>OPGA_PLATFORM</c> line on its address (provider, source, base, the effects of the
+/// provider's definition; one per address); a wrap or thunk row has <c>provider = "hub"</c> and is bound by the Hook Hub
+/// (<c>HookHub::AttachRuntime</c>, <c>HookHub::BindSite</c> or <c>Sites::Attach</c>) in its <c>source</c>
+/// (<see cref="RuntimeSourceScan.Differences"/>);</item>
 /// <item>is not a thunk (phase 3), has no <c>effects = "eabi"</c> yet, a wrap row keeps <c>"full"</c>
 /// (docs/mod-system-phase0.md B3, B5), <c>thread = "interrupt"</c> only on platform rows (design 9.7);</item>
 /// <item>cites a vault page that exists (when the vault is given).</item>
@@ -67,14 +64,11 @@ public static class SitesChecker
 
         var global = new List<string>();
         var map = FunctionMap.Load(options.FunctionMapPath);
-        var firstStart = map.Addresses[0];
         var mkw = File.Exists(options.MkwMapPath) ? ReadMkwMap(options.MkwMapPath) : null;
         if (mkw is null)
             global.Add($"{options.MkwMapPath} is missing: the mkw rows cannot be checked");
         var overrides = ReadTsv(options.OverridesPath);
-        var nativeEntries = ReadTsv(options.NativeEntriesPath);
-        var usedEntries = new HashSet<uint>();
-        var differences = SitesNativeIndex.Differences(manifest, options.NativeIndex)
+        var differences = options.Runtime.Differences(manifest)
             .GroupBy(static difference => difference.Address)
             .ToDictionary(static group => group.Key, static group => group.Select(static difference => difference.Message).ToArray());
         var siteAddresses = manifest.Sites.Select(static site => site.Address).ToHashSet();
@@ -99,25 +93,7 @@ public static class SitesChecker
             var mapName = map.NameOf(site.Address);
             if (!map.Contains(site.Address))
             {
-                if (site.Mkw is null && nativeEntries.TryGetValue(site.Address, out var entry))
-                {
-                    usedEntries.Add(site.Address);
-                    var kind = entry.Target;
-                    var problem = kind switch
-                    {
-                        "slot" => site.Address < firstStart ? null : "native_entries.tsv slot is not below the first MAP entry",
-                        "thunk" => site.Address > firstStart && site.Address % 4 == 0 ? null : "native_entries.tsv thunk is not a 4-aligned address inside a MAP entry",
-                        _ => $"native_entries.tsv kind '{kind}' is not slot or thunk"
-                    };
-                    if (problem is null)
-                        evidence.Add($"{kind}: {entry.Note}");
-                    else
-                        problems.Add(problem);
-                }
-                else
-                {
-                    problems.Add("not a function start in MAP.txt");
-                }
+                problems.Add("not a function start in MAP.txt");
             }
             else
             {
@@ -146,7 +122,7 @@ public static class SitesChecker
             if (differences.TryGetValue(site.Address, out var messages))
                 problems.AddRange(messages);
             else
-                evidence.Add(site.IsHub ? $"= hub binding in {site.Source}" : "= macro");
+                evidence.Add(site.IsHub ? $"= hub binding in {site.Source}" : "= OPGA_PLATFORM");
 
             if (options.VaultDirectory is { } vault && site.Vault is { } page &&
                 !File.Exists(Path.Combine(vault, page.Replace('/', Path.DirectorySeparatorChar) + ".md")))
@@ -154,9 +130,6 @@ public static class SitesChecker
 
             rows.Add(new SiteCheckRow(site, problems, string.Join("; ", evidence)));
         }
-
-        foreach (var (address, entry) in nativeEntries.Where(pair => !usedEntries.Contains(pair.Key)).OrderBy(static pair => pair.Key))
-            global.Add($"{address:X8} native_entries.tsv entry with no OPGA-native site ({entry.Target})");
 
         return new SitesCheckResult(rows, global);
     }

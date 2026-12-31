@@ -1,11 +1,10 @@
 # Hook sites of One Piece Grand Adventure (GOQEAF): every address where host code meets a guest function
 # (docs/mod-system-design.md 9.1, row schema docs/mod-system-phase0.md section C).
 #
-# Phase 0: the translator reads this file and cross-checks it against the runtime's registration macros
-# (OPGA_PLATFORM and the old ones), so a change to one needs the other (tools/check-sites.mjs). A wrap row with
-# provider = "hub" has no macro: the Hook Hub binds it at run time (HookHub::AttachRuntime or BindSite in its
-# source). `translator emit-sites` compares
-# this file with what the macros declare and, with --merge, adds missing rows; it never rewrites the file.
+# The translator reads only this file (its view of host code); tools/check-sites.mjs compares every row with the
+# runtime sources, so a change to one needs the other. A platform row's provider is the OPGA_PLATFORM line on its
+# address (runtime/include/mods/site_adapter.h), which the generated site table links; a wrap row has
+# provider = "hub": the Hook Hub binds it at run time (HookHub::AttachRuntime or BindSite in its source).
 # kind: platform = SDK replacement (base = true keeps the translated body for its provider), wrap = game function
 # whose body stays. effects: "full" = complete guest context, or the register contract of a typed provider.
 schema = 1

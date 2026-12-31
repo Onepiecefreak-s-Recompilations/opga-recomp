@@ -1,36 +1,25 @@
 #pragma once
 
-// Base translations the runtime calls directly, named by PAL identity and resolved through the
-// function registry on first use.
+// Guest functions the runtime calls directly, named by PAL identity and resolved through the function registry on
+// first use.
 //   MKW_GUEST_FUNC(GGGGGGGG /*mkw:MMMMMMMM*/)(ctx);   (G = GOQEAF, M = MKWii)
-// A native registered with REGISTER_NATIVE_WRAPPER_AS calls through with MKW_GUEST_NEXT instead,
-// so a mod overlay at the same address still runs.
+// The call goes to the address's entry (GuestFunctions::Entry) without the dispatcher's register guards, so it is for
+// translated bodies; a provider that runs the body below its own site uses Sites::Base (mods/sites.h).
 
 #include "guest_abi/cpu_context.h"
 #include "guest_abi/guest_region.h"
 
 namespace GuestFunctions {
-using Entry = void (*)(CpuContext*);
+using EntryPoint = void (*)(CpuContext*);
 
-// The base translation at a guest address, also where a native or mod overrides it.
-Entry BaseTranslation(uint32_t address);
-
-// The translation a native wrapper sits on top of: the winning mod overlay, else the base
-// translation.
-Entry NextTranslation(uint32_t address);
+// The entry registered at a guest address once the mod system bound its sites (mods::Boot): the native of a site
+// there, else the translated body. A missing one ends the process.
+EntryPoint Entry(uint32_t address);
 } // namespace GuestFunctions
 
 #define MKW_GUEST_FUNC(pal)                                                                        \
     (*[] {                                                                                         \
-        static const ::GuestFunctions::Entry entry = ::GuestFunctions::BaseTranslation(MKW_GADDR(pal)); \
+        static const ::GuestFunctions::EntryPoint entry = ::GuestFunctions::Entry(MKW_GADDR(pal)); \
         return entry;                                                                              \
     }())
 
-// OPUA: a guest function the MKWii runtime called that has no OPUA counterpart yet (tools/rebind-runtime.mjs).
-#define OPGA_TODO_MKW_GUEST_FUNC(mkw)                                                                  (*[] {                                                                                                 static const ::GuestFunctions::Entry entry =                                                           ::GuestFunctions::BaseTranslation(::OpgaTodo::Address<0x##mkw##u>());                          return entry;                                                                                  }())
-
-#define MKW_GUEST_NEXT(pal)                                                                        \
-    (*[] {                                                                                         \
-        static const ::GuestFunctions::Entry entry = ::GuestFunctions::NextTranslation(MKW_GADDR(pal)); \
-        return entry;                                                                              \
-    }())

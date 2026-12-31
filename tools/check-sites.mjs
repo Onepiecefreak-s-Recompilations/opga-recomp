@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // Checks projects/<project>/sites.toml, the hook-site manifest of the mod system (docs/mod-system-design.md 9.1).
-// Replaces tools/check-bindings.mjs as the binding check of the gates (docs/mod-system-phase0.md step 4).
+// The binding check of the gates (docs/mod-system-phase0.md step 4; tools/m1-gate.mjs runs it).
 //
 //   node tools/check-sites.mjs [--project opga] [--list] [--ghidra] [--json]
 //
 // The checks run in the translator (`translator check-sites`, translator/src/Translator.Core/Sites/SitesChecker.cs).
-// Every row must sit on a MAP.txt function start whose name it carries (sdk.<name> / game.<name>), or, OPGA-native and
-// without mkw, on a native_entries.tsv slot / thunk; a row with mkw must match the MKWii symbol of that address by
-// name (projects/mkwii-reference/MAP.txt) or by a rebind_overrides.tsv line; every row must equal the registration
-// macro on its address (one per address, phase 0 cross-check); no thunk rows (phase 3), no effects = "eabi" yet,
-// wrap rows keep effects = "full", thread = "interrupt" only on platform rows, the cited vault page exists.
+// Every row must sit on a MAP.txt function start whose name it carries (sdk.<name> / game.<name>); a row with mkw must
+// match the MKWii symbol of that address by name (projects/mkwii-reference/MAP.txt) or by a rebind_overrides.tsv line;
+// a platform row must equal the OPGA_PLATFORM line on its address in runtime/src (provider, source, base, the effects
+// of the provider's definition; one per address), a wrap row must be provider = "hub" and bound by the Hook Hub in its
+// source; no thunk rows (phase 3), no effects = "eabi" yet, wrap rows keep effects = "full", thread = "interrupt" only
+// on platform rows, the cited vault page exists.
 //
 // --ghidra (opt-in): also asks the running Ghidra of project opga (GhidraMCP over HTTP, ports 8089-8104) that a
 // function starts at every row's address and, where Ghidra has a prototype and the row a typed signature, that the

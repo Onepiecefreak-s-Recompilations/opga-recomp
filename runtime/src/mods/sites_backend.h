@@ -13,7 +13,7 @@
 namespace mods::detail {
 
 struct SiteRegistryBackend {
-    // TranslatedFunctionRegistry::Register of a FunctionKind::Native entry, as REGISTER_NATIVE_FUNCTION makes it.
+    // TranslatedFunctionRegistry::Register of a FunctionKind::Native entry (the entry of its address).
     void (*registerNative)(uint32_t address, const char* name, void* entryPoint, SiteEntry invoker, bool fullFprMask);
     // The address of every FunctionKind::Native registration so far, one per registration (unsorted).
     std::vector<uint32_t> (*nativeAddresses)();

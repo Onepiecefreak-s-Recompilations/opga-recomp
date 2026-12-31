@@ -4,11 +4,8 @@
 
 #include <bit>
 
-// Keep the production loaders and metadata writers, without a guest dispatch registry.
-#undef PPC_NATIVE_OVERRIDE
-#undef PPC_NATIVE_OVERRIDE_VOID
-#define PPC_NATIVE_OVERRIDE(...)
-#define PPC_NATIVE_OVERRIDE_VOID(...)
+// Keep the production loaders and metadata writers, without a guest dispatch registry (their OPGA_PLATFORM lines
+// only add providers to the site layer, which the fixture never freezes).
 #include "../src/hle/gx/gx_utils.cpp"
 #include "../src/hle/gx/gx_objects.cpp"
 #include "../src/hle/gx/gx_texture.cpp"

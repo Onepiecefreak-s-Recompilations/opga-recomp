@@ -14,9 +14,9 @@ public sealed record SitesTableFile(string RelativePath, string Content, bool Co
 /// <list type="bullet">
 /// <item><c>sites/sites.h</c>: <c>extern const mods::Site mods::site::&lt;identifier&gt;</c> for every row;</item>
 /// <item><c>sites/sites_table.cpp</c>: the rows, the wrap slots, the <c>WrapEntry</c> of every <c>provider = "hub"</c>
-/// row, and a reference to <c>opga_platform_0x&lt;address&gt;</c> for every platform row its source registers with
-/// <c>OPGA_PLATFORM</c> / <c>OPGA_PLATFORM_BASE</c>, so a missing or second provider fails the link (correction B4).
-/// Rows still on an old registration macro have no reference; they go with steps 6 and 11.</item>
+/// row, and a reference to <c>opga_platform_0x&lt;address&gt;</c> for every platform row, whose provider is an
+/// <c>OPGA_PLATFORM</c> / <c>OPGA_PLATFORM_BASE</c> line of its source, so a missing or second provider fails the link
+/// (correction B4).</item>
 /// </list>
 /// </summary>
 public static class SitesTableEmitter
@@ -26,20 +26,10 @@ public static class SitesTableEmitter
     public const string TablePath = Directory + "/sites_table.cpp";
 
     /// <summary>The two files for <paramref name="manifest"/>; <paramref name="manifestText"/> gives the digest.</summary>
-    public static IReadOnlyList<SitesTableFile> Render(SitesManifest manifest, RuntimeNativeIndex scan, string manifestText)
+    public static IReadOnlyList<SitesTableFile> Render(SitesManifest manifest, string manifestText)
     {
         var rows = manifest.Sites.OrderBy(static site => site.Address).ToArray();
-        var providers = scan.Registrations.Where(static registration => registration.IsSiteProvider)
-            .ToDictionary(static registration => registration.Address);
-        foreach (var (address, registration) in providers)
-        {
-            var row = manifest.Find(address);
-            if (row is null || row.Kind != SiteKind.Platform)
-            {
-                throw new InvalidDataException(
-                    $"{registration.SourceFile}: OPGA_PLATFORM(0x{address:X8}, {registration.Symbol}) is not on a platform row of sites.toml");
-            }
-        }
+        var providers = rows.Where(static row => row.Kind == SiteKind.Platform).ToDictionary(static row => row.Address);
         var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             manifestText.Replace("\r\n", "\n", StringComparison.Ordinal)))).ToLowerInvariant();
 

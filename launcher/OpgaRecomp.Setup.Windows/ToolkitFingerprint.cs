@@ -1,7 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using OpgaRecomp.Setup.Common;
 
 namespace OpgaRecomp.Setup.Windows;
@@ -14,10 +12,10 @@ namespace OpgaRecomp.Setup.Windows;
 internal static class ToolkitFingerprint
 {
     // Version salts: bump one to force every installation to rebuild what it covers.
-    // The translation identity covers runtime/src through the native index the translator extracts
-    // from it (runtime/native-index.json), whenever that index is current.
+    // The translation identity does not cover runtime/src: the translator reads only the project
+    // (projects/, its sites.toml included), never the runtime's sources (mod system phase 0, step 11).
     private const string Version = "opga-toolkit-compile-v1";
-    private const string TranslationVersion = "opga-toolkit-translation-v1";
+    private const string TranslationVersion = "opga-toolkit-translation-v2";
     private const string NativeToolchainVersion = "opga-toolkit-native-toolchain-v1";
     private const string PackageVersion = "opga-toolkit-package-v1";
     private const string RuntimeAssetsVersion = "opga-product-runtime-assets-v2";
@@ -28,10 +26,9 @@ internal static class ToolkitFingerprint
          ".cmake", ".txt", ".yml", ".yaml", ".toml", ".json", ".ps1", ".in", ".def", ".patch"];
 
     /// <summary>
-    /// Inputs that decide translator output: translator, translation project, the native override
-    /// registrations/effect contracts it extracts from runtime/src (see
-    /// <see cref="AddNativeRegistrations"/>), and the build script's translator command lines.
-    /// Unchanged means the completed base translation can be reused instead of re-run.
+    /// Inputs that decide translator output: translator, translation project (with the hook sites of
+    /// its sites.toml), and the build script's translator command lines. Unchanged means the
+    /// completed base translation can be reused instead of re-run.
     /// </summary>
     private static readonly string[] TranslationPrefixes =
     [
@@ -43,11 +40,6 @@ internal static class ToolkitFingerprint
     [
         InstalledLayout.WorkspaceEntryPrefix + "LocalBuild.ps1"
     ];
-
-    private const string NativeSourcePrefix = InstalledLayout.WorkspaceEntryPrefix + "runtime/src/";
-    private const string NativeIndexEntry = InstalledLayout.WorkspaceEntryPrefix + "runtime/native-index.json";
-    // The file set the translator's native index source digest covers.
-    private static readonly string[] NativeIndexSourceExtensions = [".cpp", ".h", ".hpp"];
 
     /// <summary>
     /// Inputs that make compiled objects unsafe to reuse: the compiler/CMake/Ninja toolchain, the
@@ -116,11 +108,9 @@ internal static class ToolkitFingerprint
         if (entries.Count == 0)
             throw new InvalidDataException($"No toolkit files were found under {root}; the installation is incomplete.");
 
-        var translation = SelectSubset(entries, TranslationPrefixes, TranslationFiles);
-        AddNativeRegistrations(translation, entries, root);
         return new ToolkitFingerprintComponents(
             BuildIdentity(Version, entries),
-            BuildIdentity(TranslationVersion, translation),
+            BuildIdentity(TranslationVersion, SelectSubset(entries, TranslationPrefixes, TranslationFiles)),
             BuildIdentity(NativeToolchainVersion,
                 SelectSubset(entries, NativeToolchainPrefixes, NativeToolchainFiles)));
     }
@@ -136,55 +126,6 @@ internal static class ToolkitFingerprint
                 subset[relative] = hash;
         }
         return subset;
-    }
-
-    /// <summary>
-    /// A native-index.json extracted from exactly the shipped runtime/src stands in for those
-    /// sources, minus its source digest, so a runtime change that leaves the registrations alone
-    /// keeps the base translation. A missing, unreadable or stale index keeps the sources instead.
-    /// </summary>
-    private static void AddNativeRegistrations(SortedDictionary<string, string> subset,
-        SortedDictionary<string, string> entries, string root)
-    {
-        var sources = entries.Where(entry => entry.Key.StartsWith(NativeSourcePrefix, StringComparison.Ordinal))
-            .ToList();
-        var registrations = TryHashCurrentNativeIndex(
-            Path.Combine(InstalledLayout.Workspace(root), "runtime", "native-index.json"), sources);
-        if (registrations is not null)
-        {
-            subset[NativeIndexEntry] = registrations;
-            return;
-        }
-        foreach (var (relative, hash) in sources) subset[relative] = hash;
-    }
-
-    private static string? TryHashCurrentNativeIndex(string path, List<KeyValuePair<string, string>> sources)
-    {
-        if (!File.Exists(path)) return null;
-        JsonObject? document;
-        try { document = JsonNode.Parse(File.ReadAllText(path)) as JsonObject; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return null;
-        }
-        if (document?["sourceDigest"] is not JsonValue recorded || !recorded.TryGetValue<string>(out var digest))
-            return null;
-
-        // Mirrors the translator's RuntimeNativeIndexFile.ComputeSourceDigest.
-        var manifest = new StringBuilder();
-        foreach (var (relative, hash) in sources)
-        {
-            if (!NativeIndexSourceExtensions.Any(extension =>
-                    relative.EndsWith(extension, StringComparison.OrdinalIgnoreCase)))
-                continue;
-            manifest.Append(hash).Append("  ").Append(relative, NativeSourcePrefix.Length,
-                relative.Length - NativeSourcePrefix.Length).Append('\n');
-        }
-        if (!digest.Equals(Sha256Hex(manifest.ToString()), StringComparison.OrdinalIgnoreCase))
-            return null;
-
-        document.Remove("sourceDigest");
-        return Sha256Hex(document.ToJsonString());
     }
 
     private static string Sha256Hex(string text) =>

@@ -13,15 +13,13 @@ public sealed record RuntimeNativeGuestEffectSet(
     IReadOnlySet<uint> ConservativeContracts);
 
 /// <summary>
-/// Builds architectural effect contracts for every literal native registration. Typed stubs
-/// derive their contract from the host signature; CpuContext natives are precise only when the
-/// whole body reduces to direct, constant-index member access, otherwise they get a full-context contract.
+/// Builds architectural effect contracts for every OPGA_PLATFORM provider of the runtime sources (check-sites compares
+/// them with the rows of sites.toml, <c>Sites.RuntimeSourceScan</c>). Typed providers derive their contract from
+/// the host signature; CpuContext providers are precise only when the whole body reduces to direct, constant-index
+/// member access, otherwise they get a full-context contract.
 /// </summary>
 public static class RuntimeNativeGuestEffectAnalyzer
 {
-    private static readonly Regex StubRegex = GeneratedMarkers.NativeOverrideSignaturePattern();
-    private static readonly Regex RegistrationRegex = GeneratedMarkers.NativeFunctionRegistrationPattern();
-    private static readonly Regex FatalRegex = GeneratedMarkers.FatalStubPattern();
     private static readonly Regex PlatformRegex = GeneratedMarkers.SitePlatformRegistrationPattern();
 
     public static RuntimeNativeGuestEffectSet AnalyzeDirectory(string directory)
@@ -37,31 +35,10 @@ public static class RuntimeNativeGuestEffectAnalyzer
         foreach (var sourceFile in sources)
         {
             var source = sourceFile.Content;
-            var stubAddresses = new HashSet<uint>();
-            foreach (Match match in StubRegex.Matches(source))
+            // OPGA_PLATFORM / OPGA_PLATFORM_BASE: the provider of a platform site of sites.toml.
+            foreach (Match match in PlatformRegex.Matches(source))
             {
                 var address = ParseAddress(match.Groups["address"].Value);
-                stubAddresses.Add(address);
-                var symbol = match.Groups["symbol"].Value;
-                var tail = match.Groups["tail"].Value;
-                var isVoid = match.Groups["void"].Success;
-                if (TryParseStubTail(tail, isVoid, out var returnType, out var arguments) &&
-                    TryAnalyzeRegisteredFunction(source, symbol, returnType, arguments, out var contract))
-                {
-                    Add(address, contract, !contract.HasFullSynchronizationFence);
-                }
-                else
-                {
-                    Add(address, CompleteContextContract(), false);
-                }
-            }
-
-            // OPGA_PLATFORM / OPGA_PLATFORM_BASE (the site layer's provider macro) read like REGISTER_NATIVE_FUNCTION.
-            foreach (Match match in RegistrationRegex.Matches(source).Concat(PlatformRegex.Matches(source)))
-            {
-                var address = ParseAddress(match.Groups["address"].Value);
-                if (stubAddresses.Contains(address))
-                    continue;
                 var symbol = match.Groups["symbol"].Value;
                 if (TryExtractFunction(source, symbol, out var definition) &&
                     TryAnalyzeRegisteredFunction(source, symbol, definition.ReturnRepresentation, definition.Arguments, out var contract))
@@ -73,9 +50,6 @@ public static class RuntimeNativeGuestEffectAnalyzer
                     Add(address, CompleteContextContract(), false);
                 }
             }
-
-            foreach (Match match in FatalRegex.Matches(source))
-                Add(ParseAddress(match.Groups["address"].Value), CompleteContextContract(), false);
         }
 
         return new RuntimeNativeGuestEffectSet(contracts, precise, conservative);
@@ -277,26 +251,6 @@ public static class RuntimeNativeGuestEffectAnalyzer
         return (true, false);
     }
 
-    internal static bool TryParseStubTail(string tail, bool isVoid, out string returnType, out string arguments)
-    {
-        returnType = "void";
-        arguments = string.Empty;
-        var cursor = 0;
-        if (!isVoid)
-        {
-            var comma = FindTopLevelComma(tail, cursor);
-            if (comma < 0) return false;
-            returnType = tail[..comma].Trim();
-            cursor = comma + 1;
-        }
-        while (cursor < tail.Length && char.IsWhiteSpace(tail[cursor])) ++cursor;
-        if (cursor >= tail.Length || tail[cursor] != '(') return false;
-        var close = FindMatching(tail, cursor, '(', ')');
-        if (close < 0) return false;
-        arguments = tail[(cursor + 1)..close];
-        return true;
-    }
-
     internal static bool TryExtractFunction(string source, string symbol, out FunctionDefinition definition)
     {
         var regex = new Regex($@"(?:extern\s+\""C\""\s+)?(?<return>[A-Za-z_][A-Za-z0-9_:<>\s*&]*?)\b{Regex.Escape(symbol)}\s*\((?<args>[^)]*)\)\s*(?:noexcept\s*)?\{{", RegexOptions.CultureInvariant);
@@ -341,18 +295,6 @@ public static class RuntimeNativeGuestEffectAnalyzer
             left.MayWriteLr || right.MayWriteLr,
             left.BoundaryFlags | right.BoundaryFlags,
             Array.Empty<uint>());
-
-    private static int FindTopLevelComma(string text, int start)
-    {
-        var depth = 0;
-        for (var index = start; index < text.Length; ++index)
-        {
-            if (text[index] is '(' or '[' or '<') ++depth;
-            else if (text[index] is ')' or ']' or '>') depth = Math.Max(0, depth - 1);
-            else if (text[index] == ',' && depth == 0) return index;
-        }
-        return -1;
-    }
 
     private static int FindMatching(string text, int open, char openChar, char closeChar)
     {

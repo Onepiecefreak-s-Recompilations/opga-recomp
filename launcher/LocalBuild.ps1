@@ -194,8 +194,7 @@ try {
 
         Invoke-Checked $translator @(
             'emit-build-shards', '--project', $project, '--base-metadata', $metadata,
-            '--base-functions-dir', $functions,
-            '--native-source-dir', (Join-Path $Workspace 'runtime\src'), '--out', $shards
+            '--base-functions-dir', $functions, '--out', $shards
         ) 'Preparing local native build shards' -StepId 'emit-build-shards' `
             -TimeoutSeconds $translatorTimeoutSeconds
 

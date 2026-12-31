@@ -12,7 +12,7 @@ public sealed class RuntimeNativeGuestEffectAnalyzerTests
     {
         using var fixture = new SourceFixture("""
             extern "C" uint32_t Plain(uint32_t first, float second) { return first; }
-            PPC_NATIVE_OVERRIDE(80001234, Plain, uint32_t, (uint32_t first, float second), (first, second));
+            OPGA_PLATFORM(0x80001234, Plain);
             """);
 
         var effects = RuntimeNativeGuestEffectAnalyzer.AnalyzeDirectory(fixture.Directory);
@@ -33,7 +33,7 @@ public sealed class RuntimeNativeGuestEffectAnalyzerTests
                 const auto b = ctx->gpr[4];
                 ctx->gpr[6] = a + b;
             }
-            REGISTER_NATIVE_FUNCTION(0x80005678, Matrix);
+            OPGA_PLATFORM(0x80005678, Matrix);
             """);
 
         var contract = RuntimeNativeGuestEffectAnalyzer.AnalyzeDirectory(fixture.Directory).Contracts[0x80005678u];
@@ -49,7 +49,7 @@ public sealed class RuntimeNativeGuestEffectAnalyzerTests
             extern "C" void Sleep(CpuContext* ctx) {
                 Fiber::YieldToScheduler(ctx);
             }
-            REGISTER_NATIVE_FUNCTION(0x80009ABC, Sleep);
+            OPGA_PLATFORM(0x80009ABC, Sleep);
             """);
 
         var contract = RuntimeNativeGuestEffectAnalyzer.AnalyzeDirectory(fixture.Directory).Contracts[0x80009ABCu];
@@ -62,7 +62,7 @@ public sealed class RuntimeNativeGuestEffectAnalyzerTests
     [Fact]
     public void TypedStubReachingForAmbientContextIsAFullFence()
     {
-        // A typed stub's contract comes from its host signature alone. This one
+        // A typed provider's contract comes from its host signature alone. This one
         // is shaped exactly like 0x801AAD7C (__OSGetSystemTime): declared to
         // return a single uint32_t, but it publishes a 64-bit result by storing
         // r3 and r4 through the ambient context. Deriving "writes r3" from the
@@ -76,7 +76,7 @@ public sealed class RuntimeNativeGuestEffectAnalyzerTests
                 }
                 return static_cast<uint32_t>(now >> 32);
             }
-            PPC_NATIVE_OVERRIDE(801AAD7C, GetSystemTime, uint32_t, (uint32_t low, uint32_t high), (low, high));
+            OPGA_PLATFORM(0x801AAD7C, GetSystemTime);
             """);
 
         var effects = RuntimeNativeGuestEffectAnalyzer.AnalyzeDirectory(fixture.Directory);

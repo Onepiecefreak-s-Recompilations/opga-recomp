@@ -26,11 +26,9 @@ translation:
   allow_unsupported_instructions: false
 
 runtime:
-  # Hook sites (docs/mod-system-design.md 9.1). Phase 0: cross-checked against the registration macros under
-  # native_registration_root until those are ported (docs/mod-system-phase0.md steps 3 and 11).
+  # Hook sites (docs/mod-system-design.md 9.1, docs/mod-system-phase0.md section C): the translator's only view of
+  # host code. tools/check-sites.mjs compares them with the runtime sources.
   sites: projects/opga/sites.toml
-  native_registration_root: runtime/src
-  native_abi_directories: []
 
 output:
   root: generated

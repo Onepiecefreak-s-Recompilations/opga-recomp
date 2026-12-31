@@ -37,21 +37,8 @@ extern "C" void OS_HLE_BeginDeferredGuestCallbacks();
 extern "C" void OS_HLE_EndDeferredGuestCallbacks();
 
 
-// Defines and registers a faithful native reimplementation that REPLACES the translated function
-// at a PPC address (not a stub; genuine not-yet-implemented entries live in hle/gx/gx_fatal_stubs.cpp
-// and abort). The translator regex-parses these macro names to skip that address at build time, so
-// renaming requires updating Translator.Cli/Program.cs, RuntimeNativeGuestEffectAnalyzer.cs,
-// TranslatedBuildShardEmitter.cs and RuntimeNativeFunctionAbiProvider.cs together.
-
-// addr_hex is the PAL address (see guest_abi/guest_region.h). The translator reads arg_list as
-// the guest ABI, so the unused wrapper keeps it checked against the implementation.
-#define PPC_NATIVE_OVERRIDE(addr_hex, name, ret_type, arg_list, call_list) \
-    [[maybe_unused]] static ret_type native_signature_##addr_hex arg_list { return name call_list; } \
-    REGISTER_NATIVE_FUNCTION(0x##addr_hex, name)
-
-#define PPC_NATIVE_OVERRIDE_VOID(addr_hex, name, arg_list, call_list) \
-    [[maybe_unused]] static void native_signature_##addr_hex arg_list { name call_list; } \
-    REGISTER_NATIVE_FUNCTION(0x##addr_hex, name)
+// A native reimplementation of a guest function is the provider of its sites.toml row: an OPGA_PLATFORM line
+// (mods/site_adapter.h, through abi_bridge.h), one per address.
 
 // OPUA port marker (see guest_abi/guest_region.h)
 #ifndef OPGA_UNBOUND

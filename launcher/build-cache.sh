@@ -64,41 +64,17 @@ opga_digest_path() {
     fi
 }
 
-# Same digest as the translator's RuntimeNativeIndexFile.ComputeSourceDigest. $1 = runtime/src.
-opga_native_source_digest() {
-    (
-        cd "$1" || exit 1
-        find . -type f \( -iname '*.cpp' -o -iname '*.h' -o -iname '*.hpp' \) -print0 | LC_ALL=C sort -z |
-            xargs -0 "${opga_sha256_cmd[@]}" /dev/null
-    ) | grep -v '  /dev/null$' | sed 's|  \./|  |' | opga_sha256
-}
-
-# The native registrations the translator reads from runtime/src. A current native-index.json
-# stands in for the sources (minus its source digest), so runtime edits that leave the
-# registrations alone keep the translation; a missing or stale index falls back to the sources.
-# $1 = workspace.
-opga_native_index_identity() {
-    local index="$1/runtime/native-index.json" recorded
-    recorded=$(opga_read_identity "$index" sourceDigest)
-    if [[ -n "$recorded" && -d "$1/runtime/src" && "$recorded" == "$(opga_native_source_digest "$1/runtime/src")" ]]; then
-        printf 'native-index %s\n' "$(grep -v '^[[:space:]]*"sourceDigest"[[:space:]]*:' "$index" | opga_sha256)"
-    else
-        opga_digest_tree "$1" runtime/src
-    fi
-}
-
-# Everything the translation depends on: the game's main.dol, the project, native registrations,
-# the translator itself and the build script that drives it.
+# Everything the translation depends on: the game's main.dol, the project (its sites.toml is the
+# translator's only view of the runtime), the translator itself and the build script that drives it.
 # $1 = workspace, $2 = translator file or directory, $3 = build script.
 opga_translation_identity() {
     local workspace=$1 translator=$2 script=$3
     {
-        printf 'opga-translation-v1\n'
+        printf 'opga-translation-v2\n'
         printf 'dol %s\n' "$(opga_digest_path "$workspace/Assets/main.dol")"
         printf 'translator %s\n' "$(opga_digest_path "$translator")"
         printf 'script %s\n' "$(opga_digest_path "$script")"
         opga_digest_tree "$workspace" projects
-        opga_native_index_identity "$workspace"
     } | opga_sha256
 }
 

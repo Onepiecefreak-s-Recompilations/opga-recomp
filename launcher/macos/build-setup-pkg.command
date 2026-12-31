@@ -168,12 +168,6 @@ done
 find "$resources/workspace" -name .git -prune -exec rm -rf {} +
 find "$resources/workspace" \( -name bin -o -name obj \) -type d -path '*/translator/*' -prune -exec rm -rf {} +
 rm -rf "$resources/workspace/runtime/build"
-# The translation identity (build-cache.sh) covers the runtime's native registrations through this
-# index, so it is extracted from exactly the packaged runtime sources.
-if [[ "$host_arch" == arm64 ]]; then host_translator=$translator_arm64; else host_translator=$translator_x86_64; fi
-"$host_translator" emit-native-index --native-source-dir "$resources/workspace/runtime/src" \
-    --out "$resources/workspace/runtime/native-index.json" || fail 'the runtime native index could not be extracted'
-[[ -f "$resources/workspace/runtime/native-index.json" ]] || fail 'the runtime native index was not written'
 mkdir -p "$resources/workspace/launcher/macos"
 copy_clean "$workspace/launcher/Directory.Build.props" "$resources/workspace/launcher/Directory.Build.props"
 copy_clean "$workspace/launcher/local-build-macos.command" "$resources/workspace/launcher/local-build-macos.command"

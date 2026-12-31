@@ -307,7 +307,7 @@ translator generate-data-init --project "$project"
 
 log_step emit-build-shards "Preparing local native build shards"
 translator emit-build-shards --project "$project" --base-metadata "$metadata" \
-    --base-functions-dir "$functions" --native-source-dir "$workspace/runtime/src" --out "$shards"
+    --base-functions-dir "$functions" --out "$shards"
 
 # ---------------------------------------------------------------------------
 # Native configure + build.

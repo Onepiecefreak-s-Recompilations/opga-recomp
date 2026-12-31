@@ -1,6 +1,6 @@
-// The site layer's view of the function registry (mods/sites_backend.h): entries are registered exactly as
-// REGISTER_NATIVE_FUNCTION's AbiTrampoline registers them (FunctionKind::Native, the registry's default priority,
-// dynamically dispatchable; f14-f31 guarded for providers that take the guest context, as abi_bridge.h does).
+// The site layer's view of the function registry (mods/sites_backend.h): a site's entry is a FunctionKind::Native
+// registration, dynamically dispatchable, with f14-f31 guarded for providers that take the guest context (a typed
+// provider cannot write them).
 #include "mods/sites_backend.h"
 
 #include "abi_bridge.h"
@@ -17,8 +17,6 @@ void SitesRegisterNative(uint32_t address, const char* name, void* entryPoint, m
     TranslatedFunctionInfo info;
     info.address = address;
     info.name = name != nullptr ? name : "";
-    info.moduleId = 0;
-    info.priority = 0;
     info.nonvolatileFprWriteMask = fullFprMask ? kPpcAllNonvolatileFprMask : 0u;
     info.entryPoint = entryPoint;
     info.rawCpuInvoker = invoker;

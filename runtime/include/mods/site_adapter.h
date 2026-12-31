@@ -5,13 +5,13 @@
 //   OPGA_PLATFORM(0xADDRESS, fn)       the provider of a platform site whose guest body is dropped;
 //   OPGA_PLATFORM_BASE(0xADDRESS, fn)  the provider of a platform site with base = true (it may call Sites::Base).
 //
-// `fn` is a typed provider (arguments from r3.. / f1.., result to r3 / f1, as PPC_NATIVE_OVERRIDE) or takes the
-// guest context (`void fn(CpuContext*)`, as REGISTER_NATIVE_FUNCTION). The line defines the object
-// `opga_platform_0xADDRESS`, which the generated site table links, so a provider without its sites.toml row, or a
-// second provider on one address, fails the link; write the address as 0x and eight upper-case hex digits (the
-// translator rejects any other spelling). The translator reads these lines like the old registration macros
-// (translator/src/Translator.Core/GeneratedMarkers.cs). The expansion needs abi_bridge.h (AbiRawCpuThunk), which
-// includes this header.
+// `fn` is a typed provider (arguments from r3.. / f1.., result to r3 / f1; abi_bridge.h AbiCall) or takes the guest
+// context (`void fn(CpuContext*)`). The line defines the object `opga_platform_0xADDRESS`, which the generated site
+// table links for the platform row at that address, so a row without its provider fails the link, and a provider
+// without its row or a second one on an address fails the link or Sites::Freeze; write the address as 0x and eight
+// upper-case hex digits (check-sites rejects any other spelling). check-sites reads these lines to compare them with
+// the rows (translator/src/Translator.Core/GeneratedMarkers.cs); the translation itself reads only sites.toml. The
+// expansion needs abi_bridge.h (AbiRawCpuThunk), which includes this header.
 //
 // The generated table (sites_table.cpp) also uses WrapEntry<index>: the registered entry of a wrap / thunk site, which
 // calls the slot Sites::Freeze fixed for it.

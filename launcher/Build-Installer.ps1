@@ -259,7 +259,6 @@ Copy-Directory $auroraSource $stagedAurora
 # Source trees can contain ignored developer build output. It is never a release input.
 foreach ($developerOutput in @(
     (Join-Path $workspace 'runtime\build'),
-    (Join-Path $workspace 'runtime\native-index.json'),
     (Join-Path $stagedAurora 'build')
 )) {
     if (Test-Path -LiteralPath $developerOutput) { Remove-Item -LiteralPath $developerOutput -Recurse -Force }
@@ -281,13 +280,6 @@ foreach ($name in $requiredDependencies) { Copy-Directory (Join-Path $dependency
 Remove-OpgaUnusedDependencyFiles (Join-Path $workspace 'Dependencies')
 Remove-OpgaDependencySources (Join-Path $workspace 'Dependencies')
 
-# The translation identity covers the runtime's native registrations through this index (see
-# ToolkitFingerprint), so it is extracted from exactly the staged runtime sources.
-$nativeIndex = Join-Path $workspace 'runtime\native-index.json'
-# The payload has no game inputs, so the project file (which validates them) cannot be loaded here.
-& $translator emit-native-index --native-source-dir (Join-Path $workspace 'runtime\src') --out $nativeIndex
-if ($LASTEXITCODE -ne 0) { throw "Native index extraction failed with exit code $LASTEXITCODE." }
-Assert-File $nativeIndex 'Runtime native index'
 # A staged runtime that fingerprints differently from the shipped archive would make every
 # installation silently compile the runtime from source.
 $stagedRuntimeFingerprint = Get-RuntimeSourceFingerprint (Join-Path $workspace 'runtime')

@@ -47,8 +47,12 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Check HLE bindings against the function map
-        run: node tools/check-bindings.mjs
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Check the hook sites against the function map and the runtime sources
+        run: node tools/check-sites.mjs
 
       # Commits made on Windows (core.fileMode=false) store new scripts as 100644. The release jobs
       # run them directly, so a missing executable bit only surfaces as "Permission denied" at tag time.

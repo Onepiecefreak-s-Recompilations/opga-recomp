@@ -28,7 +28,7 @@ struct Registration {
 };
 
 std::vector<Registration> g_registered;
-std::vector<uint32_t> g_macroNatives;  // natives the old macros registered
+std::vector<uint32_t> g_macroNatives;  // natives registered outside the site layer
 bool g_finalized = false;
 std::vector<std::string> g_log;
 
@@ -80,7 +80,8 @@ const mods::PlatformProvider kProvider{0x80001000u, "ProviderFunction", reinterp
 const mods::PlatformProvider kStrayProvider{0x80005000u, "Stray", reinterpret_cast<void*>(&ProviderFunction),
                                             &ProviderInvoke, false, false, "sites_tests.cpp"};
 
-// 0: platform, base = true, OPGA_PLATFORM provider; 1: wrap on an old macro; 2: hub wrap (attached);
+// 0: platform, base = true, OPGA_PLATFORM provider; 1: a non-hub wrap row (its native registered outside the site
+// layer); 2: hub wrap (attached);
 // 3: hub wrap (not attached).
 const mods::Site kPlatform{0x80001000u, 0, "sdk.Platform", "sdk_Platform", mods::SiteKind::Platform,
                            mods::SiteThread::Game, true, false, "ProviderFunction", "hle/os/x.cpp", "raw", &kProvider,
@@ -186,7 +187,7 @@ void FreezeErrors() {
     Check(Throws([] { mods::Sites::Freeze(); }, "has no sites.toml row"), "an OPGA_PLATFORM line without its row");
 
     Reset();
-    g_macroNatives.push_back(0x80003000u);  // an old macro still registers a hub site
+    g_macroNatives.push_back(0x80003000u);  // something else registers a native at a hub site
     Check(Throws([] { mods::Sites::Freeze(); }, "2 natives are registered at 0x80003000"),
           "a second native on one address");
 

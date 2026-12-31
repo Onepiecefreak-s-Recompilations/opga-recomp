@@ -143,7 +143,7 @@ else
 fi
 step generate-data-init 'Generating local game data initialization'; translator generate-data-init --project "$project"
 step emit-build-shards 'Preparing native build shards'
-translator emit-build-shards --project "$project" --base-metadata "$metadata" --base-functions-dir "$functions" --native-source-dir "$workspace/runtime/src" --out "$shards"
+translator emit-build-shards --project "$project" --base-metadata "$metadata" --base-functions-dir "$functions" --out "$shards"
 
 toolchain_provenance="$native_build/toolchain-provenance.json"
 toolchain_fingerprint=$(printf '%s\n' "$(opga_toolchain_identity "$workspace" "$cc_bin" "$cxx_bin" "$cmake_bin" "$ninja_bin")" "$cc_bin" "$cxx_bin" | opga_sha256)

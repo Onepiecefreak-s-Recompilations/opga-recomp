@@ -27,44 +27,19 @@ std::optional<TranslatedFunctionInfo> FindNearestTranslatedFunction(uint32_t add
 // This enables stack trace symbolication for translated functions.
 std::optional<TranslatedFunctionInfo> FindTranslatedFunctionByHostAddress(uintptr_t hostAddr);
 
-// For the site layer (runtime/src/mods/sites_registry.cpp): the base translation at an address, or null (where
-// GuestFunctions::BaseTranslation ends the process), and the address of every FunctionKind::Native registration.
+// For the site layer (runtime/src/mods/sites_registry.cpp): the base translation at an address, or null, and the
+// address of every FunctionKind::Native registration.
 void (*FindBaseTranslation(uint32_t address))(CpuContext*);
 std::vector<uint32_t> NativeRegistrationAddresses();
 
+// The argument marshalling of a typed provider (OPGA_PLATFORM, mods/site_adapter.h): its arguments come from r3..r10
+// (then the caller's stack, sp + 8 on) and f1..f13, its result goes to r3 or f1.
 template <typename Signature>
-class AbiTrampoline;
+struct AbiCall;
 
 template <typename Ret, typename... Args>
-class AbiTrampoline<Ret(Args...)> {
-public:
+struct AbiCall<Ret(Args...)> {
     using TargetFn = Ret (*)(Args...);
-
-    AbiTrampoline(uint32_t address,
-                  const char* name,
-                  TargetFn target,
-                  FunctionKind kind = FunctionKind::BaseTranslated,
-                  bool preservesNonvolatileFprs = false,
-                  uint32_t nonvolatileFprWriteMask = kPpcAllNonvolatileFprMask,
-                  uint32_t priority = 0,
-                  uint64_t moduleId = 0,
-                  void (*rawCpuInvoker)(CpuContext*) = nullptr,
-                  bool mustRemainDynamicallyDispatchable = true)
-    {
-        TranslatedFunctionInfo info;
-        info.address = address;
-        info.name = name ? name : "";
-        info.moduleId = moduleId;
-        info.priority = priority;
-        const bool effectivePreservesNonvolatileFprs =
-            preservesNonvolatileFprs || kind == FunctionKind::Native;
-        info.nonvolatileFprWriteMask = effectivePreservesNonvolatileFprs ? 0 : (nonvolatileFprWriteMask & kPpcAllNonvolatileFprMask);
-        info.entryPoint = reinterpret_cast<void*>(target);
-        info.rawCpuInvoker = rawCpuInvoker;
-        info.mustRemainDynamicallyDispatchable = mustRemainDynamicallyDispatchable;
-        info.kind = kind;
-        TranslatedFunctionRegistry::Register(std::move(info));
-    }
 
     static std::tuple<Args...> BuildArgs(CpuContext* cpu) {
         size_t gprIndex = 0;
@@ -127,67 +102,11 @@ struct AbiRawCpuThunk {
         if constexpr (std::is_invocable_v<decltype(Target), CpuContext*>) {
             (void)Target(cpu);
         } else {
-            AbiTrampoline<std::remove_pointer_t<decltype(Target)>>::InvokeCpu(Target, cpu);
+            AbiCall<std::remove_pointer_t<decltype(Target)>>::InvokeCpu(Target, cpu);
         }
     }
 };
 
-template <typename Ret>
-class AbiTrampoline<Ret(CpuContext*)> {
-public:
-    using TargetFn = Ret (*)(CpuContext*);
-
-    AbiTrampoline(uint32_t address,
-                  const char* name,
-                  TargetFn target,
-                  FunctionKind kind = FunctionKind::BaseTranslated,
-                  bool preservesNonvolatileFprs = false,
-                  uint32_t nonvolatileFprWriteMask = kPpcAllNonvolatileFprMask,
-                  uint32_t priority = 0,
-                  uint64_t moduleId = 0,
-                  void (*rawCpuInvoker)(CpuContext*) = nullptr,
-                  bool mustRemainDynamicallyDispatchable = true)
-    {
-        TranslatedFunctionInfo info;
-        info.address = address;
-        info.name = name ? name : "";
-        info.moduleId = moduleId;
-        info.priority = priority;
-        // Deliberately *not* mirroring the typed specialization's
-        // `|| kind == FunctionKind::Native`. A CpuContext* native receives the
-        // whole guest register file and can legitimately write f14-f31 through
-        // it, so it stays conservative until the individual address has been
-        // measured clean and its registration opts out below.
-        info.nonvolatileFprWriteMask = preservesNonvolatileFprs ? 0 : (nonvolatileFprWriteMask & kPpcAllNonvolatileFprMask);
-        info.entryPoint = reinterpret_cast<void*>(target);
-        info.rawCpuInvoker = rawCpuInvoker ? rawCpuInvoker : reinterpret_cast<void (*)(CpuContext*)>(target);
-        info.mustRemainDynamicallyDispatchable = mustRemainDynamicallyDispatchable;
-        info.kind = kind;
-        TranslatedFunctionRegistry::Register(std::move(info));
-    }
-};
-
-#define MKW_DETAIL_CAT(a, b) a##b
-#define MKW_DETAIL_MAKE_UNIQUE(a, b) MKW_DETAIL_CAT(a, b)
-
-// Hand-written registration macros, given the PAL address. Generated code never registers
-// per function; every translated function reaches the registry via the bulk
-// BulkTranslatedFunctionRecord tables in the translator's *_registration TUs.
-#define REGISTER_TRANSLATED_FUNCTION(address, fn) \
-    static AbiTrampoline<decltype(fn)> MKW_DETAIL_MAKE_UNIQUE(_abi_trampoline_, __COUNTER__)(address, #fn, fn, FunctionKind::BaseTranslated, false, kPpcAllNonvolatileFprMask, 0, 0, nullptr, KnownTranslatedCpuCall<address>::kMustRemainDynamicallyDispatchable)
-
-#define REGISTER_NATIVE_FUNCTION(address, fn) \
-    static AbiTrampoline<decltype(fn)> MKW_DETAIL_MAKE_UNIQUE(_abi_native_trampoline_, __COUNTER__)(address, #fn, fn, FunctionKind::Native, false, kPpcAllNonvolatileFprMask, 0, 0, &AbiRawCpuThunk<&fn>::Invoke)
-
-#define REGISTER_NATIVE_FUNCTION_AS(address, fn, pretty_name) \
-    static AbiTrampoline<decltype(fn)> MKW_DETAIL_MAKE_UNIQUE(_abi_native_trampoline_named_, __COUNTER__)(address, pretty_name, fn, FunctionKind::Native, false, kPpcAllNonvolatileFprMask, 0, 0, &AbiRawCpuThunk<&fn>::Invoke)
-
-// A native that calls through with MKW_GUEST_NEXT, so a mod overlay at its address still runs.
-#define REGISTER_NATIVE_WRAPPER_AS(address, fn, pretty_name) REGISTER_NATIVE_FUNCTION_AS(address, fn, pretty_name)
-
-// A native that deliberately takes over its address from any mod overlay there.
-#define REGISTER_NATIVE_REPLACEMENT_AS(address, fn, pretty_name) REGISTER_NATIVE_FUNCTION_AS(address, fn, pretty_name)
-
-// The site layer's provider macros OPGA_PLATFORM / OPGA_PLATFORM_BASE, which replace the ones above (mod system
-// phase 0, steps 5-6).
+// The provider macros of platform sites, OPGA_PLATFORM / OPGA_PLATFORM_BASE (the site layer, mods/sites.h). Host code
+// is registered at a guest address only through a sites.toml row: those providers, or the Hook Hub on a wrap site.
 #include "mods/site_adapter.h"

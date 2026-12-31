@@ -28,10 +28,8 @@ public sealed class TranslatedBuildShardEmitterTests
     {
         var root = Path.Combine(Path.GetTempPath(), $"translator-build-shards-{Guid.NewGuid():N}");
         var functions = Path.Combine(root, "functions");
-        var native = Path.Combine(root, "runtime", "src");
         var output = Path.Combine(root, "out");
         Directory.CreateDirectory(functions);
-        Directory.CreateDirectory(native);
         try
         {
             const string caller = """
@@ -46,7 +44,7 @@ public sealed class TranslatedBuildShardEmitterTests
                 extern "C" void func_80002000(CpuContext*) {}
                 // RECOMP_REGISTRATION base 0x80002000 func_80002000 preserves=true fpr_mask=0x00000000
                 """;
-            const string runtimeOverridden = """
+            const string baseKept = """
                 #include "abi_bridge.h"
                 extern "C" void func_80003000(CpuContext*) {}
                 // RECOMP_REGISTRATION base 0x80003000 func_80003000 preserves=true fpr_mask=0x00000000
@@ -58,32 +56,30 @@ public sealed class TranslatedBuildShardEmitterTests
                 """;
             Write(Path.Combine(functions, "func_80001000.cpp"), caller);
             Write(Path.Combine(functions, "func_80002000.cpp"), target);
-            Write(Path.Combine(functions, "func_80003000.cpp"), runtimeOverridden);
+            Write(Path.Combine(functions, "func_80003000.cpp"), baseKept);
             Write(Path.Combine(functions, "func_80004000.cpp"), nativeOverridden);
-            Write(Path.Combine(native, "override.cpp"),
-                "REGISTER_TRANSLATED_FUNCTION(0x80003000, RuntimeOverride_80003000);\n" +
-                "REGISTER_NATIVE_FUNCTION(0x80004000, NativeOverride_80004000);\n");
 
             var metadataPath = Path.Combine(root, "base_output.json");
             BaseTranslationOutputMetadataFile.WriteIfChangedAtomic(metadataPath,
                 BaseTranslationOutputMetadata.Create([
                     Metadata("func_80001000.cpp", 0x80001000u, caller),
                     Metadata("func_80002000.cpp", 0x80002000u, target),
-                    Metadata("func_80003000.cpp", 0x80003000u, runtimeOverridden),
+                    Metadata("func_80003000.cpp", 0x80003000u, baseKept),
                     Metadata("func_80004000.cpp", 0x80004000u, nativeOverridden)
                 ], TranslationQualityMetadata.Clean, "identity"));
 
+            // 0x80003000 is a platform site with base = true (its provider may run the body), 0x80004000 one without.
             var options = new TranslatedBuildShardOptions(
-                metadataPath, functions, output, native,
+                metadataPath, functions, output, Sites((0x80003000, true), (0x80004000, false)),
                 BaseShardCount: 2, RegistrationShardCount: 1);
             var first = TranslatedBuildShardEmitter.Emit(options);
             Assert.Equal(4, first.BaseFunctionCount);
-            Assert.Equal(2, first.ActiveBaseFunctionCount);
+            Assert.Equal(3, first.ActiveBaseFunctionCount);
             Assert.Equal(2, first.BaseShardCount);
 
             var cmake = File.ReadAllText(first.CMakeManifestPath);
-            Assert.Contains("set(MKW_BASE_FUNCTION_COUNT 2)", cmake);
-            Assert.Contains("set(MKW_SHARED_BASE_FUNCTION_COUNT 2)", cmake);
+            Assert.Contains("set(MKW_BASE_FUNCTION_COUNT 3)", cmake);
+            Assert.Contains("set(MKW_SHARED_BASE_FUNCTION_COUNT 3)", cmake);
             Assert.Contains("set(MKW_PROFILE_SENSITIVE_CALLER_COUNT 0)", cmake);
             Assert.Contains("set(MKW_BASE_PORTABLE_SENSITIVE_SHARDS\n)", cmake.ReplaceLineEndings("\n"));
             Assert.DoesNotContain("MKW_RETRO", cmake);
@@ -102,21 +98,22 @@ public sealed class TranslatedBuildShardEmitterTests
 
             var registration = File.ReadAllText(
                 Directory.GetFiles(Path.Combine(output, "base_registration"), "*.cpp").Single());
-            Assert.Contains("{0x80001000u, \"func_80001000\", &func_80001000, FunctionKind::BaseTranslated, true, 0x00000000u, 0u, 0ull, false},", registration);
-            Assert.DoesNotContain("ModTranslated", registration);
+            Assert.Contains("{0x80001000u, \"func_80001000\", &func_80001000, FunctionKind::BaseTranslated, true, 0x00000000u, false},", registration);
+            // A site's body is registered but stays dynamically dispatched: the runtime registers the site's native over it.
+            Assert.Contains("{0x80003000u, \"func_80003000\", &func_80003000, FunctionKind::BaseTranslated, true, 0x00000000u, true},", registration);
 
             var baseDispatch = Directory.GetFiles(Path.Combine(output, "base_dispatch"), "*.cpp").Single();
             var baseDispatchText = File.ReadAllText(baseDispatch);
             Assert.Contains("const StaticIndirectDispatchSegment kSegments[256]", baseDispatchText);
             Assert.Contains("{0x80001000u, &func_80001000, 0x00000000u, false}", baseDispatchText);
             Assert.Contains("{0x80002000u, &func_80002000, 0x00000000u, false}", baseDispatchText);
-            Assert.Contains("{0x80003000u, &RuntimeOverride_80003000, 0xFFFFC000u, false}", baseDispatchText);
+            Assert.DoesNotContain("0x80003000u", baseDispatchText);
             Assert.DoesNotContain("0x80004000u", baseDispatchText);
 
-            // A function claimed by a native registration is excluded from the
+            // The body of a platform site without base = true is excluded from the
             // translated graph entirely rather than emitted and then overridden.
             Assert.DoesNotContain(
-                "func_80003000",
+                "func_80004000",
                 Directory.GetFiles(output, "*.cpp", SearchOption.AllDirectories)
                     .Select(File.ReadAllText)
                     .Aggregate(string.Concat));
@@ -138,14 +135,12 @@ public sealed class TranslatedBuildShardEmitterTests
     {
         var root = Path.Combine(Path.GetTempPath(), $"translator-same-tu-calls-{Guid.NewGuid():N}");
         var functions = Path.Combine(root, "functions");
-        var native = Path.Combine(root, "runtime", "src");
         var output = Path.Combine(root, "out");
         Directory.CreateDirectory(functions);
-        Directory.CreateDirectory(native);
         try
         {
             // 0x80001000 shares a shard with both of its targets: 0x80002000 preserves
-            // every nonvolatile FPR, 0x80003000 writes one, and 0x80004000 is native.
+            // every nonvolatile FPR, 0x80003000 writes one, and 0x80004000 is a site.
             const string commonCaller = """
                 #include "abi_bridge.h"
                 extern "C" void func_80001000(CpuContext* ctx) {
@@ -174,9 +169,6 @@ public sealed class TranslatedBuildShardEmitterTests
             Write(Path.Combine(functions, "func_80002000.cpp"), invariantTarget);
             Write(Path.Combine(functions, "func_80003000.cpp"), fprWritingTarget);
             Write(Path.Combine(functions, "func_80004000.cpp"), nativeTarget);
-            // An alias registration keeps the translation but makes the native the winner.
-            Write(Path.Combine(native, "natives.cpp"),
-                "REGISTER_NATIVE_FUNCTION_AS(0x80004000, Native_80004000, \"native\");\n");
 
             var metadataPath = Path.Combine(root, "base_output.json");
             BaseTranslationOutputMetadataFile.WriteIfChangedAtomic(metadataPath,
@@ -187,8 +179,9 @@ public sealed class TranslatedBuildShardEmitterTests
                     Metadata("func_80004000.cpp", 0x80004000u, nativeTarget)
                 ], TranslationQualityMetadata.Clean, "identity"));
 
+            // A site that keeps its body (base = true, or a wrap site): the translation stays, the native is the entry.
             var options = new TranslatedBuildShardOptions(
-                metadataPath, functions, output, native,
+                metadataPath, functions, output, Sites((0x80004000, true)),
                 BaseShardCount: 1, RegistrationShardCount: 1);
             TranslatedBuildShardEmitter.Emit(options);
 
@@ -199,11 +192,11 @@ public sealed class TranslatedBuildShardEmitterTests
             Assert.Contains("MKW_STATIC_TRANSLATED_CALL(0x80002000u, func_80002000, ctx);", commonShard);
             // A nonvolatile-FPR writer keeps the generic dynamically guarded call.
             Assert.Contains("InvokeDirectCpu<0x80003000u>(ctx);", commonShard);
-            // So does a call whose runtime winner is a native.
+            // So does a call to a site, whose entry is a native.
             Assert.Contains("InvokeDirectCpu<0x80004000u>(ctx);", commonShard);
             var registration = File.ReadAllText(
                 Directory.GetFiles(Path.Combine(output, "base_registration"), "*.cpp").Single());
-            Assert.Contains("{0x80004000u, \"func_80004000\", &func_80004000, FunctionKind::BaseTranslated, true, 0x00000000u, 0u, 0ull, true},", registration);
+            Assert.Contains("{0x80004000u, \"func_80004000\", &func_80004000, FunctionKind::BaseTranslated, true, 0x00000000u, true},", registration);
 
             // The lowering choice participates in shard identity, so a rebuild is
             // byte-identical and file identities are stable.
@@ -224,10 +217,8 @@ public sealed class TranslatedBuildShardEmitterTests
     {
         var root = Path.Combine(Path.GetTempPath(), $"translator-frozen-shards-{Guid.NewGuid():N}");
         var functions = Path.Combine(root, "functions");
-        var native = Path.Combine(root, "runtime", "src");
         var output = Path.Combine(root, "out");
         Directory.CreateDirectory(functions);
-        Directory.CreateDirectory(native);
         try
         {
             // Six equally weighted functions pack 3/3 across two
@@ -263,7 +254,7 @@ public sealed class TranslatedBuildShardEmitterTests
                     .ToArray();
 
             var options = new TranslatedBuildShardOptions(
-                metadataPath, functions, output, native,
+                metadataPath, functions, output, Sites(),
                 BaseShardCount: 2, RegistrationShardCount: 1);
 
             WriteInputs("");
@@ -308,61 +299,14 @@ public sealed class TranslatedBuildShardEmitterTests
         }
     }
 
-    [Fact]
-    public void LoadedNativeIndexEmitsTheSameGraphAsAScan()
-    {
-        var root = Path.Combine(Path.GetTempPath(), $"translator-native-index-shards-{Guid.NewGuid():N}");
-        var functions = Path.Combine(root, "functions");
-        var native = Path.Combine(root, "runtime", "src");
-        var output = Path.Combine(root, "out");
-        Directory.CreateDirectory(functions);
-        try
-        {
-            var sources = new Dictionary<uint, string>();
-            foreach (var address in new[] { 0x80001000u, 0x80003000u, 0x80004000u })
-            {
-                sources[address] = $$"""
-                    #include "abi_bridge.h"
-                    extern "C" void func_{{address:X8}}(CpuContext*) {}
-                    // RECOMP_REGISTRATION base 0x{{address:X8}} func_{{address:X8}} preserves=true fpr_mask=0x00000000
-                    """;
-                Write(Path.Combine(functions, $"func_{address:X8}.cpp"), sources[address]);
-            }
-            Write(Path.Combine(native, "hle", "override.cpp"),
-                "REGISTER_TRANSLATED_FUNCTION(0x80003000, RuntimeOverride_80003000);\n" +
-                "REGISTER_NATIVE_FUNCTION(0x80004000, NativeOverride_80004000);\n");
-            var metadataPath = Path.Combine(root, "base_output.json");
-            BaseTranslationOutputMetadataFile.WriteIfChangedAtomic(metadataPath,
-                BaseTranslationOutputMetadata.Create(
-                    sources.Select(item => Metadata($"func_{item.Key:X8}.cpp", item.Key, item.Value)).ToList(),
-                    TranslationQualityMetadata.Clean, "identity"));
-
-            var indexPath = Path.Combine(root, "runtime", RuntimeNativeIndexFile.DefaultFileName);
-            var scanned = RuntimeNativeIndexBuilder.Resolve(native, indexPath);
-            TranslatedBuildShardEmitter.Emit(new TranslatedBuildShardOptions(
-                metadataPath, functions, output, native, BaseShardCount: 2,
-                RegistrationShardCount: 1, NativeIndex: scanned));
-            var expected = Snapshot(output);
-            Assert.Contains(expected.Values, static text => text.Contains("RuntimeOverride_80003000"));
-
-            RuntimeNativeIndexFile.Write(indexPath, scanned, RuntimeNativeIndexFile.ComputeSourceDigest(native));
-            Directory.Delete(native, recursive: true);
-            Directory.Delete(output, recursive: true);
-            var loaded = RuntimeNativeIndexBuilder.Resolve(native, indexPath);
-            TranslatedBuildShardEmitter.Emit(new TranslatedBuildShardOptions(
-                metadataPath, functions, output, native, BaseShardCount: 2,
-                RegistrationShardCount: 1, NativeIndex: loaded));
-            Assert.Equal(expected, Snapshot(output));
-        }
-        finally
-        {
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
-        }
-
-        static SortedDictionary<string, string> Snapshot(string directory) =>
-            new(Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
-                .ToDictionary(path => Path.GetRelativePath(directory, path), File.ReadAllText), StringComparer.Ordinal);
-    }
+    // The rows of a sites.toml with one platform row per address (base = true keeps the translated body).
+    private static Translator.Core.Sites.SiteIndex Sites(params (uint Address, bool Base)[] platformRows) =>
+        Translator.Core.Sites.SiteIndex.From(new Translator.Core.Sites.SitesManifest(
+            Translator.Core.Sites.SitesManifest.CurrentSchema,
+            platformRows.Select(static row => new Translator.Core.Sites.SiteRow(
+                row.Address, $"sdk.F{row.Address:X8}", Translator.Core.Sites.SiteKind.Platform, $"P_{row.Address:X8}",
+                "hle/x.cpp", "raw", Translator.Core.Sites.SiteEffects.Full, row.Base, null,
+                Translator.Core.Sites.SiteThread.Game, [], null)).ToArray()));
 
     private static BaseTranslationFunctionMetadata Metadata(string path, uint address, string content)
     {

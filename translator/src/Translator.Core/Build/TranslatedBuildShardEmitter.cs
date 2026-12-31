@@ -7,14 +7,15 @@ using Translator.Core.Loading;
 
 namespace Translator.Core.Build;
 
+/// <param name="SiteRows">The rows of sites.toml: their addresses stay dynamically dispatched (the runtime registers a
+/// native there), and a platform row without <c>base = true</c> drops its translated body.</param>
 public sealed record TranslatedBuildShardOptions(
     string BaseMetadataPath,
     string BaseFunctionsDirectory,
     string OutputDirectory,
-    string NativeSourceDirectory,
+    Sites.SiteIndex SiteRows,
     int BaseShardCount = 72,
     int RegistrationShardCount = 16,
-    RuntimeNativeIndex? NativeIndex = null,
     IReadOnlyList<Sites.SitesTableFile>? SiteTable = null);
 
 /// <summary>
@@ -69,18 +70,8 @@ public static partial class TranslatedBuildShardEmitter
         public required IReadOnlyList<uint> DirectCalls { get; init; }
         public required long CompileCostWeight { get; init; }
         public string? SourceText { get; init; }
-        public bool ExcludedByNativeOverride { get; set; }
+        public bool ExcludedBySite { get; set; }
     }
-
-    private sealed record NativeOverrideSets(
-        IReadOnlySet<uint> Winners,
-        IReadOnlySet<uint> TranslationExclusions,
-        IReadOnlyDictionary<uint, RawTranslatedOverride> RawTranslatedOverrides);
-
-    private sealed record RawTranslatedOverride(
-        string Symbol,
-        bool PreservesNonvolatileFprs,
-        uint NonvolatileFprWriteMask);
 
     private sealed record Trait(
         bool Available,
@@ -124,37 +115,32 @@ public static partial class TranslatedBuildShardEmitter
                 : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(options.BaseMetadataPath))!, metadata.SourceBundlePath);
             baseSourceBundle = TranslationSourceBundle.Read(bundlePath);
         }
-        var nativeOverrides = ReadNativeOverrides(options.NativeSourceDirectory, options.NativeIndex);
+        var siteAddresses = options.SiteRows.Bindings.Select(static binding => binding.Address).ToHashSet();
+        var droppedBodies = options.SiteRows.Bindings
+            .Where(static binding => binding.ExcludesBaseTranslation)
+            .Select(static binding => binding.Address)
+            .ToHashSet();
         var baseRecords = ReadBaseFunctions(metadata, options.BaseFunctionsDirectory, baseSourceBundle);
         foreach (var record in baseRecords)
         {
-            record.ExcludedByNativeOverride = nativeOverrides.TranslationExclusions.Contains(record.Address);
+            record.ExcludedBySite = droppedBodies.Contains(record.Address);
         }
 
-        var activeBase = baseRecords.Where(static record => !record.ExcludedByNativeOverride).ToArray();
+        var activeBase = baseRecords.Where(static record => !record.ExcludedBySite).ToArray();
         var baseTraits = activeBase.ToDictionary(
             static record => record.Address,
             record =>
             {
-                var nativeWinner = nativeOverrides.Winners.Contains(record.Address);
+                // A site's entry is the native the runtime registers there (its provider or its hub entry).
+                var site = siteAddresses.Contains(record.Address);
                 return new Trait(
-                Available: !nativeWinner,
+                Available: !site,
                 record.PreservesNonvolatileFprs,
                 record.NonvolatileFprWriteMask,
-                MustRemainDynamicallyDispatchable: nativeWinner,
-                WinnerSymbol: nativeWinner ? null : record.Symbol,
-                WinnerKind: nativeWinner ? "native" : "base");
+                MustRemainDynamicallyDispatchable: site,
+                WinnerSymbol: site ? null : record.Symbol,
+                WinnerKind: site ? "native" : "base");
             });
-        foreach (var (address, rawOverride) in nativeOverrides.RawTranslatedOverrides)
-        {
-            baseTraits[address] = new Trait(
-                Available: true,
-                rawOverride.PreservesNonvolatileFprs,
-                rawOverride.NonvolatileFprWriteMask,
-                MustRemainDynamicallyDispatchable: false,
-                rawOverride.Symbol,
-                WinnerKind: "base");
-        }
 
         // base_common is weighted-sequential, so one function's weight changing would shift every
         // downstream cut point and rename every shard after it. Freezing cut points in an emitted
@@ -212,8 +198,6 @@ public static partial class TranslatedBuildShardEmitter
         }
         if (!Directory.Exists(options.BaseFunctionsDirectory))
             throw new DirectoryNotFoundException(options.BaseFunctionsDirectory);
-        if (options.NativeIndex is null && !Directory.Exists(options.NativeSourceDirectory))
-            throw new DirectoryNotFoundException(options.NativeSourceDirectory);
         if (options.BaseShardCount < 1 || options.RegistrationShardCount < 1)
         {
             throw new ArgumentOutOfRangeException(nameof(options), "Shard counts must be positive.");
@@ -321,31 +305,6 @@ public static partial class TranslatedBuildShardEmitter
             match.Groups["symbol"].Value,
             bool.Parse(match.Groups["preserves"].Value),
             ParseHexUInt32(match.Groups["mask"].Value));
-    }
-
-    private static NativeOverrideSets ReadNativeOverrides(
-        string directory,
-        RuntimeNativeIndex? index = null)
-    {
-        var registrations = (index ?? RuntimeNativeIndexBuilder.Build(directory)).Registrations;
-        var winners = registrations.Select(static registration => registration.Address).ToHashSet();
-        var exclusions = registrations
-            .Where(static registration => registration.ExcludesBaseTranslation)
-            .Select(static registration => registration.Address)
-            .ToHashSet();
-        // REGISTER_TRANSLATED_FUNCTION carries no FPR metadata, so a hand-written
-        // runtime override stays fully conservative: assume it may write every
-        // nonvolatile FPR.
-        var rawTranslatedOverrides = registrations
-            .Where(static registration => registration.IsTranslatedOverride)
-            .GroupBy(static registration => registration.Address)
-            .ToDictionary(
-                static group => group.Key,
-                static group => new RawTranslatedOverride(
-                    group.First().Symbol,
-                    PreservesNonvolatileFprs: false,
-                    NonvolatileFprWriteMask: uint.MaxValue));
-        return new NativeOverrideSets(winners, exclusions, rawTranslatedOverrides);
     }
 
     private static string BuildTraitsHeader(
@@ -691,9 +650,8 @@ public static partial class TranslatedBuildShardEmitter
             foreach (var record in group.OrderBy(static record => record.Address))
             {
                 var dynamic = traits.TryGetValue(record.Address, out var trait) && trait.MustRemainDynamicallyDispatchable;
-                // A base translation registers with priority 0 and module id 0.
                 source.AppendLine(
-                    $"    {{0x{record.Address:X8}u, \"{Escape(record.Name)}\", &{record.Symbol}, FunctionKind::BaseTranslated, {Bool(record.PreservesNonvolatileFprs)}, 0x{record.NonvolatileFprWriteMask:X8}u, 0u, 0ull, {Bool(dynamic)}}},");
+                    $"    {{0x{record.Address:X8}u, \"{Escape(record.Name)}\", &{record.Symbol}, FunctionKind::BaseTranslated, {Bool(record.PreservesNonvolatileFprs)}, 0x{record.NonvolatileFprWriteMask:X8}u, {Bool(dynamic)}}},");
             }
             source.AppendLine("};");
             source.AppendLine("const BulkTranslatedFunctionRegistrar kRegistrar(kRecords, std::size(kRecords));");

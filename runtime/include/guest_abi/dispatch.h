@@ -20,22 +20,18 @@ inline void InvokeIndirectCpu(uint32_t target, CpuContext* ctx);
 // Persistent per-thread CPU context used across translated function calls.
 CpuContext& GetPersistentCpuContext();
 
+// What is registered at a guest address: the translated body, and at most one native over it (a site of sites.toml,
+// registered by the site layer, mods/sites.h). The native is the address's entry.
 enum class FunctionKind : uint8_t {
     BaseTranslated = 0,
-    ModTranslated = 1,
-    Native = 2,
+    Native = 1,
 };
 
 inline constexpr uint32_t kPpcAllNonvolatileFprMask = 0xffffc000u;
-inline constexpr uint32_t kBaseTranslatedFunctionPriority = 0;
-inline constexpr uint32_t kModTranslatedFunctionPriorityBase = 100;
-inline constexpr uint32_t kNativeFunctionPriority = 10000;
 
 struct TranslatedFunctionInfo {
     uint32_t address = 0;
     const char* name = "";
-    uint64_t moduleId = 0;
-    uint32_t priority = 0;
     uint32_t nonvolatileFprWriteMask = kPpcAllNonvolatileFprMask;
     void* entryPoint = nullptr; // Raw typed function pointer for indirect-call resolution
     void (*rawCpuInvoker)(CpuContext*) = nullptr;
@@ -374,8 +370,6 @@ struct BulkTranslatedFunctionRecord {
     FunctionKind kind;
     bool preservesNonvolatileFprs;
     uint32_t nonvolatileFprWriteMask;
-    uint32_t priority;
-    uint64_t moduleId;
     bool mustRemainDynamicallyDispatchable;
 };
 

@@ -98,9 +98,6 @@ translation:
   function_map:
     path: synthetic-functions.txt
   allow_unsupported_instructions: false
-runtime:
-  native_abi_directories: []
-  native_registration_root: runtime/src
 output:
   root: generated
 "@)

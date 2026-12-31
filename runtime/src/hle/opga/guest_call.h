@@ -7,7 +7,6 @@
 #pragma once
 
 #include "abi_bridge.h"
-#include "guest_function_imports.h"
 #include "memory.h"
 
 #include <cstdint>
@@ -37,17 +36,6 @@ inline uint32_t Call(const CpuContext& caller, uint32_t address, std::initialize
     for (double d : fargs) c.fpr[f++].d = d;
     CpuContextScope scope(&c);
     InvokeIndirectCpu(address, &c);
-    return c.gpr[3];
-}
-
-// The base translation of `address`, bypassing a native registered at the same address (for a wrapper calling
-// the function it wraps). Arguments as Call.
-inline uint32_t CallBase(const CpuContext& caller, uint32_t address, std::initializer_list<uint32_t> args = {}) {
-    CpuContext c = MakeCallContext(caller);
-    uint32_t r = 3;
-    for (uint32_t a : args) c.gpr[r++] = a;
-    CpuContextScope scope(&c);
-    GuestFunctions::BaseTranslation(address)(&c);
     return c.gpr[3];
 }
 

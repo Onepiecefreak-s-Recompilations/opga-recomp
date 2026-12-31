@@ -129,7 +129,7 @@ void Sites::Attach(const Site& site, SiteEntry handler, const char* handlerName)
     }
     if (!row.hub) {
         SiteBootError("Attach(" + SiteLabel(row) + "): its provider is '" + row.provider +
-                      "', a registration macro; only provider = \"hub\" rows are attached at run time");
+                      "'; only provider = \"hub\" rows are attached at run time");
     }
     SiteAttachment& slot = state.attachments[row.index];
     if (slot.handler != nullptr) {

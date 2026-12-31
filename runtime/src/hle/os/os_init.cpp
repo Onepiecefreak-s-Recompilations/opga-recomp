@@ -160,8 +160,8 @@ OPGA_PLATFORM(0x801F5F84 /*mkw:801A04A0*/, OS____PSInit_801a04a0);
 // PPC SPR (Special Purpose Register) access stubs; these registers don't exist on x86 so
 // each one just logs and no-ops.
 
-// Each PPC_NATIVE_OVERRIDE_VOID line stays written out per stub (not looped) because the
-// translator text-scans them to decide which addresses to skip translating.
+// Each OPGA_PLATFORM line stays written out per stub (not looped): it is the provider of one sites.toml row, which the
+// generated site table links by its address.
 #define PPC_SPR_STUB_BODY(name, message) \
     extern "C" void name() { RT_LOG(RT_TAG_OS) << message << std::endl; }
 

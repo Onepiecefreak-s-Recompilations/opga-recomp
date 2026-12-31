@@ -1,18 +1,16 @@
-using Translator.Core;
 using Translator.Core.Sites;
 
 namespace Translator.Tests;
 
 /// <summary>
-/// Mod system phase 0, step 5: the translator's side of the runtime site layer. OPGA_PLATFORM and Sites::Attach in
-/// the scan, <c>provider = "hub"</c> rows in the cross-check, the site identifiers, the generated site table and
-/// emit-sites as a diff that never rewrites hand-written rows.
+/// Mod system phase 0: the translator's side of the runtime site layer. The rows as the translation's only view of host
+/// code (step 11), check-sites' scan of the runtime sources (OPGA_PLATFORM lines, provider effects, hub bindings) and
+/// its differences, the site identifiers and the generated site table.
 /// </summary>
 public sealed class SiteLayerTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"opga-site-layer-{Guid.NewGuid():N}");
     private readonly string _sources;
-    private readonly string _map;
 
     private const string Manifest = """
         schema = 1
@@ -71,8 +69,6 @@ public sealed class SiteLayerTests : IDisposable
                 Sites::Attach(site::game_KSBattleMenu__OpenPortraits, &OpgaPictures_Open, "OpgaPictures_Open");
             }
             """);
-        _map = Path.Combine(_root, "MAP.txt");
-        File.WriteAllText(_map, "80000010 OSGetTime\n80000014 OSFatal\n80000020 g_KSBattleMenu__OpenPortraits\n");
     }
 
     public void Dispose()
@@ -82,101 +78,160 @@ public sealed class SiteLayerTests : IDisposable
     }
 
     [Fact]
-    public void TheScanReadsOpgaPlatformAndSitesAttach()
+    public void TheIndexIsTheRows()
     {
-        var scan = RuntimeNativeIndexBuilder.Build(_sources);
+        // The translation reads only sites.toml: every row is a binding, a platform row without base = true drops
+        // its body, and the effects are the rows'.
+        var index = SiteIndex.From(SitesManifest.Parse(Manifest));
+        Assert.Equal(
+            [new SiteBinding(0x80000010, "OS_Time", "hle/os/os.cpp", ExcludesBaseTranslation: true, IsPlatform: true),
+             new SiteBinding(0x80000014, "OS_Fatal", "hle/os/os.cpp", ExcludesBaseTranslation: false, IsPlatform: true),
+             new SiteBinding(0x80000020, "hub", "hle/opga/menu_pictures.cpp", ExcludesBaseTranslation: false, IsPlatform: false)],
+            index.Bindings);
+        Assert.Equal([0x80000010u, 0x80000014u, 0x80000020u], index.Effects.Select(static entry => entry.Address));
+        Assert.All(index.Effects, static entry => Assert.False(entry.IsPrecise));
+        Assert.Equal(3, index.ToGuestEffectSet().ConservativeContracts.Count);
+    }
 
-        var time = Assert.Single(scan.Registrations, static registration => registration.Address == 0x80000010);
-        Assert.Equal(new RuntimeNativeRegistration(0x80000010, "OS_Time", "hle/os/os.cpp", false, true, IsSiteProvider: true), time);
-        var fatal = Assert.Single(scan.Registrations, static registration => registration.Address == 0x80000014);
-        Assert.False(fatal.ExcludesBaseTranslation);
-        Assert.True(fatal.IsSiteProvider);
-        Assert.Equal(2, scan.Registrations.Length);
+    [Fact]
+    public void ThunkAndEabiRowsAreNotTranslatedYet()
+    {
+        var manifest = SitesManifest.Parse("""
+            schema = 1
+            [[site]]
+            address = 0x81FFC000
+            name = "thunk.pool"
+            kind = "thunk"
+            signature = "raw"
+            [[site]]
+            address = 0x80000010
+            name = "sdk.A"
+            kind = "platform"
+            provider = "A"
+            source = "a.cpp"
+            signature = "raw"
+            effects = "eabi"
+            """);
+        var error = Assert.Throws<InvalidDataException>(() => SiteIndex.From(manifest));
+        Assert.Contains("0x81FFC000 thunk.pool: thunk sites need mod RAM (phase 3)", error.Message);
+        Assert.Contains("0x80000010 sdk.A: effects = \"eabi\" is not supported", error.Message);
+    }
 
-        // Effects as REGISTER_NATIVE_FUNCTION's: a CpuContext* provider that passes the context on is "full".
+    [Fact]
+    public void TheScanReadsOpgaPlatformAndTheHubBindings()
+    {
+        var scan = RuntimeSourceScan.Build(_sources);
+
+        Assert.Equal(
+            [new PlatformRegistration(0x80000010, "OS_Time", "hle/os/os.cpp", KeepsBase: false),
+             new PlatformRegistration(0x80000014, "OS_Fatal", "hle/os/os.cpp", KeepsBase: true)],
+            scan.Registrations);
+
+        // A CpuContext* provider that passes the context on is "full".
         Assert.Equal(SiteEffects.Full, SiteEffects.FromContract(
             Assert.Single(scan.Effects, static entry => entry.Address == 0x80000010).Contract, false));
         Assert.False(Assert.Single(scan.Effects, static entry => entry.Address == 0x80000014).IsPrecise);
 
-        // A typed provider is analyzed from its definition, as REGISTER_NATIVE_FUNCTION's are.
+        // A typed provider is analyzed from its definition.
         File.WriteAllText(Path.Combine(_sources, "hle", "os", "typed.cpp"), """
             uint32_t OS_Typed(uint32_t low) { return low; }
             OPGA_PLATFORM(0x80000030, OS_Typed);
             """);
-        File.WriteAllText(Path.Combine(_sources, "hle", "os", "typed_old.cpp"), """
-            uint32_t OS_TypedOld(uint32_t low) { return low; }
-            REGISTER_NATIVE_FUNCTION(0x80000034, OS_TypedOld);
-            """);
-        var typed = RuntimeNativeIndexBuilder.Build(_sources).Effects;
-        var platformEffects = Assert.Single(typed, static entry => entry.Address == 0x80000030);
-        var macroEffects = Assert.Single(typed, static entry => entry.Address == 0x80000034);
-        Assert.True(platformEffects.IsPrecise);
-        Assert.True(SiteEffects.ContractsEqual(macroEffects.Contract, platformEffects.Contract));
+        var typed = Assert.Single(RuntimeSourceScan.Build(_sources).Effects, static entry => entry.Address == 0x80000030);
+        Assert.True(typed.IsPrecise);
+        Assert.Equal(1u << 3, typed.Contract.GprReadBeforeWriteMask);
         File.Delete(Path.Combine(_sources, "hle", "os", "typed.cpp"));
-        File.Delete(Path.Combine(_sources, "hle", "os", "typed_old.cpp"));
 
         Assert.Equal([new RuntimeSiteAttachment("game_KSBattleMenu__OpenPortraits", "hle/opga/menu_pictures.cpp")],
-            scan.SiteAttachments);
-
-        // The cached form keeps both facts.
-        var path = Path.Combine(_root, "native-index.json");
-        RuntimeNativeIndexFile.Write(path, scan, "digest");
-        Assert.True(RuntimeNativeIndexFile.TryLoad(path, "digest", out var loaded, out var reason), reason);
-        Assert.Equal(scan.Registrations, loaded.Registrations);
-        Assert.Equal(scan.SiteAttachments, loaded.SiteAttachments);
+            scan.Attachments);
+        Assert.Empty(scan.Differences(SitesManifest.Parse(Manifest)));
     }
 
     [Fact]
     public void AnOpgaPlatformAddressMustBeUpperCaseHex()
     {
         File.AppendAllText(Path.Combine(_sources, "hle", "os", "os.cpp"), "\nOPGA_PLATFORM(0x8000001c, OS_Time);\n");
-        var error = Assert.Throws<InvalidDataException>(() => RuntimeNativeIndexBuilder.Build(_sources));
+        var error = Assert.Throws<InvalidDataException>(() => RuntimeSourceScan.Build(_sources));
         Assert.Contains("OPGA_PLATFORM(0x8000001c, OS_Time)", error.Message);
     }
 
     [Fact]
-    public void AHubRowNeedsSitesAttachAndNoMacro()
+    public void EveryDifferenceNamesItsRow()
     {
         var manifest = SitesManifest.Parse(Manifest);
-        var scan = RuntimeNativeIndexBuilder.Build(_sources);
-        Assert.Empty(SitesNativeIndex.CrossCheck(manifest, scan));
+        static SitesManifest Edit(SitesManifest manifest, uint address, Func<SiteRow, SiteRow?> edit) =>
+            manifest with
+            {
+                Sites = manifest.Sites.Select(site => site.Address == address ? edit(site) : site)
+                    .Where(static site => site is not null).Select(static site => site!).ToArray()
+            };
+        var edited = Edit(manifest, 0x80000010, static site => site with { Provider = "OS_Other", Source = "hle/os/other.cpp" });
+        edited = Edit(edited, 0x80000014, static site => site with
+        {
+            Base = false,
+            Effects = SiteEffects.FromContract(new Translator.Core.Analysis.GuestAbiContract(8, 8, 8, 0, 0, 0, 0, 0, false,
+                false, false, false, false, false, Translator.Core.Analysis.GuestCallBoundaryFlags.None, Array.Empty<uint>()), true)
+        });
+        edited = edited with
+        {
+            Sites = [.. edited.Sites, new SiteRow(0x80000030, "sdk.Extra", SiteKind.Platform, "Extra", "hle/os/os.cpp", "raw",
+                SiteEffects.Full, false, null, SiteThread.Game, [], null, Line: 99)]
+        };
 
-        // The rows give the translator a native at the hub site, as the old wrapper macro did; the flags carry over.
-        var index = SitesNativeIndex.Resolve(manifest, scan, "sites.toml");
-        var hub = Assert.Single(index.Registrations, static registration => registration.Address == 0x80000020);
-        Assert.False(hub.ExcludesBaseTranslation);
-        Assert.True(Assert.Single(index.Registrations, static registration => registration.Address == 0x80000010).IsSiteProvider);
+        var problems = RuntimeSourceScan.Build(_sources).Differences(edited).Select(static difference => difference.Message).ToArray();
+        Assert.Contains(problems, static line => line.Contains("0x80000010 sdk.OSGetTime: provider 'OS_Other', the OPGA_PLATFORM line names 'OS_Time'"));
+        Assert.Contains(problems, static line => line.Contains("0x80000010 sdk.OSGetTime: source 'hle/os/other.cpp', the OPGA_PLATFORM line is in 'hle/os/os.cpp'"));
+        Assert.Contains(problems, static line => line.Contains("0x80000014 sdk.OSFatal: the provider is OPGA_PLATFORM_BASE (the guest body stays), the row has no base = true"));
+        Assert.Contains(problems, static line => line.Contains("0x80000014 sdk.OSFatal: effects { gpr_read = 0x8") && line.Contains("the provider's are \"full\""));
+        Assert.Contains(problems, static line => line == "sites.toml:99: 0x80000030 sdk.Extra: no OPGA_PLATFORM line in the runtime sources");
+        Assert.Equal(5, problems.Length);
 
-        // No Sites::Attach: an error.
+        // A line without a row, and two lines on one address.
+        File.AppendAllText(Path.Combine(_sources, "hle", "os", "os.cpp"), "\nOPGA_PLATFORM(0x80000040, OS_Time);\nOPGA_PLATFORM(0x80000014, OS_Time);\n");
+        problems = RuntimeSourceScan.Build(_sources).Differences(manifest).Select(static difference => difference.Message).ToArray();
+        Assert.Contains(problems, static line => line == "0x80000040 (hle/os/os.cpp OS_Time): an OPGA_PLATFORM line without a sites.toml row");
+        Assert.Contains(problems, static line => line.StartsWith("0x80000014: 2 OPGA_PLATFORM lines", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AHubRowNeedsAHubBindingInItsSource()
+    {
+        var manifest = SitesManifest.Parse(Manifest);
+
+        // No binding: an error.
         File.WriteAllText(Path.Combine(_sources, "hle", "opga", "menu_pictures.cpp"), "void Nothing() {}\n");
-        var bare = RuntimeNativeIndexBuilder.Build(_sources);
-        Assert.Contains(SitesNativeIndex.CrossCheck(manifest, bare), static line =>
-            line.Contains("0x80000020 game.KSBattleMenu::OpenPortraits: provider \"hub\", but no HookHub::AttachRuntime, HookHub::BindSite or Sites::Attach(mods::site::game_KSBattleMenu__OpenPortraits"));
+        Assert.Contains(RuntimeSourceScan.Build(_sources).Differences(manifest), static difference =>
+            difference.Message.Contains("0x80000020 game.KSBattleMenu::OpenPortraits: provider \"hub\", but no HookHub::AttachRuntime, HookHub::BindSite or Sites::Attach(mods::site::game_KSBattleMenu__OpenPortraits"));
 
-        // Attached from another file than the row's source.
+        // Bound from another file than the row's source.
         File.WriteAllText(Path.Combine(_sources, "hle", "opga", "other.cpp"),
             "void A() { Sites::Attach(site::game_KSBattleMenu__OpenPortraits, &B, \"B\"); }\n");
-        Assert.Contains(SitesNativeIndex.CrossCheck(manifest, RuntimeNativeIndexBuilder.Build(_sources)), static line =>
-            line.Contains("source 'hle/opga/menu_pictures.cpp', the hub binding of mods::site::game_KSBattleMenu__OpenPortraits is in 'hle/opga/other.cpp'"));
+        Assert.Contains(RuntimeSourceScan.Build(_sources).Differences(manifest), static difference =>
+            difference.Message.Contains("source 'hle/opga/menu_pictures.cpp', the hub binding of mods::site::game_KSBattleMenu__OpenPortraits is in 'hle/opga/other.cpp'"));
 
-        // A macro on a hub row, and an attachment of a row that is not hub or of no row at all.
+        // An OPGA_PLATFORM line on a wrap row, a wrap row that is not hub, and bindings of a row that is not hub or of
+        // no row at all.
         File.WriteAllText(Path.Combine(_sources, "hle", "opga", "menu_pictures.cpp"), """
             void Old(CpuContext* ctx) { Helper(ctx); }
-            REGISTER_NATIVE_WRAPPER_AS(0x80000020, Old, "Old");
+            OPGA_PLATFORM(0x80000020, Old);
             void A() { Sites::Attach(mods::site::sdk_OSFatal, &B, "B"); Sites::Attach(site::game_Nothing, &B, "B"); }
             """);
         File.Delete(Path.Combine(_sources, "hle", "opga", "other.cpp"));
-        var problems = SitesNativeIndex.CrossCheck(manifest, RuntimeNativeIndexBuilder.Build(_sources));
-        Assert.Contains(problems, static line => line.Contains("provider \"hub\" (attached at run time), but the runtime registers it with a macro (hle/opga/menu_pictures.cpp Old)"));
+        var problems = RuntimeSourceScan.Build(_sources).Differences(manifest).Select(static difference => difference.Message).ToArray();
+        Assert.Contains(problems, static line => line.Contains("0x80000020 game.KSBattleMenu::OpenPortraits: a wrap row, but the runtime has an OPGA_PLATFORM line for it (hle/opga/menu_pictures.cpp Old)"));
         Assert.Contains(problems, static line => line.Contains("0x80000014 sdk.OSFatal: hle/opga/menu_pictures.cpp binds it through the Hook Hub, but its provider is 'OS_Fatal'"));
         Assert.Contains(problems, static line => line == "hle/opga/menu_pictures.cpp: a hub binding of game_Nothing names no sites.toml row");
+        var notHub = SitesManifest.Parse(Manifest.Replace("provider  = \"hub\"", "provider  = \"Gone\"", StringComparison.Ordinal));
+        File.WriteAllText(Path.Combine(_sources, "hle", "opga", "menu_pictures.cpp"), "void Nothing() {}\n");
+        Assert.Contains(RuntimeSourceScan.Build(_sources).Differences(notHub), static difference =>
+            difference.Message.EndsWith("0x80000020 game.KSBattleMenu::OpenPortraits: a wrap row needs provider = \"hub\" (the Hook Hub binds it)", StringComparison.Ordinal));
     }
 
     [Fact]
     public void TheHookHubsBindingsAcceptAHubRow()
     {
-        // Step 7: an integrated fix binds its site with HookHub::AttachRuntime, a hook point group with
-        // HookHub::BindSite (possibly in another file than the row's source); the hub's own loop attaches *row.
+        // An integrated fix binds its site with HookHub::AttachRuntime, a hook point group with HookHub::BindSite
+        // (possibly in another file than the row's source); the hub's own loop attaches *row.
         File.WriteAllText(Path.Combine(_sources, "hle", "opga", "menu_pictures.cpp"), """
             void mods::integrated::AttachMenuPictures() {
                 HookHub::AttachRuntime(site::game_KSBattleMenu__OpenPortraits, &OpgaPictures_Open, "OpgaPictures_Open");
@@ -192,17 +247,17 @@ public sealed class SiteLayerTests : IDisposable
             void HookHub::AttachRuntime(const Site& site, SiteEntry handler, const char* name) {}
             void HookHub::Freeze() { for (const Site* row : rows) Sites::Attach(*row, top, name); }
             """);
-        var scan = RuntimeNativeIndexBuilder.Build(_sources);
+        var scan = RuntimeSourceScan.Build(_sources);
         Assert.Equal(
             [new RuntimeSiteAttachment("game_KSBattleMenu__OpenPortraits", "hle/opga/menu_pictures.cpp"),
              new RuntimeSiteAttachment("game_KSBattleMenu__OpenPortraits", "mods/points/menu.cpp")],
-            scan.SiteAttachments);
-        Assert.Empty(SitesNativeIndex.CrossCheck(SitesManifest.Parse(Manifest), scan));
+            scan.Attachments);
+        Assert.Empty(scan.Differences(SitesManifest.Parse(Manifest)));
 
         // Bound only from a file that is not the row's source: the row must name a file that binds it.
         File.WriteAllText(Path.Combine(_sources, "hle", "opga", "menu_pictures.cpp"), "void Nothing() {}\n");
-        Assert.Contains(SitesNativeIndex.CrossCheck(SitesManifest.Parse(Manifest), RuntimeNativeIndexBuilder.Build(_sources)),
-            static line => line.Contains("the hub binding of mods::site::game_KSBattleMenu__OpenPortraits is in 'mods/points/menu.cpp'"));
+        Assert.Contains(RuntimeSourceScan.Build(_sources).Differences(SitesManifest.Parse(Manifest)),
+            static difference => difference.Message.Contains("the hub binding of mods::site::game_KSBattleMenu__OpenPortraits is in 'mods/points/menu.cpp'"));
     }
 
     [Fact]
@@ -245,7 +300,7 @@ public sealed class SiteLayerTests : IDisposable
     public void TheSiteTableLinksOpgaPlatformProvidersAndHubEntries()
     {
         var manifest = SitesManifest.Parse(Manifest);
-        var files = SitesTableEmitter.Render(manifest, RuntimeNativeIndexBuilder.Build(_sources), Manifest);
+        var files = SitesTableEmitter.Render(manifest, Manifest);
 
         var header = Assert.Single(files, static file => file.RelativePath == "sites/sites.h");
         Assert.False(header.Compile);
@@ -256,6 +311,7 @@ public sealed class SiteLayerTests : IDisposable
         Assert.True(table.Compile);
         Assert.Contains("extern const ::mods::PlatformProvider opga_platform_0x80000010;", table.Content);
         Assert.Contains("extern const ::mods::PlatformProvider opga_platform_0x80000014;", table.Content);
+        Assert.DoesNotContain("opga_platform_0x80000020", table.Content);
         Assert.Contains(
             "const ::mods::Site sdk_OSFatal{0x80000014u, 1u, \"sdk.OSFatal\", \"sdk_OSFatal\", ::mods::SiteKind::Platform, " +
             "::mods::SiteThread::Game, true, false, \"OS_Fatal\", \"hle/os/os.cpp\", \"raw\", &::opga_platform_0x80000014, nullptr};",
@@ -267,53 +323,5 @@ public sealed class SiteLayerTests : IDisposable
             table.Content);
         Assert.Contains("::mods::SiteEntry opga_site_slots[3] = {};", table.Content);
         Assert.Contains("const ::mods::detail::SiteTableRegistrar kOpgaSiteTableRegistrar(&kOpgaSiteTable);", table.Content);
-
-        // A row still on an old macro is listed without a provider reference.
-        File.WriteAllText(Path.Combine(_sources, "hle", "os", "os.cpp"), """
-            void OS_Time(CpuContext* ctx) { Helper(ctx); }
-            void OS_Fatal(CpuContext* ctx) { Helper(ctx); }
-            REGISTER_NATIVE_FUNCTION(0x80000010, OS_Time);
-            REGISTER_NATIVE_WRAPPER_AS(0x80000014, OS_Fatal, "OS_Fatal");
-            """);
-        var old = SitesTableEmitter.Render(manifest, RuntimeNativeIndexBuilder.Build(_sources), Manifest)
-            .Single(static file => file.Compile).Content;
-        Assert.DoesNotContain("opga_platform_", old);
-    }
-
-    [Fact]
-    public void EmitSitesComparesAndMergesWithoutTouchingHandWrittenRows()
-    {
-        // CRLF whatever the checkout gives the raw string literal.
-        var text = Manifest.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n";
-        var current = SitesManifest.Parse(text);
-        var scanned = SitesGenerator.Generate(new SitesGeneratorOptions(_sources, _map, null));
-
-        // The hub row has no macro and is expected; the hand-written signature and users of the others may differ.
-        var diff = SitesGenerator.Diff(current, scanned);
-        Assert.True(diff.RowsAgree);
-        Assert.Equal(1, diff.Hub);
-        Assert.Empty(diff.Missing);
-
-        // A macro the file lacks is reported, and --merge adds just that row, in address order.
-        File.AppendAllText(Path.Combine(_sources, "hle", "os", "os.cpp"), "\nvoid OS_Tick(CpuContext* ctx) { Helper(ctx); }\nOPGA_PLATFORM(0x80000018, OS_Tick);\n");
-        File.WriteAllText(_map, File.ReadAllText(_map) + "80000018 OSTick\n");
-        scanned = SitesGenerator.Generate(new SitesGeneratorOptions(_sources, _map, null));
-        diff = SitesGenerator.Diff(current, scanned);
-        Assert.False(diff.RowsAgree);
-        var missing = Assert.Single(diff.Missing);
-        Assert.Equal("sdk.OSTick", missing.Name);
-
-        var merged = SitesGenerator.Merge(text, current, diff.Missing);
-        Assert.StartsWith(text[..text.IndexOf("[[site]]\r\naddress   = 0x80000020", StringComparison.Ordinal)], merged);
-        Assert.EndsWith(text[text.IndexOf("[[site]]\r\naddress   = 0x80000020", StringComparison.Ordinal)..], merged);
-        Assert.DoesNotContain("\n", merged.Replace("\r\n", "", StringComparison.Ordinal));
-        var reread = SitesManifest.Parse(merged);
-        Assert.Equal([0x80000010u, 0x80000014u, 0x80000018u, 0x80000020u], reread.Sites.Select(static site => site.Address));
-        Assert.Equal(current.Sites.Single(static site => site.IsHub), reread.Sites.Single(static site => site.IsHub));
-        Assert.True(SitesGenerator.Diff(reread, scanned).RowsAgree);
-
-        // A row no macro declares and that is not hub.
-        var extra = SitesManifest.Parse(Manifest.Replace("provider  = \"hub\"", "provider  = \"Gone\"", StringComparison.Ordinal));
-        Assert.Equal("game.KSBattleMenu::OpenPortraits", Assert.Single(SitesGenerator.Diff(extra, scanned).Extra).Name);
     }
 }

@@ -175,14 +175,6 @@ rm -rf "$payload_root/workspace/runtime/build" "$payload_root/workspace/third_pa
 cp "$workspace/launcher/local-build.sh" "$workspace/launcher/build-cache.sh" \
     "$workspace/launcher/Directory.Build.props" "$payload_root/workspace/launcher/"
 
-# The translation identity (build-cache.sh) covers the runtime's native registrations through this
-# index, so it is extracted from exactly the bundled runtime sources.
-echo "Extracting the runtime native index..."
-"$payload_root/tools/translator-cli" emit-native-index \
-    --native-source-dir "$payload_root/workspace/runtime/src" \
-    --out "$payload_root/workspace/runtime/native-index.json"
-[[ -f "$payload_root/workspace/runtime/native-index.json" ]] || { echo "build-appimage.sh: the native index was not written" >&2; exit 1; }
-
 # A bundled runtime that fingerprints differently from the shipped archive would make every
 # installation silently compile the runtime from source.
 if [[ "$appimagetool_arch" == x86_64 ]]; then

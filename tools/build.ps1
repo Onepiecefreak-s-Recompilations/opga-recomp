@@ -68,7 +68,7 @@ foreach ($s in $run) {
             try {
                 Invoke-Step 'translate' { dotnet $translator translate-recursive $entry --project $projectYml --outdir generated/functions --output-metadata generated/base_translation_output.json --production-source-bundle generated/base_translation_sources.bin --no-function-files --prune-stale --threads 12 }
                 Invoke-Step 'datainit' { dotnet $translator generate-data-init --project $projectYml }
-                Invoke-Step 'shards' { dotnet $translator emit-build-shards --project $projectYml --base-metadata generated/base_translation_output.json --base-functions-dir generated/functions --native-source-dir runtime/src --out generated/build_shards }
+                Invoke-Step 'shards' { dotnet $translator emit-build-shards --project $projectYml --base-metadata generated/base_translation_output.json --base-functions-dir generated/functions --out generated/build_shards }
             } finally { Pop-Location }
         }
         'configure' {

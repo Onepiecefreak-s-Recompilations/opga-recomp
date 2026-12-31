@@ -21,7 +21,7 @@ internal static class NativeSourceParsing
             .ToArray();
     }
 
-    /// <summary>Every file the scanner reads; the native index digest covers exactly this set.</summary>
+    /// <summary>Every file check-sites' scan of the runtime sources reads.</summary>
     public static IEnumerable<string> EnumerateSourcePaths(string root)
     {
         if (!Directory.Exists(root))
