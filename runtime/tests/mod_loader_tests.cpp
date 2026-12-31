@@ -1,6 +1,7 @@
 // The mod loader core (runtime/src/mods/{version,manifest,loader}.cpp; docs/mod-system-phase1.md step 1): semver and
 // requirements, mod.toml, discovery, the load plan's rules (design 5.4 / 5.5, phase 1 D2 and D3) and the set hash
 // (D4), on mods folders the test writes under the temp directory.
+#include "mods/file_layers.h"
 #include "mods/loader.h"
 #include "mods/manifest.h"
 #include "mods/report.h"
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -706,6 +708,87 @@ void Report() {
     fs::remove_all(logs.parent_path());
 }
 
+// ---- files/ layers (phase 1 step 3, D6) ----
+
+bool HasOverride(const mods::FileLayerPlan& plan, const std::string& path, const std::string& mod,
+                 const std::string& over) {
+    for (const mods::FileOverride& file : plan.overrides) {
+        if (file.path == path && file.mod == mod && file.over == over) return true;
+    }
+    return false;
+}
+
+bool LayerReportHas(const mods::FileLayerPlan& plan, mods::ReportLine::Level level, const std::string& mod,
+                    const std::string& needle) {
+    for (const mods::ReportLine& line : plan.report) {
+        if (line.level == level && line.mod == mod && Has(line.text, needle)) return true;
+    }
+    return false;
+}
+
+void FileLayers() {
+    const fs::path root = NewRoot("file-layers");
+    // Mod a: a replacement in other case, a new file, an archive as a folder, sys/, a plain file as a folder.
+    WriteFile(root / "a" / "files" / "MOVIE" / "OGA2OP.SFD", "a-movie");
+    WriteFile(root / "a" / "files" / "new" / "thing.bin", "a-new");
+    WriteFile(root / "a" / "files" / "oga2.apf" / "chara" / "x.bin", "entry");
+    WriteFile(root / "a" / "files" / "sys" / "main.dol", "dol");
+    WriteFile(root / "a" / "files" / "opening.bnr" / "y.bin", "y");
+    // Mod b: over mod a's file, a file where mod a made a folder, a whole archive, an archive folder of no disc file.
+    WriteFile(root / "b" / "files" / "movie" / "oga2op.sfd", "b-movie");
+    WriteFile(root / "b" / "files" / "new", "b-file");
+    WriteFile(root / "b" / "files" / "eventeng.afs", "whole archive");
+    WriteFile(root / "b" / "files" / "extra.afs" / "z.bin", "z");
+    WriteFile(root / "b" / "files" / "Sys", "a file named sys");
+    fs::create_directories(root / "c");  // no files/
+    const std::set<std::string> vanilla = {"/movie/oga2op.sfd", "/movie/e3demo.sfd", "/oga2.apf", "/eventeng.afs",
+                                           "/oga_bgm.afs", "/opening.bnr", "/sys/main.dol", "/sys/boot.bin"};
+    const mods::FileLayerPlan plan =
+        mods::PlanFileLayers({{"a", root / "a" / "files"}, {"b", root / "b" / "files"}, {"c", root / "c" / "files"}},
+                             vanilla);
+
+    Check(HasOverride(plan, "/MOVIE/OGA2OP.SFD", "a", "vanilla"), "file layers: a replaces the disc's file, case-folded");
+    Check(HasOverride(plan, "/movie/oga2op.sfd", "b", "a"), "file layers: b replaces a's file");
+    Check(HasOverride(plan, "/new/thing.bin", "a", ""), "file layers: a new file");
+    Check(HasOverride(plan, "/eventeng.afs", "b", "vanilla"), "file layers: a whole archive as a plain file");
+    Check(HasOverride(plan, "/extra.afs/z.bin", "b", ""), "file layers: a .afs folder the disc has no file for is plain");
+    Check(plan.overrides.size() == 5 && plan.files.size() == 5, "file layers: five files served");
+    Check(plan.overrides.size() == 5 && plan.overrides[0].path == "/eventeng.afs" && plan.overrides[2].mod == "a" &&
+              plan.overrides[3].mod == "b" && plan.overrides[3].path == "/movie/oga2op.sfd",
+          "file layers: overrides by path, then load order");
+    Check(!plan.files.empty() && plan.files.front().layer == 0 && plan.files.back().layer == 1 &&
+              plan.files.front().size == 7,
+          "file layers: registered in load order with sizes");
+    Check(LayerReportHas(plan, mods::ReportLine::Level::Note, "a", "files/oga2.apf/: archive entry edits come in phase 2"),
+          "file layers: an archive folder is phase 2");
+    Check(LayerReportHas(plan, mods::ReportLine::Level::Error, "a", "files/sys/: /sys/ holds the disc's system files") &&
+              LayerReportHas(plan, mods::ReportLine::Level::Error, "b", "files/Sys: /sys/"),
+          "file layers: sys/ is refused, folder or file, any case");
+    Check(LayerReportHas(plan, mods::ReportLine::Level::Warning, "a", "files/opening.bnr/ is a folder, but the disc has a file"),
+          "file layers: a plain disc file as a folder");
+    Check(LayerReportHas(plan, mods::ReportLine::Level::Warning, "b", "files/new is a file, but /new is a folder"),
+          "file layers: a file where an earlier mod has a folder");
+    for (const mods::LayerFile& file : plan.files) {
+        Check(file.dvdPath.rfind("/sys", 0) != 0 && file.dvdPath.rfind("/oga2.apf/", 0) != 0 &&
+                  file.dvdPath.rfind("/opening.bnr/", 0) != 0,
+              "file layers: nothing served from a skipped folder: " + file.dvdPath);
+    }
+    Check(mods::FileLayerKey("\\Movie\\OGA2OP.sfd") == "/movie/oga2op.sfd", "file layers: the lookup key");
+
+    const mods::FileLayerPlan none = mods::PlanFileLayers({}, vanilla);
+    Check(none.files.empty() && none.overrides.empty() && none.report.empty(), "file layers: no mod, nothing");
+
+    mods::BootResult result;
+    result.textureLayers = {{"tex-mod", root / "tex-mod" / "textures", -999, 3}};
+    result.fileOverrides = plan.overrides;
+    const std::string text = mods::RenderReport(result);
+    Check(Has(text, "## Texture layers\n\n| Mod | Folder | Priority | Textures |") &&
+              Has(text, "| `tex-mod` | `") && Has(text, "` | -999 | 3 |"),
+          "report: texture layers");
+    Check(Has(text, "| `/movie/oga2op.sfd` | `b` | `a` |"), "report: a mod over an earlier mod");
+    Check(Has(mods::RenderReport(mods::BootResult{}), "## Texture layers\n\nNone.\n"), "report: no texture layers");
+}
+
 }  // namespace
 
 int main() {
@@ -746,6 +829,7 @@ int main() {
     BootPlanDisabledList();
     SetCache();
     Report();
+    FileLayers();
     fs::remove_all(g_base, ec);
 
     if (g_failures != 0) {

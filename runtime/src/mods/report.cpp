@@ -263,6 +263,17 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    out << "\n## Texture layers\n\n";
+    if (result.textureLayers.empty()) {
+        out << "None.\n";
+    } else {
+        out << "| Mod | Folder | Priority | Textures |\n| --- | --- | --- | --- |\n";
+        for (const TextureLayer& layer : result.textureLayers) {
+            out << "| " << ReportCode(layer.mod) << " | " << ReportCode(ReportPathText(layer.directory)) << " | "
+                << layer.priority << " | " << layer.count << " |\n";
+        }
+    }
+
     out << "\n## Errors and warnings\n\n";
     ReportWriteLines(out, plan, false);
     out << "\n## Notes\n\n";

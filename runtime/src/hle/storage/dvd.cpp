@@ -6,6 +6,8 @@
 #include "hle/dvd_contract.h"
 #include "hle/runtime_parse_helpers.h"
 #include "memory.h"
+#include "mods/boot.h"
+#include "mods/file_layers.h"
 
 // Defined in hle/gx/gx_objects.cpp. DVD reads are DMA-class writes to guest
 // RAM: the game brackets them with DCInvalidateRange (not a flush), so the GX
@@ -15,8 +17,11 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
 #include "runtime_config.h"
 #include "runtime_log.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
+#include <set>
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
@@ -75,6 +80,7 @@ struct DVDFileEntry {
     uint32_t discOffset = 0;  // Byte offset on the disc (GameCube FST word 1)
     bool isDirectory = false;
     bool hasDiscOffset = false;  // Set while the FST is built; every published file has one
+    int32_t modLayer = -1;       // the user mod (index into g_modLayerIds) whose files/ serves it; -1 the disc
 };
 
 // Global State
@@ -89,6 +95,12 @@ static bool g_dvdInitialized = false;
 static std::vector<DvdFstContract::FstFile> g_fstFiles;
 static bool g_fstLoaded = false;
 static std::unordered_set<std::string> g_loggedReadErrors;
+// User mod files/ layers (mod system phase 1 step 3, mods/file_layers.h): the ids of the enabled mods in load order,
+// and per published entry its layer (-1: the disc) and whether its first read was logged. Both empty without a mod
+// that serves a file, so the read path costs one empty() test then.
+static std::vector<std::string> g_modLayerIds;
+static std::vector<int32_t> g_entryModLayer;
+static std::unique_ptr<std::atomic<bool>[]> g_entryModLogged;
 static constexpr int32_t kDvdFatalError = -3;
 
 extern "C" void DVDInit_8015EA1C();
@@ -349,6 +361,15 @@ static void LoadFstIndex() {
     g_fstFiles = DvdFstContract::ParseFst(data);
 }
 
+// The first read of a file a user mod's files/ serves: "[mods] /movie/oga2op.sfd from <id>", once per file.
+static void NoteModFileRead(size_t entryIndex) {
+    if (entryIndex >= g_entryModLayer.size()) return;
+    const int32_t layer = g_entryModLayer[entryIndex];
+    if (layer < 0 || g_entryModLogged[entryIndex].exchange(true, std::memory_order_relaxed)) return;
+    std::fprintf(stderr, "[mods] %s from %s\n", g_fileEntries[entryIndex].dvdPath.c_str(),
+                 g_modLayerIds[static_cast<size_t>(layer)].c_str());
+}
+
 struct DiscReadError {
     std::string hostPath = "<unmapped DVD offset>";
     uint64_t offset = 0;
@@ -382,6 +403,8 @@ static bool ReadDisc(uint64_t offset, uint32_t length, std::vector<uint8_t>& out
     for (const DvdDiscContract::Segment& segment : DvdDiscContract::PlanRead(g_publishedExtents, offset, length)) {
         if (segment.entryIndex >= 0) {
             const DVDFileEntry& entry = g_fileEntries[static_cast<size_t>(segment.entryIndex)];
+            // The file the read starts in is the one the game reads; a tail rounded past its end is not a read of the next.
+            if (!g_entryModLayer.empty() && cursor == 0) NoteModFileRead(static_cast<size_t>(segment.entryIndex));
             std::vector<uint8_t> piece;
             const OpgaHitch::Scope hitch{OpgaHitch::Cost::DiscRead};
             DvdReadContract::HostReadFailure failure;
@@ -412,13 +435,14 @@ static std::string NormalizePath(const std::string& path) {
     return DvdFstContract::NormalizeLookupPath(path);
 }
 
-static void RegisterFileEntry(std::string dvdPath, const fs::path& hostPath, uint32_t size) {
+static void RegisterFileEntry(std::string dvdPath, const fs::path& hostPath, uint32_t size, int32_t modLayer = -1) {
     dvdPath = DvdFstContract::CanonicalizePath(dvdPath);
 
     DVDFileEntry fileEntry;
     fileEntry.hostPath = hostPath;
     fileEntry.dvdPath = dvdPath;
     fileEntry.size = size;
+    fileEntry.modLayer = modLayer;
 
     const int32_t entryNum = static_cast<int32_t>(g_fileEntries.size());
     g_fileEntries.push_back(std::move(fileEntry));
@@ -490,6 +514,36 @@ static void ScanDirectory(const fs::path& root, const std::string& virtualPrefix
     };
 
     WalkDirectory(root, registerEntry);
+}
+
+// The user mods' files/ layers (mod system phase 1 step 3, mods/file_layers.h), registered after the disc's files/
+// and sys/ scans in load order, so a later mod's file replaces an earlier one's and the disc's. The overrides and the
+// walk's report lines go to Logs/mods-report.md (mods::RecordFileOverrides). Nothing runs without an enabled user mod.
+static void ScanModFileLayers() {
+    const std::vector<const mods::PlannedMod*> ordered = mods::BootReport().Ordered();
+    if (ordered.empty()) {
+        return;
+    }
+    std::vector<mods::FileLayerSource> sources;
+    sources.reserve(ordered.size());
+    for (const mods::PlannedMod* mod : ordered) {
+        sources.push_back({mod->id, mod->path / mods::kModFilesFolder});
+    }
+    std::set<std::string> vanilla;
+    for (const auto& [key, index] : g_pathToEntry) {
+        (void)index;
+        vanilla.insert(key);
+    }
+    mods::FileLayerPlan plan = mods::PlanFileLayers(sources, vanilla);
+    for (const mods::LayerFile& file : plan.files) {
+        RegisterFileEntry(file.dvdPath, file.hostPath, file.size, static_cast<int32_t>(file.layer));
+    }
+    if (!plan.files.empty()) {
+        for (const mods::FileLayerSource& source : sources) g_modLayerIds.push_back(source.id);
+    }
+    RT_LOG(RT_TAG_DVD) << "user mods: " << plan.files.size() << " file(s) from the files/ of " << sources.size()
+                       << " enabled mod(s)" << std::endl;
+    mods::RecordFileOverrides(std::move(plan.overrides), std::move(plan.report));
 }
 
 [[noreturn]] static void FailRuntimeFst(const std::string& reason) {
@@ -587,6 +641,17 @@ static void BuildAndPublishRuntimeFst() {
         registrations.push_back({entry.hostPath, entry.dvdPath, entry.size, entry.discOffset});
     }
 
+    // The user mod layer of each disc path's last registration, carried over to the published entries.
+    std::map<std::string, int32_t> modLayerByPath;
+    if (!g_modLayerIds.empty()) {
+        for (const auto& [key, index] : g_pathToEntry) {
+            if (index >= 0 && index < static_cast<int32_t>(g_fileEntries.size()) &&
+                g_fileEntries[static_cast<size_t>(index)].modLayer >= 0) {
+                modLayerByPath[key] = g_fileEntries[static_cast<size_t>(index)].modLayer;
+            }
+        }
+    }
+
     DvdFstContract::Image image;
     try {
         image = DvdFstContract::BuildImage(registrations);
@@ -602,6 +667,20 @@ static void BuildAndPublishRuntimeFst() {
     }
     g_fileEntries = std::move(indexedEntries);
     g_pathToEntry = std::move(image.pathToEntry);
+    if (!modLayerByPath.empty()) {
+        g_entryModLogged = std::make_unique<std::atomic<bool>[]>(g_fileEntries.size());
+        std::vector<int32_t> entryLayers(g_fileEntries.size(), -1);
+        for (const auto& [key, layer] : modLayerByPath) {
+            const auto published = g_pathToEntry.find(key);
+            if (published == g_pathToEntry.end() || published->second < 0 ||
+                published->second >= static_cast<int32_t>(g_fileEntries.size())) {
+                continue;
+            }
+            entryLayers[static_cast<size_t>(published->second)] = layer;
+            g_fileEntries[static_cast<size_t>(published->second)].modLayer = layer;
+        }
+        g_entryModLayer = std::move(entryLayers);
+    }
 
     g_publishedExtents.clear();
     g_publishedExtents.reserve(g_fileEntries.size());
@@ -745,6 +824,9 @@ extern "C" void DVDInit_8015EA1C()
     ScanDirectory(rootPath / "sys", "/sys/");
 
     RT_LOG(RT_TAG_DVD) << "disc index: " << g_fileEntries.size() << " disc file(s)" << std::endl;
+
+    // The enabled user mods' files/ over the disc, in load order (mods/file_layers.h).
+    ScanModFileLayers();
 
     // Load FST mapping so real files keep their physical disc extents.
     LoadFstIndex();

@@ -114,6 +114,7 @@ add_executable(opga_mod_loader_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/mod_loader_tests.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/loader.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/report.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/file_layers.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/manifest.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/version.cpp")
 target_include_directories(opga_mod_loader_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")

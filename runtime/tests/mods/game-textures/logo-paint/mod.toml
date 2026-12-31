@@ -1,0 +1,6 @@
+[mod]
+id = "logo-paint"
+name = "Logo paint"
+version = "1.0.0"
+api = "1"
+description = "Game check: textures/tex1_256x128_3bfcee483ef6be60_5.png, which tools/mods-check.mjs writes in solid magenta, paints the title screen logo."

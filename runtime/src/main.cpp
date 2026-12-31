@@ -64,6 +64,7 @@
 #include "gx_guest_write.h"
 #include "memory.h"
 #include "mods/boot.h"
+#include "mods/texture_layers.h"
 #include "system_bridge.h"
 #include "ppc_runtime.h"
 #include "aurora_events.h"
@@ -1384,7 +1385,10 @@ int RuntimeMain(int argc, char** argv) {
         if (fibersStarted) Fiber::GuestFiberManager::Shutdown();
         if (auroraStarted) WindowPlacementPersistence::Flush(true);
         if (gxWorkerStarted) GxWorker::Stop();
-        if (auroraStarted) aurora_shutdown();
+        if (auroraStarted) {
+            mods::ReleaseTextureLayers();
+            aurora_shutdown();
+        }
         DiscordPresence::Shutdown();
     };
 
@@ -1561,6 +1565,8 @@ int RuntimeMain(int argc, char** argv) {
         aurora_set_frame_worker_wait_callback(ServiceGuestTimingDuringAuroraFrameWait);
         GxGuestWrite::InstallAuroraHooks();
         ButtonPrompts::Initialize();
+        // The enabled user mods' textures/ (mods/texture_layers.h, D5), whatever [video] texture_replacements says.
+        mods::LoadTextureLayers();
         UpdateMkwDynamicAspectSurface(auroraInfo.windowSize.native_fb_width,
                                       auroraInfo.windowSize.native_fb_height);
         settings_overlay::InitializeRuntimeSettings();
@@ -1607,6 +1613,7 @@ int RuntimeMain(int argc, char** argv) {
         Fiber::GuestFiberManager::Shutdown();
         WindowPlacementPersistence::Flush(true);
         GxWorker::Stop();
+        mods::ReleaseTextureLayers();
         aurora_shutdown();
         DiscordPresence::Shutdown();
         SetRuntimeExitCodeImpl(0);

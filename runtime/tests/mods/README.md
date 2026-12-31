@@ -16,3 +16,11 @@ one or more cases into a temporary mods root, writes a temporary `Config.toml` (
 | `conflict` | `conflict-a` (conflicts with `conflict-b`), `conflict-b` | both off |
 | `id-mismatch` | the folder `folder-name` with `id = "other-id"` | error |
 | `archive` | `packed-mod.opgamod` (not a real zip) | error: archives are not supported yet |
+
+Two cases are for the game runs of `node tools/mods-check.mjs all` (phase 1 step 3); the headless cases only see
+their manifests. The check adds the payload to its temporary copy, so no large or binary file is committed:
+
+| Case | Mod | The check adds | Expected in the game |
+| --- | --- | --- | --- |
+| `game-files` | `movie-swap` | `files/movie/oga2op.sfd`, a hard link to the disc's `movie/e3demo.sfd` | `[mods] /movie/oga2op.sfd from movie-swap` in the log, the file over the disc's in the report |
+| `game-textures` | `logo-paint` | `textures/tex1_256x128_3bfcee483ef6be60_5.png`, solid magenta 256x128 | the title screen logo drawn magenta |

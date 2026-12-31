@@ -1,23 +1,46 @@
 #!/usr/bin/env node
-// Mod loader check (mod system phase 1 step 2, docs/mod-system-phase1.md): runs the runtime with --mods-check on the
-// fixtures of runtime/tests/mods and checks the exit code, Logs/mods-report.md and the set cache Cache/mods/<hash>.
+// Mod loader check (mod system phase 1 steps 2 and 3, docs/mod-system-phase1.md).
 //
-//   node tools/mods-check.mjs [exe]      (default build/native/opga-recomp.exe)
+//   node tools/mods-check.mjs [all | game] [exe]      (default build/native/opga-recomp.exe)
 //
-// Every case gets its own portable-style root under the temp directory (<root>/portable.txt, <root>/UserData with a
-// Config.toml that sets [paths] mods_root = "../mods" and [mods] enabled, <root>/mods with copies of the fixtures). The
-// runtime is pointed at that UserData with OPGA_TEST_USER_DATA_DIR (runtime_config.h), since the portable marker is
-// searched from the executable's folder: build/native/UserData (the dev memory card) is never touched. --mods-check
-// starts neither aurora nor the game, so a case must end within 30 s, print the report path and write no crash
-// artifacts. The temp roots are deleted at the end unless a case failed.
+// Without a mode: the headless cases. The runtime runs with --mods-check on the fixtures of runtime/tests/mods; the
+// check reads the exit code, Logs/mods-report.md and the set cache Cache/mods/<hash>. Every case gets its own
+// portable-style root under the temp directory (<root>/portable.txt, <root>/UserData with a Config.toml that sets
+// [paths] mods_root = "../mods" and [mods] enabled, <root>/mods with copies of the fixtures). The runtime is pointed at
+// that UserData with OPGA_TEST_USER_DATA_DIR (runtime_config.h), since the portable marker is searched from the
+// executable's folder: build/native/UserData (the dev memory card) is never touched. --mods-check starts neither aurora
+// nor the game, so a case must end within 30 s, print the report path and write no crash artifacts.
+//
+// `all` adds the game cases (step 3), `game` runs only them. They start the game itself, one instance at a time, each
+// on a root of its own under build/mods-check-tmp (the repo's drive, so the 111 MB movie is a hard link, not a copy):
+// UserData/Config.toml with [paths] dvd_root = the repo's data/extract and mods_root, [mods] enabled, [mods.quick-start]
+// auto_load_save = false, and the shader caches copied from build/native/UserData/Cache. The boot's memory-card question
+// (no save on the fresh card: "cancel load?", then "Cancelled") is answered by OPGA_PAD_SCRIPT (LEFT, A, A from 8 s
+// after the first PADRead), with OPGA_PAD_ISOLATE so no real pad interferes; the card is the temp root's and nothing is
+// saved. A run is killed after 45 s at the latest (a slow first start); one that never reached its point is tried once
+// more. The cases:
+//   - files: runtime/tests/mods/game-files (movie-swap) gets files/movie/oga2op.sfd as a hard link to the disc's
+//     movie/e3demo.sfd; logos skipped, the opening movie kept. With the mod on, the log must say
+//     "[mods] /movie/oga2op.sfd from movie-swap" and the report list the file over the disc's; with it off, the movie is
+//     read ([opga] dvd read ... /movie/oga2op.sfd) and there is no such line.
+//   - textures: runtime/tests/mods/game-textures (logo-paint) gets textures/tex1_256x128_3bfcee483ef6be60_5.png, the
+//     title logo (vault references/title-logo-textures), written here in solid magenta; logos and movie skipped. The
+//     window (not headless) is captured with tools/capture-window.ps1 at 3, 5, 7 and 9 s after the title starts; with
+//     the mod on, a good share of the logo area (upper centre) must be magenta, with it off almost none. The pixel
+//     counts are printed. Screenshots: build/logs/mods-check/<case>_<second>.png.
+// The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
+// failed.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import zlib from 'node:zlib';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const EXE = path.resolve(process.argv[2] ?? path.join(ROOT, 'build', 'native', 'opga-recomp.exe'));
+const ARGS = process.argv.slice(2);
+const MODE = ARGS.includes('all') ? 'all' : ARGS.includes('game') ? 'game' : 'headless';
+const EXE = path.resolve(ARGS.find((a) => a !== 'all' && a !== 'game') ?? path.join(ROOT, 'build', 'native', 'opga-recomp.exe'));
 const FIXTURES = path.join(ROOT, 'runtime', 'tests', 'mods');
 const BASE = fs.mkdtempSync(path.join(os.tmpdir(), 'opga-mods-check-'));
 const FORBID = [/Structured exception/, /crash artifacts written/, /DUMPING CPU STATE/, /terminate called/,
@@ -234,22 +257,306 @@ test('set cache: the current set and the two most recent others are kept', () =>
   return [p, res];
 });
 
-let failed = 0;
-for (const c of CASES) {
-  let problems, res;
-  try {
-    [problems, res] = c.fn();
-  } catch (error) {
-    problems = [`threw ${error.stack ?? error}`];
+// ---- game cases (step 3) ----
+
+const GAME_BASE = path.join(ROOT, 'build', 'mods-check-tmp');
+const SHOTS = path.join(ROOT, 'build', 'logs', 'mods-check');
+const DISC = path.join(ROOT, 'data', 'extract');
+const DEV_USER_DATA = path.join(path.dirname(EXE), 'UserData');
+const GAME_KILL_MS = 45000;
+// The boot's card question on a fresh card: 0xF "no game data, cancel load?" (cursor on NO: LEFT, A), then 5 "Cancelled" (A).
+const CARD_ROUTE = '8:LEFT:0.2;9:A:0.2;11:A:0.2';
+const LOGO_TEXTURE = 'tex1_256x128_3bfcee483ef6be60_5.png';
+const GAME_FORBID = [/Structured exception/, /crash artifacts written/, /DUMPING CPU STATE/, /terminate called/];
+const GAME_CASES = [];
+const gameTest = (name, fn) => GAME_CASES.push({ name, fn });
+
+// A game root: <root>/UserData/Config.toml, <root>/mods with the fixture case copied, the shader caches.
+function makeGameRoot(name, fixture, enabled, quickStart) {
+  const root = path.join(GAME_BASE, name);
+  fs.rmSync(root, { recursive: true, force: true });
+  const userData = path.join(root, 'UserData');
+  const mods = path.join(root, 'mods');
+  fs.mkdirSync(path.join(userData, 'Cache'), { recursive: true });
+  fs.mkdirSync(mods, { recursive: true });
+  fs.cpSync(path.join(FIXTURES, fixture), mods, { recursive: true });
+  const devCache = path.join(DEV_USER_DATA, 'Cache');
+  if (fs.existsSync(devCache)) {
+    for (const f of fs.readdirSync(devCache)) if (/\.db/.test(f)) fs.copyFileSync(path.join(devCache, f), path.join(userData, 'Cache', f));
   }
+  writeGameConfig(userData, enabled, quickStart);
+  return { root, userData, mods };
+}
+
+function writeGameConfig(userData, enabled, quickStart) {
+  fs.writeFileSync(path.join(userData, 'Config.toml'),
+    `# Written by tools/mods-check.mjs\n[paths]\ndvd_root = "${DISC.replaceAll('\\', '/')}"\nmods_root = "../mods"\n\n` +
+    `[mods]\ndisabled = []\nenabled = [${enabled.map((id) => JSON.stringify(id)).join(', ')}]\n\n` +
+    `[mods.quick-start]\nauto_load_save = false\nskip_logos = ${quickStart.skipLogos}\nskip_opening_movie = ${quickStart.skipMovie}\n\n` +
+    '[video]\nwindow_width = 1280\nwindow_height = 960\n');
+}
+
+// Every file under `dir` with its size and time (the dev UserData must not change).
+function snapshot(dir) {
+  const files = {};
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else { const s = fs.statSync(p); files[path.relative(dir, p)] = `${s.size}:${s.mtimeMs}`; }
+    }
+  };
+  if (fs.existsSync(dir)) walk(dir);
+  return files;
+}
+
+let liveGame = null;
+process.on('exit', () => { if (liveGame && liveGame.exitCode === null) liveGame.kill(); });
+
+// One game run: ends `afterMs` after `until` shows in the output (and after the captures, if any), or at GAME_KILL_MS.
+function runGame(userData, { headless, until, afterMs = 1500, shots = null }) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const args = headless ? ['--headless'] : [];
+    const env = { ...process.env, OPGA_TEST_USER_DATA_DIR: userData, OPGA_PAD_SCRIPT: CARD_ROUTE, OPGA_PAD_ISOLATE: '1' };
+    delete env.OPGA_INPUT_SCRIPT;
+    const child = spawn(EXE, args, { cwd: path.dirname(EXE), env, windowsHide: headless });
+    liveGame = child;
+    let out = '', seen = false, done = false;
+    const captured = [];
+    const stop = () => { if (!done) { done = true; child.kill(); } };
+    const timer = setTimeout(stop, GAME_KILL_MS);
+    const read = (b) => {
+      out += b;
+      if (seen || !until.test(out)) return;
+      seen = true;
+      if (!shots) { setTimeout(stop, afterMs); return; }
+      fs.mkdirSync(SHOTS, { recursive: true });
+      for (const t of shots.times) fs.rmSync(path.join(SHOTS, `${shots.prefix}${t}.png`), { force: true });
+      const cap = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'capture-window.ps1'),
+        '-Id', String(child.pid), '-Times', shots.times.join(','), '-Prefix', path.join(SHOTS, shots.prefix)], { stdio: 'ignore', windowsHide: true });
+      cap.on('exit', () => {
+        for (const t of shots.times) {
+          const p = path.join(SHOTS, `${shots.prefix}${t}.png`);
+          if (fs.existsSync(p)) captured.push(p);
+        }
+        stop();
+      });
+    };
+    child.stdout.on('data', read);
+    child.stderr.on('data', read);
+    child.on('exit', (code, signal) => {
+      clearTimeout(timer);
+      liveGame = null;
+      resolve({ r: { status: code ?? signal }, output: out, seen, captured, seconds: (Date.now() - started) / 1000,
+        report: fs.existsSync(path.join(userData, 'Logs', 'mods-report.md')) ? fs.readFileSync(path.join(userData, 'Logs', 'mods-report.md'), 'utf8') : '' });
+    });
+  });
+}
+
+// A run that did not reach its point (a slow start; the scripted card answers missed) is tried once more.
+async function runGameTwice(userData, options) {
+  const first = await runGame(userData, options);
+  if (first.seen) return first;
+  console.log(`      did not reach ${options.until} in ${first.seconds.toFixed(1)} s; once more`);
+  return runGame(userData, options);
+}
+
+function gameCommon(res, problems) {
+  for (const f of GAME_FORBID) if (f.test(res.output)) problems.push(`output has ${f}`);
+  if (!/^\[mods\] user mods in /m.test(res.output)) problems.push('no [mods] summary on stderr');
+}
+
+// ---- PNG: the solid texture and the screenshots ----
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (buf) => { let c = 0xFFFFFFFF; for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+
+function solidPng(width, height, [r, g, b, a]) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; ihdr[9] = 6;  // 8-bit RGBA
+  const row = Buffer.alloc(1 + width * 4);
+  for (let x = 0; x < width; x++) row.set([r, g, b, a], 1 + x * 4);
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+// 8-bit RGB or RGBA, not interlaced (what System.Drawing writes): { width, height, channels, pixels }.
+function readPng(file) {
+  const buf = fs.readFileSync(file);
+  let at = 8, width = 0, height = 0, type = 0;
+  const idat = [];
+  while (at < buf.length) {
+    const len = buf.readUInt32BE(at), kind = buf.toString('ascii', at + 4, at + 8), data = buf.subarray(at + 8, at + 8 + len);
+    if (kind === 'IHDR') {
+      width = data.readUInt32BE(0); height = data.readUInt32BE(4); type = data[9];
+      if (data[8] !== 8 || (type !== 2 && type !== 6) || data[12] !== 0) throw new Error(`${file}: unsupported PNG (depth ${data[8]}, type ${type})`);
+    } else if (kind === 'IDAT') idat.push(data);
+    at += 12 + len;
+  }
+  const channels = type === 6 ? 4 : 3, stride = width * channels;
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const pixels = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)], line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let i = 0; i < stride; i++) {
+      const left = i >= channels ? pixels[y * stride + i - channels] : 0;
+      const up = y > 0 ? pixels[(y - 1) * stride + i] : 0;
+      const upLeft = y > 0 && i >= channels ? pixels[(y - 1) * stride + i - channels] : 0;
+      let v = line[i];
+      if (filter === 1) v += left;
+      else if (filter === 2) v += up;
+      else if (filter === 3) v += (left + up) >> 1;
+      else if (filter === 4) {
+        const p = left + up - upLeft, pa = Math.abs(p - left), pb = Math.abs(p - up), pc = Math.abs(p - upLeft);
+        v += pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
+      }
+      pixels[y * stride + i] = v & 0xFF;
+    }
+  }
+  return { width, height, channels, pixels };
+}
+
+// Magenta pixels: in the whole picture and in the logo area (upper centre: x 25-75 %, y 5-50 % of the window).
+function magentaCounts(file) {
+  const { width, height, channels, pixels } = readPng(file);
+  const x0 = Math.floor(width * 0.25), x1 = Math.ceil(width * 0.75), y0 = Math.floor(height * 0.05), y1 = Math.ceil(height * 0.5);
+  let all = 0, area = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * channels, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      if (r >= 160 && b >= 160 && g <= 0.35 * Math.min(r, b)) {
+        all++;
+        if (x >= x0 && x < x1 && y >= y0 && y < y1) area++;
+      }
+    }
+  }
+  return { all, area, areaSize: (x1 - x0) * (y1 - y0), width, height };
+}
+
+gameTest('files: movie-swap serves /movie/oga2op.sfd (the disc\'s e3demo.sfd) over the disc; off: the disc\'s', async () => {
+  const p = [];
+  const { userData, mods } = makeGameRoot('files', 'game-files', ['movie-swap'], { skipLogos: true, skipMovie: false });
+  const target = path.join(mods, 'movie-swap', 'files', 'movie', 'oga2op.sfd');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const source = path.join(DISC, 'files', 'movie', 'e3demo.sfd');
+  try { fs.linkSync(source, target); } catch (error) {
+    console.log(`      no hard link (${error.code}); copying ${source}`);
+    fs.copyFileSync(source, target);
+  }
+  const res = await runGameTwice(userData, { headless: true, until: /^\[mods\] \/movie\/oga2op\.sfd from movie-swap$/m });
+  gameCommon(res, p);
+  if (!res.seen) p.push('no "[mods] /movie/oga2op.sfd from movie-swap" line');
+  if ((res.output.match(/^\[mods\] \/movie\/oga2op\.sfd from /gm) ?? []).length > 1) p.push('the [mods] line was logged more than once');
+  if (!/\| `\/movie\/oga2op\.sfd` \| `movie-swap` \| the disc's file \|/.test(res.report)) p.push('the report does not list /movie/oga2op.sfd over the disc\'s file');
+  if (!/^\[dvd\] user mods: 1 file\(s\) from the files\/ of 1 enabled mod\(s\)$/m.test(res.output)) p.push('no [dvd] user mods line');
+  const line = res.output.match(/^\[mods\] \/movie\/oga2op\.sfd from .*$/m), row = res.report.match(/^\| `\/movie\/oga2op\.sfd` .*$/m);
+  console.log(`      mod on: ${line ? line[0] : 'no [mods] line'}; report: ${row ? row[0] : 'no row'}`);
+
+  writeGameConfig(userData, [], { skipLogos: true, skipMovie: false });
+  const off = await runGameTwice(userData, { headless: true, until: /^\[opga\] dvd read #\d+ \/movie\/oga2op\.sfd /m });
+  gameCommon(off, p);
+  if (!off.seen) p.push('mod off: the opening movie was not read');
+  if (/^\[mods\] \/movie\//m.test(off.output)) p.push('mod off: a [mods] file line');
+  if (/^\[dvd\] user mods:/m.test(off.output)) p.push('mod off: the files/ layers ran');
+  if (!off.report.includes('## File overrides\n\nNone.\n')) p.push('mod off: the report lists file overrides');
+  return [p, { ...res, seconds: res.seconds + off.seconds }];
+});
+
+gameTest('textures: logo-paint paints the title logo magenta; off: not', async () => {
+  const p = [];
+  const { userData, mods } = makeGameRoot('textures', 'game-textures', ['logo-paint'], { skipLogos: true, skipMovie: true });
+  const textures = path.join(mods, 'logo-paint', 'textures');
+  fs.mkdirSync(textures, { recursive: true });
+  fs.writeFileSync(path.join(textures, LOGO_TEXTURE), solidPng(256, 128, [255, 0, 255, 255]));
+  const shots = (prefix) => ({ prefix, times: [3, 5, 7, 9] });
+  const title = /quick start: logos skipped, opening movie skipped/;
+  const counts = (res) => res.captured.map((f) => ({ file: path.basename(f), ...magentaCounts(f) }));
+  const describe = (list) => list.map((c) => `${c.file} ${c.area}/${c.areaSize} in the logo area, ${c.all} in all`).join('; ');
+
+  const on = await runGameTwice(userData, { headless: false, until: title, shots: shots('on_') });
+  gameCommon(on, p);
+  if (!on.seen) p.push('mod on: the title did not start');
+  if (!/^\[gx\] user mod logo-paint: 1 replacement texture\(s\), priority -1000$/m.test(on.output)) p.push('no "[gx] user mod logo-paint: 1 replacement texture(s)" line');
+  if (!/\| `logo-paint` \| `[^`]+` \| -1000 \| 1 \|/.test(on.report)) p.push('the report does not list logo-paint with 1 texture at -1000');
+  const onCounts = counts(on);
+  const best = onCounts.reduce((a, c) => (c.area > (a?.area ?? -1) ? c : a), null);
+  console.log(`      mod on: ${describe(onCounts) || 'no screenshot'}`);
+  if (!best) p.push('mod on: no screenshot');
+  else if (best.area < 0.02 * best.areaSize) p.push(`mod on: only ${best.area} magenta pixels in the logo area (want >= 2 % of ${best.areaSize})`);
+
+  writeGameConfig(userData, [], { skipLogos: true, skipMovie: true });
+  const off = await runGameTwice(userData, { headless: false, until: title, shots: shots('off_') });
+  gameCommon(off, p);
+  if (!off.seen) p.push('mod off: the title did not start');
+  if (/user mod logo-paint/.test(off.output)) p.push('mod off: the texture layer was loaded');
+  if (!off.report.includes('## Texture layers\n\nNone.\n')) p.push('mod off: the report lists texture layers');
+  const offCounts = counts(off);
+  console.log(`      mod off: ${describe(offCounts) || 'no screenshot'}`);
+  if (!offCounts.length) p.push('mod off: no screenshot');
+  for (const c of offCounts) if (c.area > 0.002 * c.areaSize) p.push(`mod off: ${c.area} magenta pixels in the logo area of ${c.file}`);
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+
+// ---- run ----
+
+let failed = 0;
+const report = (c, problems, res) => {
   const seconds = res ? `${res.seconds.toFixed(1)} s` : '-';
   console.log(`${problems.length ? 'FAIL' : 'pass'}  ${c.name}  (exit ${res?.r.status}, ${seconds})${problems.length ? `: ${problems.join('; ')}` : ''}`);
   if (problems.length) {
     failed++;
     if (res) console.log(res.output.split(/\r?\n/).filter((l) => l.startsWith('[mods]') || l.startsWith('mods-check')).slice(0, 16).map((l) => `      | ${l}`).join('\n'));
   }
+};
+const cases = MODE === 'game' ? [] : CASES;
+for (const c of cases) {
+  let problems, res;
+  try {
+    [problems, res] = c.fn();
+  } catch (error) {
+    problems = [`threw ${error.stack ?? error}`];
+  }
+  report(c, problems, res);
 }
+const games = MODE === 'headless' ? [] : GAME_CASES;
+if (games.length) {
+  if (!fs.existsSync(path.join(DISC, 'files', 'movie', 'e3demo.sfd'))) {
+    console.error(`mods-check: the game cases need the extracted disc at ${DISC}`);
+    process.exit(2);
+  }
+  fs.rmSync(GAME_BASE, { recursive: true, force: true });
+  const before = snapshot(DEV_USER_DATA);
+  for (const c of games) {
+    let problems, res;
+    try {
+      [problems, res] = await c.fn();
+    } catch (error) {
+      problems = [`threw ${error.stack ?? error}`];
+    }
+    report(c, problems, res);
+  }
+  const after = snapshot(DEV_USER_DATA);
+  const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((k) => before[k] !== after[k]);
+  const devCase = { name: `the game cases left ${DEV_USER_DATA} alone` };
+  report(devCase, changed.length ? [`changed: ${changed.slice(0, 8).join(', ')}`] : [], { r: { status: '-' }, seconds: 0, output: '' });
+  if (failed) console.log(`mods-check: game roots kept in ${GAME_BASE}`);
+  else fs.rmSync(GAME_BASE, { recursive: true, force: true });
+}
+const total = cases.length + (games.length ? games.length + 1 : 0);
 if (failed) console.log(`mods-check: temp roots kept in ${BASE}`);
 else fs.rmSync(BASE, { recursive: true, force: true });
-console.log(`mods-check: ${CASES.length - failed}/${CASES.length} pass`);
+console.log(`mods-check: ${total - failed}/${total} pass`);
 process.exit(failed ? 1 : 0);

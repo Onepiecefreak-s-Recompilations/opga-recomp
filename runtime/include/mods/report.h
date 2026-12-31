@@ -17,11 +17,13 @@
 // else in cacheRoot is left alone. With no hash (no user mod on) nothing is created.
 //
 // RenderReport is the Markdown of Logs/mods-report.md: the mods root and the set hash, the bundled mods on and off,
-// the user mods with state, version and reason, the load order, the file overrides (phase 1 step 3), the errors and
-// warnings, and the notes. It holds no time stamp, so the same mods and Config.toml give the same file.
+// the user mods with state, version and reason, the load order, the file overrides and the texture layers (phase 1
+// step 3: a game run fills them; --mods-check starts neither the DVD layer nor aurora), the errors and warnings, and
+// the notes. It holds no time stamp, so the same mods and Config.toml give the same file.
 
 #include "mods/loader.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -40,6 +42,14 @@ struct FileOverride {
     std::string over;  // what it replaces: "vanilla", the id of an earlier mod, or "" for a file the disc lacks
 };
 
+// A mod's textures/ folder registered with aurora (phase 1 step 3, D5).
+struct TextureLayer {
+    std::string mod;                  // the mod's id
+    std::filesystem::path directory;  // <mod>/textures
+    int32_t priority = 0;             // -1000 + load index
+    size_t count = 0;                 // the replacement textures registered
+};
+
 struct BundledModState {
     std::string id;
     std::string name;
@@ -54,7 +64,8 @@ struct BootResult {
     Plan plan;                           // every discovered user mod, the load order, the report lines
     std::vector<BundledModState> bundled;        // by id
     std::vector<std::string> bundledDisabled;    // the disabled list without the user mods' ids
-    std::vector<FileOverride> fileOverrides;     // phase 1 step 3
+    std::vector<FileOverride> fileOverrides;     // phase 1 step 3: the files/ layers (DVDInit of a game run)
+    std::vector<TextureLayer> textureLayers;     // phase 1 step 3: the textures/ layers (after aurora_initialize)
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }

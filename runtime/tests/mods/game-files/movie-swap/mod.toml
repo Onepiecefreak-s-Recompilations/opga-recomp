@@ -1,0 +1,6 @@
+[mod]
+id = "movie-swap"
+name = "Movie swap"
+version = "1.0.0"
+api = "1"
+description = "Game check: files/movie/oga2op.sfd, which tools/mods-check.mjs links to the disc's movie/e3demo.sfd, replaces the opening movie."

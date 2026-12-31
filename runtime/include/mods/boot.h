@@ -35,10 +35,14 @@ struct BootOptions {
 
 void Boot(const BootOptions& options);
 
-// The result of Boot (an empty result before it). Read-only for everything but the DVD layer's RecordFileOverrides.
+// The result of Boot (an empty result before it). Changed only by RecordFileOverrides and RecordTextureLayers.
 const BootResult& BootReport();
 
-// Phase 1 step 3: the files the mods' files/ folders serve; rewrites Logs/mods-report.md with them.
-void RecordFileOverrides(std::vector<FileOverride> overrides);
+// Phase 1 step 3, called once each by a game run: the files the mods' files/ folders serve (hle/storage/dvd.cpp
+// DVDInit, mods/file_layers.h) and the mods' texture layers (mods/texture_layers.h, after aurora_initialize), each with
+// the report lines of their walk. Each rewrites Logs/mods-report.md and prints the lines that are not notes to stderr
+// as the boot summary does.
+void RecordFileOverrides(std::vector<FileOverride> overrides, std::vector<ReportLine> lines = {});
+void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLine> lines = {});
 
 }  // namespace mods

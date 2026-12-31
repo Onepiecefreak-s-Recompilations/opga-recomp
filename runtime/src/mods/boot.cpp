@@ -77,9 +77,31 @@ void Boot(const BootOptions& options) {
 
 const BootResult& BootReport() { return BootState(); }
 
-void RecordFileOverrides(std::vector<FileOverride> overrides) {
+namespace {
+
+void AddBootLines(BootResult& result, std::vector<ReportLine> lines) {
+    for (ReportLine& line : lines) {
+        if (line.level != ReportLine::Level::Note) {
+            const std::string mod = line.mod.empty() ? std::string() : " '" + line.mod + "'";
+            std::fprintf(stderr, "[mods] %s%s: %s\n", ReportLevelName(line.level), mod.c_str(), line.text.c_str());
+        }
+        result.plan.report.push_back(std::move(line));
+    }
+}
+
+}  // namespace
+
+void RecordFileOverrides(std::vector<FileOverride> overrides, std::vector<ReportLine> lines) {
     BootResult& result = BootState();
     result.fileOverrides = std::move(overrides);
+    AddBootLines(result, std::move(lines));
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
+void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLine> lines) {
+    BootResult& result = BootState();
+    result.textureLayers = std::move(layers);
+    AddBootLines(result, std::move(lines));
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
 

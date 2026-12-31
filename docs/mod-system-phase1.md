@@ -131,6 +131,24 @@ Check: `node tools/mods-check.mjs`, `node tools/cli-check.mjs`, ctest.
 
 Check: `node tools/mods-check.mjs all`, `node tools/credits-check.mjs` (a regression check that runs the game), ctest.
 
+As built (`runtime/src/mods/file_layers.cpp`, `runtime/src/mods/texture_layers.cpp`, `hle/storage/dvd.cpp`):
+- A mod cannot add to or replace `/sys/`: a top-level `files/sys` (folder or file, any case) is skipped with a report
+  error. `files/` maps to `/`, so `files/sys/main.dol` would otherwise replace a system file the runtime places at
+  boot.bin's system-area offsets (the recompiled code never comes from it).
+- Besides D6's archive folders (a note), a folder where the disc or an earlier mod has a file, and a file where the
+  disc or an earlier mod has a folder, are skipped with a warning: the FST cannot hold both, and `BuildImage` would
+  stop the game.
+- The log line comes at the first read that starts in the file (`ReadDisc`), since `DVDOpen` and
+  `DVDConvertPathToEntrynum` run translated; a read's tail rounded past the end into the next file does not count.
+- The report lists every mod file with what it replaced at the time: a path two mods serve has two rows (the later
+  one over the earlier mod), in load order. `--mods-check` starts no DVD layer, so its report has no file overrides.
+- Texture layers are only loaded for a mod that has a `textures/` folder (aurora's `load_replacement_directory` would
+  create a missing one). aurora's source-key lookup did not need a change: it consults every registration while
+  `s_sourceEntryCount` is not 0, whatever `allowTextureReplacements` says.
+- The game runs start the executable directly with `OPGA_TEST_USER_DATA_DIR` (not `tools/run.ps1`, which writes
+  `build/native/UserData`), answer the boot's card question with `OPGA_PAD_SCRIPT` and capture the window with
+  `tools/capture-window.ps1`.
+
 ### Step 4: the Mods page (F10)
 
 - A new top-bar menu "Mods" in `runtime/src/settings_overlay.cpp` (its own file
