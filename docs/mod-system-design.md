@@ -2727,12 +2727,12 @@ above, this list wins (decisions D1-D7 of the phase-1 plan, then what the steps 
     `OPGA_BUNDLED_MOD_WITH_OPTIONS` by `quick-start`, `adventure-autosave` and `model-outline`. Only model-outline's
     switch has `current` / `apply`: it is live and stays in step with F10 > Graphics. User mods' `options.toml` is
     phase 3 (11.4).
-20. **The Mods page** (F10 > Mods, `runtime/src/mods_page.cpp`): it reads `Config.toml` once, at its first draw
-    (`RuntimeConfigFile::FindModOption`), and then keeps its own copies of `[mods] enabled` (repeats collapsed),
-    `[mods] disabled` (unknown and user ids kept, in order) and the options; every change goes through
+20. **The Mods page** (F10 > Mods, `runtime/src/mods_page.cpp`): at its first draw it reads the options from
+    `Config.toml` (`RuntimeConfigFile::FindModOption`) and takes `[mods] enabled` (repeats collapsed) and `[mods] disabled`
+    (unknown and user ids kept, in order) from the start-up configuration, then keeps its own copies of all three; every change goes through
     `RuntimeConfigFile::WriteSetting` and is logged as `[mods] Mods page: ...`. Installed rows are the enabled mods in
     their order, then the others by folder name; an enabled id with no folder shows as a "missing" row; a mod in error
-    has its checkbox disabled. Rows show "(on after a restart)" style cues, the page "Restart to apply changes", and
+    cannot be turned on (its checkbox is disabled while it is off; one already in `enabled` can still be unchecked). Rows show "(on after a restart)" style cues, the page "Restart to apply changes", and
     the menu label becomes `Mods*` (`"Mods*###ModsMenu"`, so the popup id stays). "Open folder" creates the folder
     first, then opens it with `SDL_OpenURL` and a percent-encoded `file://` URL; how that URL behaves with a space or
     non-ASCII characters in the path is not verified. `settings_overlay::MarkTestItem` is public, and `menu.mods` and
@@ -2905,8 +2905,9 @@ or a short code check when the system is built; until then the fallback named in
 - **Existing community mods**: the Grand Adventure+ mod of another recompilation patches `main.dol` with added
   sections (shared recompilation vault, projects/opga). This runtime pins the retail DOL (`projects/opga/recomp.yml:17-19`),
   so such mods do not load; they would have to be rewritten as data, patches and scripts against this API.
-- **Launcher**: STATUS I8 also asks for mods in the optional launcher; the launcher only writes `load_order.toml` and
-  `Config.toml`, the game must keep starting without it.
+- **Launcher**: STATUS I8 also asks for mods in the optional launcher; the launcher would write only `Config.toml`
+  (`[mods] enabled`, `[paths] mods_root`; there is no `load_order.toml`, 17.5 item 1), and the game must keep starting
+  without it.
 
 ---
 
