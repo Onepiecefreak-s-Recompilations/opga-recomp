@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 3,
+// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 4,
 // docs/mod-system-phase2.md).
 //
 //   node tools/mods-check.mjs [all | game | page] [exe]      (default build/native/opga-recomp.exe)
@@ -62,6 +62,15 @@
 //     edit and the rebuilt pack, Cache/mods/<hash>/packs/buff/top_main.pac and .stamp exist, and at least 10 % of the
 //     logo area's top band (x 25-75 %, y 5-15 % of the window) must be white (each channel >= 248); with it off, at
 //     most 1 %. The white counts are printed.
+//   - bank (phase 2 step 4): runtime/tests/mods/game-bank (face-swap) gets files/oga2.apf/buff/eventface.nxd/3.pac: slot 6
+//     of the disc's buff/eventface.nxd (icon01_zor_normal.tpl; 137 slots of 0x1800 at 0x1E61800 of oga2.apf), its
+//     trailing zeros cut so the rest of the slot is the range map's zero fill, over slot 3 (icon00_luf_smile.tpl). The
+//     pad script goes on from the card question to a new Grand Adventure with Luffy (START, then A every 3 s up to 30 s);
+//     its first scene (script #0 of buff/nex_pac_list.nxd) reads eventface slots 3 and 0 and waits on its first page. The
+//     window is captured 6 and 9 s after the last press. With the mod on, the log must say the bank was composed (1
+//     replaced, 137 slots) and "[mods] oga2.apf:/buff/eventface.nxd#3 from face-swap" once, and the report list the slot;
+//     with it off, nothing is composed. The face box left of the dialogue must differ between the two runs (mean channel
+//     difference >= 20) and the text box beside it must not (<= 8). Screenshots: build/logs/mods-check/bank_*.png.
 //
 // `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
 // runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
@@ -362,12 +371,12 @@ let liveGame = null;
 process.on('exit', () => { if (liveGame && liveGame.exitCode === null) liveGame.kill(); });
 
 // One game run: ends `afterMs` after `until` (a RegExp, or a function of the output so far) shows in the output (and
-// after the captures, if any), or at `killMs` (GAME_KILL_MS).
-function runGame(userData, { headless, until, afterMs = 1500, shots = null, input = null, killMs = GAME_KILL_MS }) {
+// after the captures, if any), or at `killMs` (GAME_KILL_MS). `pad` is the OPGA_PAD_SCRIPT (default CARD_ROUTE).
+function runGame(userData, { headless, until, afterMs = 1500, shots = null, input = null, killMs = GAME_KILL_MS, pad = CARD_ROUTE }) {
   return new Promise((resolve) => {
     const started = Date.now();
     const args = headless ? ['--headless'] : [];
-    const env = { ...process.env, OPGA_TEST_USER_DATA_DIR: userData, OPGA_PAD_SCRIPT: CARD_ROUTE, OPGA_PAD_ISOLATE: '1' };
+    const env = { ...process.env, OPGA_TEST_USER_DATA_DIR: userData, OPGA_PAD_SCRIPT: pad, OPGA_PAD_ISOLATE: '1' };
     delete env.OPGA_INPUT_SCRIPT;
     if (input) env.OPGA_INPUT_SCRIPT = input;
     const child = spawn(EXE, args, { cwd: path.dirname(EXE), env, windowsHide: headless });
@@ -808,6 +817,81 @@ gameTest('pack: pack-logo patches logo.gmf inside buff/top_main.pac (the title l
   console.log(`      mod off: ${describe(offCounts) || 'no screenshot'}`);
   if (!offCounts.length) p.push('mod off: no screenshot');
   for (const c of offCounts) if (c.band > 0.01 * c.bandSize) p.push(`mod off: ${c.band} white pixels in the logo's top band of ${c.file}`);
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+
+// ---- .nxd bank slots (phase 2 step 4) ----
+
+const EVENTFACE = 0x1E61800;  // buff/eventface.nxd in the disc's oga2.apf: 137 slots of 0x1800 (vault references/fsm)
+const FACE_SLOT = 0x1800;
+// A new Grand Adventure on the fresh card: after the card question, START on the title, A on Grand Adventure (slot 0 of
+// the main menu), A on Luffy, A through the intro; the first scene (A Fusha Village arrival, script #0 of
+// buff/nex_pac_list.nxd) then reads eventface slots 3 (icon00_luf_smile) and 0 and waits on its first page.
+const ADVENTURE_ROUTE = `${CARD_ROUTE};15:START:0.2;18:A:0.2;21:A:0.2;24:A:0.2;27:A:0.2;30:A:0.2`;
+const ROUTE_DONE = /PAD: script buttons 0x0000 at 30\.\d+ s/;
+
+// Mean absolute difference of two screenshots over a box (fractions of the picture), per channel.
+function boxDifference(a, b, [fx0, fy0, fx1, fy1]) {
+  const pa = readPng(a), pb = readPng(b);
+  if (pa.width !== pb.width || pa.height !== pb.height) return null;
+  const x0 = Math.floor(pa.width * fx0), x1 = Math.ceil(pa.width * fx1), y0 = Math.floor(pa.height * fy0), y1 = Math.ceil(pa.height * fy1);
+  let sum = 0, n = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const ia = (y * pa.width + x) * pa.channels, ib = (y * pb.width + x) * pb.channels;
+      for (let c = 0; c < 3; c++) sum += Math.abs(pa.pixels[ia + c] - pb.pixels[ib + c]);
+      n += 3;
+    }
+  }
+  return sum / n;
+}
+
+gameTest('bank: face-swap replaces slot 3 of buff/eventface.nxd with slot 6 (Zolo beside Luffy\'s first line); off: Luffy', async () => {
+  const p = [];
+  const { userData, mods } = makeGameRoot('bank', 'game-bank', ['face-swap'], { skipLogos: true, skipMovie: true });
+  const fd = fs.openSync(APF, 'r');
+  const slot = Buffer.alloc(FACE_SLOT);
+  fs.readSync(fd, slot, 0, FACE_SLOT, EVENTFACE + 6 * FACE_SLOT);
+  fs.closeSync(fd);
+  if (slot.toString('latin1', 8, 16) !== 'FSM_v1.2') p.push(`no pack at slot 6 of buff/eventface.nxd (${hex(EVENTFACE + 6 * FACE_SLOT)} of ${APF})`);
+  let end = slot.length;
+  while (end > 0 && slot[end - 1] === 0) end--;
+  const target = path.join(mods, 'face-swap', 'files', 'oga2.apf', 'buff', 'eventface.nxd', '3.pac');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, slot.subarray(0, end));  // shorter than the slot: the rest reads as zeros
+  const shots = (prefix) => ({ prefix, times: [6, 9] });
+  const modLine = /^\[mods\] oga2\.apf:\/buff\/eventface\.nxd#3 from face-swap$/m;
+  const bankLine = /^\[dvd\] oga2\.apf: bank \/buff\/eventface\.nxd slots from face-swap: 1 replaced, 0 appended, 0 rebuilt; 137 slots of 0x1800 \(was 137\), 841728 bytes$/m;
+
+  const on = await runGameTwice(userData, { headless: false, until: ROUTE_DONE, shots: shots('bank_on_'), pad: ADVENTURE_ROUTE, killMs: 60000 });
+  gameCommon(on, p);
+  if (!on.seen) p.push('mod on: the route did not run through');
+  if (!bankLine.test(on.output)) p.push('mod on: no "[dvd] oga2.apf: bank /buff/eventface.nxd slots from face-swap: 1 replaced ..." line');
+  const composedLine = on.output.match(/^\[dvd\] oga2\.apf composed .*$/m);
+  if (!composedLine || !/: 1 replaced, 0 added, 1362 files, 56 directories, data area 0xB800 \(was 0x5800\)/.test(composedLine[0])) p.push(`mod on: ${composedLine ? composedLine[0] : 'no "[dvd] oga2.apf composed" line'}`);
+  if (!modLine.test(on.output)) p.push('mod on: no "[mods] oga2.apf:/buff/eventface.nxd#3 from face-swap" line');
+  if ((on.output.match(/^\[mods\] oga2\.apf:/gm) ?? []).length !== 1) p.push('mod on: not exactly one [mods] oga2.apf line');
+  if (!/^\| `oga2\.apf` \| `\/buff\/eventface\.nxd` \| 3 \| `3\.pac` \| `face-swap` \| the archive's slot \|$/m.test(on.report)) p.push('mod on: the report has no bank slot row for slot 3');
+  console.log(`      mod on: ${[on.output.match(bankLine)?.[0], on.output.match(modLine)?.[0]].filter(Boolean).join(' | ') || 'no bank lines'}`);
+
+  writeGameConfig(userData, [], { skipLogos: true, skipMovie: true });
+  const off = await runGameTwice(userData, { headless: false, until: ROUTE_DONE, shots: shots('bank_off_'), pad: ADVENTURE_ROUTE, killMs: 60000 });
+  gameCommon(off, p);
+  if (!off.seen) p.push('mod off: the route did not run through');
+  if (/^\[dvd\] oga2\.apf(:| composed)/m.test(off.output)) p.push('mod off: oga2.apf was composed');
+  if (/^\[mods\] oga2\.apf:/m.test(off.output)) p.push('mod off: a [mods] oga2.apf line');
+  if (!off.report.includes('## Archive entries\n\nNone.\n')) p.push('mod off: the report lists archive entries');
+
+  // The face (left of the dialogue box) differs, the line of text beside it does not.
+  const FACE = [0.046, 0.76, 0.177, 0.9], TEXT = [0.2, 0.77, 0.7, 0.85];
+  const pairs = on.captured.map((f) => [f, off.captured.find((g) => path.basename(g).replace('off', 'on') === path.basename(f))]).filter(([, g]) => g);
+  if (!pairs.length) p.push('no pair of screenshots');
+  for (const [f, g] of pairs) {
+    const face = boxDifference(f, g, FACE), text = boxDifference(f, g, TEXT);
+    console.log(`      ${path.basename(f)} vs ${path.basename(g)}: face box ${face?.toFixed(1)}, text box ${text?.toFixed(1)} (mean difference per channel)`);
+    if (face === null || face < 20) p.push(`${path.basename(f)}: the face box differs by only ${face?.toFixed(1)} from the run without the mod`);
+    if (text === null || text > 8) p.push(`${path.basename(f)}: the text box differs by ${text?.toFixed(1)} (not the same page as the run without the mod)`);
+  }
   return [p, { ...on, seconds: on.seconds + off.seconds }];
 });
 

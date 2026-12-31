@@ -467,7 +467,8 @@ void ComposeSynthetic() {
     Check(r.entries.size() == 5, "compose: one row per mod file served");
     Check(r.replaced == 1 && r.added == 2 && r.files == 6 && r.directories == 6,
           "compose: 1 replaced, 2 added, 6 files, 6 directories");
-    Check(HasLine(r, ReportLine::Level::Note, ".nxd slot edits come in phase 2 step 4"), "compose: a .nxd folder");
+    Check(HasLine(r, ReportLine::Level::Warning, "files/oga2.apf/buff/bank.nxd/: /buff/bank.nxd is not one of the five banks"),
+          "compose: a folder over a .nxd that is not a bank (step 4 slot edits: opga_bank_compose_tests)");
     Check(HasLine(r, ReportLine::Level::Warning, "files/oga2.apf/MODS is a file, but oga2.apf has a folder /mods"),
           "compose: a file over a folder");
     Check(HasLine(r, ReportLine::Level::Warning, "files/oga2.apf/buff/top.pac/ is a folder"), "compose: a folder over a file");

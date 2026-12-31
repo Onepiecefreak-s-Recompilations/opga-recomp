@@ -131,6 +131,7 @@ set(MKW_MOD_ARCHIVE_SOURCES
     "${MKW_TEST_RUNTIME_DIR}/src/mods/composed_file.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/cache_file.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/pack_edit.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/bank_compose.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/archive_compose.cpp")
 add_executable(opga_fsm_writer_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/fsm_writer_tests.cpp"
@@ -169,6 +170,19 @@ target_compile_definitions(opga_pack_edit_tests PRIVATE "OPGA_TEST_DISC_APF=\"${
 target_compile_features(opga_pack_edit_tests PRIVATE cxx_std_20)
 add_test(NAME opga_pack_edit_tests COMMAND opga_pack_edit_tests)
 set_tests_properties(opga_pack_edit_tests PROPERTIES TIMEOUT 300)
+
+# .nxd bank slots (runtime/src/mods/bank_compose.cpp, docs/mod-system-phase2.md step 4): slot names, offsets, padding,
+# appends, conflicts and refusals on synthetic banks inside a synthetic oga2.apf, and the five banks of the workspace's
+# extracted oga2.apf (as opga_fsm_writer_tests; skipped without it).
+add_executable(opga_bank_compose_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/bank_compose_tests.cpp"
+    ${MKW_MOD_ARCHIVE_SOURCES})
+target_include_directories(opga_bank_compose_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+target_include_directories(opga_bank_compose_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_definitions(opga_bank_compose_tests PRIVATE "OPGA_TEST_DISC_APF=\"${MKW_TEST_DISC_APF}\"")
+target_compile_features(opga_bank_compose_tests PRIVATE cxx_std_20)
+add_test(NAME opga_bank_compose_tests COMMAND opga_bank_compose_tests)
+set_tests_properties(opga_bank_compose_tests PROPERTIES TIMEOUT 300)
 
 if(MKW_PLATFORM_MACOS)
     set(MKW_MEMORY_TEST_MAPPING_SOURCE "${MKW_TEST_RUNTIME_DIR}/src/guest_flat_memory_macos.cpp")

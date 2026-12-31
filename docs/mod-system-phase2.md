@@ -247,6 +247,74 @@ As built (`runtime/src/mods/pack_edit.cpp`, `cache_file.cpp`, `archive_compose.c
   screen that reads a bank, a headless check of the composed bytes plus the boot run is enough; say so in the step's
   as-built note.
 
+As built (`runtime/src/mods/bank_compose.cpp`, `archive_compose.cpp`, `report.cpp`, `hle/storage/dvd.cpp`; header
+`runtime/include/mods/bank_compose.h`):
+- `kBanks` holds the five banks of references/fsm "Bank files (.nxd)" (path, slot size, slot count). The disc's
+  `oga2.apf` has exactly these five `.nxd` files, each its table size with a pack header at every slot. A bank the
+  composition starts from must agree: the archive's entry must be slot size x slot count, and a mod's whole `.nxd` a
+  multiple of the slot size (its count may differ). Otherwise the bank's slot edits get an error and are not applied;
+  the rest of `oga2.apf` still composes.
+- Mod paths (E2): `files/oga2.apf/<bank>/<slot>.pac` (decimal, up to nine digits, `0005.pac` = 5) replaces a slot, and
+  `<slot>.pac` with slot = the current count appends one (the "first free index" of E2). `+<name>.pac` appends at the
+  next free index. Per mod in load order, the indexed files go first in index order (so `133.pac`, `134.pac` append in a
+  row), then the `+` files by name. A later mod can replace an earlier mod's appended slot.
+- Decisions beyond the plan:
+  - A slot past the count is a warning and skipped: no sparse append, because a gap slot of zeros has no pack header
+    for the reader.
+  - Two files of one mod naming one slot (`8.pac`, `008.pac`): the first by file name is taken and the other gets an
+    error. The bank and the archive still compose; E5 refuses the whole archive only for archive paths.
+  - A slot file must be non-empty, at most the slot size, and an FSM_v1.2 header whose node table lies inside the file.
+    Otherwise it is an error and that file is skipped.
+  - Slot file names are not archive paths, so the E5 path checks (63 characters, printable ASCII) do not apply to them.
+  - Warnings: a subfolder in a bank folder, a folder over a `.nxd` that is not one of the five, a `pack.toml` at a bank's
+    own folder, and a slot folder whose name is not decimal.
+- Slot pack edits are built: `packs/oga2.apf/<bank>/<slot>/pack.toml` runs step 3's `BuildPack` on the slot as the
+  files/ layers left it. That is the archive's slot (the whole slot, padding included; `ReadPack` ignores what follows the
+  pack), or the mod's slot file. A `pack.toml` of a mod earlier than the mod that replaced that slot, or the whole bank,
+  is not applied (warning). A rebuilt pack larger than the slot is an error. The rebuilt slot is cached as
+  `Cache/mods/<set-hash>/packs/<bank>/<slot>.pac` with a stamp (`kBankWriterVersion`), or kept in memory. Its pack edit
+  rows name the pack `/<bank>#<slot>`.
+- Composition: `ComposeBank` returns the bank as parts: each run of untouched slots is one range of the base (the
+  archive's data, or the mod's whole `.nxd`, owned by that mod), each mod slot file is a range of its own length, and
+  each rebuilt slot is a cache or memory range. The rest of a slot is a gap that `ComposedFile` reads as zeros (the
+  padding). `ComposeApf` keeps the parts in `Change::parts`. The bank's node moves past the vanilla data like any
+  replaced entry, and its size becomes slots x slot size. Mod-owned ranges are labelled `/<bank>#<slot>`, so the first
+  read logs `[mods] oga2.apf:/buff/eventface.nxd#3 from <id>`. `dvd.cpp` logs `[dvd] oga2.apf: bank /<bank> slots from
+  <ids>: <n> replaced, <n> appended, <n> rebuilt; <slots> slots of 0x<size> (was <n>), <bytes> bytes`.
+- Report: `ArchiveEntry` gets `slot` (and `file`: the mod's file name, or `pack.toml` for a rebuilt slot). "Archive
+  entries" gets a third table: archive, bank, slot, file, mod, and what it replaces (the archive's slot, a mod, or
+  nothing for an appended slot).
+- Tests (`opga_bank_compose_tests`): on synthetic data, slot names, then a synthetic `buff/eventface.nxd` of 137 x
+  0x1800 inside a synthetic archive:
+  - slot offsets, and zero padding after a short pack (the padding is a gap, not a range);
+  - appends by index and by name (137, 138, 139), and a gap (warning);
+  - the too-large slot, the non-pack, the double slot and the subfolder;
+  - conflicts of two mods (the later wins, and each row names what it replaces);
+  - slot pack edits over a mod's slot and over the archive's, with their cache file and its reuse; an earlier mod's
+    `pack.toml` under a later slot file, a slot past the end, a bad folder, a `pack.toml` at the bank;
+  - a mod's whole `.nxd` of 10 slots under slot edits, a whole `.nxd` of another size, and a bank whose size disagrees
+    with the table.
+
+  On the disc (skipped without it): five `.nxd` files, each its table's size with 133 / 137 / 515 / 266 / 120 pack
+  headers, and slot 1 of all five replaced by slot 0 composes (1,362 files). It reads slot 0's bytes at slot 1 and the
+  disc's at slot 2 and at the last slot. `opga_fsm_writer_tests` now expects the warning for a folder over a `.nxd` that
+  is not a bank.
+- Game check `bank` (`tools/mods-check.mjs`; `runGame` takes a `pad` script):
+  - A scripted run reaches a bank read on the fresh test card. Gallery and Card Collection are not reachable there:
+    Gallery needs an Arena rank of 30 and owned Costume Art, and Card Collection needs a first card. A new Grand
+    Adventure is reachable: card question, START, then A every 3 s up to 30 s. Its first scene reads
+    `buff/nex_pac_list.nxd` slot 0 and `buff/eventface.nxd` slots 3 and 0, as a probe showed with every slot of both
+    banks replaced by its own bytes.
+  - `face-swap` puts slot 6 of `eventface.nxd` (`icon01_zor_normal`, trailing zeros cut) at `3.pac`.
+  - With the mod on: "[dvd] oga2.apf: bank /buff/eventface.nxd slots from face-swap: 1 replaced, 0 appended, 0 rebuilt;
+    137 slots of 0x1800 (was 137), 841728 bytes", "[mods] oga2.apf:/buff/eventface.nxd#3 from face-swap" once, and
+    the report row. Zolo's face shows beside Luffy's first line ("Wow! It's a great day for sailing!").
+  - With it off: nothing is composed, and Luffy smiles.
+  - Screenshots 6 and 9 s after the last press: the face box differs by a mean of 34.6 per channel between the two
+    runs, and the text box by 0.0.
+  - The route mounts the test card and opens the game file, and writes nothing: a run of the route shows only "CARD:
+    initialized", "mount slot A" and "open slot A", and no GCI is created.
+
 ### Step 5: table schemas
 
 - `runtime/src/mods/schemas/*.toml`, embedded at build time. A schema has:

@@ -13,8 +13,8 @@
 // existing path replaces that entry (its node's block and size are rewritten); a new path adds a file node, with its
 // directories created as needed (new names are written upper case, as on the disc). Later mods win (E3): every mod
 // file gets one ArchiveEntry row (over the disc's entry, an earlier mod's, or new), so a path two mods serve has two.
-// Skipped with a warning: a file where the archive has a folder, a folder where it has a file (a .nxd folder gets a
-// note: slot edits are step 4).
+// Skipped with a warning: a file where the archive has a folder, a folder where it has a file (other than the folder of
+// one of the five .nxd banks, below).
 //
 // Limits (E5) refuse the whole composition with an error, and the archive is served as it is: a path longer than 63
 // characters or with a character outside printable ASCII, two files of one mod that name one entry, a file of 4 GiB or
@@ -30,6 +30,13 @@
 // that mod or a later one is, and its report rows say so). The rebuilt pack replaces the entry like a mod file; its
 // bytes are written to <cacheDirectory>/packs/<pack path> with <pack path>.stamp beside it, as for the head, and its
 // range is owned by the last mod whose rows applied (the first-read log line names that mod).
+//
+// Bank slots (step 4, mods/bank_compose.h): files/oga2.apf/<bank>/<slot>.pac and +<name>.pac, and
+// packs/oga2.apf/<bank>/<slot>/pack.toml, edit the slots of the five .nxd banks. The bank is composed over the bank as the
+// files/ layers left it (the archive's entry, or the whole .nxd of the last mod that replaced it) and placed like a
+// replaced entry, but as a list of ranges: runs of untouched slots from the base, each mod's slot file (the rest of its
+// slot reads as zeros) and each rebuilt slot from <cacheDirectory>/packs/<bank>/<slot>.pac. Slot files are not archive
+// paths: the E5 path checks do not apply to them. Each slot range is labelled "/<bank>#<slot>".
 //
 // The cache (E4): the head is written once per set to <cacheDirectory>/oga2.apf.head with oga2.apf.stamp beside it (the
 // writer version, the base archive's size and time, the head's size and FNV-1a 64). A start that finds both matching
@@ -77,6 +84,16 @@ struct ApfRebuiltPack {
     const char* stored = "";        // "written to the set's cache", "reused from the set's cache", "kept in memory"
 };
 
+// A bank whose slots the composition changed (step 4).
+struct ApfComposedBank {
+    std::string path;               // "/treasure/gallery_n.nxd"
+    std::vector<std::string> mods;  // whose slot files or pack edits applied, in the order applied
+    std::string baseOwner;          // "vanilla" (the archive's entry) or the id of the mod whose whole .nxd it is
+    uint32_t slots = 0, baseSlots = 0, slotSize = 0;
+    uint32_t replaced = 0, appended = 0, rebuilt = 0;
+    uint64_t size = 0;
+};
+
 struct ApfComposeInput {
     std::string name = kApfName;            // the archive's file name, for the log and the report
     std::filesystem::path base;             // the host file of the archive the DVD layer serves
@@ -92,6 +109,7 @@ struct ApfComposeResult {
     std::vector<ArchiveEntry> entries;   // one per mod file served (and per rebuilt pack), by path, then load order
     std::vector<PackEdit> packEdits;     // the entry operations of the rebuilt packs, by pack, then load order
     std::vector<ApfRebuiltPack> packs;   // by path
+    std::vector<ApfComposedBank> banks;  // by path (step 4)
     std::vector<ReportLine> report;
     bool refused = false;
     Head head = Head::None;

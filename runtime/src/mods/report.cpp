@@ -273,12 +273,14 @@ std::string RenderReport(const BootResult& result) {
                    : entry.over == "vanilla"   ? std::string("the archive's entry")
                                                : ReportCode(entry.over);
         };
-        bool paths = false, afsEntries = false;
-        for (const ArchiveEntry& entry : result.archiveEntries) (entry.index < 0 ? paths : afsEntries) = true;
+        bool paths = false, afsEntries = false, slots = false;
+        for (const ArchiveEntry& entry : result.archiveEntries) {
+            (entry.slot >= 0 ? slots : entry.index < 0 ? paths : afsEntries) = true;
+        }
         if (paths) {
             out << "| Archive | Path | Mod | Replaces |\n| --- | --- | --- | --- |\n";
             for (const ArchiveEntry& entry : result.archiveEntries) {
-                if (entry.index >= 0) continue;
+                if (entry.index >= 0 || entry.slot >= 0) continue;
                 out << "| " << ReportCode(entry.archive) << " | " << ReportCode(entry.path) << " | "
                     << ReportCode(entry.mod) << " | " << overText(entry) << " |\n";
             }
@@ -293,6 +295,19 @@ std::string RenderReport(const BootResult& result) {
                 if (entry.streamId != 0) std::snprintf(id, sizeof(id), "`0x%04X`", entry.streamId);
                 out << "| " << ReportCode(entry.archive) << " | " << entry.index << " | " << id << " | "
                     << ReportCode(entry.path) << " | " << ReportCode(entry.mod) << " | " << overText(entry) << " |\n";
+            }
+        }
+        if (slots) {
+            // Bank slots (phase 2 step 4): the slot index, and the mod's file or "pack.toml" for a rebuilt slot.
+            if (paths || afsEntries) out << "\n";
+            out << "| Archive | Bank | Slot | File | Mod | Replaces |\n| --- | --- | --- | --- | --- | --- |\n";
+            for (const ArchiveEntry& entry : result.archiveEntries) {
+                if (entry.slot < 0) continue;
+                out << "| " << ReportCode(entry.archive) << " | " << ReportCode(entry.path) << " | " << entry.slot
+                    << " | " << ReportCode(entry.file) << " | " << ReportCode(entry.mod) << " | "
+                    << (entry.over.empty()          ? std::string("nothing (an appended slot)")
+                        : entry.over == "vanilla" ? std::string("the archive's slot")
+                                                  : ReportCode(entry.over)) << " |\n";
             }
         }
     }

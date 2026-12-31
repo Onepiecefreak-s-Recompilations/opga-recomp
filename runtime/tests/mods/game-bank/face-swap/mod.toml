@@ -1,0 +1,6 @@
+[mod]
+id = "face-swap"
+name = "Face swap"
+version = "1.0.0"
+api = "1"
+description = "Game check: files/oga2.apf/buff/eventface.nxd/3.pac, which tools/mods-check.mjs writes as the disc's slot 6 of buff/eventface.nxd (icon01_zor_normal.tpl, its trailing zeros cut), replaces slot 3 (icon00_luf_smile.tpl), Luffy's face on the first page of a new Grand Adventure."

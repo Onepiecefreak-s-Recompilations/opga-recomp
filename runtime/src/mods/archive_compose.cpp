@@ -1,6 +1,7 @@
 // The composed oga2.apf (runtime/include/mods/archive_compose.h; docs/mod-system-phase2.md step 1).
 #include "mods/archive_compose.h"
 
+#include "mods/bank_compose.h"
 #include "mods/cache_file.h"
 #include "mods/pack_edit.h"
 
@@ -183,6 +184,7 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
         result.entries.clear();
         result.packEdits.clear();
         result.packs.clear();
+        result.banks.clear();
         return result;
     };
 
@@ -239,15 +241,47 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
         bool added = false;
         std::shared_ptr<const std::vector<uint8_t>> rebuilt;  // a rebuilt pack (step 3): the bytes
         bool cached = false;                                  // ... and `host` is its file in the set's cache
+        // A bank with slot edits (step 4): its parts; Base parts come from `baseHost` at `baseOffset` (the archive's
+        // own entry when `baseVanilla`, else the whole .nxd of the source `baseLayer`).
+        std::vector<BankPart> parts;
+        bool baseVanilla = true;
+        fs::path baseHost;
+        uint64_t baseOffset = 0;
+        size_t baseLayer = 0;
     };
     std::map<std::string, std::string> owner;  // key -> "vanilla" (the base) or the mod id; only for touched keys
     std::map<std::string, Change> changes;
     std::vector<std::string> changeOrder;
     std::set<std::string> warnedFolders;
     std::vector<std::pair<std::string, ArchiveEntry>> keyedEntries;
+    std::map<std::string, std::vector<BankSlotFile>> bankFiles;  // bank key -> its slot files, load order (step 4)
     for (const ApfModFile& mod : modFiles) {
         const std::string& id = input.sources[mod.layer].id;
         const std::string key = fsm::GameLower(mod.rel);
+        // A file under a file of the archive: a slot of a .nxd bank (step 4), or a structural conflict (skipped).
+        bool underFile = false;
+        for (size_t slash = key.find('/'); slash != std::string::npos; slash = key.find('/', slash + 1)) {
+            const std::string prefix = key.substr(0, slash);
+            if (files.count(prefix) == 0) continue;
+            underFile = true;
+            const BankSpec* bank = FindBank(prefix);
+            const bool nested = key.find('/', slash + 1) != std::string::npos;
+            if (bank && !nested) {
+                bankFiles[prefix].push_back({mod.layer, mod.rel.substr(slash + 1), mod.host, mod.size});
+                break;
+            }
+            if (warnedFolders.insert(std::to_string(mod.layer) + ":" + prefix).second) {
+                const bool nxd = prefix.size() > 4 && prefix.compare(prefix.size() - 4, 4, ".nxd") == 0;
+                result.report.push_back(
+                    {ReportLine::Level::Warning, id,
+                     shown + mod.rel.substr(0, slash) + "/" +
+                         (bank ? ": slot files go straight into the bank's folder, no subfolders (skipped)"
+                          : nxd ? ": /" + prefix + " is not one of the five banks of " + name + " (skipped)"
+                                : " is a folder, but " + name + " has a file /" + prefix + " (skipped)")});
+            }
+            break;
+        }
+        if (underFile) continue;
         if (!ApfPrintableAscii(mod.rel)) return refuse(id, shown + mod.rel + ": a character outside printable ASCII");
         if (key.size() > input.limits.maxPathLength) {
             return refuse(id, shown + mod.rel + ": the archive path has " + std::to_string(key.size()) +
@@ -260,22 +294,6 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
                                          " (skipped)"});
             continue;
         }
-        bool underFile = false;
-        for (size_t slash = key.find('/'); slash != std::string::npos; slash = key.find('/', slash + 1)) {
-            const std::string prefix = key.substr(0, slash);
-            if (files.count(prefix) == 0) continue;
-            underFile = true;
-            if (warnedFolders.insert(std::to_string(mod.layer) + ":" + prefix).second) {
-                const bool bank = prefix.size() > 4 && prefix.compare(prefix.size() - 4, 4, ".nxd") == 0;
-                result.report.push_back(
-                    {bank ? ReportLine::Level::Note : ReportLine::Level::Warning, id,
-                     shown + mod.rel.substr(0, slash) + "/" +
-                         (bank ? ": .nxd slot edits come in phase 2 step 4 (skipped)"
-                               : " is a folder, but " + name + " has a file /" + prefix + " (skipped)")});
-            }
-            break;
-        }
-        if (underFile) continue;
         if (const auto earlier = changes.find(key); earlier != changes.end() && earlier->second.layer == mod.layer) {
             return refuse(id, shown + mod.rel + " and another file of the mod name the same entry /" + key +
                                   " (paths are matched without case)");
@@ -317,12 +335,43 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
     // 3b. Pack edits (step 3): each edited pack is rebuilt over the pack as the files/ layers left it.
     std::map<std::string, std::vector<const PackLayer*>> byPack;
     for (const PackLayer& layer : packLayers) byPack[fsm::GameLower(layer.file.pack)].push_back(&layer);
+    std::map<std::string, std::vector<BankSlotEdit>> bankEdits;  // bank key -> the pack edits of its slots (step 4)
     for (const auto& [key, layers] : byPack) {
         const PackLayer& first = *layers.front();
-        const std::string folder = "packs/" + name + "/" + first.file.pack + "/";
-        if (key.size() > 4 && key.compare(key.size() - 4, 4, ".nxd") == 0) {
-            result.report.push_back({ReportLine::Level::Note, first.id,
-                                     folder + ": edits of .nxd bank slots come in phase 2 step 4 (skipped)"});
+        // A bank's own folder, or a slot folder of a bank (step 4): packs/oga2.apf/<bank>/<slot>/pack.toml.
+        if (FindBank(key)) {
+            for (const PackLayer* layer : layers) {
+                result.report.push_back({ReportLine::Level::Warning, layer->id,
+                                         layer->file.shown + ": /" + key +
+                                             " is a bank of packs, not a pack; edit a slot with packs/" + name + "/" +
+                                             layer->file.pack + "/<slot>/pack.toml (skipped)"});
+            }
+            continue;
+        }
+        const size_t lastSlash = key.rfind('/');
+        if (const BankSpec* bank = lastSlash == std::string::npos ? nullptr : FindBank(key.substr(0, lastSlash))) {
+            const std::optional<uint32_t> slot = ParseBankSlotFolder(key.substr(lastSlash + 1));
+            for (const PackLayer* layer : layers) {
+                if (slot) {
+                    bankEdits[bank->path].push_back({*slot, *layer});
+                } else {
+                    result.report.push_back({ReportLine::Level::Warning, layer->id,
+                                             layer->file.shown + ": the folder of a slot of /" + bank->path +
+                                                 " is its decimal index (skipped)"});
+                }
+            }
+            continue;
+        }
+        bool inBank = false;
+        for (size_t slash = key.find('/'); slash != std::string::npos && !inBank; slash = key.find('/', slash + 1)) {
+            inBank = FindBank(key.substr(0, slash)) != nullptr;
+        }
+        if (inBank) {
+            for (const PackLayer* layer : layers) {
+                result.report.push_back({ReportLine::Level::Warning, layer->id,
+                                         layer->file.shown + ": a slot's pack.toml goes into packs/" + name +
+                                             "/<bank>/<slot>/, no deeper (skipped)"});
+            }
             continue;
         }
         const auto file = files.find(key);
@@ -428,6 +477,81 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
                                      "); " + info.stored});
         result.packs.push_back(std::move(info));
     }
+
+    // 3c. Bank slots (step 4, mods/bank_compose.h): each bank with slot files or slot pack edits is composed over the
+    // bank as the files/ layers left it (the archive's entry, or the whole .nxd of the last mod that replaced it).
+    std::set<std::string> bankKeys;
+    for (const auto& [key, list] : bankFiles) bankKeys.insert(key);
+    for (const auto& [key, list] : bankEdits) bankKeys.insert(key);
+    std::vector<std::string> sourceIds;
+    for (const ApfSource& source : input.sources) sourceIds.push_back(source.id);
+    for (const std::string& key : bankKeys) {
+        const BankSpec* bank = FindBank(key);
+        const auto file = files.find(key);
+        if (!bank || file == files.end()) {
+            for (const BankSlotEdit& edit : bankEdits[key]) {
+                result.report.push_back({ReportLine::Level::Warning, edit.layer.id,
+                                         edit.layer.file.shown + ": " + name + " has no bank /" + key + " (skipped)"});
+            }
+            continue;
+        }
+        BankComposeInput bankInput;
+        bankInput.archive = name;
+        bankInput.bank = bank;
+        bankInput.ids = sourceIds;
+        bankInput.cacheDirectory = input.cacheDirectory;
+        bankInput.stampBase = input.base;
+        bankInput.stampBaseSize = baseSize;
+        Change bankChange;
+        const auto change = changes.find(key);
+        if (change != changes.end()) {
+            bankInput.baseHost = change->second.host;
+            bankInput.baseOffset = 0;
+            bankInput.baseSize = change->second.size;
+            bankInput.baseOwner = owner[key];
+            bankInput.minLayer = change->second.layer;
+            bankChange.baseVanilla = false;
+            bankChange.baseHost = change->second.host;
+            bankChange.baseLayer = change->second.layer;
+            bankChange.added = change->second.added;
+        } else {
+            const fsm::FileNode& node = file->second.dir->files[file->second.index];
+            bankInput.baseHost = input.base;
+            bankInput.baseOffset = header->DataStart() + uint64_t{node.block} * header->align;
+            bankInput.baseSize = node.size;
+            bankInput.baseOwner = input.baseOwner;
+            bankChange.baseVanilla = true;
+            bankChange.baseHost = input.base;
+            bankChange.baseOffset = bankInput.baseOffset;
+        }
+        if (const auto list = bankFiles.find(key); list != bankFiles.end()) bankInput.files = list->second;
+        if (const auto list = bankEdits.find(key); list != bankEdits.end()) bankInput.edits = list->second;
+        BankComposeResult composedBank = ComposeBank(bankInput);
+        for (ReportLine& line : composedBank.report) result.report.push_back(std::move(line));
+        if (!composedBank.composed) continue;
+        bankChange.layer = static_cast<size_t>(composedBank.lastLayer);
+        bankChange.size = static_cast<uint32_t>(composedBank.size);
+        bankChange.parts = std::move(composedBank.parts);
+        ApfComposedBank info;
+        info.path = "/" + key;
+        info.baseOwner = bankInput.baseOwner;
+        info.slots = composedBank.slots;
+        info.baseSlots = composedBank.baseSlots;
+        info.slotSize = bank->slotSize;
+        info.replaced = composedBank.replaced;
+        info.appended = composedBank.appended;
+        info.rebuilt = composedBank.rebuilt;
+        info.size = composedBank.size;
+        for (ArchiveEntry& entry : composedBank.entries) {
+            if (std::find(info.mods.begin(), info.mods.end(), entry.mod) == info.mods.end()) info.mods.push_back(entry.mod);
+            keyedEntries.push_back({key, std::move(entry)});
+        }
+        for (PackEdit& edit : composedBank.packEdits) result.packEdits.push_back(std::move(edit));
+        owner[key] = sourceIds[bankChange.layer];
+        if (changes.count(key) == 0) changeOrder.push_back(key);
+        changes[key] = std::move(bankChange);
+        result.banks.push_back(std::move(info));
+    }
     if (changes.empty()) return result;
 
     // 4. Blocks: the vanilla data keeps its blocks; new and changed data follows it, each entry on a block.
@@ -525,6 +649,53 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
         const Change& change = changes[key];
         const ApfFileRef ref = files[key];
         const fsm::FileNode& node = ref.dir->files[ref.index];
+        if (!change.parts.empty()) {
+            // A bank with slot edits (step 4): runs of base slots, then each slot of a mod (gaps read as zeros).
+            const uint64_t at = dataStart + uint64_t{node.block} * align;
+            int64_t baseFile = -1;
+            for (const BankPart& part : change.parts) {
+                ComposedRange range;
+                range.offset = at + part.offset;
+                range.length = part.length;
+                switch (part.from) {
+                case BankPart::From::Base:
+                    if (change.baseVanilla) {
+                        range.source = RangeSource::Vanilla;
+                        range.file = 0;
+                        range.sourceOffset = change.baseOffset + part.sourceOffset;
+                        range.label = "/" + key;
+                    } else {
+                        if (baseFile < 0) {
+                            composed->files.push_back(change.baseHost);
+                            baseFile = static_cast<int64_t>(composed->files.size() - 1);
+                        }
+                        range.source = RangeSource::Mod;
+                        range.file = static_cast<uint32_t>(baseFile);
+                        range.sourceOffset = part.sourceOffset;
+                        range.mod = static_cast<int32_t>(change.baseLayer);
+                        range.label = "/" + key;
+                    }
+                    break;
+                case BankPart::From::Mod:
+                case BankPart::From::Cache:
+                    composed->files.push_back(part.host);
+                    range.source = part.from == BankPart::From::Mod ? RangeSource::Mod : RangeSource::Cache;
+                    range.file = static_cast<uint32_t>(composed->files.size() - 1);
+                    range.mod = static_cast<int32_t>(part.layer);
+                    range.label = part.label;
+                    break;
+                case BankPart::From::Memory:
+                    composed->blobs.push_back(part.blob);
+                    range.source = RangeSource::Memory;
+                    range.file = static_cast<uint32_t>(composed->blobs.size() - 1);
+                    range.mod = static_cast<int32_t>(part.layer);
+                    range.label = part.label;
+                    break;
+                }
+                composed->ranges.push_back(std::move(range));
+            }
+            continue;
+        }
         RangeSource source = RangeSource::Mod;
         uint32_t index = 0;
         if (change.rebuilt && !change.cached) {

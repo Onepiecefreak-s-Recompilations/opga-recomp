@@ -813,6 +813,27 @@ void FileLayers() {
     Check(Has(archiveText, "| `oga_bgm.afs` | 189 | `0x80BD` | `bgm_title.adx` | `b` | the archive's entry |") &&
               Has(archiveText, "| `oga_bgm.afs` | 878 | `0x836E` | `mod_new.adx` | `b` | nothing (a new entry) |"),
           "report: AFS entries with index and stream id");
+    // Bank slots (phase 2 step 4): a third table with the slot and the mod's file.
+    mods::ArchiveEntry slot{"oga2.apf", "/treasure/gallery_n.nxd", "c", "vanilla"};
+    slot.slot = 5;
+    slot.file = "0005.pac";
+    archives.archiveEntries.push_back(slot);
+    mods::ArchiveEntry appended{"oga2.apf", "/card/card_normal.nxd", "c", ""};
+    appended.slot = 266;
+    appended.file = "+my_card.pac";
+    archives.archiveEntries.push_back(appended);
+    mods::ArchiveEntry rebuilt{"oga2.apf", "/treasure/gallery_n.nxd", "d", "c"};
+    rebuilt.slot = 5;
+    rebuilt.file = "pack.toml";
+    archives.archiveEntries.push_back(rebuilt);
+    const std::string slotText = mods::RenderReport(archives);
+    Check(Has(slotText, "nothing (a new entry) |\n\n| Archive | Bank | Slot | File | Mod | Replaces |\n"),
+          "report: the bank slot table after the AFS table");
+    Check(Has(slotText, "| `oga2.apf` | `/treasure/gallery_n.nxd` | 5 | `0005.pac` | `c` | the archive's slot |\n") &&
+              Has(slotText, "| `oga2.apf` | `/card/card_normal.nxd` | 266 | `+my_card.pac` | `c` | nothing (an appended slot) |\n") &&
+              Has(slotText, "| `oga2.apf` | `/treasure/gallery_n.nxd` | 5 | `pack.toml` | `d` | `c` |\n") &&
+              !Has(slotText, "| `oga2.apf` | `/treasure/gallery_n.nxd` | `c` |"),
+          "report: bank slot rows, not in the path table");
     Check(Has(mods::RenderReport(mods::BootResult{}), "## Archive entries\n\nNone.\n"), "report: no archive entries");
 
     // Pack edits (phase 2 step 3): one row per entry operation.

@@ -43,7 +43,8 @@ struct FileOverride {
 };
 
 // An entry of a composed disc archive that a mod's file serves (phase 2: files/oga2.apf/<path>, mods/archive_compose.h;
-// files/<name>.afs/<file>, mods/afs_writer.h).
+// files/<name>.afs/<file>, mods/afs_writer.h; a slot of a .nxd bank, files/oga2.apf/<bank>/<slot>.pac or a slot's
+// pack.toml, mods/bank_compose.h).
 struct ArchiveEntry {
     std::string archive;    // "oga2.apf", "oga_bgm.afs"
     std::string path;       // oga2.apf: the path inside it, lower case like the game's lookup: "/chara/luf_1p_a.pac";
@@ -52,6 +53,8 @@ struct ArchiveEntry {
     std::string over;       // "vanilla" (the archive's own entry), the id of an earlier mod, or "" for a new entry
     int64_t index = -1;     // an AFS entry's index; -1 for an oga2.apf path
     uint32_t streamId = 0;  // an AFS entry's stream id (0x8000 + index for oga_bgm.afs, 0xA000 + index for eventeng.afs); 0: none
+    int64_t slot = -1;      // a bank slot (phase 2 step 4): its index, `path` the bank ("/treasure/gallery_n.nxd"); -1: none
+    std::string file;       // a bank slot: the mod's file name ("0005.pac", "+my_card.pac") or "pack.toml" (a rebuilt slot)
 };
 
 // One entry operation of a pack edit (phase 2 step 3: packs/oga2.apf/<pack path>/pack.toml, mods/pack_edit.h) that was

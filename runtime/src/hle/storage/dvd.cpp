@@ -659,6 +659,15 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
                                        << ids << ": " << rebuilt.operations << " entry operation(s), " << rebuilt.size
                                        << " bytes (was " << rebuilt.baseSize << "), " << rebuilt.stored << std::endl;
                 }
+                for (const mods::ApfComposedBank& bank : result.banks) {
+                    std::string ids;
+                    for (const std::string& id : bank.mods) ids += (ids.empty() ? "" : ", ") + id;
+                    RT_LOG(RT_TAG_DVD) << input.name << ": bank " << bank.path << " slots from " << ids << ": "
+                                       << bank.replaced << " replaced, " << bank.appended << " appended, " << bank.rebuilt
+                                       << " rebuilt; " << bank.slots << " slots of 0x" << std::hex << std::uppercase
+                                       << bank.slotSize << std::dec << std::nouppercase << " (was " << bank.baseSlots
+                                       << "), " << bank.size << " bytes" << std::endl;
+                }
             }
             file = result.file;
             refused = result.refused;
