@@ -59,6 +59,15 @@ vendored in `runtime/third_party/toml11`.
 Source: <https://github.com/ToruNiina/toml11/tree/v4.4.0>. Full license text:
 `runtime/third_party/toml11/LICENSE`.
 
+### Luau 0.751 - MIT (Lua 5.1 parts: MIT)
+
+Copyright (c) 2019-2026 Roblox Corporation; Copyright (c) 1994-2019 Lua.org, PUC-Rio.
+The script language of user mods (`runtime/src/mods/script_host.cpp`). Its Common, Ast, Bytecode, Compiler and VM
+sources are vendored unchanged in `runtime/third_party/luau` from tag `0.751`, commit
+`658989e5a686c2983fc47bbf28c20a4733aef232` (`runtime/third_party/luau/UPSTREAM.txt`).
+Source: <https://github.com/luau-lang/luau/tree/0.751>. Full license texts:
+`runtime/third_party/luau/LICENSE.txt` and `runtime/third_party/luau/lua_LICENSE.txt`.
+
 ### YamlDotNet - MIT
 
 Copyright (c) Antoine Aubry and contributors.

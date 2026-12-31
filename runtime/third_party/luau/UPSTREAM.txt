@@ -1,0 +1,24 @@
+Luau, the script language of user mods (docs/mod-system-design.md 10.1; docs/mod-system-phase3.md F3 and step 4).
+
+Repository: https://github.com/luau-lang/luau
+Tag:        0.751 (the newest release tag on 2026-12-31)
+Commit:     658989e5a686c2983fc47bbf28c20a4733aef232 ("Sync to upstream/release/751 (#3207)", 2026-12-18)
+Licence:    MIT (LICENSE.txt); the VM derives from Lua 5.1, MIT (lua_LICENSE.txt)
+
+Files kept, unchanged and byte-identical to the tag's blobs (LF line endings, as upstream stores them):
+
+  LICENSE.txt, lua_LICENSE.txt
+  Common/   include/Luau/*.h, src/*.cpp
+  Ast/      include/Luau/*.h, src/*.cpp
+  Bytecode/ include/Luau/*.h, src/*.cpp, src/*.h   (the Compiler needs its BytecodeBuilder)
+  Compiler/ include/*.h, include/Luau/*.h, src/*.cpp, src/*.h
+  VM/       include/*.h, src/*.cpp, src/*.h
+
+Not kept: Analysis, CLI, CodeGen (the JIT), Config, Inliner, Require, bench, extern, fuzz, tests, tools, the upstream
+CMake and Makefile. runtime/cmake/Luau.cmake builds the kept folders as the static library opga_luau.
+
+Local changes: none.
+
+To update: clone the new tag into an empty folder outside the repository, copy the same folders and the two licence
+files over these (deleting files upstream removed), check the copies against the tag's blobs (git hash-object
+--no-filters), and update this file and THIRD-PARTY-NOTICES.md.

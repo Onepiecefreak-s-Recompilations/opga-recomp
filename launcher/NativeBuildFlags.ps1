@@ -309,7 +309,7 @@ function Get-OpgaSourceTreeFingerprint([string]$Directory, [string[]]$ExcludedTo
 
 function Get-OpgaThirdPartySourceFingerprint([string]$ThirdPartyDirectory) {
     <#
-    runtime/third_party (libco, toml11), the vendored sources the precompiled runtime
+    runtime/third_party (libco, toml11, luau), the vendored sources the precompiled runtime
     archive was compiled against. First-party TUs compile against the same headers locally, so a
     workspace whose vendored tree moved on must not consume archives harvested from an older one.
     #>

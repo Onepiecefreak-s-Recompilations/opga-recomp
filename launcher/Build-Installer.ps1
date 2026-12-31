@@ -182,7 +182,7 @@ function Test-NativePrebuiltCurrent([string]$PackageDirectory) {
     # before an aurora change would be linked into call sites that no longer
     # match them.
     $recordedAurora = $provenance.PSObject.Properties['AuroraSourceFingerprint']
-    # And for runtime/third_party (libco, toml11), which the precompiled
+    # And for runtime/third_party (libco, toml11, luau), which the precompiled
     # runtime archive was compiled against.
     $recordedThirdParty = $provenance.PSObject.Properties['ThirdPartySourceFingerprint']
     # The precompiled runtime archive must be from these runtime sources; a package without one
