@@ -73,7 +73,7 @@ two Xbox pads; window sizes between 854x480 and 1920x1017, and from run 3804 on 
 | I5 | From the logs, not reported: long stretches at 14-49 FPS | software part fixed in 1.0.4; a new player log is needed | Run 3804: 300 seconds below 50 FPS, all but a few before t=673. It is the only log that starts with `frame_interpolation_fps=120` (at `resolution_multiplier=4`). Likely cause (inferred, the log does not name it): the GPU was asked for more than it can do, and the recompilation did not back off; see "Slow stretches with frame interpolation" below. 4x alone is not too much for this PC: the five runs at 4x without interpolation, all but two in a larger window, hold 60 | a player log of a build with the `[opga] slow` line shows 60 FPS with interpolation on, or names what the slow seconds wait for |
 | I6 | Request 1: keyboard, mouse and controller mapping, port choice | done, released in 1.2.0 | F10 > Controls maps every control for the keyboard, mouse and gamepads and moves devices between ports; the game's prompts show the mapped buttons. Found on the way: in 1.1.0 a gamepad on port 1 did nothing. See "Controls" below | the player confirms on 1.2.0 |
 | I7 | Request 3: skippable credits | done in 1.0.3 | A click of the left mouse button ends them; see "Skipping the credits" below. Since 2026-12-23 also the pad button mapped to the same control as the left mouse button (A by default) | the player confirms on 1.2.0 |
-| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`; since phase 1, 2026-12-31, folder mods in `mods/` with `[mods] enabled` and F10 > Mods), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
+| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`; since phase 1, 2026-12-31, folder mods in `mods/` with `[mods] enabled` and F10 > Mods; since phase 2, the same day, archive entries, pack edits, table patches and hidden menu entries), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
 
 **Freezes while shaders are built (I2, 2026-12-22).** A copy of the screen into a texture waits until every shader its
 pass uses is built (`requireReadyPipelines`: a skipped draw would stay missing in the copy). At the start of a battle the
@@ -707,8 +707,8 @@ the build differs). Commits `a2adcb8` (plan), `16aa230` (loader core), `6df5b1a`
   0 when every enabled mod loaded, else 1.
 - **`files/`** replaces or adds whole disc files in the DVD layer (`hle/storage/dvd.cpp` `DVDInit`, later mod wins,
   `[mods] /path from <id>` logged at the first read); not under `/sys/`, and folders named like a disc archive wait
-  for phase 2. **`textures/`** is an aurora replacement source per mod at priority `-1000 + position`, below the
-  user's `texture_replacements` and the button prompts.
+  for phase 2 (since phase 2 they hold archive entries, below). **`textures/`** is an aurora replacement source per
+  mod at priority `-1000 + position`, below the user's `texture_replacements` and the button prompts.
 - **F10 > Mods** (`runtime/src/mods_page.cpp`): the bundled mods with their switch and options (`[mods] disabled`,
   `[mods.<id>]`; model-outline's stays live and in step with Graphics) and the installed mods with enable, Up / Down,
   state and reason; the mods folder (Open folder), the set hash and the report. Changes apply at the next start.
@@ -718,8 +718,43 @@ the build differs). Commits `a2adcb8` (plan), `16aa230` (loader core), `6df5b1a`
 - Checked at step 4 (P116): build and ctest (299 + 14 aurora `_NOT_BUILT`), mods-check all 18/18, cli-check 8/8,
   credits 25/25 (steps 2 and 3), controls 3837/3885 (the 48 stale prompt lines of the baseline).
 
-Next: phase 2 of the design (18.1): composed `oga2.apf` / AFS / nxd, pack entry edits, table schemas, remove (hide)
-for menu entries.
+### Mod system, phase 2: data (2026-12-31, branch `feature/mod-system`)
+
+Plan and as-built notes per step: `docs/mod-system-phase2.md`; design `docs/mod-system-design.md` (17.6 lists where
+the build differs). Commits `3593e11` (plan), `bd6f7d6` (range-mapped DVD entries, composed `oga2.apf`), `32b2168`
+(composed AFS), `0caa01b` (pack entry edits, `cache_file`, the runtime's own method 7 inflate), `e756203` (`.nxd`
+slots), `4c36b30` + `0a1ec79` (table schemas and patches), `30e9d24` (hidden menu entries). What exists now:
+
+- **Composed archives** (`runtime/src/mods/composed_file.cpp`, `fsm_writer.cpp`, `archive_compose.cpp`,
+  `afs_writer.cpp`, `bank_compose.cpp`; `hle/storage/dvd.cpp`): `oga2.apf`, `oga_bgm.afs`, `eventeng.afs` and the five
+  `.nxd` banks are range maps over the vanilla file, the mod files and generated parts in `Cache/mods/<set-hash>/`
+  (each with a stamp; rebuilt in memory at every start, rewritten only when it differs). Mod paths
+  `files/oga2.apf/<path>`, `files/<name>.afs/<index>.<ext>` / `@<name>` (anything else appended),
+  `files/oga2.apf/<bank>/<slot>.pac` / `+<name>.pac`. Past a writer limit (3,762 files or a walk deeper than 300 for
+  `oga2.apf`, 0x2000 entries for an AFS, the slot size for a bank) the composition is refused with a report error and
+  the archive is served as it is. With no mod folder for an archive nothing is composed.
+- **Pack edits**: `packs/oga2.apf/<pack>/pack.toml` (and `packs/oga2.apf/<bank>/<slot>/pack.toml`) with `add`,
+  `replace`, `remove` and `patch` rows; the rebuilt pack keeps unchanged chunks byte for byte and is a replaced
+  `oga2.apf` entry. Overlapping patches of two mods are an error naming both.
+- **Table schemas** (`runtime/src/mods/tables.cpp`, `runtime/src/mods/schemas/*.toml`, embedded by
+  `runtime/cmake/EmbeddedSchemas.cmake`): `stage.music`, `arena.ladder`, `character.start_stats`,
+  `character.start_exp`. `patches/*.patch.toml` cells are merged per cell and written to guest RAM by
+  `SystemBridge::Initialize` right after `InitializeDataSections`, before any guest code; each cell is read back into
+  the log.
+- **Hidden menu entries**: `content/remove.toml` `menu_entries` (`top.*`, `grand_battle.*`), merged as a union over the
+  mods that are on; the runtime-tier owner `runtime:hidden-content` subscribes to the new list points `menu.top` and
+  `menu.grand_battle` (seven `wrap` sites, `projects/opga/sites.toml` 286 rows). Hidden entries close up, the cursor
+  skips them, and the save record is not written.
+- **Report**: new sections "Archive entries", "Pack edits", "Table patches" and "Hidden content".
+- **Checks.** `node tools/mods-check.mjs` adds the headless cases `tables` and `hidden` and the game cases `archive`,
+  `archive-many`, `afs`, `pack`, `bank`, `table` and `hidden` (`OPGA_MODS_CHECK_ONLY=<case>` runs one game case).
+  Test-only switches: `OPGA_TEST_DISC_APF` / `OPGA_TEST_DISC_FILES` / `OPGA_TEST_DISC_DOL` (the disc for the unit
+  tests), `OPGA_TEST_TABLE_PROBE`, `OPGA_TEST_MENU_PROBE`.
+- Checked at step 6 (P124): mods-check all 27/27, check-sites 286/286, ctest 305 + 14 aurora `NOT_BUILT`, credits
+  25/25, cli-check 8/8, controls 3837/3885 (the 48 stale prompt lines of the baseline), m1 / m3 / m10 FINISHED.
+
+Next: phase 3 of the design (18.1): Luau host, thunk pool, mod RAM, text service, sound service, options, first user
+hook points (battle, menu lists, stage music, AI level).
 
 ## Current blocker
 

@@ -1,5 +1,9 @@
 # Mod system phase 2: data
 
+Status: complete (2026-12-31). Commits on `feature/mod-system`: `3593e11` (plan), `bd6f7d6` (step 1), `32b2168`
+(step 2), `0caa01b` (step 3), `e756203` (step 4), `4c36b30` and `0a1ec79` (step 5), `30e9d24` (step 6), then the docs
+commit of step 7. As built: `docs/mod-system-design.md` 17.6, and each step's "As built" note below.
+
 Phase 2 of `docs/mod-system-design.md` 18.1 adds the following, on branch `feature/mod-system` with one commit per
 verified step, on top of phase 1 (`docs/mod-system-phase1.md`, design 17.5):
 

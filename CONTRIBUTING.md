@@ -25,8 +25,12 @@ Project rules that every change follows:
   section C).
 - Run `node tools/mods-check.mjs all` after touching the mod loader, the report, `[mods]` / `[paths] mods_root`
   handling, the mod `files/` or texture layers or the F10 Mods page (`runtime/src/mods/`, `runtime/src/mods_page.cpp`,
-  `hle/storage/dvd.cpp`; `docs/mod-system-design.md` 17.5). It runs `--mods-check` and the game on temporary user
-  data folders (`OPGA_TEST_USER_DATA_DIR`); never point a check at your own `UserData`.
+  `hle/storage/dvd.cpp`; `docs/mod-system-design.md` 17.5), and after touching the archive, pack, bank, table or menu
+  code of the mod system (`composed_file`, `fsm_writer`, `archive_compose`, `afs_writer`, `pack_edit`, `cache_file`,
+  `bank_compose`, `tables` and `runtime/src/mods/schemas/`, `content_remove`, `hidden_content`,
+  `runtime/src/mods/points/menu.cpp`; design 17.6). It runs `--mods-check` and the game on temporary user data folders
+  (`OPGA_TEST_USER_DATA_DIR`); never point a check at your own `UserData`. `OPGA_MODS_CHECK_ONLY=<case>` runs one game
+  case while you work; run `all` before you commit. A new or moved hook site also needs `node tools/check-sites.mjs`.
 
 ## If you use AI tools
 

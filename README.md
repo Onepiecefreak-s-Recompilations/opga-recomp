@@ -150,16 +150,22 @@ one run. A `Config.toml` of an earlier version keeps its choices: the runtime mo
 `cheats_menu`, `mouse_menus`, `auto_load_save`, `skip_logos`, `skip_opening_movie`, `adventure_auto_save`, `[video]`
 `model_outline`) to `[mods]` / `[mods.<id>]` the first time it reads the file.
 
-**Your own mods** (phase 1 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5). A mod is
-a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`; `[paths] mods_root` in
-`Config.toml` moves the folder (relative to `Config.toml`). `enabled = ["id", ...]` under `[mods]` lists the mods
-that are on, in load order (a later mod wins); a mod it does not list is new and off. So far a mod can replace or add
-whole disc files (`files/`, by disc path; archives inside `oga2.apf` and the `.afs` files come later) and textures
-(`textures/`, Dolphin naming, below your own `texture_replacements`). **F10 > Mods** turns bundled and installed
-mods on and off, sets the bundled mods' options and the load order, and opens the mods folder; changes apply at the
-next start. Every start writes `Logs/mods-report.md` (load order, states and reasons, file overrides, texture
-layers); `--mods-check` on the command line writes it without starting the game and exits 1 when an enabled mod did
-not load.
+**Your own mods** (phases 1 and 2 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5 and
+17.6). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
+`[paths] mods_root` in `Config.toml` moves the folder (relative to `Config.toml`). `enabled = ["id", ...]` under
+`[mods]` lists the mods that are on, in load order (a later mod wins); a mod it does not list is new and off. So far a
+mod can replace or add whole disc files (`files/`, by disc path), entries of `oga2.apf` (`files/oga2.apf/<path>`),
+entries of `oga_bgm.afs` and `eventeng.afs` (`files/oga_bgm.afs/0189.adx` by index, `@<name>` by name, any other name is
+appended) and slots of the five `.nxd` banks (`files/oga2.apf/buff/eventface.nxd/3.pac`); edit entries inside a pack
+(`packs/oga2.apf/<pack>/pack.toml`: add, replace, remove, patch bytes); set cells of four `main.dol` tables by name
+(`patches/*.patch.toml`: `stage.music`, `arena.ladder`, `character.start_stats`, `character.start_exp`); hide main menu
+and Grand Battle entries (`content/remove.toml`, `menu_entries = ["top.card_collection"]`; the save is not changed); and
+add textures (`textures/`, Dolphin naming, below your own `texture_replacements`). The game reads all of it with its own
+code: the runtime serves composed archives and caches what it generates in `Cache/mods/<set-hash>/`. **F10 > Mods**
+turns bundled and installed mods on and off, sets the bundled mods' options and the load order, and opens the mods
+folder; changes apply at the next start. Every start writes `Logs/mods-report.md` (load order, states and reasons, file
+overrides, texture layers, archive entries, pack edits, table patches, hidden content); `--mods-check` on the command
+line writes it without starting the game and exits 1 when an enabled mod did not load.
 
 **An in-game settings bar.** Press **F10** in the game window for the runtime settings bar: resolution, graphics
 (display mode, aspect ratio, VSync, FPS counter, the outline around models, edge smoothing (4x multisample
@@ -256,11 +262,12 @@ Milestones M1, M3 and M6 to M10 have a gate script in `tools/` (`m1-gate.mjs`, `
 `m10-gate.mjs`; `m6`-`m9` with an `m*-check.mjs` that makes the runs the gate judges); [STATUS.md](STATUS.md) says what
 each one checks and gives the evidence for the other milestones.
 
-The mod loader has its own check, `node tools/mods-check.mjs [all | game | page]`: without a mode it runs
-`--mods-check` on the fixtures of `runtime/tests/mods/`; `game` starts the game with a file mod and a texture mod and
-checks the log and a capture of the window; `page` drives F10 > Mods and checks the `Config.toml` it writes; `all`
-runs every case. Each run uses a user data folder of its own through `OPGA_TEST_USER_DATA_DIR` (test runs only), so
-`build/native/UserData` and its memory card are never touched.
+The mod loader has its own check, `node tools/mods-check.mjs [all | game | page]`: without a mode it runs `--mods-check`
+on the fixtures of `runtime/tests/mods/`; `game` starts the game with each kind of mod (a whole file, textures,
+`oga2.apf` entries, an AFS entry, a pack edit, a bank slot, a table patch, hidden menu entries) and checks the log, the
+report and captures of the window (`OPGA_MODS_CHECK_ONLY=<case>` runs one of them); `page` drives F10 > Mods and checks
+the `Config.toml` it writes; `all` runs every case. Each run uses a user data folder of its own through
+`OPGA_TEST_USER_DATA_DIR` (test runs only), so `build/native/UserData` and its memory card are never touched.
 
 ### Layout
 
