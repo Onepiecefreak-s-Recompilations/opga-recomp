@@ -259,7 +259,17 @@ void Subscribe(mods::OwnerId owner) {
     scene::result.Subscribe(owner, &BeforeSceneResult, nullptr);
 }
 
+// The options of F10 > Mods (read once, at the start).
+const mods::BundledModOption kOptions[] = {
+    {"auto_load_save", "Load the save without the card windows", mods::BundledOptionType::Bool, true,
+     "Loads the save at power-on without the memory-card windows; with no save, or a corrupt one, makes a new save."},
+    {"skip_logos", "Skip the logos", mods::BundledOptionType::Bool, true,
+     "Leaves out the Bandai Namco, Ganbarion and CRI logos at power-on."},
+    {"skip_opening_movie", "Skip the opening movie", mods::BundledOptionType::Bool, true,
+     "Leaves out the opening movie at power-on (the title screen still plays it when left alone)."},
+};
+
 }  // namespace
 }  // namespace bundled_quick_start
 
-OPGA_BUNDLED_MOD("quick-start", "Quick start", bundled_quick_start::Subscribe);
+OPGA_BUNDLED_MOD_WITH_OPTIONS("quick-start", "Quick start", bundled_quick_start::Subscribe, bundled_quick_start::kOptions);

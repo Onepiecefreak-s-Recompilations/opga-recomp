@@ -1,0 +1,357 @@
+// The Mods page of the F10 top bar (runtime/include/mods_page.h; docs/mod-system-phase1.md step 4 and D7).
+#include "mods_page.h"
+
+#include "mods/boot.h"
+#include "mods/bundled.h"
+#include "runtime_config.h"
+#include "settings_overlay.h"
+
+#include <imgui.h>
+#include <SDL3/SDL_error.h>
+#include <SDL3/SDL_misc.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace mods_page {
+namespace {
+
+// What the page holds between frames: the lists and options as they are in Config.toml now (read at the first draw,
+// then changed only by the page itself).
+struct ModsPageState {
+    bool loaded = false;
+    bool changed = false;
+    std::vector<std::string> enabled;           // [mods] enabled, the user's order, without repeats
+    std::vector<std::string> disabled;          // [mods] disabled, as written (unknown ids and user ids included)
+    std::map<std::string, bool> options;        // "<id>/<key>" of the options without `current`
+    std::string status;                         // the last "Open folder" / "Open report" failure
+};
+
+ModsPageState& PageState() {
+    static ModsPageState state;
+    return state;
+}
+
+bool ModsPageContains(const std::vector<std::string>& list, const std::string& id) {
+    return std::find(list.begin(), list.end(), id) != list.end();
+}
+
+std::string ModsPageOptionKey(const char* id, const char* key) {
+    return std::string(id) + "/" + key;
+}
+
+// The TOML literal of a list of ids.
+std::string ModsPageTomlList(const std::vector<std::string>& ids) {
+    std::string text = "[";
+    for (size_t i = 0; i < ids.size(); ++i) {
+        text += (i == 0 ? "" : ", ") + RuntimeConfigFile::FormatString(ids[i]);
+    }
+    return text + "]";
+}
+
+void ModsPageLoad(ModsPageState& state) {
+    state.loaded = true;
+    for (const auto& id : RuntimeConfigFile::EnabledMods()) {
+        if (!ModsPageContains(state.enabled, id)) state.enabled.push_back(id);
+    }
+    state.disabled = RuntimeConfigFile::DisabledMods();
+
+    // The options' values: read here from the file, since only some have a field of RuntimeUserConfig.
+    std::optional<toml::value> document;
+    const std::filesystem::path path = RuntimeConfigFile::ResolveConfigPath();
+    std::ifstream file(path, std::ios::binary);
+    if (file) {
+        try {
+            document = toml::parse(file, RuntimeConfigFile::PathToUtf8(path));
+        } catch (const std::exception& exception) {
+            std::cerr << "[mods] Mods page: Config.toml does not parse; the options show their defaults: "
+                      << exception.what() << std::endl;
+        }
+    }
+    for (const mods::BundledMod* mod : mods::bundled::All()) {
+        for (size_t i = 0; i < mod->optionCount; ++i) {
+            const mods::BundledModOption& option = mod->options[i];
+            if (option.current != nullptr) continue;
+            bool value = option.defaultValue;
+            if (document) {
+                value = RuntimeConfigFile::FindModOption<bool>(*document, mod->id, option.key).value_or(value);
+            }
+            state.options[ModsPageOptionKey(mod->id, option.key)] = value;
+        }
+    }
+}
+
+void ModsPageWriteEnabled(ModsPageState& state) {
+    const std::string value = ModsPageTomlList(state.enabled);
+    RuntimeConfigFile::WriteSetting("mods", "enabled", value);
+    std::cerr << "[mods] Mods page: [mods] enabled = " << value << std::endl;
+    state.changed = true;
+}
+
+void ModsPageWriteDisabled(ModsPageState& state) {
+    const std::string value = ModsPageTomlList(state.disabled);
+    RuntimeConfigFile::WriteSetting("mods", "disabled", value);
+    std::cerr << "[mods] Mods page: [mods] disabled = " << value << std::endl;
+    state.changed = true;
+}
+
+// A file:// URL of an absolute path: forward slashes, every byte but the unreserved ones and / : percent-encoded.
+std::string ModsPageFileUrl(const std::filesystem::path& path) {
+    std::error_code ec;
+    std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+    if (ec) absolute = path;
+    std::string text = RuntimeConfigFile::PathToUtf8(absolute.lexically_normal());
+    std::replace(text.begin(), text.end(), '\\', '/');
+    std::string url = "file://";
+    if (text.empty() || text.front() != '/') url += '/';
+    for (const char c : text) {
+        const unsigned char byte = static_cast<unsigned char>(c);
+        const bool plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9') ||
+                           byte == '-' || byte == '.' || byte == '_' || byte == '~' || byte == '/' || byte == ':';
+        if (plain) {
+            url += c;
+        } else {
+            char escaped[4];
+            std::snprintf(escaped, sizeof(escaped), "%%%02X", byte);
+            url += escaped;
+        }
+    }
+    return url;
+}
+
+void ModsPageOpen(ModsPageState& state, const std::filesystem::path& path) {
+    const std::string url = ModsPageFileUrl(path);
+    if (SDL_OpenURL(url.c_str())) {
+        state.status.clear();
+        std::cerr << "[mods] Mods page: opened " << url << std::endl;
+    } else {
+        state.status = std::string("Could not open ") + url + ": " + SDL_GetError();
+        std::cerr << "[mods] Mods page: " << state.status << std::endl;
+    }
+}
+
+// The tooltip of the last item, also while it is disabled.
+void ModsPageTooltip(const std::string& text) {
+    if (!text.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip)) {
+        ImGui::SetTooltip("%s", text.c_str());
+    }
+}
+
+const ImVec4 kModsPageNotice(1.0f, 0.82f, 0.3f, 1.0f);
+const ImVec4 kModsPageError(1.0f, 0.45f, 0.4f, 1.0f);
+const ImVec4 kModsPageOn(0.5f, 0.9f, 0.5f, 1.0f);
+
+void DrawBundledMods(ModsPageState& state) {
+    const mods::BootResult& boot = mods::BootReport();
+    ImGui::SeparatorText("Bundled");
+    for (const mods::BundledMod* mod : mods::bundled::All()) {
+        const std::string id = mod->id;
+        ImGui::PushID(mod->id);
+        bool on = !ModsPageContains(state.disabled, id);
+        if (ImGui::Checkbox(mod->name, &on)) {
+            if (on) {
+                state.disabled.erase(std::remove(state.disabled.begin(), state.disabled.end(), id), state.disabled.end());
+            } else {
+                state.disabled.push_back(id);
+            }
+            ModsPageWriteDisabled(state);
+        }
+        settings_overlay::MarkTestItem("mods.bundled." + id);
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", mod->id);
+        const auto booted = std::find_if(boot.bundled.begin(), boot.bundled.end(),
+                                         [&](const mods::BundledModState& s) { return s.id == id; });
+        if (booted != boot.bundled.end() && booted->on != on) {
+            ImGui::SameLine();
+            ImGui::TextColored(kModsPageNotice, on ? "(on after a restart)" : "(off after a restart)");
+        }
+        ImGui::Indent();
+        for (size_t i = 0; i < mod->optionCount; ++i) {
+            const mods::BundledModOption& option = mod->options[i];
+            if (option.type != mods::BundledOptionType::Bool) continue;
+            const std::string key = ModsPageOptionKey(mod->id, option.key);
+            bool value = option.current != nullptr ? option.current() : state.options[key];
+            if (ImGui::Checkbox(option.label, &value)) {
+                if (option.apply != nullptr) {
+                    option.apply(value);
+                } else {
+                    state.options[key] = value;
+                    state.changed = true;
+                }
+                const std::string section = std::string("mods.") + mod->id;
+                RuntimeConfigFile::WriteSetting(section, option.key, value ? "true" : "false");
+                std::cerr << "[mods] Mods page: [" << section << "] " << option.key << " = " << (value ? "true" : "false")
+                          << std::endl;
+            }
+            settings_overlay::MarkTestItem("mods.bundled." + id + "." + option.key);
+            ModsPageTooltip(option.description != nullptr ? option.description : "");
+        }
+        ImGui::Unindent();
+        ImGui::PopID();
+    }
+}
+
+std::string ModsPageAuthors(const mods::Manifest& manifest) {
+    std::string text;
+    for (const auto& author : manifest.authors) text += (text.empty() ? "" : ", ") + author;
+    return text;
+}
+
+// One row of a user mod; `mod` is null for an id of [mods] enabled that names no mod of the folder.
+void DrawUserMod(ModsPageState& state, const std::string& id, const mods::PlannedMod* mod) {
+    ImGui::PushID(id.c_str());
+    const bool error = mod != nullptr && mod->state == mods::ModState::Error;
+    bool on = ModsPageContains(state.enabled, id);
+    // A mod in error cannot be turned on; one that is listed anyway can be turned off.
+    ImGui::BeginDisabled(error && !on);
+    if (ImGui::Checkbox("##enabled", &on)) {
+        if (on) {
+            state.enabled.push_back(id);
+        } else {
+            state.enabled.erase(std::remove(state.enabled.begin(), state.enabled.end(), id), state.enabled.end());
+        }
+        ModsPageWriteEnabled(state);
+    }
+    ImGui::EndDisabled();
+    settings_overlay::MarkTestItem("mods.user." + id + ".enabled");
+    if (error) ModsPageTooltip("Cannot be enabled: " + mod->reason);
+
+    ImGui::SameLine();
+    const mods::Manifest* manifest = mod != nullptr && mod->manifest ? &*mod->manifest : nullptr;
+    ImGui::TextUnformatted(manifest != nullptr && !manifest->name.empty() ? manifest->name.c_str() : id.c_str());
+    if (manifest != nullptr) ModsPageTooltip(manifest->description);
+    if (manifest != nullptr) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", manifest->versionText.c_str());
+        const std::string authors = ModsPageAuthors(*manifest);
+        if (!authors.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("by %s", authors.c_str());
+        }
+    }
+    ImGui::SameLine();
+    if (mod == nullptr) {
+        ImGui::TextColored(kModsPageError, "missing");
+    } else {
+        const ImVec4 color = mod->state == mods::ModState::On      ? kModsPageOn
+                             : mod->state == mods::ModState::Error ? kModsPageError
+                                                                   : ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
+        ImGui::TextColored(color, "%s", mods::ModStateName(mod->state));
+    }
+    if (mod != nullptr && on != mod->enabled) {
+        ImGui::SameLine();
+        ImGui::TextColored(kModsPageNotice, on ? "(enabled at the next start)" : "(off after a restart)");
+    }
+
+    if (on) {
+        const auto at = std::find(state.enabled.begin(), state.enabled.end(), id);
+        const size_t index = static_cast<size_t>(at - state.enabled.begin());
+        ImGui::SameLine();
+        ImGui::BeginDisabled(index == 0);
+        if (ImGui::SmallButton("Up")) {
+            std::swap(state.enabled[index], state.enabled[index - 1]);
+            ModsPageWriteEnabled(state);
+        }
+        ImGui::EndDisabled();
+        settings_overlay::MarkTestItem("mods.user." + id + ".up");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(index + 1 >= state.enabled.size());
+        if (ImGui::SmallButton("Down")) {
+            std::swap(state.enabled[index], state.enabled[index + 1]);
+            ModsPageWriteEnabled(state);
+        }
+        ImGui::EndDisabled();
+        settings_overlay::MarkTestItem("mods.user." + id + ".down");
+    }
+
+    ImGui::Indent();
+    ImGui::TextDisabled("%s", id.c_str());
+    if (mod == nullptr) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("- listed in [mods] enabled, but not in the mods folder");
+    } else if (!mod->reason.empty() && (mod->state == mods::ModState::Off || mod->state == mods::ModState::Error)) {
+        // The reason on a line of its own: a parse error names the whole path of mod.toml.
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 640.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, mod->state == mods::ModState::Error
+                                                 ? kModsPageError
+                                                 : ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+        ImGui::TextWrapped("%s", mod->reason.c_str());
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::Unindent();
+    ImGui::PopID();
+}
+
+void DrawUserMods(ModsPageState& state) {
+    const mods::BootResult& boot = mods::BootReport();
+    ImGui::SeparatorText("Installed");
+    // The enabled mods first, in the order of [mods] enabled (the order Up and Down change), then the others by folder.
+    const std::vector<std::string> enabled = state.enabled;  // a click below may change the list
+    for (const auto& id : enabled) DrawUserMod(state, id, boot.plan.Find(id));
+    size_t others = 0;
+    for (const mods::PlannedMod& mod : boot.plan.mods) {
+        if (ModsPageContains(enabled, mod.id)) continue;
+        DrawUserMod(state, mod.id, &mod);
+        ++others;
+    }
+    if (enabled.empty() && others == 0) ImGui::TextDisabled("No mods in the mods folder.");
+}
+
+void DrawModsFooter(ModsPageState& state) {
+    const mods::BootResult& boot = mods::BootReport();
+    ImGui::Separator();
+    const std::filesystem::path root = boot.modsRoot.empty() ? RuntimeConfigFile::ModsRoot() : boot.modsRoot;
+    ImGui::Text("Mods folder: %s", RuntimeConfigFile::PathToUtf8(root).c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Open folder")) {
+        std::error_code ec;
+        std::filesystem::create_directories(root, ec);
+        if (ec) {
+            state.status = "Could not create " + RuntimeConfigFile::PathToUtf8(root) + ": " + ec.message();
+            std::cerr << "[mods] Mods page: " << state.status << std::endl;
+        } else {
+            ModsPageOpen(state, root);
+        }
+    }
+    settings_overlay::MarkTestItem("mods.open_folder");
+    ImGui::Text("Set hash: %s", boot.setHash.empty() ? "none (no user mod is on)" : boot.setHash.c_str());
+    if (boot.reportPath.empty()) {
+        ImGui::TextDisabled("Report: not written");
+    } else {
+        ImGui::Text("Report: %s", RuntimeConfigFile::PathToUtf8(boot.reportPath).c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Open report")) ModsPageOpen(state, boot.reportPath);
+        settings_overlay::MarkTestItem("mods.open_report");
+    }
+    if (!state.status.empty()) ImGui::TextColored(kModsPageError, "%s", state.status.c_str());
+}
+
+}  // namespace
+
+void Draw() {
+    ModsPageState& state = PageState();
+    if (!state.loaded) ModsPageLoad(state);
+    if (state.changed) {
+        ImGui::TextColored(kModsPageNotice, "Restart to apply changes");
+    } else {
+        ImGui::TextDisabled("Changes apply at the next start.");
+    }
+    DrawBundledMods(state);
+    DrawUserMods(state);
+    DrawModsFooter(state);
+}
+
+bool Changed() {
+    return PageState().changed;
+}
+
+}  // namespace mods_page

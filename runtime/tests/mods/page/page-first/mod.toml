@@ -1,0 +1,7 @@
+[mod]
+id = "page-first"
+name = "Page first"
+version = "1.0.0"
+authors = ["Mods check"]
+api = "1"
+description = "Mods page check: enabled in the Config.toml the check writes."

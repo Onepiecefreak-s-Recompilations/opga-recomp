@@ -37,9 +37,19 @@ void SubscribeAlpha(OwnerId owner) {
     g_name.Subscribe(owner, [](Ctx&, std::string value) { return value + "+alpha"; });
 }
 
+bool g_live = false;
+bool LiveValue() { return g_live; }
+void SetLive(bool value) { g_live = value; }
+
+// test-beta has options for the Mods page (OPGA_BUNDLED_MOD_WITH_OPTIONS, phase 1 D7); test-alpha has none.
+const mods::BundledModOption kBetaOptions[] = {
+    {"start_option", "Read at the start", mods::BundledOptionType::Bool, true, "tooltip"},
+    {"live_option", "Takes effect at once", mods::BundledOptionType::Bool, false, nullptr, &LiveValue, &SetLive},
+};
+
 }  // namespace
 
-OPGA_BUNDLED_MOD("test-beta", "Test beta", SubscribeBeta);
+OPGA_BUNDLED_MOD_WITH_OPTIONS("test-beta", "Test beta", SubscribeBeta, kBetaOptions);
 OPGA_BUNDLED_MOD("test-alpha", "Test alpha", SubscribeAlpha);
 
 namespace {
@@ -61,6 +71,24 @@ void Registry() {
     Check(all.size() == 2 && std::string(all[0]->id) == "test-alpha" && std::string(all[1]->id) == "test-beta",
           "All: the OPGA_BUNDLED_MOD lines in id order");
     Check(mods::bundled::Find("test-beta") == all[1] && mods::bundled::Find("nothing") == nullptr, "Find by id");
+    Check(all[0]->options == nullptr && all[0]->optionCount == 0, "OPGA_BUNDLED_MOD: no options");
+    const mods::BundledMod* beta = all[1];
+    Check(beta->optionCount == 2 && beta->options == kBetaOptions, "OPGA_BUNDLED_MOD_WITH_OPTIONS: the array and its size");
+    if (beta->optionCount == 2) {
+        const mods::BundledModOption& start = beta->options[0];
+        const mods::BundledModOption& live = beta->options[1];
+        Check(std::string(start.key) == "start_option" && std::string(start.label) == "Read at the start" &&
+                  start.type == mods::BundledOptionType::Bool && start.defaultValue &&
+                  std::string(start.description) == "tooltip" && start.current == nullptr && start.apply == nullptr,
+              "an option read at the start: key, label, type, default, description, no live functions");
+        Check(!live.defaultValue && live.description == nullptr && live.current != nullptr && live.apply != nullptr,
+              "a live option: default false, current and apply");
+        if (live.apply != nullptr && live.current != nullptr) {
+            live.apply(true);
+            Check(live.current(), "a live option's apply changes what current gives");
+            live.apply(false);
+        }
+    }
 }
 
 void AllOn() {

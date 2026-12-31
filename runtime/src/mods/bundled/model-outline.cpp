@@ -56,4 +56,18 @@ void SetEnabled(bool enabled) {
 
 }  // namespace ModelOutline
 
-OPGA_BUNDLED_MOD("model-outline", "Model outline", bundled_model_outline::Subscribe);
+namespace bundled_model_outline {
+namespace {
+
+// The option of F10 > Mods; the same switch as F10 > Graphics "Outline around models", and it takes effect at once.
+const mods::BundledModOption kOptions[] = {
+    {"model_outline", "Outline around models", mods::BundledOptionType::Bool, false,
+     "The game's thin dark line around characters and other models. Off by default.", &ModelOutline::Enabled,
+     &ModelOutline::SetEnabled},
+};
+
+}  // namespace
+}  // namespace bundled_model_outline
+
+OPGA_BUNDLED_MOD_WITH_OPTIONS("model-outline", "Model outline", bundled_model_outline::Subscribe,
+                              bundled_model_outline::kOptions);

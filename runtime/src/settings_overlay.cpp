@@ -8,6 +8,7 @@
 #include "input_mapping.h"
 #include "pad_mapping.h"
 #include "model_outline.h"
+#include "mods_page.h"
 #include "mouse_pointer.h"
 #include "audio_categories.h"
 #include "hle/audio/ax_dsp.h"
@@ -182,12 +183,16 @@ const bool g_testItemsEnabled = std::getenv("OPGA_INPUT_SCRIPT") != nullptr;
 std::unordered_map<std::string, ImVec2> g_testItems;
 std::string g_revealItem;
 
+}  // namespace
+
 void MarkTestItem(const std::string& name) {
     if (!g_testItemsEnabled) return;
     const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
     g_testItems[name] = ImVec2((low.x + high.x) * 0.5f, (low.y + high.y) * 0.5f);
     if (g_revealItem == name) ImGui::SetScrollFromPosY(low.y - ImGui::GetWindowPos().y);
 }
+
+namespace {
 
 const char* KeyBindingName(int scancode) {
     if (scancode <= SDL_SCANCODE_UNKNOWN || scancode >= SDL_SCANCODE_COUNT) return "Unmapped";
@@ -1047,6 +1052,18 @@ void DrawTopBar() {
     if (ImGui::BeginMenu(audioMenuLabel.c_str())) {
         DrawAudioSettings();
         DrawRebindPrompt();
+        ImGui::EndMenu();
+    }
+
+    // F10 > Mods (mods_page.h). The popup id stays the same while "*" marks changes that wait for a restart.
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, viewport->Size.y - ImGui::GetFrameHeight() - 8.0f));
+    const ImVec2 modsLabel = ImGui::GetCursorScreenPos();
+    const bool modsOpen = ImGui::BeginMenu(mods_page::Changed() ? "Mods*###ModsMenu" : "Mods###ModsMenu");
+    if (g_testItemsEnabled) {
+        g_testItems["menu.mods"] = ImVec2(modsLabel.x + 18.0f, viewport->Pos.y + ImGui::GetFrameHeight() * 0.5f);
+    }
+    if (modsOpen) {
+        mods_page::Draw();
         ImGui::EndMenu();
     }
 

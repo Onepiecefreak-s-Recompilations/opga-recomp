@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Mod loader check (mod system phase 1 steps 2 and 3, docs/mod-system-phase1.md).
+// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md).
 //
-//   node tools/mods-check.mjs [all | game] [exe]      (default build/native/opga-recomp.exe)
+//   node tools/mods-check.mjs [all | game | page] [exe]      (default build/native/opga-recomp.exe)
 //
 // Without a mode: the headless cases. The runtime runs with --mods-check on the fixtures of runtime/tests/mods; the
 // check reads the exit code, Logs/mods-report.md and the set cache Cache/mods/<hash>. Every case gets its own
@@ -28,6 +28,17 @@
 //     window (not headless) is captured with tools/capture-window.ps1 at 3, 5, 7 and 9 s after the title starts; with
 //     the mod on, a good share of the logo area (upper centre) must be magenta, with it off almost none. The pixel
 //     counts are printed. Screenshots: build/logs/mods-check/<case>_<second>.png.
+//
+// `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
+// runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
+// Config.toml with comments, an unknown id in [mods] disabled and keys of other sections. OPGA_INPUT_SCRIPT opens
+// F10 > Mods and clicks its test items (runtime/include/mods_page.h): page-second's checkbox (appended to [mods]
+// enabled), its Up button (now first), broken-mod's checkbox (disabled: nothing), the bundled credits-skip (off: into
+// [mods] disabled) and quick-start's skip_logos (true to false); then F10 closes the bar. The run ends 2 s after the
+// script finished. Config.toml must then hold enabled = ["page-second", "page-first"], disabled =
+// ["no-such-bundled-mod", "credits-skip"], skip_logos = false, and every other line as written. A second run,
+// --mods-check on the same root, must report page-second before page-first in the load order and credits-skip off.
+//
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
 // failed.
 import fs from 'node:fs';
@@ -39,8 +50,9 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ARGS = process.argv.slice(2);
-const MODE = ARGS.includes('all') ? 'all' : ARGS.includes('game') ? 'game' : 'headless';
-const EXE = path.resolve(ARGS.find((a) => a !== 'all' && a !== 'game') ?? path.join(ROOT, 'build', 'native', 'opga-recomp.exe'));
+const MODES = ['all', 'game', 'page'];
+const MODE = MODES.find((m) => ARGS.includes(m)) ?? 'headless';
+const EXE = path.resolve(ARGS.find((a) => !MODES.includes(a)) ?? path.join(ROOT, 'build', 'native', 'opga-recomp.exe'));
 const FIXTURES = path.join(ROOT, 'runtime', 'tests', 'mods');
 const BASE = fs.mkdtempSync(path.join(os.tmpdir(), 'opga-mods-check-'));
 const FORBID = [/Structured exception/, /crash artifacts written/, /DUMPING CPU STATE/, /terminate called/,
@@ -269,7 +281,7 @@ const CARD_ROUTE = '8:LEFT:0.2;9:A:0.2;11:A:0.2';
 const LOGO_TEXTURE = 'tex1_256x128_3bfcee483ef6be60_5.png';
 const GAME_FORBID = [/Structured exception/, /crash artifacts written/, /DUMPING CPU STATE/, /terminate called/];
 const GAME_CASES = [];
-const gameTest = (name, fn) => GAME_CASES.push({ name, fn });
+const gameTest = (name, fn, page = false) => GAME_CASES.push({ name, fn, page });
 
 // A game root: <root>/UserData/Config.toml, <root>/mods with the fixture case copied, the shader caches.
 function makeGameRoot(name, fixture, enabled, quickStart) {
@@ -314,12 +326,13 @@ let liveGame = null;
 process.on('exit', () => { if (liveGame && liveGame.exitCode === null) liveGame.kill(); });
 
 // One game run: ends `afterMs` after `until` shows in the output (and after the captures, if any), or at GAME_KILL_MS.
-function runGame(userData, { headless, until, afterMs = 1500, shots = null }) {
+function runGame(userData, { headless, until, afterMs = 1500, shots = null, input = null }) {
   return new Promise((resolve) => {
     const started = Date.now();
     const args = headless ? ['--headless'] : [];
     const env = { ...process.env, OPGA_TEST_USER_DATA_DIR: userData, OPGA_PAD_SCRIPT: CARD_ROUTE, OPGA_PAD_ISOLATE: '1' };
     delete env.OPGA_INPUT_SCRIPT;
+    if (input) env.OPGA_INPUT_SCRIPT = input;
     const child = spawn(EXE, args, { cwd: path.dirname(EXE), env, windowsHide: headless });
     liveGame = child;
     let out = '', seen = false, done = false;
@@ -510,6 +523,99 @@ gameTest('textures: logo-paint paints the title logo magenta; off: not', async (
   return [p, { ...on, seconds: on.seconds + off.seconds }];
 });
 
+// ---- the Mods page (step 4) ----
+
+// The page case's Config.toml: comments, an unknown id in [mods] disabled, the options and keys of other sections.
+function pageConfig() {
+  return '# Written by tools/mods-check.mjs (page)\n' +
+    `[paths]\n# Where the disc is\ndvd_root = "${DISC.replaceAll('\\', '/')}"\nmods_root = "../mods"\n\n` +
+    '[mods]\n# An id that names no bundled mod: the page keeps it\ndisabled = ["no-such-bundled-mod"]\n' +
+    '# The user mods that are on\nenabled = ["page-first"]\n\n' +
+    '[mods.quick-start]\nauto_load_save = false\nskip_logos = true\nskip_opening_movie = false\n\n' +
+    '[mods.adventure-autosave]\nadventure_auto_save = false\n\n' +
+    '[video]\nwindow_width = 1280\nwindow_height = 960\nshow_fps = false\n\n' +
+    '[audio]\n# Half volume\nvolume = 0.5\n\n' +
+    '[controller]\nrumble = false\n';
+}
+
+// The clicks: F10, Mods, enable page-second, Up, broken-mod (disabled), credits-skip off, skip_logos off, F10.
+function pageScript() {
+  const steps = [];
+  let now = 3;
+  const add = (what, seconds, gap) => { steps.push(`${now}:${what}:${seconds}`); now = Math.round((now + seconds + gap) * 100) / 100; };
+  const click = (item) => add(`CLICK_${item}`, 0.3, 0.15);
+  add('KEY_F10', 0.08, 0.3);
+  click('menu.mods');
+  click('mods.user.page-second.enabled');
+  click('mods.user.page-second.up');
+  click('mods.user.broken-mod.enabled');
+  click('mods.bundled.credits-skip');
+  click('mods.bundled.quick-start.skip_logos');
+  add('KEY_F10', 0.08, 0.2);
+  return steps.join(';');
+}
+
+// The lines of Config.toml the page changes; every other line must stay as written.
+const PAGE_CHANGED = /^(enabled|disabled|skip_logos) = /;
+
+// The body of [name] in a TOML text (up to the next table header).
+function tomlSection(text, name) {
+  let inside = false;
+  const body = [];
+  for (const line of text.split('\n')) {
+    if (line.startsWith('[')) inside = line.trim() === `[${name}]`;
+    else if (inside) body.push(line);
+  }
+  return body.join('\n');
+}
+
+gameTest('page: F10 > Mods enables a new mod, moves it up, turns a bundled mod and an option off; the next start loads that order', async () => {
+  const p = [];
+  const { root, userData, mods } = makeGameRoot('page', 'page', [], { skipLogos: true, skipMovie: false });
+  fs.cpSync(path.join(FIXTURES, 'bad-manifest'), mods, { recursive: true });
+  const configPath = path.join(userData, 'Config.toml');
+  const before = pageConfig();
+  let res = null;
+  for (let attempt = 0; attempt < 2 && !(res && res.seen && /^\[mods\] Mods page: /m.test(res.output)); ++attempt) {
+    if (attempt) console.log(`      the script did not run through in ${res.seconds.toFixed(1)} s; once more`);
+    fs.writeFileSync(configPath, before);
+    res = await runGame(userData, { headless: true, until: /PAD: input script finished/, afterMs: 2000, input: pageScript() });
+  }
+  gameCommon(res, p);
+  if (!res.seen) p.push('the input script did not finish');
+  for (const missing of res.output.match(/PAD: input script: no item .*$/gm) ?? []) p.push(missing.replace(/^PAD: /, ''));
+  const writes = res.output.match(/^\[mods\] Mods page: .*$/gm) ?? [];
+  console.log(`      ${writes.length} page writes: ${writes.map((l) => l.replace('[mods] Mods page: ', '')).join('; ') || 'none'}`);
+  const after = fs.readFileSync(configPath, 'utf8').replace(/\r\n/g, '\n');
+  fs.writeFileSync(path.join(root, 'Config.after.toml'), after);
+  const value = (name, key) => (tomlSection(after, name).match(new RegExp(`^${key} = (.*)$`, 'm')) ?? [])[1];
+  const expect = (name, key, want) => {
+    const got = value(name, key);
+    if (got !== want) p.push(`[${name}] ${key} is ${got ?? 'missing'}, expected ${want}`);
+  };
+  expect('mods', 'enabled', '["page-second", "page-first"]');
+  expect('mods', 'disabled', '["no-such-bundled-mod", "credits-skip"]');
+  expect('mods.quick-start', 'skip_logos', 'false');
+  const kept = after.split('\n');
+  for (const line of before.split('\n')) {
+    if (!line.trim() || PAGE_CHANGED.test(line)) continue;
+    if (!kept.includes(line)) p.push(`Config.toml lost the line "${line}"`);
+  }
+  console.log(`      Config.toml: enabled = ${value('mods', 'enabled')}, disabled = ${value('mods', 'disabled')}, ` +
+    `skip_logos = ${value('mods.quick-start', 'skip_logos')}`);
+
+  const next = run(userData);
+  common(next, 0, p);
+  const order = [...next.report.matchAll(/^\d+\. `([a-z0-9-]+)` /gm)].map((m) => m[1]);
+  if (JSON.stringify(order) !== JSON.stringify(['page-second', 'page-first'])) {
+    p.push(`the next start's load order is ${order.join(', ') || 'empty'}, expected page-second, page-first`);
+  }
+  if (!/\| `credits-skip` \| [^|]+ \| off \|/.test(next.report)) p.push('the next start does not list credits-skip off');
+  expectRow(next.report, 'broken-mod', 'error', p);
+  console.log(`      next start: load order ${order.join(', ') || 'empty'}`);
+  return [p, { ...res, seconds: res.seconds + next.seconds }];
+}, true);
+
 // ---- run ----
 
 let failed = 0;
@@ -521,7 +627,7 @@ const report = (c, problems, res) => {
     if (res) console.log(res.output.split(/\r?\n/).filter((l) => l.startsWith('[mods]') || l.startsWith('mods-check')).slice(0, 16).map((l) => `      | ${l}`).join('\n'));
   }
 };
-const cases = MODE === 'game' ? [] : CASES;
+const cases = MODE === 'game' || MODE === 'page' ? [] : CASES;
 for (const c of cases) {
   let problems, res;
   try {
@@ -531,7 +637,7 @@ for (const c of cases) {
   }
   report(c, problems, res);
 }
-const games = MODE === 'headless' ? [] : GAME_CASES;
+const games = MODE === 'headless' ? [] : GAME_CASES.filter((c) => MODE === 'all' || (MODE === 'page') === c.page);
 if (games.length) {
   if (!fs.existsSync(path.join(DISC, 'files', 'movie', 'e3demo.sfd'))) {
     console.error(`mods-check: the game cases need the extracted disc at ${DISC}`);

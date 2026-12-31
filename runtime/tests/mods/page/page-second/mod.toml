@@ -1,0 +1,7 @@
+[mod]
+id = "page-second"
+name = "Page second"
+version = "2.1.0"
+authors = ["Mods check", "Second author"]
+api = "1"
+description = "Mods page check: new (not in [mods] enabled); the scripted run enables it and moves it up."

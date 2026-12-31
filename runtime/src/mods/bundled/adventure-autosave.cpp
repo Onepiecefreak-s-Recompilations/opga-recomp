@@ -534,7 +534,15 @@ void Subscribe(mods::OwnerId owner) {
     menu::topAutoSaveTest.Subscribe(owner, &BeforeAutoSaveTest, &AfterAutoSaveTest);
 }
 
+// The option of F10 > Mods (read once, at the start).
+const mods::BundledModOption kOptions[] = {
+    {"adventure_auto_save", "Auto Save during Grand Adventure", mods::BundledOptionType::Bool, false,
+     "With the game's own Options > Auto Save on, the adventure is also saved after each battle, after moving to a new "
+     "area and after an adventure is cleared."},
+};
+
 }  // namespace
 }  // namespace bundled_adventure_autosave
 
-OPGA_BUNDLED_MOD("adventure-autosave", "Adventure auto save", bundled_adventure_autosave::Subscribe);
+OPGA_BUNDLED_MOD_WITH_OPTIONS("adventure-autosave", "Adventure auto save", bundled_adventure_autosave::Subscribe,
+                              bundled_adventure_autosave::kOptions);

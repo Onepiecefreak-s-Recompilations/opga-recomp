@@ -24,3 +24,10 @@ their manifests. The check adds the payload to its temporary copy, so no large o
 | --- | --- | --- | --- |
 | `game-files` | `movie-swap` | `files/movie/oga2op.sfd`, a hard link to the disc's `movie/e3demo.sfd` | `[mods] /movie/oga2op.sfd from movie-swap` in the log, the file over the disc's in the report |
 | `game-textures` | `logo-paint` | `textures/tex1_256x128_3bfcee483ef6be60_5.png`, solid magenta 256x128 | the title screen logo drawn magenta |
+
+One case is for the Mods page run of `node tools/mods-check.mjs page` (phase 1 step 4), together with
+`bad-manifest` for a row in error:
+
+| Case | Mods | Config.toml the check writes | What the scripted F10 > Mods run does |
+| --- | --- | --- | --- |
+| `page` | `page-first`, `page-second` | `enabled = ["page-first"]` | enables `page-second` (appended), moves it up, clicks `broken-mod`'s disabled checkbox |
