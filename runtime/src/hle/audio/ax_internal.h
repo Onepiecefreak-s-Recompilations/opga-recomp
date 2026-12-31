@@ -48,17 +48,19 @@ const uint32_t kDspRunningTaskAddr = MKW_GADDR(803F8AD4 /*mkw:80386624*/);
 
 extern uint32_t g_axTaskPtr;
 
-// Host base of MEM1 (its cached alias), refreshed by RefreshMixMemoryMap. The mix resolves guest ranges against it
-// directly and falls back to Memory::Read* / Write* for anything else.
+// Host base of guest RAM (MEM1's cached alias) and how many bytes from it are one host run: MEM1 and the mod RAM above
+// it (32 MiB), or MEM1 alone in a map without mod RAM. Refreshed by RefreshMixMemoryMap. The mix resolves guest ranges
+// against it directly and falls back to Memory::Read* / Write* for anything else.
 extern std::atomic<uint8_t*> g_mixMem1;
+extern std::atomic<uint32_t> g_mixRamSize;
 
 void RefreshMixMemoryMap();
 
-// Host pointer for a guest range that lies entirely inside MEM1 through its physical, cached or uncached alias;
-// nullptr otherwise.
+// Host pointer for a guest range that lies entirely inside guest RAM (MEM1 and mod RAM: sound data a mod keeps there,
+// docs/mod-system-design.md 11.3) through its physical, cached or uncached alias; nullptr otherwise.
 inline uint8_t* MixResolveRange(uint32_t addr, size_t bytes) {
-    constexpr uint32_t kMem1Size = static_cast<uint32_t>(Memory::kMem1Size);
-    if (bytes == 0 || bytes > kMem1Size) {
+    const uint32_t ramSize = g_mixRamSize.load(std::memory_order_relaxed);
+    if (bytes == 0 || bytes > ramSize) {
         return nullptr;
     }
     if (addr > UINT32_MAX - static_cast<uint32_t>(bytes - 1)) {
@@ -66,16 +68,16 @@ inline uint8_t* MixResolveRange(uint32_t addr, size_t bytes) {
     }
 
     uint32_t offset = 0;
-    if (addr < kMem1Size) {
+    if (addr < ramSize) {
         offset = addr;
-    } else if (addr - Memory::kMem1CachedBase < kMem1Size) {
+    } else if (addr - Memory::kMem1CachedBase < ramSize) {
         offset = addr - Memory::kMem1CachedBase;
-    } else if (addr - Memory::kMem1UncachedBase < kMem1Size) {
+    } else if (addr - Memory::kMem1UncachedBase < ramSize) {
         offset = addr - Memory::kMem1UncachedBase;
     } else {
         return nullptr;
     }
-    if (bytes > kMem1Size - offset) {
+    if (bytes > ramSize - offset) {
         return nullptr;
     }
     uint8_t* base = g_mixMem1.load(std::memory_order_relaxed);

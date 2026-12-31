@@ -20,7 +20,8 @@
 // the user mods with state, version and reason, the load order, the file overrides, the archive entries and pack edits
 // (phase 2) and the texture layers (a game run fills them; --mods-check starts neither the DVD layer nor aurora), the
 // table patches (phase 2 step 5: planned by every start, with the game's values once they apply), the hidden content
-// (phase 2 step 6), the errors and warnings, and the notes. It holds no time stamp, so the same mods and Config.toml give the same file.
+// (phase 2 step 6), the mod RAM arena's blocks and their use per owner (phase 3 step 1), the errors and warnings, and
+// the notes. It holds no time stamp, so the same mods and Config.toml give the same file.
 
 #include "mods/loader.h"
 
@@ -98,6 +99,15 @@ struct TextureLayer {
     size_t count = 0;                 // the replacement textures registered
 };
 
+// A block of the runtime arena in mod RAM (phase 3 step 1, mods/mod_ram.h): the bundled mods' blocks, later the
+// services'. The address is the cached window's.
+struct ModRamBlock {
+    uint32_t address = 0;
+    uint32_t size = 0;
+    std::string owner;  // a mod id, or "runtime:<part>"
+    std::string what;
+};
+
 struct BundledModState {
     std::string id;
     std::string name;
@@ -118,6 +128,7 @@ struct BootResult {
     std::vector<PackEdit> packEdits;             // phase 2 step 3: entry operations of the rebuilt packs (same run)
     std::vector<TablePatch> tablePatches;        // phase 2 step 5: planned by Boot, applied after the DOL load
     std::vector<HiddenEntry> hiddenEntries;      // phase 2 step 6: content/remove.toml of the mods that are on
+    std::vector<ModRamBlock> modRam;             // phase 3 step 1: the runtime arena's blocks after the boot
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }

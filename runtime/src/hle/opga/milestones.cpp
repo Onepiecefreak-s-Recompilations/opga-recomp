@@ -106,7 +106,8 @@ void StatusThread() {
         if (traceBattle) {
             uint32_t params = 0, retraces = 0, start = 0, remaining = 0, elapsed = 0;
             Memory::TryRead32(0x803F8994u, retraces);
-            if (Memory::TryRead32(0x803F85A0u, params) && params >= 0x80000000u && params < 0x81800000u - 0x200u) {
+            if (Memory::TryRead32(0x803F85A0u, params) && params >= Memory::kMem1CachedBase &&
+                params < Memory::kRamCachedEnd - 0x200u) {  // MEM1 or mod RAM
                 Memory::TryRead32(params + 0x190u, start);
                 Memory::TryRead32(params + 0x194u, remaining);
                 Memory::TryRead32(params + 0x198u, elapsed);

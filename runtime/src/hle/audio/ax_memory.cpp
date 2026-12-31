@@ -13,15 +13,23 @@ namespace AxDspHle {
 
 uint32_t g_axTaskPtr = kAxDspTaskAddr;
 
-// The MEM1 base the accessors in ax_internal.h resolve against.
+// The guest RAM base the accessors in ax_internal.h resolve against, and the bytes of one host run from it.
 std::atomic<uint8_t*> g_mixMem1{nullptr};
+std::atomic<uint32_t> g_mixRamSize{0};
 
 void RefreshMixMemoryMap() {
     uint8_t* mem1 = nullptr;
-    if (Memory::Contains(Memory::kMem1CachedBase, Memory::kMem1Size)) {
-        mem1 = Memory::GetPointer(Memory::kMem1CachedBase, Memory::kMem1Size);
+    uint32_t size = 0;
+    for (const size_t span : {Memory::kRamSize, Memory::kMem1Size}) {  // MEM1 and mod RAM, else MEM1 alone
+        if (Memory::Contains(Memory::kMem1CachedBase, span)) {
+            mem1 = Memory::GetPointer(Memory::kMem1CachedBase, span);
+            size = static_cast<uint32_t>(span);
+            break;
+        }
     }
+    g_mixRamSize.store(0, std::memory_order_relaxed);
     g_mixMem1.store(mem1, std::memory_order_relaxed);
+    g_mixRamSize.store(size, std::memory_order_relaxed);
 }
 
 uint32_t ReadGuestU32OrZero(uint32_t addr) {

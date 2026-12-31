@@ -338,18 +338,25 @@ void TestGameCubePiResetSwitch() {
     Require(blocked, "a PI INTSR write was accepted");
 }
 
-// The shipped map is MEM1's three windows plus the locked cache and nothing else.
+// The shipped map is MEM1's three windows, mod RAM's three windows (directly above MEM1, mods/mod_ram.h) plus the
+// locked cache and nothing else.
 void TestGameCubeDefaults() {
     const auto config = Memory::Config::GameCubeDefaults();
-    Require(config.regions.size() == 4, "GameCubeDefaults is not MEM1 x3 + the locked cache");
+    Require(config.regions.size() == 7, "GameCubeDefaults is not MEM1 x3 + mod RAM x3 + the locked cache");
     for (const auto& region : config.regions) {
         const uint32_t base = region.baseAddress;
         const bool mem1 = (base == Memory::kMem1PhysicalBase || base == Memory::kMem1CachedBase ||
                            base == Memory::kMem1UncachedBase) &&
                           region.sizeBytes == Memory::kMem1Size;
+        const bool modRam = (base == Memory::kModRamPhysicalBase || base == Memory::kModRamCachedBase ||
+                             base == Memory::kModRamUncachedBase) &&
+                            region.sizeBytes == Memory::kModRamSize;
         const bool lockedCache = base == Memory::kLockedCacheBase && region.sizeBytes >= Memory::kLockedCacheSize;
-        Require(mem1 || lockedCache, "GameCubeDefaults maps a region outside MEM1 and the locked cache");
+        Require(mem1 || modRam || lockedCache, "GameCubeDefaults maps a region outside MEM1, mod RAM and the locked cache");
     }
+    Require(Memory::kModRamPhysicalBase == 0x01800000u && Memory::kModRamCachedBase == 0x81800000u &&
+                Memory::kModRamUncachedBase == 0xC1800000u && Memory::kModRamSize == 0x00800000u,
+            "mod RAM is not 8 MiB at 0x01800000 / 0x81800000 / 0xC1800000");
 }
 
 // Only the GameCube registers at 0xCC00xxxx answer; the rest of the 32 MiB MMIO window (where a Wii has its

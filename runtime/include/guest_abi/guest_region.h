@@ -25,8 +25,8 @@ struct Facts {
 // MEM1 arena lo 0x8040E4A0: ALIGN32 of the initial stack top 0x8040E490 (__init_registers r1 = bss end 0x803FE490 +
 // 0x10000, vault entities/main-dol-layout), the ArenaLo Dolphin reports for GOQEAF. OSInit 801F56D8 takes ArenaLo
 // from BootInfo +0x30 when it is non-zero (801F57DC-801F57FC; vault entities/battle-pause-menu-and-cheats, "OS
-// arena"), and the runtime seeds 0x80000030 with this value, or with it + CheatsMenu::kBlockSize when the Cheats
-// pause-menu item is on (system_bridge.cpp, cheats_menu.h).
+// arena"), and the runtime seeds 0x80000030 with this value (system_bridge.cpp). The bundled mods' blocks that once
+// sat under it are in mod RAM (mods/mod_ram.h, docs/mod-system-phase3.md step 1).
 // Source: vault entities/disc-layout (game id, region) and entities/main-dol-layout (DOL, __init_registers).
 inline constexpr Facts kFacts = {"GOQEAF", 0x474F5145u, 0u, 0x8040E4A0u};
 

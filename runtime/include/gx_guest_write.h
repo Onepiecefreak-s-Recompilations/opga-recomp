@@ -12,17 +12,20 @@
 #include <cstddef>
 #include <cstdint>
 
-// Canonical MEM1 physical address for any of the guest's cached, uncached or
-// physical aliases. Lives here rather than in the GX HLE so the tracking
-// table, its notifiers and the GX caches all agree on one address space.
+// Canonical physical address for any of the guest's cached, uncached or
+// physical aliases of guest RAM: MEM1 and the mod RAM above it (0x00000000-
+// 0x01FFFFFF, memory.h kRam*). Lives here rather than in the GX HLE so the
+// tracking table, its notifiers and the GX caches all agree on one address
+// space; a texture in mod RAM is keyed by its physical address, the one its
+// texobj holds (21 bits of address >> 5), not by an unmapped alias.
 inline uint32_t CanonicalizeGxMainRamAddress(uint32_t addr) noexcept {
-    if (addr < Memory::kMem1PhysicalEnd) {
+    if (addr < Memory::kRamPhysicalEnd) {
         return addr;
     }
-    if (addr >= Memory::kMem1CachedBase && addr < Memory::kMem1CachedEnd) {
+    if (addr >= Memory::kMem1CachedBase && addr < Memory::kRamCachedEnd) {
         return addr - Memory::kMem1CachedBase;
     }
-    if (addr >= Memory::kMem1UncachedBase && addr < Memory::kMem1UncachedEnd) {
+    if (addr >= Memory::kMem1UncachedBase && addr < Memory::kRamUncachedEnd) {
         return addr - Memory::kMem1UncachedBase;
     }
     return addr;
@@ -34,7 +37,7 @@ namespace GxGuestWrite {
 // cacheable display list or texture spans only a handful of counters. A false
 // bump only costs one re-digest, which is exactly the untracked behaviour.
 inline constexpr uint32_t kGranuleShift = 16; // 64 KiB per granule
-inline constexpr uint64_t kTrackedSpan = static_cast<uint64_t>(Memory::kMem1PhysicalEnd);
+inline constexpr uint64_t kTrackedSpan = static_cast<uint64_t>(Memory::kRamPhysicalEnd);  // MEM1 + mod RAM
 inline constexpr size_t kGranuleCount = static_cast<size_t>(kTrackedSpan >> kGranuleShift);
 
 // Folded value used for "this range is not covered by the granule map", which

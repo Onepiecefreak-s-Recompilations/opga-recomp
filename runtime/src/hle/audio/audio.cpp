@@ -2,6 +2,7 @@
 #include "guest_interrupt_context.h"
 #include "hle/opga/hitch_watch.h"
 #include "hle_stubs.h"
+#include "mods/mod_ram.h"
 #include "ppc_runtime.h"
 #include "audio_backend.h"
 #include "ax_dsp.h"
@@ -85,6 +86,12 @@ bool PushAudioBlock(uint32_t startAddr, uint32_t length) {
         src = nullptr;
     }
 
+    if (src && mods::modram::test::Enabled()) {
+        // OPGA_TEST_MODRAM=1: the DMA block is staged in mod RAM on its way (mods/mod_ram.h).
+        std::vector<uint8_t> staged(src, src + bytes);
+        mods::modram::test::StageThrough("ai", staged.data(), staged.size());
+        return AudioBackend::Instance().PushAiSamplesBE16(staged.data(), bytes);
+    }
     if (src) {
         return AudioBackend::Instance().PushAiSamplesBE16(src, bytes);
     }

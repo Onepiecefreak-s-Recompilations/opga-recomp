@@ -11,6 +11,7 @@
 #include "mods/content_remove.h"
 #include "mods/hook_hub.h"
 #include "mods/integrated.h"
+#include "mods/mod_ram.h"
 #include "mods/points/points.h"
 #include "mods/sites.h"
 #include "mods/tables.h"
@@ -108,6 +109,14 @@ void Boot(const BootOptions& options) {
     content::SubscribeMenuProbe();
     HookHub::Freeze();
     Sites::Freeze();
+
+    // Phase 3 step 1: the mod RAM arena's blocks (the bundled mods took theirs while they subscribed).
+    for (const modram::Block& block : modram::Blocks()) {
+        result.modRam.push_back({block.address, block.size, block.owner, block.what});
+    }
+    for (const std::string& failure : modram::Failures()) {
+        result.plan.report.push_back({ReportLine::Level::Error, "", failure});
+    }
 
     PlanTablePatches(result);
 

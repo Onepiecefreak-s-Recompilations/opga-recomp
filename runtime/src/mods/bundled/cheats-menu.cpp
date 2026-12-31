@@ -9,7 +9,7 @@
 // and keeps the selector open; B goes back. The flags live in guest RAM, all off at boot, and stay set from battle to
 // battle.
 //
-// Guest memory: the block at the start of the OS arena that system_bridge.cpp keeps free (cheats_menu.h), laid out
+// Guest memory: a block of the runtime arena in mod RAM (cheats_menu.h, mods/mod_ram.h), taken at subscribe, laid out
 // as BP-001's data: flags, selector x offset, selector table, message records, TPL image entries / headers, the
 // shared palette and the C4 label textures. The labels are made from the game's own menu-font words in RAM the
 // first time the pause menu is built (hle/opga/cheats_labels.cpp), so no game art is shipped.
@@ -22,6 +22,7 @@
 #include "hle/opga/guest_call.h"
 #include "memory.h"
 #include "mods/bundled.h"
+#include "mods/mod_ram.h"
 #include "mods/points/battle.h"
 #include "mods/points/fighter.h"
 #include "mods/points/menu.h"
@@ -487,6 +488,10 @@ void AfterClock(battle::Clock&) {
 }
 
 void Subscribe(mods::OwnerId owner) {
+    // The block (flags, selector table, labels) in the runtime arena; without it the item stays out.
+    const uint32_t block = mods::modram::Allocate(CheatsMenu::kBlockSize, "cheats-menu", "flags, selector table, labels");
+    if (block == 0) return;
+    CheatsMenu::BlockAddress().store(block, std::memory_order_relaxed);
     CheatsMenu::ModOn().store(true, std::memory_order_relaxed);
     for (uint32_t index = kMsgCheats; index <= kMsgCheats + kCheatCount; ++index) {
         menu::texture.Provide(owner, menu::TextureKey(static_cast<int32_t>(kGroupMenu), static_cast<int32_t>(index)),

@@ -315,6 +315,9 @@ public:
         }
         if (schema.inGuestRam) {
             const uint64_t end = uint64_t{schema.address} + uint64_t{schema.rowSize} * schema.rows;
+            // MEM1 only, also now that mod RAM follows it at 0x81800000 (docs/mod-system-phase3.md step 1): a schema
+            // names a table of the game (main.dol or what the game loads), and mod RAM holds only what the runtime
+            // puts there.
             if (schema.address < 0x80000000u || end > 0x81800000u) {
                 Error(line, "schema '" + schema.name + "' lies outside MEM1 (0x80000000-0x817FFFFF)");
                 return;

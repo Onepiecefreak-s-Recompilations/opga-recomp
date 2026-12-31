@@ -24,6 +24,7 @@
 //   r13-0x7330 0x803F8A70 internal size       r13-0x732C 0x803F8A74 expansion size (both written by __ARChecksize)
 #include "hle_stubs.h"
 #include "memory.h"
+#include "mods/mod_ram.h"
 #include "ppc_runtime.h"
 #include "runtime_log.h"
 
@@ -33,6 +34,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 namespace {
 
@@ -108,6 +110,14 @@ bool Transfer(uint32_t type, uint32_t mainAddress, uint32_t aramAddress, uint32_
         RT_LOGF(RT_TAG_HLE, "ARAM: transfer out of range (type %u, main 0x%08X, aram 0x%08X, length 0x%X)\n", type,
                 mainAddress, aramAddress, length);
         return false;
+    }
+    if (mods::modram::test::Enabled()) {
+        // OPGA_TEST_MODRAM=1: the transfer is staged in mod RAM on its way (mods/mod_ram.h).
+        const uint8_t* from = type == kDirMramToAram ? main : aram;
+        std::vector<uint8_t> staged(from, from + length);
+        mods::modram::test::StageThrough("arq", staged.data(), staged.size());
+        std::memcpy(type == kDirMramToAram ? aram : main, staged.data(), length);
+        return true;
     }
     if (type == kDirMramToAram) {
         std::memcpy(aram, main, length);

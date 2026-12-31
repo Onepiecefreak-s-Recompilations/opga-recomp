@@ -1,5 +1,6 @@
 #include "abi_bridge.h"
 #include "mods/boot.h"
+#include "mods/mod_ram.h"
 #include "system_bridge.h"
 #include "memory_slow_test_support.h"
 #include "runtime_product.h"
@@ -20,6 +21,9 @@ bool g_invalidContext = false;
 bool g_dataLoaded = false;
 int g_tablePatches = 0;            // mods::ApplyTablePatches calls
 bool g_tablesAfterData = false;    // ... after InitializeDataSections
+int g_modRamInits = 0;             // mods::modram::InitializeGuest calls
+bool g_modRamAfterInit = false;    // ... after Memory::Init, before the DOL load
+bool g_memoryInit = false;
 constexpr uint32_t kCtorBase = 0x80100000;
 
 void Require(bool condition, const char* message) {
@@ -31,7 +35,16 @@ struct UnwindCounter {
 }
 
 Memory::Config Memory::Config::GameCubeDefaults() { return {}; }
-void Memory::Init(const Config&) { g_words.clear(); }
+void Memory::Init(const Config&) {
+    g_words.clear();
+    g_memoryInit = true;
+}
+// Mod RAM (mods/mod_ram.h, docs/mod-system-phase3.md step 1): the thunk pool is filled once guest memory exists.
+bool mods::modram::InitializeGuest() {
+    ++g_modRamInits;
+    g_modRamAfterInit = g_memoryInit && !g_dataLoaded;
+    return true;
+}
 Memory::AccessViolation::AccessViolation(uint32_t address, size_t length, std::string_view reason)
     : std::runtime_error(std::string(reason)), address_(address), length_(length), reason_(reason) {}
 bool Memory::Contains(uint32_t, size_t) { return false; }
@@ -112,6 +125,8 @@ int main() {
         Require(!g_invalidContext, "constructor context or recovery target was not prepared");
         Require(g_tablePatches == 1 && g_tablesAfterData,
                 "the table patches were not applied once, after the DOL load and before guest code");
+        Require(g_modRamInits == 1 && g_modRamAfterInit,
+                "mod RAM was not initialized once, after Memory::Init and before the DOL load");
         Require(!g_suppressSehReporting && g_sehJumpTarget == nullptr, "constructor recovery state leaked");
         Require(g_currentCpuContext == &caller, "constructor scope did not restore the caller context");
         Require(log.str().find("Executed 0 main DOL static constructors.") != std::string::npos,

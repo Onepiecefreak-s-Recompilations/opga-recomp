@@ -11,8 +11,9 @@ class Memory {
 public:
     using DeferredReadCallback = bool (*)(void* user);
 
-    // GameCube guest memory map: 24 MiB of MEM1 seen through its physical, cached and uncached windows, plus the
-    // locked cache. There is no second RAM bank; the 16 MiB of ARAM is a DMA-only device (hle/opga/ar.cpp).
+    // GameCube guest memory map: 24 MiB of MEM1 seen through its physical, cached and uncached windows, the runtime's
+    // 8 MiB of mod RAM above it in the same windows, plus the locked cache. There is no second RAM bank; the 16 MiB of
+    // ARAM is a DMA-only device (hle/opga/ar.cpp).
     static constexpr size_t kMem1Size = 24u * 1024u * 1024u;
     static constexpr uint32_t kMem1PhysicalBase = 0x00000000u;
     static constexpr uint32_t kMem1CachedBase = 0x80000000u;
@@ -20,6 +21,22 @@ public:
     static constexpr uint32_t kMem1PhysicalEnd = kMem1PhysicalBase + static_cast<uint32_t>(kMem1Size);
     static constexpr uint32_t kMem1CachedEnd = kMem1CachedBase + static_cast<uint32_t>(kMem1Size);
     static constexpr uint32_t kMem1UncachedEnd = kMem1UncachedBase + static_cast<uint32_t>(kMem1Size);
+    // Mod RAM (docs/mod-system-design.md 11.3, mods/mod_ram.h): 8 MiB directly above MEM1, in the same three windows
+    // and on the same backing store, so 0x01800000, 0x81800000 and 0xC1800000 reach one byte and MEM1's last byte
+    // runs on into mod RAM's first. The boot block keeps saying 24 MiB (system_bridge.cpp), so neither OSInit nor
+    // the game's heaps ever hand it out.
+    static constexpr size_t kModRamSize = 8u * 1024u * 1024u;
+    static constexpr uint32_t kModRamPhysicalBase = kMem1PhysicalEnd;  // 0x01800000
+    static constexpr uint32_t kModRamCachedBase = kMem1CachedEnd;      // 0x81800000
+    static constexpr uint32_t kModRamUncachedBase = kMem1UncachedEnd;  // 0xC1800000
+    static constexpr uint32_t kModRamPhysicalEnd = kModRamPhysicalBase + static_cast<uint32_t>(kModRamSize);
+    static constexpr uint32_t kModRamCachedEnd = kModRamCachedBase + static_cast<uint32_t>(kModRamSize);
+    static constexpr uint32_t kModRamUncachedEnd = kModRamUncachedBase + static_cast<uint32_t>(kModRamSize);
+    // MEM1 and mod RAM together: one 32 MiB run in each window (the helpers that take any guest RAM byte).
+    static constexpr size_t kRamSize = kMem1Size + kModRamSize;
+    static constexpr uint32_t kRamPhysicalEnd = kModRamPhysicalEnd;  // 0x02000000
+    static constexpr uint32_t kRamCachedEnd = kModRamCachedEnd;      // 0x82000000
+    static constexpr uint32_t kRamUncachedEnd = kModRamUncachedEnd;  // 0xC2000000
     // Locked (L1 data) cache: 16 KiB at 0xE0000000 once LCEnable has run (GOQEAF LCEnable 801F6BA4 zeroes
     // 0x200 blocks of 32 bytes from 0xE0000000 with dcbz_l).
     static constexpr uint32_t kLockedCacheBase = 0xE0000000u;
@@ -33,7 +50,7 @@ public:
 
     struct Config {
         std::vector<RegionConfig> regions;
-        // MEM1 (physical / cached / uncached) and the locked cache.
+        // MEM1 and mod RAM (physical / cached / uncached) and the locked cache.
         static Config GameCubeDefaults();
     };
 

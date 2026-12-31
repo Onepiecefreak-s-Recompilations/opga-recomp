@@ -353,6 +353,41 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    out << "\n## Mod RAM\n\n";
+    if (result.modRam.empty()) {
+        out << "None.\n";
+    } else {
+        // Phase 3 step 1 (mods/mod_ram.h): the blocks of the runtime arena (0x81800000-0x81FFBFFF) after the boot.
+        auto hex = [](uint32_t value, bool padded) {
+            char text[16];
+            std::snprintf(text, sizeof(text), padded ? "0x%08X" : "0x%X", value);
+            return std::string(text);
+        };
+        out << "| Address | Size | Owner | What |\n| --- | --- | --- | --- |\n";
+        std::vector<std::string> owners;
+        uint64_t used = 0;
+        for (const ModRamBlock& block : result.modRam) {
+            out << "| " << ReportCode(hex(block.address, true)) << " | " << hex(block.size, false) << " | "
+                << ReportCode(block.owner) << " | " << ReportCell(block.what) << " |\n";
+            if (!ReportContains(owners, block.owner)) owners.push_back(block.owner);
+            used += block.size;
+        }
+        std::sort(owners.begin(), owners.end());
+        out << "\n| Owner | Blocks | Bytes |\n| --- | --- | --- |\n";
+        for (const std::string& owner : owners) {
+            uint32_t blocks = 0;
+            uint64_t bytes = 0;
+            for (const ModRamBlock& block : result.modRam) {
+                if (block.owner != owner) continue;
+                ++blocks;
+                bytes += block.size;
+            }
+            out << "| " << ReportCode(owner) << " | " << blocks << " | " << hex(static_cast<uint32_t>(bytes), false)
+                << " |\n";
+        }
+        out << "\n" << hex(static_cast<uint32_t>(used), false) << " of 0x7FC000 bytes of the arena used.\n";
+    }
+
     out << "\n## Texture layers\n\n";
     if (result.textureLayers.empty()) {
         out << "None.\n";

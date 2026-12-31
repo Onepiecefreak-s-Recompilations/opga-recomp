@@ -11,6 +11,7 @@
 #include "mods/boot.h"
 #include "mods/composed_file.h"
 #include "mods/file_layers.h"
+#include "mods/mod_ram.h"
 #include "mods/pack_edit.h"
 
 // Defined in hle/gx/gx_objects.cpp. DVD reads are DMA-class writes to guest
@@ -1057,6 +1058,8 @@ static bool ReadDiscToGuest(uint64_t discOffset, uint32_t length, uint32_t buffe
         return false;
     }
     if (!data.empty()) {
+        // OPGA_TEST_MODRAM=1: the read is staged in mod RAM on its way (mods/mod_ram.h).
+        if (mods::modram::test::Enabled()) mods::modram::test::StageThrough("dvd", data.data(), data.size());
         CopyToGuestAsDma(bufferPtr, data.data(), data.size());
     }
     return true;

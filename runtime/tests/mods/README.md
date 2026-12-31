@@ -34,6 +34,12 @@ their manifests. The check adds the payload to its temporary copy, so no large o
 | `game-table` | `table-music` | nothing (its `patches/music.patch.toml` is committed): `stage.music` row `vanilla:fsm_a` = `vanilla:bgm_tours` (0x80BF) and row 11 = 0x80BD | `[mods] table stage.music row 0 track = 0x80BF (table-music)` and the row 11 line, read back from guest RAM after the DOL load; `OPGA_TEST_TABLE_PROBE` shows both values at the first frame, and 0x80A1 / 0x8090 with the mod off (phase 2 step 5) |
 | `game-hidden` | `hide-entries` | nothing (its `content/remove.toml` is committed): hides `top.card_collection` and `grand_battle.training` | four main menu entries and five Grand Battle entries, the cursor never on a hidden one, the record's entry lists unchanged (phase 2 step 6) |
 
+The two mod RAM cases of `node tools/mods-check.mjs modram` (phase 3 step 1; also in `all` and `game`) use no fixture:
+`modram` runs a root without mods to the title with and without `OPGA_TEST_MODRAM=1` (staged disc reads, ARQ transfers,
+AI DMA blocks and CMPR / C4 / C8 textures in mod RAM, no mismatch, the same picture, ArenaLo vanilla), and
+`modram-autosave` runs the adventure auto save after the credits on a copy of the dev card (the "Saving" hint drawn from
+its block in mod RAM, the root's card written).
+
 One case is for the Mods page run of `node tools/mods-check.mjs page` (phase 1 step 4), together with
 `bad-manifest` for a row in error:
 

@@ -23,9 +23,8 @@
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "timebase_contract.h"
-#include "adventure_save.h"
-#include "cheats_menu.h"
 #include "mods/boot.h"
+#include "mods/mod_ram.h"
 
 // Global flag to suppress SEH reporting during static constructor execution
 bool g_suppressSehReporting = false;
@@ -311,9 +310,12 @@ void DumpGuestCrashHints(std::ostream& os, const CpuContext* cpu) {
 } // namespace
 
 void SystemBridge::Initialize() {
-    // OPGA is a GameCube game: MEM1 only (memory.cpp GameCubeDefaults).
+    // OPGA is a GameCube game: MEM1, and the runtime's mod RAM above it (memory.cpp GameCubeDefaults).
     const auto memoryConfig = Memory::Config::GameCubeDefaults();
     Memory::Init(memoryConfig);
+    // Mod RAM (mods/mod_ram.h, docs/mod-system-design.md 11.3): the thunk pool's trap words and the layout line. The
+    // bundled mods took their arena blocks while they subscribed (mods::Boot).
+    mods::modram::InitializeGuest();
 
     SeedLowMemDefaults(memoryConfig);
 
@@ -476,12 +478,9 @@ void SystemBridge::SeedLowMemDefaults(const Memory::Config& config) {
         g_dvdFstReservedBase = mem1End - kDvdFstReserveSize;
         const uint32_t mem1ArenaHi = g_dvdFstReservedBase;
         entries.push_back({0x80000028u, mem1Size, "Physical memory size", true});
-        // The Cheats pause-menu item keeps its flags and label textures at the start of the arena, and the adventure
-        // auto save its "Saving" texture after that: OSInit takes ArenaLo from here (801F57DC-801F57FC), so the game's
-        // heaps begin after those blocks.
-        const uint32_t arenaLo = kMem1ArenaLoDefault + (CheatsMenu::Enabled() ? CheatsMenu::kBlockSize : 0u) +
-                                 (AdventureSave::Enabled() ? AdventureSave::kBlockSize : 0u);
-        entries.push_back({0x80000030u, arenaLo, "Arena lo", true});
+        // OSInit takes ArenaLo from here (801F57DC-801F57FC). It is the vanilla value: the bundled mods keep their
+        // blocks in mod RAM (mods/mod_ram.h, docs/mod-system-phase3.md step 1), not under ArenaLo.
+        entries.push_back({0x80000030u, kMem1ArenaLoDefault, "Arena lo", true});
         entries.push_back({0x80000034u, mem1ArenaHi, "Arena hi", true});
         entries.push_back({0x800000F0u, mem1Size, "Simulated memory size", true});
     }
@@ -507,10 +506,10 @@ void SystemBridge::SeedLowMemDefaults(const Memory::Config& config) {
     }
 
     if (patchedAny) {
-        RT_LOG(RT_TAG_RUNTIME) << "GameCube low memory: MEM1 " << (mem1Size / (1024 * 1024))
-                  << " MB, arena 0x" << std::hex << std::uppercase << Memory::Read32(0x80000030u)
-                  << " - 0x" << Memory::Read32(0x80000034u) << ", FST reserve 0x" << g_dvdFstReservedBase
-                  << ", console type 0x" << Memory::Read32(0x8000002Cu) << std::dec << std::nouppercase << std::endl;
+        // One write, so the line stays whole beside other threads' output (tools/mods-check.mjs modram reads ArenaLo).
+        RT_LOGF(RT_TAG_RUNTIME, "GameCube low memory: MEM1 %u MB, arena 0x%08X - 0x%08X, FST reserve 0x%08X, console type 0x%X\n",
+                mem1Size / (1024u * 1024u), Memory::Read32(0x80000030u), Memory::Read32(0x80000034u),
+                g_dvdFstReservedBase, Memory::Read32(0x8000002Cu));
     }
 }
 

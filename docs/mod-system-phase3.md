@@ -5,7 +5,7 @@ Status: in progress (started 2026-12-31, after phase 2 completed: design 17.6). 
 Phase 3 of `docs/mod-system-design.md` 18.1 adds the following, on branch `feature/mod-system` with one commit per
 verified step, on top of phase 2:
 
-- mod RAM at `0x81800000` (design 11.3), its allocator and the mod heap (slot 14);
+- mod RAM at `0x81800000` (design 11.3) and its allocator (the mod heap, slot 14, is dropped: F15);
 - the callback thunk pool (design 9.5);
 - the Luau script host, one sandboxed VM per mod (design 10.1, 10.2, 16);
 - the script API core (design 10.3, 10.4, 15);
@@ -21,13 +21,13 @@ rebuilds it from design 11.3.
 ## Decisions (where this plan narrows or fixes the design)
 
 - **F1. Mod RAM layout.** 8 MiB at `0x81800000` with the aliases `0x01800000` and `0xC1800000` (design 11.3). Split:
-  - `0x81800000`-`0x81BFFFFF` (4 MiB): the runtime arena. The host keeps its bookkeeping (no guest headers), with
-    first-fit allocation, free and an owner tag per block. It holds text textures, records, the mount's list (step 2)
-    and the blocks the bundled mods keep at ArenaLo today.
-  - `0x81C00000`-`0x81FFBFFF`: the mod heap, slot 14 (step 3).
+  - `0x81800000`-`0x81FFBFFF`: the runtime arena. The host keeps its bookkeeping (no guest headers), with
+    first-fit allocation, free and an owner tag per block. It holds text textures, records and the blocks the bundled
+    mods kept at ArenaLo. (The plan had the arena end at `0x81BFFFFF` and the mod heap above it; with step 3
+    dropped, F15, the arena runs up to the thunk pool.)
   - `0x81FFC000`-`0x81FFFFFF`: the thunk pool, filled with `trap` `0x7FE00008`.
-  - Memory is not a design limit (section 11). When a part runs out, the fix is widening the window to 40 MiB
-    (design 11.3), not a smaller mod. The report lists use per owner.
+  - Memory is not a design limit (section 11, F15). If mod RAM ever runs out, the fix is widening the window to
+    40 MiB (design 11.3), not a smaller mod. The report lists use per owner.
 - **F2. The thunk pool is one `[thunks]` table, not 4,096 rows.** `projects/opga/sites.toml` gets
   `[thunks] count = 4096, base = 0x81FFC000`. Pool addresses are not `MAP.txt` function starts, so per-address
   `kind = "thunk"` rows cannot pass `check-sites`' function-start rule. `check-sites` compares the table with the
@@ -108,16 +108,18 @@ rebuilds it from design 11.3.
     FLAC and OGG input (open question 3), the MusyX mod bank writer, DSP-ADPCM encoding, the resident bank
     (`sound.resident_bank`) and `treasure.voice_group`. They come with phase 6 (fighter voices).
   - The MusyX deferred pop fix (`sound.pop_group`, 9.6.1) is a runtime-tier integrated change and is built here.
-- **F13. The mod heap's retry lives in the runtime tier.** `heap_watch.cpp` already holds the runtime-tier handler
-  of `802BC2C4` / `802BBEE4` (one per site, `HookHub::AttachRuntime`), and a retry runs the allocator twice, which no
-  hook kind may do. So the slot-14 retry joins that handler: the report part keeps `OPGA_HLE_HEAP_WATCH`, and the
-  retry is always on once slot 14 exists. The secret-attack leftover report (design 11.3) is deferred: no scripted
-  route reaches a secret attack.
+- **F13. Dropped (F15).** It placed the slot-14 retry of the mod heap in the runtime tier (`heap_watch.cpp`); there
+  is no mod heap now.
 - **F14. List points for scripts edit; they do not add behaviour.** Scripts may remove and move entries of
   `menu.top` and `menu.grand_battle` (phase 2 step 6 ids). Adding an entry there needs a mod screen (design 12.1)
   and is refused ("adding entries comes with mod screens"). The one list a script may add to in phase 3 is
   `menu.pause`: an item with a text-service label and an `on_select` callback (step 9). It is bounded by the eight
   rows the adapter allows (`mods/points/menu.h`).
+- **F15. No memory fitting on PC** (user decision 2026-12-31). This is a PC recompilation with no memory limit. Mod RAM
+  exists only because translated code can reach guest addresses alone, so it is one plain, generously sized guest
+  region (the `0x81800000` windows, 8 MiB) with a simple arena allocator. There is no headroom or budget work: no
+  heap-slot work, no retry on a failed game allocation, no soft-reset rebuild, no headroom measurement. Step 3 is
+  dropped, step 2 is the thunk pool only (no mount fallback), and F13 goes with step 3.
 
 ## Steps
 
@@ -168,57 +170,110 @@ per-step lookups, not a restart of the closed research loop (memory: mod researc
 - Shared vault (`@recomp`): the mod RAM mapping is a runtime pattern; record it on `projects/opga.md` and on the
   matching runtime page.
 
-### Step 2: the thunk pool, and its first user: the mount fallback
+As built (`runtime/include/guest_abi/memory.h`, `src/memory.cpp`, `include/mods/mod_ram.h`, `src/mods/mod_ram.cpp`,
+`src/mods/mod_ram_test.cpp`; tests `runtime/tests/mod_ram_tests.cpp`; check `tools/mods-check.mjs modram`):
+
+- **The map.** `Memory` names the windows (`kModRam*`, and `kRam*` for MEM1 and mod RAM together, 32 MiB per window).
+  `GameCubeDefaults` has seven regions: `MEM1_PHYS`, `MODRAM_PHYS`, `MEM1`, `MODRAM`, `MEM1_UNCACHED`,
+  `MODRAM_UNCACHED`, `LOCKED_CACHE`. `ClassifyBacking` puts all six RAM windows on the MEM1 store, which
+  `guest_flat_memory.cpp` already sized from the highest region end (now 32 MiB). `guest_flat_memory_macos.cpp` needed no
+  change: it sizes its store the same way and maps with the same `0x01FFFFFF` offset mask. It was not compiled here,
+  and R6f stays blocked.
+- **Beyond the plan: one host range across 0x81800000.** The fast path already crossed the edge, because the page
+  table's bias needs only adjacent host pages. The checked path did not: `TryResolveRegion` resolved per region, so a
+  range longer than 8 bytes across `0x817FFFFF` / `0x81800000` (a DMA copy, `Memory::Contains(0x80000000, 32 MiB)`)
+  failed. It now runs on into the next region when that region starts where the last one ended, in guest and host
+  addresses. It keeps the 4 GiB overflow guard that `opga_memory_access_tests` checks.
+- **Widened helpers.**
+  - `CanonicalizeGxMainRamAddress` and the GX write-generation map now cover 32 MiB.
+  - The aurora alias is `kRamSize` when mod RAM is mapped.
+  - `MixResolveRange` reads the mapped span from a new `g_mixRamSize` (32 MiB, or MEM1 alone in a test map), set by
+    `RefreshMixMemoryMap`.
+  - `heap_watch.cpp` `InRam` (its heap walk) and the `milestones.cpp` battle-trace bound go to `0x82000000`.
+  - `tables.cpp` keeps MEM1 only, with a comment: a schema names a game table.
+  - The crash dump's hexdump also takes registers that point into mod RAM.
+- **The arena** (`mods::modram`): `Arena` is first fit with the books on the host (a `std::map` of blocks; neighbouring
+  gaps are one gap). A size rounds up to the alignment (32 by default; a power of two, at least 4). The runtime arena
+  (`Allocate` / `Free` / `Blocks` / `UseByOwner` / `Failures`) locks a mutex. A request that does not fit returns 0 and
+  is logged as `[mods] mod RAM arena: <owner> asked for ...`; `mods::Boot` makes each such line a report error.
+  `InitializeGuest` runs from `SystemBridge::Initialize` right after `Memory::Init`. It writes the 4,096 trap words,
+  reads them back, and logs `[mods] mod RAM: 8 MiB at 0x81800000 (physical 0x01800000, uncached 0xC1800000): arena
+  0x81800000-0x81FFBFFF, thunk pool 0x81FFC000-0x81FFFFFF (4096 trap words)`. After the plan cut (F15) the arena
+  takes all of mod RAM below the thunk pool (0x7FC000 bytes); there is no budget or headroom check, only the failure
+  line of a request that does not fit.
+- **The bundled blocks.** Both bundled mods take their block in `Subscribe` (before `Memory::Init`: allocating needs no
+  guest memory), in registry order:
+  - `adventure-autosave` at `0x81800000` (+0x1000, the "Saving" texture);
+  - `cheats-menu` at `0x81801000` (+0x10000).
+
+  `cheats_menu.h` and `adventure_save.h` keep the address in an atomic, and `BlockBase()` reads it.
+  `SeedLowMemDefaults` writes the vanilla ArenaLo `0x8040E4A0`. Its log line is one `fprintf` now (it was torn by
+  other threads' output in the game check).
+  - Beyond the plan: the auto-save block is taken whenever the mod is on, whatever `adventure_auto_save` says. The
+    arena is outside the game's memory, so a 4 KiB block costs the game nothing; it used to be added below ArenaLo only
+    with the option on.
+  - A mod whose block cannot be taken stays off.
+  - The report has a "Mod RAM" section after "Hidden content": address, size, owner and purpose per block, the use per
+    owner, and the bytes used of the arena.
+- **`OPGA_TEST_MODRAM=1`.**
+  - Each disc read (`ReadDiscToGuest`), ARQ / AR transfer (`ar.cpp` `Transfer`) and AI DMA block (`PushAudioBlock`, where
+    the block is consumed) is copied into a staging block of the arena. The copy is written through the cached flat
+    guest view and compared through the physical, uncached and cached views. The bytes read back through the physical
+    window are what the copy delivers.
+  - The staging blocks are dvd 0x80000, arq 0x40000, ai 0x10000 and textures 0x200000, owner `runtime:modram-test`.
+  - CMPR / C4 / C8 textures (`GXInitTexObj`, `GXInitTexObjCI`) are copied into the texture block, and their texobj
+    gets the copy's physical address (`0x018xxxxx`). A later init of the same source reuses the copy, or refreshes it
+    when the bytes changed, with a GX write notice.
+  - Differences from R6c: the textures are in arena blocks, not at a fixed `0x81C00000`. Disc reads are 31 rather
+    than 77, because the check skips logos and movie.
+- **Unit tests** (`opga_mod_ram_tests`, linked with `memory.cpp` and the real flat mapping):
+  - the arena: first fit, rounding, alignment gaps, owner rows, free and merge, the last gaps filling up, refusals,
+    the runtime arena's failure row;
+  - the window conversions;
+  - aliasing at both ends of all three windows, through `Memory` and through the flat guest views;
+  - one host range across the edge in each window, and a word straddling it;
+  - `0x02000000` / `0x82000000` / `0xC2000000` unmapped;
+  - GX canonicalization and write tracking in mod RAM, `MixResolveRange` in mod RAM;
+  - the trap fill.
+
+  `opga_memory_access_tests` expects the seven regions. `opga_system_bridge_tests` checks that `InitializeGuest` runs
+  once, after `Memory::Init` and before the DOL load.
+- **Game check** (`node tools/mods-check.mjs modram`, also in `all` and `game`):
+  - `modram`: with the switch, the last summary showed 31 disc reads (0x3BE000 bytes), about 870 ARQ transfers, about 4,000
+    AI blocks and 59 textures moved (0x4FA20 bytes), with 0 mismatches. The titles 6 and 9 s after they start differ by
+    0.5-1.0 per channel over the picture and 0.03-0.05 over the logo (bounds 4 and 8). Both runs log the layout line,
+    the two blocks, ArenaLo `0x8040E4A0 - 0x817F0000` and the report rows.
+  - `modram-autosave`: `tools/adventure-save-check.mjs` "credits" on a root with a copy of the dev card. The "Saving"
+    hint is cut into its block and drawn 60 frames, the save writes the root's card copy, and no window shows.
+  - The plan's "save" route of that check does not fit today's dev card: Luffy has an adventure, so a `ConfirmMessage`
+    comes after the captain. Its YES continues to the sea map with "nothing new to save".
+  - The cheats menu's block has no game case. It is built at the first battle pause menu, and the battle route is
+    step 8 (step 9's check toggles Infinite HP).
+- **No Ghidra question** in this step.
+- **Regressions** (P134): ctest 306 passed (305 + `opga_mod_ram_tests`) plus the 14 aurora `NOT_BUILT`; mods-check
+  all 29/29 (16 headless, 12 game cases with both modram cases, the dev UserData untouched); credits 25/25; cli-check
+  8/8; controls 3837/3885 (the 48 failures are all prompt lines); check-sites 286/286; m3-gate and m10-gate FINISHED.
+
+### Step 2: the thunk pool
 
 - `[thunks]` table (F2) in `sites.toml`; `Translator.Core/Sites` parses it; `check-sites` checks it against
   `runtime/include/mods/thunks.h`.
 - `Thunks::Take(owner, name, handler)` returns a guest address; `Thunks::Freeze` registers the 4,096 entries in
   `Sites::Freeze`. The report gets a "Thunks" section (index, address, owner, name).
-- First user (design 6.2, vault references/fsm "Boot headroom" / "Fallbacks"): wrap the mount `80252FB0` as
-  `vfs.mount` (A.17, runtime-internal). For the call it sets the alloc / free hook words `0x80356708` /
-  `0x8035670C` to two thunks on the step-1 arena, and clears them after.
-  - `archive_compose.cpp` E5 stops refusing a file count past heap 1's headroom when the fallback is on.
-  - The 300-level depth limit stays a refusal (a host walk is later).
-- RQ:
-  - the arguments and return of the two hook words as the mount calls them (size, alignment, what free gets);
-  - which blocks stay allocated after the mount (the list) and which it frees;
-  - whether `80252084` (the other reader) runs after boot.
+- No first user in this step (F15): the mount fallback of the draft is dropped. The 3,762-file `oga2.apf` limit
+  (`archive_compose.cpp` E5) stays a plain refusal. If a real mod set ever needs more, it can be lifted then by
+  pointing the mount's alloc / free hook words (`0x80356708` / `0x8035670C`) at two thunks on the arena.
 - Unit tests (`opga_thunk_tests`):
   - index and address mapping;
   - taking after the freeze is refused;
   - an untaken thunk is fatal;
   - the `[thunks]` parse and `check-sites` cross-check in the translator tests.
-- Game check:
-  - `archive-huge` adds 4,000 files (past the 3,762 refusal) and reaches the title;
-  - the log shows the mount's arena blocks and the thunk calls;
-  - a heap probe (`GetHeapInfo(1)`, R1e's method) after `PrjRoot::Create` gives the same heap-1 free size as a
-    vanilla run;
-  - `archive-many` (2,000 files) is unchanged.
+- Game check: a run to the title with a test thunk taken (a test switch) logs its call through an indirect call, and
+  `archive-many` (2,000 files) is unchanged.
 
 ### Step 3: the mod heap (slot 14)
 
-- Build slot 14 at `0x81C00000` (F1) after the game creates slot 15 (`RunGameLoop` `8007F1C0`), stored at
-  `0x803E2F40` (vault entities/main-dol-layout, "Heap module and free paths").
-- Add the slot-14 retry to the runtime handler (F13): a 0 from slot 15, or from -1 while the current heap is 15, is
-  retried with 14. Slot 5 passes through, and a slot that was never created is reported and not retried.
-- `heap.mod_heap_reset`: a runtime-tier handler on `Mem::DestroyHeap` `802BC99C` rebuilds slot 14 as one free block
-  after slot 15 is destroyed.
-- RQ:
-  - Whether `InitializeSub` `802BCC58(slot, size)` takes its block through the alloc hook `r13-0x6EE4`. If it does,
-    the runtime calls it with a temporary hook that returns the mod-heap range, so slot 14 has the game's own layout.
-    Otherwise write the layout by hand (descriptor +0x00 first block, +0x08 handle table of 256, +0x18 size; block
-    header 0x20 bytes, slot at +0x18).
-  - The one-free-block layout `ResetHeap` `802BC88C` writes.
-  - A pad route that reaches `Main::SoftReset` `8007F3D0` (vault "Reset switch and memory-card probe";
-    `OPGA_TEST_RESET_OPEN` may already do it).
-- Unit tests (`opga_mod_heap_tests`, a fake guest heap): the descriptor and ring layout, the retry rule by slot,
-  rebuild after destroy.
-- Game check:
-  - `OPGA_TEST_HEAP_FAIL=<tag>` fails the first slot-15 request with that tag at boot;
-  - the log shows "heap: <tag> 0x… bytes from the mod heap (slot 14)", and the game reaches the main menu;
-  - a slot-14 walk at the next scene change finds the block freed by the game's own path;
-  - if RQ finds a reset route, after a soft reset slot 14 is one free block again;
-  - otherwise the rebuild is covered by the unit test only, and the as-built note says so.
+Dropped (F15): no mod heap, no slot-15 retry, no soft-reset rebuild.
 
 ### Step 4: Luau and the script host
 

@@ -44,6 +44,7 @@
 #include "hle/opga/guest_call.h"
 #include "memory.h"
 #include "mods/bundled.h"
+#include "mods/mod_ram.h"
 #include "mods/points/adventure.h"
 #include "mods/points/card.h"
 #include "mods/points/menu.h"
@@ -524,6 +525,10 @@ void AfterAutoSaveTest(menu::TopMenu&) {
 }
 
 void Subscribe(mods::OwnerId owner) {
+    // The "Saving" texture's block in the runtime arena, taken at boot whether or not the option is on.
+    const uint32_t block = mods::modram::Allocate(AdventureSave::kBlockSize, "adventure-autosave", "\"Saving\" texture");
+    if (block == 0) return;
+    AdventureSave::BlockAddress().store(block, std::memory_order_relaxed);
     AdventureSave::ModOn().store(true, std::memory_order_relaxed);
     adventure::mapIdle.Subscribe(owner, &OnMapIdle);
     adventure::mapExit.Subscribe(owner, &OnMapExit);

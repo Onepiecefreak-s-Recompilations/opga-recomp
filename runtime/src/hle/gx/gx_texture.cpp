@@ -2,6 +2,7 @@
 #include "gx_internal.h"
 #include "runtime_log.h"
 #include "button_prompts.h"
+#include "mods/mod_ram.h"
 
 // Aurora's source layout supplies the identity carried by GXLoadTexObj.
 #include <../lib/gfx/texture.hpp>
@@ -280,6 +281,8 @@ extern "C" void GX__InitTexObj_801707f8(uint32_t oa, uint32_t da, uint32_t w, ui
                 "GXInitTexObj zero size oa=0x%08X da=0x%08X w=%u h=%u f=%u ws=%u wt=%u m=%u pc=0x%08X lr=0x%08X\n",
                 oa, da, w, h, f, ws, wt, m, cpu ? cpu->pc : 0u, cpu ? cpu->lr : 0u);
     }
+    // OPGA_TEST_MODRAM=1: CMPR / C4 / C8 data is read from a copy in mod RAM (mods/mod_ram.h).
+    if (mods::modram::test::Enabled()) da = mods::modram::test::StageTexture(da, w, h, f, m != 0);
     const uint32_t canonicalDataAddr = CanonicalizeGxMainRamAddress(da);
     InitTexObjSplit(oa, [=] {
         std::lock_guard<std::mutex> guard(g_texObjMutex); GXTexObj* obj = CreateHostTexObj(oa); TexObjMeta& meta = GetTexObjMeta(oa);
@@ -307,6 +310,8 @@ extern "C" void GX__InitTexObjCI_80170a04(uint32_t oa, uint32_t da, uint32_t w, 
                 "GXInitTexObjCI zero size oa=0x%08X da=0x%08X w=%u h=%u f=%u ws=%u wt=%u m=%u tl=%u pc=0x%08X lr=0x%08X\n",
                 oa, da, w, h, f, ws, wt, m, tl, cpu ? cpu->pc : 0u, cpu ? cpu->lr : 0u);
     }
+    // OPGA_TEST_MODRAM=1: C4 / C8 data is read from a copy in mod RAM (mods/mod_ram.h).
+    if (mods::modram::test::Enabled()) da = mods::modram::test::StageTexture(da, w, h, f, m != 0);
     const uint32_t canonicalDataAddr = CanonicalizeGxMainRamAddress(da);
     InitTexObjSplit(oa, [=] {
         std::lock_guard<std::mutex> guard(g_texObjMutex); GXTexObj* obj = CreateHostTexObj(oa); TexObjMeta& meta = GetTexObjMeta(oa);

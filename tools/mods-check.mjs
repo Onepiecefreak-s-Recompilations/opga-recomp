@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 6,
-// docs/mod-system-phase2.md).
+// docs/mod-system-phase2.md; phase 3 step 1, docs/mod-system-phase3.md).
 //
-//   node tools/mods-check.mjs [all | game | page] [exe]      (default build/native/opga-recomp.exe)
+//   node tools/mods-check.mjs [all | game | page | modram] [exe]      (default build/native/opga-recomp.exe)
 //
 // Without a mode: the headless cases. The runtime runs with --mods-check on the fixtures of runtime/tests/mods; the
 // check reads the exit code, Logs/mods-report.md and the set cache Cache/mods/<hash>. Every case gets its own
@@ -101,6 +101,22 @@
 // ["no-such-bundled-mod", "credits-skip"], skip_logos = false, and every other line as written. A second run,
 // --mods-check on the same root, must report page-second before page-first in the load order and credits-skip off.
 //
+// `modram` (in `all` and `game` too) runs the two mod RAM cases (phase 3 step 1):
+//   - modram: a root without mods, logos and movie skipped, run to the title twice and captured 6 and 9 s after it
+//     starts. With OPGA_TEST_MODRAM=1 every disc read, ARQ / AR transfer and AI DMA block passes through a staging block of
+//     the runtime arena (written through the cached window, compared through all three) and CMPR / C4 / C8 textures are
+//     read from copies in mod RAM through the physical window; the last "[mods] mod RAM test: staged ..." line must show
+//     at least 20 disc reads, 100 ARQ transfers, 100 AI blocks and 10 moved textures with 0 mismatches. Both runs must log
+//     the layout line (4096 trap words read back), the two bundled blocks (adventure-autosave 0x81800000 +0x1000, the
+//     "Saving" texture; cheats-menu 0x81801000 +0x10000), ArenaLo at the vanilla 0x8040E4A0 and the report's "Mod RAM"
+//     rows. The two titles must match: mean difference per channel <= 4 over the picture, <= 8 over the logo area.
+//     Screenshots: build/logs/mods-check/modram_{on,off}_{6,9}.png.
+//   - modram-autosave: tools/adventure-save-check.mjs "credits" on a root with a copy of the dev card (read, never
+//     written): OPGA_TEST_CREDITS=2, the quick start loading the save, a click skipping the credits; the main menu's
+//     auto-save test then saves with the hidden window and the "Saving" hint cut into and drawn from its block in mod
+//     RAM (>= 30 frames, OPGA_TRACE_ADVENTURE_SAVE=1), and the root's card copy changes. The cheats menu's block has no
+//     game case yet: it is built at the first battle pause menu (the battle route is phase 3 step 8).
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -114,7 +130,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ARGS = process.argv.slice(2);
-const MODES = ['all', 'game', 'page'];
+const MODES = ['all', 'game', 'page', 'modram'];
 const MODE = MODES.find((m) => ARGS.includes(m)) ?? 'headless';
 const EXE = path.resolve(ARGS.find((a) => !MODES.includes(a)) ?? path.join(ROOT, 'build', 'native', 'opga-recomp.exe'));
 const FIXTURES = path.join(ROOT, 'runtime', 'tests', 'mods');
@@ -399,7 +415,7 @@ function makeGameRoot(name, fixture, enabled, quickStart) {
   const mods = path.join(root, 'mods');
   fs.mkdirSync(path.join(userData, 'Cache'), { recursive: true });
   fs.mkdirSync(mods, { recursive: true });
-  fs.cpSync(path.join(FIXTURES, fixture), mods, { recursive: true });
+  if (fixture) fs.cpSync(path.join(FIXTURES, fixture), mods, { recursive: true });
   const devCache = path.join(DEV_USER_DATA, 'Cache');
   if (fs.existsSync(devCache)) {
     for (const f of fs.readdirSync(devCache)) if (/\.db/.test(f)) fs.copyFileSync(path.join(devCache, f), path.join(userData, 'Cache', f));
@@ -1098,6 +1114,117 @@ gameTest('hidden: hide-entries hides top.card_collection and grand_battle.traini
 const HIDDEN_BOTTOM_SLOT = [0.02, 0.72, 0.45, 0.8];
 const HIDDEN_TOP_SLOTS = [0.02, 0.2, 0.45, 0.4];
 
+// ---- mod RAM (phase 3 step 1) ----
+
+// The layout line mods::modram::InitializeGuest logs, the arena blocks the bundled mods take at boot, and the low-memory
+// line with the arena (ArenaLo is the vanilla 0x8040E4A0: the blocks no longer sit under it).
+const MODRAM_LAYOUT = /^\[mods\] mod RAM: 8 MiB at 0x81800000 \(physical 0x01800000, uncached 0xC1800000\): arena 0x81800000-0x81FFBFFF, thunk pool 0x81FFC000-0x81FFFFFF \(4096 trap words\)$/m;
+const CHEATS_BLOCK = /^\[mods\] mod RAM: 0x81801000 \+0x10000 for cheats-menu \(flags, selector table, labels\)$/m;
+const SAVING_BLOCK = /^\[mods\] mod RAM: 0x81800000 \+0x1000 for adventure-autosave \("Saving" texture\)$/m;
+const ARENA_LO = /^\[runtime\] GameCube low memory: MEM1 24 MB, arena 0x8040E4A0 - 0x817F0000, /m;
+const modramSummary = (out) => {
+  const lines = [...out.matchAll(/^\[mods\] mod RAM test: staged dvd (\d+) \(0x([0-9A-F]+) bytes\), arq (\d+) \(0x[0-9A-F]+ bytes\), ai (\d+) \(0x[0-9A-F]+ bytes\); textures (\d+) moved \(0x([0-9A-F]+) bytes, (\d+) reused, (\d+) refreshed, (\d+) skipped\); (\d+) mismatch\(es\)$/gm)];
+  const m = lines.at(-1);
+  return m ? { line: m[0], dvd: +m[1], arq: +m[3], ai: +m[4], textures: +m[5], reused: +m[7], refreshed: +m[8], skipped: +m[9], mismatches: +m[10] } : null;
+};
+// The report's arena rows for the two bundled blocks.
+const MODRAM_ROWS = ['| `0x81800000` | 0x1000 | `adventure-autosave` | "Saving" texture |',
+  '| `0x81801000` | 0x10000 | `cheats-menu` | flags, selector table, labels |'];
+
+gameTest('modram: OPGA_TEST_MODRAM=1 stages disc reads, ARQ, AI DMA and CMPR / C4 / C8 textures in mod RAM; the title matches a run without it; ArenaLo is vanilla', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('modram', null, [], { skipLogos: true, skipMovie: true });
+  const title = /quick start: logos skipped, opening movie skipped/;
+  const shots = (prefix) => ({ prefix, times: [6, 9] });
+  const common = (res, label) => {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: the title did not start`);
+    if (!MODRAM_LAYOUT.test(res.output)) p.push(`${label}: no mod RAM layout line with the 4096 trap words read back`);
+    if (!CHEATS_BLOCK.test(res.output)) p.push(`${label}: no "[mods] mod RAM: 0x81801000 +0x10000 for cheats-menu" line`);
+    if (!SAVING_BLOCK.test(res.output)) p.push(`${label}: no "[mods] mod RAM: 0x81800000 +0x1000 for adventure-autosave" line (the "Saving" texture block)`);
+    if (!ARENA_LO.test(res.output)) p.push(`${label}: ArenaLo is not the vanilla 0x8040E4A0 (${res.output.match(/^\[runtime\] GameCube low memory: .*$/m)?.[0] ?? 'no low-memory line'})`);
+    for (const row of MODRAM_ROWS) if (!res.report.includes(`\n${row}\n`)) p.push(`${label}: the report has no mod RAM row ${row}`);
+    if (/^\[mods\] mod RAM arena: .* asked for /m.test(res.output)) p.push(`${label}: an arena request failed`);
+  };
+
+  const on = await runGameTwice(userData, { headless: false, until: title, shots: shots('modram_on_'), extraEnv: { OPGA_TEST_MODRAM: '1' } });
+  common(on, 'test on');
+  const summary = modramSummary(on.output);
+  console.log(`      test on: ${summary?.line ?? 'no summary line'}`);
+  if (!/^\[mods\] mod RAM test: on \(dvd 0x818[0-9A-F]{5}, arq 0x818[0-9A-F]{5}, ai 0x818[0-9A-F]{5}, textures 0x818[0-9A-F]{5}\)$/m.test(on.output)) p.push('test on: no "[mods] mod RAM test: on (...)" line with four arena blocks');
+  if (!summary) p.push('test on: no "[mods] mod RAM test: staged ..." line');
+  else {
+    if (summary.mismatches !== 0 || /MISMATCH/.test(on.output)) p.push(`test on: ${summary.mismatches} mismatch(es)`);
+    if (summary.dvd < 20) p.push(`test on: only ${summary.dvd} disc reads staged`);
+    if (summary.arq < 100) p.push(`test on: only ${summary.arq} ARQ / AR transfers staged`);
+    if (summary.ai < 100) p.push(`test on: only ${summary.ai} AI DMA blocks staged`);
+    if (summary.textures < 10) p.push(`test on: only ${summary.textures} textures moved`);
+  }
+  const moved = on.output.match(/^\[mods\] mod RAM test: first texture \(format (\d+), (\d+)x(\d+), 0x[0-9A-F]+ bytes\) moved from 0x8[01][0-9A-F]{6} to (0x01[89A-F][0-9A-F]{5})$/m);
+  if (!moved) p.push('test on: no "first texture ... moved ... to 0x018xxxxx" line (the physical window)');
+
+  const off = await runGameTwice(userData, { headless: false, until: title, shots: shots('modram_off_') });
+  common(off, 'test off');
+  if (/mod RAM test/.test(off.output)) p.push('test off: a mod RAM test line');
+
+  // The title with the copies in mod RAM is the title without them (mean difference per channel over the whole picture;
+  // the texture cases' "no change" bound is 8).
+  const pairs = on.captured.map((f) => [f, off.captured.find((g) => path.basename(g).replace('off', 'on') === path.basename(f))]).filter(([, g]) => g);
+  if (!pairs.length) p.push('no pair of title screenshots');
+  for (const [f, g] of pairs) {
+    const all = boxDifference(f, g, [0, 0, 1, 1]), logo = boxDifference(f, g, [0.25, 0.05, 0.75, 0.5]);
+    console.log(`      ${path.basename(f)} vs ${path.basename(g)}: whole picture ${all?.toFixed(2)}, logo area ${logo?.toFixed(2)} (mean difference per channel)`);
+    if (all === null || all > 4) p.push(`${path.basename(f)}: the picture differs by ${all?.toFixed(2)} from the run without the test`);
+    if (logo === null || logo > 8) p.push(`${path.basename(f)}: the logo area differs by ${logo?.toFixed(2)}`);
+  }
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+
+// The adventure auto save with its "Saving" block in mod RAM: tools/adventure-save-check.mjs "credits" on a test root.
+// The dev card is copied into the root (it is only read), so the quick start loads its save. OPGA_TEST_CREDITS=2 opens
+// the credits in place of the first top menu and leaves an unlock notice in the record; a click skips the scroll, and the
+// main menu after the credits runs the game's auto-save test, which the mod answers with the hidden card window and the
+// "Saving" hint cut into its block. OPGA_TRACE_ADVENTURE_SAVE=1 counts the frames the hint was drawn. The save writes the
+// root's copy of the card. (The "save" case's sea-map route needs a card without Luffy's adventure; the dev card has one.)
+const SAVE_W = 1280, SAVE_H = 720;
+const SAVE_ROUTE = ['20:MOUSE_LEFT:0.1', '23:MOUSE_LEFT:0.1', `23.3:MOVE_${Math.round(SAVE_W * 0.98)}_${Math.round(SAVE_H * 0.02)}:0.1`].join(';');
+const SAVE_GCI = path.join('USA', 'Card A', 'AF-GOQE-ONE PIECE_GRAND ADVENTURE.gci');
+
+gameTest('modram-autosave: the adventure auto save draws its "Saving" hint from its block in mod RAM and saves (adventure-save-check "credits" on a copy of the dev card)', async () => {
+  const p = [];
+  const devCard = path.join(DEV_USER_DATA, SAVE_GCI);
+  if (!fs.existsSync(devCard)) return [[`no dev card at ${devCard} to copy (the route needs a save to load)`], null];
+  const { userData } = makeGameRoot('modram-autosave', null, [], { skipLogos: true, skipMovie: true });
+  fs.cpSync(path.join(DEV_USER_DATA, 'USA'), path.join(userData, 'USA'), { recursive: true });
+  fs.writeFileSync(path.join(userData, 'Config.toml'),
+    `# Written by tools/mods-check.mjs (modram-autosave)\n[paths]\ndvd_root = "${DISC.replaceAll('\\', '/')}"\nmods_root = "../mods"\n\n` +
+    '[mods]\ndisabled = []\nenabled = []\n\n[mods.quick-start]\nauto_load_save = true\nskip_logos = true\nskip_opening_movie = true\n\n' +
+    `[mods.adventure-autosave]\nadventure_auto_save = true\n\n[video]\nwindow_width = ${SAVE_W}\nwindow_height = ${SAVE_H}\nforce_aspect = false\n`);
+  const card = path.join(userData, SAVE_GCI);
+  const before = fs.readFileSync(card);
+  const res = await runGameTwice(userData, { headless: false, until: /^\[opga\] credits: main menu$/m, afterMs: 1500, input: SAVE_ROUTE, pad: '',
+    killMs: 50000, extraEnv: { OPGA_PAD_ISOLATE: '', OPGA_TEST_CREDITS: '2', OPGA_TEST_ADVENTURE_SAVE: '', OPGA_TRACE_ADVENTURE_SAVE: '1' } });
+  gameCommon(res, p);
+  if (!res.seen) p.push('the main menu after the credits was not reached');
+  if (!SAVING_BLOCK.test(res.output)) p.push('no "[mods] mod RAM: 0x81800000 +0x1000 for adventure-autosave" line');
+  if (!ARENA_LO.test(res.output)) p.push('ArenaLo is not the vanilla 0x8040E4A0');
+  const lines = res.output.split(/\r?\n/);
+  let from = 0;
+  for (const re of [/credits: started/, /adventure save: the credits are over/, /adventure save: "Saving" hint cut from message picture 45/,
+    /adventure save: saved after the credits/, /credits: main menu/]) {
+    const i = lines.findIndex((l, k) => k >= from && re.test(l));
+    if (i < 0) p.push(`missing ${re}`);
+    else from = i + 1;
+  }
+  if (/memory-card window shown/.test(res.output)) p.push('the memory-card window was shown');
+  const frames = Math.max(0, ...[...res.output.matchAll(/ hint 1 frames (\d+)$/gm)].map((m) => +m[1]));
+  if (frames < 30) p.push(`the "Saving" hint was drawn ${frames} frame(s) (want >= 30)`);
+  const after = fs.existsSync(card) ? fs.readFileSync(card) : null;
+  if (!after || after.equals(before)) p.push("the root's card was not written");
+  console.log(`      "Saving" hint drawn ${frames} frames; ${lines.filter((l) => /adventure save: ("Saving" hint|saved after)/.test(l)).join(' | ') || 'no save lines'}`);
+  return [p, res];
+});
+
 // ---- the Mods page (step 4) ----
 
 // The page case's Config.toml: comments, an unknown id in [mods] disabled, the options and keys of other sections.
@@ -1202,7 +1329,7 @@ const report = (c, problems, res) => {
     if (res) console.log(res.output.split(/\r?\n/).filter((l) => l.startsWith('[mods]') || l.startsWith('mods-check')).slice(0, 16).map((l) => `      | ${l}`).join('\n'));
   }
 };
-const cases = MODE === 'game' || MODE === 'page' ? [] : CASES;
+const cases = MODE === 'game' || MODE === 'page' || MODE === 'modram' ? [] : CASES;
 for (const c of cases) {
   let problems, res;
   try {
@@ -1213,8 +1340,8 @@ for (const c of cases) {
   report(c, problems, res);
 }
 const ONLY = process.env.OPGA_MODS_CHECK_ONLY ?? '';
-const games = MODE === 'headless' ? [] : GAME_CASES.filter((c) => (MODE === 'all' || (MODE === 'page') === c.page) &&
-  (!ONLY || c.name.startsWith(`${ONLY}:`)));
+const games = MODE === 'headless' ? [] : GAME_CASES.filter((c) => (MODE === 'all' ||
+  (MODE === 'modram' ? c.name.startsWith('modram') : (MODE === 'page') === c.page)) && (!ONLY || c.name.startsWith(`${ONLY}:`)));
 if (games.length) {
   if (!fs.existsSync(path.join(DISC, 'files', 'movie', 'e3demo.sfd'))) {
     console.error(`mods-check: the game cases need the extracted disc at ${DISC}`);

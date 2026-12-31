@@ -235,6 +235,25 @@ endif()
 add_test(NAME opga_memory_access_tests COMMAND opga_memory_access_tests)
 set_tests_properties(opga_memory_access_tests PROPERTIES TIMEOUT 60)
 
+# Mod RAM and the runtime arena (runtime/src/mods/mod_ram.cpp, docs/mod-system-phase3.md step 1): the arena's first
+# fit, free, merge, alignment, owner rows and exhaustion; on the shipped memory map the three windows aliasing at both
+# ends, one host range across 0x81800000, 0x82000000 unmapped, the widened GX / AX helpers and the thunk pool's traps.
+add_executable(opga_mod_ram_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/mod_ram_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
+    "${MKW_MEMORY_TEST_MAPPING_SOURCE}")
+target_include_directories(opga_mod_ram_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_compile_features(opga_mod_ram_tests PRIVATE cxx_std_20)
+target_compile_options(opga_mod_ram_tests PRIVATE -fno-fast-math -ffp-contract=off)
+if(MKW_PLATFORM_WINDOWS)
+    target_link_libraries(opga_mod_ram_tests PRIVATE dbghelp)
+endif()
+add_test(NAME opga_mod_ram_tests COMMAND opga_mod_ram_tests)
+set_tests_properties(opga_mod_ram_tests PROPERTIES TIMEOUT 60)
+
 # The hook point groups of the bundled mods (runtime/src/mods/points/*.cpp) and the bundled mod model-outline turned on
 # and off, against a fake registry and guest call on real guest memory (docs/mod-system-phase0.md step 9).
 set(MKW_MOD_POINT_SOURCES)
@@ -297,6 +316,7 @@ endif()
 
 find_package(Threads REQUIRED)
 target_link_libraries(opga_memory_access_tests PRIVATE Threads::Threads)
+target_link_libraries(opga_mod_ram_tests PRIVATE Threads::Threads)
 target_link_libraries(opga_runtime_config_tests PRIVATE Threads::Threads)
 
 add_executable(opga_host_file_tests "${MKW_TEST_RUNTIME_DIR}/tests/host_file_tests.cpp")

@@ -282,13 +282,39 @@ void RefreshFastPathTables() {
     }
 }
 
+// The region that holds [address, address + length). A range that runs on past the end of its region into the next
+// region of one host run is one range too: MEM1 and mod RAM are back to back in each window and in the backing store
+// (0x817FFFFF and 0x81800000 are adjacent host bytes), so a copy across 0x81800000 resolves like one inside MEM1.
 Region* TryResolveRegion(uint32_t address, size_t length) {
     auto& regions = Regions();
     for (auto& region : regions) {
         const uint64_t base = region.config.baseAddress;
         const uint64_t limit = base + region.storageSize;
         const uint64_t addr = address;
-        if (addr >= base && addr <= limit && length <= limit - addr) {
+        if (addr < base || addr > limit) {
+            continue;
+        }
+        if (length <= limit - addr) {
+            return &region;
+        }
+        if (length > GuestFlat::kGuestSpaceSize - addr) {
+            continue;  // past the 4 GiB guest space (and no wrap of addr + length)
+        }
+        const uint64_t end = addr + length;
+        uint64_t reached = limit;
+        const uint8_t* hostReached = region.storagePtr + region.storageSize;
+        for (bool extended = true; extended && reached < end;) {
+            extended = false;
+            for (const auto& next : regions) {
+                if (next.storageSize != 0 && next.config.baseAddress == reached && next.storagePtr == hostReached) {
+                    reached += next.storageSize;
+                    hostReached += next.storageSize;
+                    extended = true;
+                    break;
+                }
+            }
+        }
+        if (reached >= end) {
             return &region;
         }
     }
@@ -328,7 +354,7 @@ Region& ResolveRegion(uint32_t address, size_t length) {
     if (auto* cpu = TryGetCpuContext()) {
         for (const int reg : {4, 5, 6, 7, 8, 26, 27, 28, 29, 30, 31}) {
             const uint32_t base = cpu->gpr[reg];
-            if (base < Memory::kMem1CachedBase || base >= Memory::kMem1CachedEnd)
+            if (base < Memory::kMem1CachedBase || base >= Memory::kRamCachedEnd)
                 continue;
             const uint32_t start = (base - 0x40u) & ~0xFu;
             RT_LOG(RT_TAG_MEMORY) << "hexdump around r" << reg << "=0x" << std::hex << base << ":" << std::endl;
@@ -385,11 +411,12 @@ Region& ResolveRegion(uint32_t address, size_t length) {
 }
 
 GuestFlat::Backing ClassifyBacking(uint32_t baseAddress) {
-    // MEM1: physical (0x00000000), cached (0x80000000), uncached (0xC0000000)
-    // All three share one backing store. Anything else (the locked cache, test regions) owns its storage.
-    if ((baseAddress >= Memory::kMem1PhysicalBase && baseAddress < Memory::kMem1PhysicalEnd) ||
-        (baseAddress >= Memory::kMem1CachedBase && baseAddress < Memory::kMem1CachedEnd) ||
-        (baseAddress >= Memory::kMem1UncachedBase && baseAddress < Memory::kMem1UncachedEnd)) {
+    // MEM1 and mod RAM: physical (0x00000000 / 0x01800000), cached (0x80000000 / 0x81800000), uncached
+    // (0xC0000000 / 0xC1800000). All six share one 32 MiB backing store (guest_flat_memory.cpp sizes it from the
+    // highest region end). Anything else (the locked cache, test regions) owns its storage.
+    if ((baseAddress >= Memory::kMem1PhysicalBase && baseAddress < Memory::kRamPhysicalEnd) ||
+        (baseAddress >= Memory::kMem1CachedBase && baseAddress < Memory::kRamCachedEnd) ||
+        (baseAddress >= Memory::kMem1UncachedBase && baseAddress < Memory::kRamUncachedEnd)) {
         return GuestFlat::Backing::Mem1;
     }
     return GuestFlat::Backing::Owned;
@@ -442,23 +469,18 @@ Memory::AccessViolation::AccessViolation(uint32_t address, size_t length, std::s
 
 Memory::Config Memory::Config::GameCubeDefaults() {
     // A GameCube has 24 MiB of MEM1 and nothing else the CPU can address as RAM (its 16 MiB of ARAM is a DMA device:
-    // hle/opga/ar.cpp on aurora's AR). Physical / cached / uncached views of MEM1, then the locked cache.
+    // hle/opga/ar.cpp on aurora's AR). Physical / cached / uncached views of MEM1, each followed by the same view of
+    // the runtime's mod RAM (docs/mod-system-design.md 11.3, mods/mod_ram.h), then the locked cache.
     Config config;
-    config.regions.push_back(RegionConfig{
-        .name = "MEM1_PHYS",
-        .baseAddress = Memory::kMem1PhysicalBase,
-        .sizeBytes = Memory::kMem1Size,
-    });
-    config.regions.push_back(RegionConfig{
-        .name = "MEM1",
-        .baseAddress = Memory::kMem1CachedBase,
-        .sizeBytes = Memory::kMem1Size,
-    });
-    config.regions.push_back(RegionConfig{
-        .name = "MEM1_UNCACHED",
-        .baseAddress = Memory::kMem1UncachedBase,
-        .sizeBytes = Memory::kMem1Size,
-    });
+    const auto window = [&config](const char* name, uint32_t base, size_t size) {
+        config.regions.push_back(RegionConfig{.name = name, .baseAddress = base, .sizeBytes = size});
+    };
+    window("MEM1_PHYS", Memory::kMem1PhysicalBase, Memory::kMem1Size);
+    window("MODRAM_PHYS", Memory::kModRamPhysicalBase, Memory::kModRamSize);
+    window("MEM1", Memory::kMem1CachedBase, Memory::kMem1Size);
+    window("MODRAM", Memory::kModRamCachedBase, Memory::kModRamSize);
+    window("MEM1_UNCACHED", Memory::kMem1UncachedBase, Memory::kMem1Size);
+    window("MODRAM_UNCACHED", Memory::kModRamUncachedBase, Memory::kModRamSize);
     // The locked cache is really 16 KiB (kLockedCacheSize), but a sub-page mapping can never enter the coarse 1 MiB
     // bias tables, which would force every locked-cache load/store through the checked fallback. Back a full 1 MiB
     // page plus the successor page the bias builder needs, so locked-cache access stays on the native path.

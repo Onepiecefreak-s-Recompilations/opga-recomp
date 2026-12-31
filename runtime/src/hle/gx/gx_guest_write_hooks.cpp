@@ -12,9 +12,10 @@ namespace GxGuestWrite {
 namespace {
 
 // Aurora holds host pointers into guest RAM (GXTexObj::data, GXTlutObj::data,
-// EFB copy destinations) and has no guest-address concept. MEM1 is one
-// contiguous host mapping - every guest alias of a physical byte resolves to
-// the same host address - so a single base inverts the translation exactly.
+// EFB copy destinations) and has no guest-address concept. MEM1 and the mod RAM
+// above it are one contiguous host mapping - every guest alias of a physical
+// byte resolves to the same host address - so a single base inverts the
+// translation exactly.
 struct GuestRamAlias {
     const void* hostBase = nullptr;
     uint64_t size = 0;
@@ -66,7 +67,11 @@ GuestRamAlias ResolveAlias(uint32_t guestBase, size_t size) noexcept {
 } // namespace
 
 void InstallAuroraHooks() {
-    g_aliases[0] = ResolveAlias(Memory::kMem1CachedBase, Memory::kMem1Size);
+    // MEM1 and mod RAM (docs/mod-system-design.md 11.3): a texture in mod RAM outside the alias would be re-hashed on
+    // every use. A map without mod RAM (a test) gets MEM1 only.
+    const size_t span =
+        Memory::Contains(Memory::kMem1CachedBase, Memory::kRamSize) ? Memory::kRamSize : Memory::kMem1Size;
+    g_aliases[0] = ResolveAlias(Memory::kMem1CachedBase, span);
     if (g_aliases[0].hostBase == nullptr) {
         // Without MEM1 a host pointer cannot be classified, so leaving the
         // hooks uninstalled is the only safe answer: aurora then digests every

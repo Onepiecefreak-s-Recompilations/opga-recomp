@@ -31,7 +31,8 @@ constexpr uint32_t kHeapTable = 0x803E2F08, kCurrentHeap = 0x803FFDA0 - 0x6EE0;
 
 struct HeapState { uint32_t free = 0, largest = 0, freeBlocks = 0, blocks = 0; bool ok = false; };
 
-bool InRam(uint32_t a) { return a >= 0x80000000u && a < 0x81800000u; }
+// MEM1 and mod RAM (cached): a heap walk may meet pointers into mod RAM (docs/mod-system-phase3.md step 1).
+bool InRam(uint32_t a) { return a >= Memory::kMem1CachedBase && a < Memory::kRamCachedEnd; }
 
 HeapState Walk(uint32_t heap) {
     HeapState s;
