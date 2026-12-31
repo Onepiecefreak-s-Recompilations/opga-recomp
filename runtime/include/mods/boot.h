@@ -51,4 +51,16 @@ void RecordArchiveEntries(std::vector<ArchiveEntry> entries, std::vector<ReportL
                           std::vector<PackEdit> packEdits = {});
 void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLine> lines = {});
 
+// Phase 2 step 5 (mods/tables.h): Boot loads the embedded schemas, parses every patches/*.patch.toml of the mods that
+// are on and merges them (the report's "Table patches"; key-column rows wait for guest RAM). SystemBridge::Initialize
+// calls ApplyTablePatches once, right after InitializeDataSections copied the DOL into guest RAM and before any guest
+// code runs (the static constructors run from the game's own __init_cpp): it merges again with guest RAM, writes the
+// cells, logs "[mods] table <schema> row <r> <column> = <value> (<mod>)" for each, read back from guest RAM, and
+// rewrites the report with the game's values. With no patches it writes nothing.
+void ApplyTablePatches();
+// Tests only: OPGA_TEST_TABLE_PROBE=<schema>[:<row>][,...] logs "[mods] table probe (<moment>) <schema> row <r>
+// <column> = <value>" for every column of those rows, read from guest RAM. ApplyTablePatches probes "after the DOL
+// load" (mods on or off) and the first GXCopyDisp "first frame" (hle/opga/milestones.cpp).
+void ProbeTables(const char* moment);
+
 }  // namespace mods

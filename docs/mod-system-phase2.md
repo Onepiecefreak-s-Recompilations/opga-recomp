@@ -337,6 +337,116 @@ As built (`runtime/src/mods/bank_compose.cpp`, `archive_compose.cpp`, `report.cp
   (`[mods] table stage.music row … = …`), plus a guest-memory check that the value is in place, proves it. With the
   mod off the table holds the vanilla value.
 
+As built (`runtime/src/mods/tables.cpp`, `boot.cpp`, `report.cpp`, `system_bridge.cpp`, `hle/opga/milestones.cpp`;
+schemas in `runtime/src/mods/schemas/`; header `runtime/include/mods/tables.h`; embedding
+`runtime/cmake/EmbeddedSchemas.cmake`):
+- **Embedding.** Configure reads each `schemas/*.toml` with `file(READ ... HEX)` and writes
+  `<build>/mods_generated/embedded_schemas.cpp` (one byte array per file, `tables::EmbeddedSchemaFiles()` by name) with
+  `file(CONFIGURE)`, which rewrites it only when its text changes. Each schema file is a configure dependency, so an edit
+  re-runs configure. Plain CMake: no `#embed`, which the runtime uses only for the optional pipeline seed. The generated
+  file joins the runtime's sources and `opga_tables_tests`.
+- **Schema files** hold `[[schema]]` rows and `[namespace.<name>]` tables. A schema has `name`, `page` (the vault page),
+  `description`, `location`, `row_size`, `rows`, an optional `key` and `columns`. `location = { address }` is guest RAM;
+  `{ pack, entry }` parses, and a patch on such a schema is refused ("tables in pack entries are not supported yet").
+  `key = { namespace = "stage" }` makes the row index the id. `key = { column = "<name>" }` names the row whose column
+  holds the key; it is resolved in guest RAM when the patches apply, and no first schema uses it (unit tests only).
+  Columns have `name`, `type` (u8, u16, u32, s8, s16, s32, f32, big-endian), `offset`, and optional `shift` / `width`
+  (a bit field), `id` (the namespace of an id column), `range` (inclusive) and `hex` (how values show). A problem in an
+  embedded file is a report error of the whole set, and the schema is left out. Beyond the plan:
+  - bit fields, because the ladder packs character / costume into byte 0 and card class / special type into byte 9;
+  - namespaces as tables of their own, shared by schemas;
+  - `hex`.
+- **The first schemas.** The vault states address, row size, row count and columns for each. Each was checked against
+  `data/extract/sys/main.dol`: the table bytes were read with `programs/ApfTools/dol.py`, and the instructions that form
+  each base and index were decoded from the DOL words. The Ghidra project was not opened.
+  - `stage.music` (`stage.toml`; entities/battle-flow-and-hud "Music", entities/stage-select): 0x802EE1B0, 2 x 34,
+    key `stage`, `track` u16, id `bgm`, range 0x8000-0x9FFF. `addi r3,r4,-0x1E50` at 8004E78C and `lhzx r31,r3,r5`
+    at 8004E790 (r5 = id << 1). The 34 halfwords run 0x80A1 ... 0x80B7 and are followed by 0. The translated
+    `Battle::StartStageBgm` reads it with `FlatRead16` from guest RAM, so a patched cell is what the game plays.
+  - `arena.ladder` (`arena.toml`; entities/arena-mode "The opponent", "The ladder", entities/card-collection):
+    0x802EFCC0, 10 x 100, row 0 = rank 1. GetArenaEntry 800735EC forms 0x802EF140 at 800735F4, compares the index with
+    100 at 80073618 (`cmpwi r3,0x64`), `mulli r0,r3,10` at 80073620, `addi r3,r4,0xB80` at 80073624. Row 0 is
+    `88 23 3C 0A 0A 0A 0A 0A 0A 26` (Trace, costume 0, support 35, level 60, stats 10, class 1, special 6). The card
+    class table 0x802F00A8 follows row 99. Twelve columns: `character` (bits 3-7, id `character`, 0-23), `costume`
+    (bits 0-2, 0-4), `support`, `level` (1-100), `hp` ... `itm` (0-20), `card_class` (bits 5-7, 0-5), `special`
+    (bits 0-4, 0-6). The ranges are the vault's: stats 0-20 and level cap 100 (entities/adventure-level-up), costumes
+    0-4 (references/character-ids), special types 0-6 and class 0 = no card (entities/arena-mode). `support` has no
+    namespace, because the vault calls the ladder's support byte the picture number of `char_sel_support.pac` and does
+    not say that it is the support table's id.
+  - `character.start_stats` (`character.toml`; references/character-ids "Characters", entities/adventure-level-up):
+    0x802F0214, 7 x 24, key `character`, level and six stats. Getter 80073648 has `mulli r5,r3,7` and
+    `addi r0,r3,0x214`. The experience table follows the last row.
+  - `character.start_exp` (`character.toml`; references/character-ids): 0x802F02BC, 4 x 24, key `character`, `exp`
+    u32. Getter 80073634 has `slwi r0,r3,2`, `addi r3,r4,0x2BC` and `lwzx`. The table ends at 0x802F031C.
+- **Names** (`ids.toml`). The runtime and the tools had no stage, character or track name tables (searched), so the
+  namespaces are embedded, each name checked against the DOL and the disc:
+  - `stage`: the 42 codes of 0x802EF790 (9 bytes per id: `fsm_a` 0 ... `sfx_b` 0x13, `sp_sou` 0x14 ... `sp_rac`
+    0x21, `db0`-`db7` 0x22-0x29);
+  - `character`: the 24 codes of 0x802EF490;
+  - `bgm`: the 85 tracks of the Music menu table 0x8031A9B8, each named after its `oga_bgm.afs` entry without `.adx`
+    (`bgm_tours` = 0x80BF). Other entries are given by number, for example the title music `bgm_title` 0x80BD, which
+    is not a Music-menu track.
+  The plan's example `vanilla:arb_0` is not a stage id: the stage codes are `arb_a` / `arb_b`, and `arb_0.pac` is an
+  older pack that no table names. A key past a table's rows is an error: `db0` is id 34, and `stage.music` has 34 rows.
+- **Patch files.** `<mod>/patches/*.patch.toml` are read in file-name order. Other files and folders in `patches/` are
+  warnings. Each `[[table]]` row has `schema`, `row` or `key`, and `set`. A value is a number, or `"vanilla:<name>"`
+  for an id column (f32 takes floats). A string with another prefix is an error that says registry ids come in
+  phase 4. A row is skipped for an unknown schema, a schema in a pack entry, both or neither of row and key, a row or
+  key out of the table, an unknown key word, or a missing `set`. A cell is skipped for an unknown column, a wrong type,
+  or a value outside the type's, the field's or the column's range. Each is a report error, and the rest applies.
+- **Merging** is per cell (schema, row, column): load order, then file order, then row order. A row given by key and a
+  row given by index name the same cell. The report's new section "Table patches" has one row per value set: schema,
+  row (`` 10 (`vanilla:arb_a`) `` for a key), column, value (`` `vanilla:bgm_tours` (0x80BF) ``), mod, and what it
+  replaces. That is the game's value (with the number once the patches have applied) or the earlier mod. When one mod
+  sets a cell twice, its later row wins and names the mod itself. Overrides are table rows, not warnings, like file
+  overrides.
+- **When.** There is no scene-group boot event before the game reads its tables: `scene.result` and `scene.change`
+  fire when the first scene ends. The patches apply at the end of the DOL load:
+  - `mods::Boot` loads the catalog, parses every mod's patches and merges them without guest RAM. So `--mods-check`
+    reports the planned values and their errors, and key-column rows are listed by key.
+  - `SystemBridge::Initialize` calls `mods::ApplyTablePatches()` right after `InitializeDataSections` copies the DOL's
+    sections into guest RAM. That is before the static constructors (the game's own `__init_cpp` runs them) and before
+    any guest code.
+  - `ApplyTablePatches` merges again with guest RAM, writes each cell (a bit field read-modify-write), then reads every
+    cell back from guest RAM for its line `[mods] table stage.music row 0 track = 0x80BF (table-music)`. It logs
+    `[mods] tables: <n> cell(s) of <m> schema(s) written after the DOL load` and rewrites the report with the game's
+    values. With no patches it writes nothing.
+  - Tables the translator relocates (design 8.3) come in phase 4.
+  - `opga_system_bridge_tests` checks that the call happens once, after the data sections and before any constructor.
+- **Probe** (tests only): `OPGA_TEST_TABLE_PROBE=<schema>[:<row>][,...]` logs `[mods] table probe (<moment>) <schema>
+  row <r> <column> = <value>` from guest RAM "after the DOL load" (mods on or off) and at the first GXCopyDisp, "first
+  frame" (the `frame` milestone).
+- **Unit tests** (`opga_tables_tests`):
+  - the schema parser and twelve refusals, cross references, a schema defined twice;
+  - the four embedded files and their catalog, with no error;
+  - patch rows with every type, a bit field, an f32, ids by name and number, and 21 refusals (each a report error that
+    names the mod and file, with the rows and cells that still apply);
+  - the design's own examples on the embedded schemas, and the range errors of the ladder;
+  - the merge and its overrides, with a key and an index naming one cell, and one mod setting a cell twice;
+  - key lookup by namespace and by key column (waiting without guest RAM, resolved with it, and a key no row holds);
+  - the apply step on a buffer that stands for guest RAM: big-endian bytes, two bit fields of one byte, s16 and f32,
+    the readback lines, the game's values, and a cell outside guest RAM.
+
+  With `main.dol` loaded into a MEM1 buffer, every schema lies in one data section and holds the vault's values:
+  - `stage.music`: every row's track has a `bgm` name, and the table ends after 34 rows;
+  - `arena.ladder`: ranks 1, 2 and 100, and every row inside the schema's ranges;
+  - Luffy's and Eneru's start stats and experience.
+
+  Also: the stage and character names are the DOL's code tables, the `bgm` ids are the 85 halfwords of 0x8031A9B8,
+  every `bgm` name is its entry in the `oga_bgm.afs` name table, and a patch applied to the DOL image reads back.
+- **Checks** (`tools/mods-check.mjs`):
+  - Headless `tables`: `table-a` and `table-b` give four report rows (`stage.music` row 0 twice, with `table-b` over
+    `table-a`), an error for the unknown schema and an error for track 0x7000.
+  - Game `table`: `table-music` sets `fsm_a` = `vanilla:bgm_tours` and row 11 = 0x80BD. With the mod on, the log shows
+    both readback lines before `[opga] milestone main`, then "2 cell(s) of 1 schema(s)". The probes show 0x80BF and
+    0x80BD after the DOL load and again at the first frame (about 2 s in, the game running). The report rows show the
+    game's values 0x80A1 and 0x8090. With the mod off, no cell is written, both probes show 0x80A1 and 0x8090, and
+    "Table patches" is "None.".
+  - No battle check. The plan's optional effect (a battle playing the new track) was tried with the Versus route of
+    `tools/m9-check.mjs` and a mod that gave all 20 selectable stages `bgm_staffroll`. On the check's fresh card that
+    route ends in Grand Adventure (music 0x8096 and 0x80C0, never a battle), both headless and windowed, so the case
+    was dropped. The probes prove the value in guest RAM, and the translated reader reads guest RAM.
+
 ### Step 6: hiding menu entries
 
 - Research first (Ghidra project `opga`, read-only, results filed in the vault):

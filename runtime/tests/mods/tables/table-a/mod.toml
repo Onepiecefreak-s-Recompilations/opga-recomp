@@ -1,0 +1,6 @@
+[mod]
+id = "table-a"
+name = "Table A"
+version = "1.0.0"
+api = "1"
+description = "Headless check: table patches (phase 2 step 5) by name and number, one row with an unknown schema."

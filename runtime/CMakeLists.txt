@@ -299,6 +299,11 @@ set(MKW_BASE_PRODUCT_SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/product/base_product.
 set(MKW_CPU_BASELINE_SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/host_cpu_baseline.cpp")
 list(REMOVE_ITEM SOURCES ${MKW_BASE_PRODUCT_SOURCE} ${MKW_CPU_BASELINE_SOURCE} ${MKW_PLATFORM_SOURCE})
 
+# The mod system's table schemas (src/mods/schemas/*.toml) as a generated source of the runtime and its tests.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/EmbeddedSchemas.cmake")
+mkw_embed_mod_schemas("${CMAKE_CURRENT_LIST_DIR}" MKW_MOD_SCHEMAS_SOURCE)
+list(APPEND SOURCES "${MKW_MOD_SCHEMAS_SOURCE}")
+
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/PlatformTests.cmake")
 
 set(MKW_RUNTIME_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}")

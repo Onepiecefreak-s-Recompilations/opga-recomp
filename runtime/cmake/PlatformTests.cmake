@@ -184,6 +184,22 @@ target_compile_features(opga_bank_compose_tests PRIVATE cxx_std_20)
 add_test(NAME opga_bank_compose_tests COMMAND opga_bank_compose_tests)
 set_tests_properties(opga_bank_compose_tests PROPERTIES TIMEOUT 300)
 
+# Table schemas and patches (runtime/src/mods/tables.cpp, docs/mod-system-phase2.md step 5): the schema and patch
+# parsers, the embedded schemas, the merge per cell, key lookup, type and range errors, the apply step on a buffer that
+# stands for guest RAM; and the embedded schemas against the workspace's main.dol (data/extract/sys/main.dol, or
+# OPGA_TEST_DISC_DOL; skipped without it).
+get_filename_component(MKW_TEST_DISC_DOL "${MKW_TEST_RUNTIME_DIR}/../../../data/extract/sys/main.dol" ABSOLUTE)
+add_executable(opga_tables_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/tables_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables.cpp"
+    "${MKW_MOD_SCHEMAS_SOURCE}")
+target_include_directories(opga_tables_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+target_include_directories(opga_tables_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_definitions(opga_tables_tests PRIVATE "OPGA_TEST_DISC_DOL=\"${MKW_TEST_DISC_DOL}\""
+    "OPGA_TEST_DISC_FILES=\"${MKW_TEST_DISC_FILES}\"")
+target_compile_features(opga_tables_tests PRIVATE cxx_std_20)
+add_test(NAME opga_tables_tests COMMAND opga_tables_tests)
+
 if(MKW_PLATFORM_MACOS)
     set(MKW_MEMORY_TEST_MAPPING_SOURCE "${MKW_TEST_RUNTIME_DIR}/src/guest_flat_memory_macos.cpp")
 else()

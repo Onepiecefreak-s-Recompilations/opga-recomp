@@ -25,6 +25,7 @@
 #include "timebase_contract.h"
 #include "adventure_save.h"
 #include "cheats_menu.h"
+#include "mods/boot.h"
 
 // Global flag to suppress SEH reporting during static constructor execution
 bool g_suppressSehReporting = false;
@@ -320,6 +321,9 @@ void SystemBridge::Initialize() {
     // initial memory state for .data, .rodata, .sdata, etc.
     RT_LOG(RT_TAG_RUNTIME) << "Initializing data sections from embedded DOL/REL data" << std::endl;
     InitializeDataSections();
+    // The mods' table patches (mods/boot.h, docs/mod-system-phase2.md step 5): the DOL's tables are in guest RAM now,
+    // and no guest code has run yet (not even the static constructors, which the game's __init_cpp runs).
+    mods::ApplyTablePatches();
 
     // Constructors run before the main entry point, but they still require the
     // PowerPC ABI environment. Keep using the persistent context here: the old

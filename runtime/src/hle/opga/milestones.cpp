@@ -5,6 +5,7 @@
 //   first-draw  first GXBegin
 //   frame       first GXCopyDisp
 //   disc-read   first DVDReadPrio / DVDReadAsyncPrio served from the disc root
+// At "frame", OPGA_TEST_TABLE_PROBE (tests) logs the probed table rows of the mods' schemas (mods::ProbeTables).
 // "[opga] status t=<s> copies=<n> (+<per second>)" every second after "main". The OPUA recomp also printed
 // game objects (its Project, the fiber scheduler's task); OPGA's counterparts are not identified yet.
 // "[opga] dvd read #<n> <path> off=<o> len=<n>" for the first read of each disc file, every read at offset 0, the first 64
@@ -17,6 +18,7 @@
 #include "hle/opga/milestones.h"
 #include "hle/opga/opga_hle_switch.h"
 #include "memory.h"
+#include "mods/boot.h"
 #include "system_bridge.h"
 
 #include <aurora/aurora.h>
@@ -154,6 +156,8 @@ extern "C" void OpgaMilestone(const char* name) {
     std::fprintf(stderr, "[opga] milestone %s\n", name);
     std::fflush(stderr);
     if (std::string(name) == "main") StartStatusOnce();
+    // Tests only (OPGA_TEST_TABLE_PROBE, mods/boot.h): the mods' table cells as the game holds them once it draws.
+    if (std::string(name) == "frame") mods::ProbeTables("first frame");
 }
 
 namespace {

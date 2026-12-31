@@ -326,6 +326,20 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    out << "\n## Table patches\n\n";
+    if (result.tablePatches.empty()) {
+        out << "None.\n";
+    } else {
+        // Phase 2 step 5: every value a mod's patches/*.patch.toml sets, in load order; the last row of a cell wins.
+        out << "| Schema | Row | Column | Value | Mod | Replaces |\n| --- | --- | --- | --- | --- | --- |\n";
+        for (const TablePatch& patch : result.tablePatches) {
+            std::string over = patch.over == "vanilla" ? std::string("the game's value") : ReportCode(patch.over);
+            if (patch.over == "vanilla" && !patch.was.empty()) over += " (" + patch.was + ")";
+            out << "| " << ReportCode(patch.schema) << " | " << patch.row << " | " << ReportCode(patch.column) << " | "
+                << patch.value << " | " << ReportCode(patch.mod) << " | " << over << " |\n";
+        }
+    }
+
     out << "\n## Texture layers\n\n";
     if (result.textureLayers.empty()) {
         out << "None.\n";

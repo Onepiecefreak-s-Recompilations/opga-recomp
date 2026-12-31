@@ -1,0 +1,17 @@
+# Stage tables (mod system phase 2 step 5; format: runtime/include/mods/tables.h).
+
+# The battle music of each stage. Battle::StartStageBgm 8004E428 plays it in every battle that names no track of its own
+# (adventure encounters with one of four tracks, and the battle types 6-0x12 with fixed tracks, do not read it).
+# Checked in main.dol: lis r4,0x802F / slwi r5,r3,1 / addi r3,r4,-0x1E50 at 8004E78C / lhzx r31,r3,r5 at 8004E790;
+# 34 halfwords from 0x802EE1B0 (0x80A1 for fsm_a ... 0x80B7 for sp_rac), then 0.
+[[schema]]
+name = "stage.music"
+page = "entities/battle-flow-and-hud (Music); entities/stage-select (Stage-keyed tables and their sites)"
+description = "The stream id each stage plays in a battle: 0x8000 + n is entry n of oga_bgm.afs."
+location = { address = 0x802EE1B0 }
+row_size = 2
+rows = 34
+key = { namespace = "stage" }
+columns = [
+  { name = "track", type = "u16", offset = 0, id = "bgm", range = [0x8000, 0x9FFF], hex = true, description = "stream id of an oga_bgm.afs entry (0x8000 + index)" },
+]

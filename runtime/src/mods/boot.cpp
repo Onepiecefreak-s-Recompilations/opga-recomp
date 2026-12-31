@@ -12,8 +12,14 @@
 #include "mods/integrated.h"
 #include "mods/points/points.h"
 #include "mods/sites.h"
+#include "mods/tables.h"
+#include "memory.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <set>
 
 namespace mods {
 namespace {
@@ -27,6 +33,44 @@ std::filesystem::path& BootLogsDirectory() {
     static std::filesystem::path directory;
     return directory;
 }
+
+// The table patches of the mods that are on, as Boot parsed them (load order, then file and row order).
+std::vector<tables::PatchRow>& BootTableRows() {
+    static std::vector<tables::PatchRow> rows;
+    return rows;
+}
+
+// Boot (phase 2 step 5): the embedded schemas, then each mod's patches/ in load order, merged without guest RAM.
+void PlanTablePatches(BootResult& result) {
+    std::vector<std::string> schemaErrors;
+    const tables::Catalog& catalog = tables::EmbeddedCatalog(&schemaErrors);
+    for (const std::string& error : schemaErrors) {
+        result.plan.report.push_back({ReportLine::Level::Error, "", "table schemas of the runtime: " + error});
+    }
+    std::vector<tables::PatchRow>& rows = BootTableRows();
+    rows.clear();
+    for (const PlannedMod* mod : result.Ordered()) {
+        std::vector<tables::PatchRow> modRows =
+            tables::CollectPatches(mod->path / kModPatchesFolder, mod->id, catalog, result.plan.report);
+        for (tables::PatchRow& row : modRows) rows.push_back(std::move(row));
+    }
+    result.tablePatches = tables::Merge(rows, nullptr).patches;
+}
+
+// Guest RAM through the runtime's memory layer.
+class RuntimeGuestMemory final : public tables::GuestMemory {
+public:
+    bool Read(uint32_t address, uint8_t* out, size_t size) const override {
+        if (!Memory::Contains(address, size)) return false;
+        for (size_t i = 0; i < size; ++i) out[i] = Memory::Read8(address + static_cast<uint32_t>(i));
+        return true;
+    }
+    bool Write(uint32_t address, const uint8_t* in, size_t size) override {
+        if (!Memory::Contains(address, size)) return false;
+        for (size_t i = 0; i < size; ++i) Memory::Write8(address + static_cast<uint32_t>(i), in[i]);
+        return true;
+    }
+};
 
 }  // namespace
 
@@ -55,6 +99,8 @@ void Boot(const BootOptions& options) {
     for (const PlannedMod* mod : result.Ordered()) HookHub::RegisterOwner(mod->id, Tier::User);
     HookHub::Freeze();
     Sites::Freeze();
+
+    PlanTablePatches(result);
 
     if (!options.userDataDirectory.empty()) {
         const SetCacheResult cache = UpdateSetCache(options.userDataDirectory / "Cache" / "mods", result.plan,
@@ -112,6 +158,74 @@ void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLin
     result.textureLayers = std::move(layers);
     AddBootLines(result, std::move(lines));
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
+void ApplyTablePatches() {
+    static bool applied = false;
+    if (applied) return;
+    applied = true;
+    BootResult& result = BootState();
+    RuntimeGuestMemory memory;
+    const std::vector<tables::PatchRow>& rows = BootTableRows();
+    if (!rows.empty()) {
+        tables::MergeResult merged = tables::Merge(rows, &memory);
+        tables::ApplyResult written = tables::Apply(merged.cells, memory, merged.patches);
+        for (const std::string& line : written.log) std::fprintf(stderr, "%s\n", line.c_str());
+        std::set<const tables::Schema*> schemas;
+        for (const tables::Cell& cell : merged.cells) schemas.insert(cell.schema);
+        std::fprintf(stderr, "[mods] tables: %zu cell(s) of %zu schema(s) written after the DOL load\n",
+                     written.written, schemas.size());
+        result.tablePatches = std::move(merged.patches);
+        std::vector<ReportLine> lines = std::move(merged.report);
+        for (ReportLine& line : written.report) lines.push_back(std::move(line));
+        AddBootLines(result, std::move(lines));
+        if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+    }
+    ProbeTables("after the DOL load");
+}
+
+void ProbeTables(const char* moment) {
+    const char* probe = std::getenv("OPGA_TEST_TABLE_PROBE");
+    if (probe == nullptr || probe[0] == '\0') return;
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock(mutex);
+    const tables::Catalog& catalog = tables::EmbeddedCatalog();
+    RuntimeGuestMemory memory;
+    std::string list = probe;
+    size_t start = 0;
+    while (start <= list.size()) {
+        const size_t comma = std::min(list.find(',', start), list.size());
+        const std::string item = list.substr(start, comma - start);
+        start = comma + 1;
+        if (item.empty()) continue;
+        const size_t colon = item.find(':');
+        const std::string name = item.substr(0, colon);
+        const tables::Schema* schema = catalog.FindSchema(name);
+        if (schema == nullptr || !schema->inGuestRam) {
+            std::fprintf(stderr, "[mods] table probe (%s): no schema '%s' in guest RAM\n", moment, name.c_str());
+            continue;
+        }
+        int64_t first = 0, last = static_cast<int64_t>(schema->rows) - 1;
+        if (colon != std::string::npos) {
+            char* end = nullptr;
+            const long long row = std::strtoll(item.c_str() + colon + 1, &end, 0);
+            if (end == item.c_str() + colon + 1 || *end != '\0' || row < 0 || row > last) {
+                std::fprintf(stderr, "[mods] table probe (%s): '%s' is not a row of %s\n", moment, item.c_str(),
+                             name.c_str());
+                continue;
+            }
+            first = last = row;
+        }
+        for (int64_t row = first; row <= last; ++row) {
+            for (const tables::Column& column : schema->columns) {
+                const auto value = tables::ReadField(*schema, row, column, memory);
+                std::fprintf(stderr, "[mods] table probe (%s) %s row %lld %s = %s\n", moment, name.c_str(),
+                             static_cast<long long>(row), column.name.c_str(),
+                             value ? tables::FormatValue(column, *value).c_str() : "unreadable");
+            }
+        }
+    }
+    std::fflush(stderr);
 }
 
 }  // namespace mods

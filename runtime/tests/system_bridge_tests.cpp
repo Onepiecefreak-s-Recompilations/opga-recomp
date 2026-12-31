@@ -1,4 +1,5 @@
 #include "abi_bridge.h"
+#include "mods/boot.h"
 #include "system_bridge.h"
 #include "memory_slow_test_support.h"
 #include "runtime_product.h"
@@ -16,6 +17,9 @@ std::vector<uint32_t> g_calls;
 unsigned g_unwound = 0;
 unsigned g_caught = 0;
 bool g_invalidContext = false;
+bool g_dataLoaded = false;
+int g_tablePatches = 0;            // mods::ApplyTablePatches calls
+bool g_tablesAfterData = false;    // ... after InitializeDataSections
 constexpr uint32_t kCtorBase = 0x80100000;
 
 void Require(bool condition, const char* message) {
@@ -52,9 +56,15 @@ extern const uint32_t kGuestMapSymbolCount = 0;
 extern const uint32_t kGuestMapSymbolAddresses[] = {0};
 extern const char* const kGuestMapSymbolNames[] = {""};
 void InitializeDataSections() {
+    g_dataLoaded = true;
     // OPUA .ctors (0x804FFC00, 0x180 bytes): if the runtime ever walked them again, these entries would be called.
     for (uint32_t i = 0; i < 6; ++i) g_words[0x804FFC00u + 4 * i] = kCtorBase + 4 * i;
 }
+}
+// The mods' table patches (mods/boot.h, docs/mod-system-phase2.md step 5) go in after the DOL and before guest code.
+void mods::ApplyTablePatches() {
+    ++g_tablePatches;
+    g_tablesAfterData = g_dataLoaded && g_calls.empty();
 }
 void InitializePersistentCpuContext() { g_cpu = {}; }
 CpuContext& GetPersistentCpuContext() { return g_cpu; }
@@ -100,6 +110,8 @@ int main() {
         // not run any constructor a second time.
         Require(g_calls.empty(), "the runtime ran DOL static constructors that the game runs itself");
         Require(!g_invalidContext, "constructor context or recovery target was not prepared");
+        Require(g_tablePatches == 1 && g_tablesAfterData,
+                "the table patches were not applied once, after the DOL load and before guest code");
         Require(!g_suppressSehReporting && g_sehJumpTarget == nullptr, "constructor recovery state leaked");
         Require(g_currentCpuContext == &caller, "constructor scope did not restore the caller context");
         Require(log.str().find("Executed 0 main DOL static constructors.") != std::string::npos,

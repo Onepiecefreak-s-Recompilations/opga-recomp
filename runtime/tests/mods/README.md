@@ -16,6 +16,7 @@ one or more cases into a temporary mods root, writes a temporary `Config.toml` (
 | `conflict` | `conflict-a` (conflicts with `conflict-b`), `conflict-b` | both off |
 | `id-mismatch` | the folder `folder-name` with `id = "other-id"` | error |
 | `archive` | `packed-mod.opgamod` (not a real zip) | error: archives are not supported yet |
+| `tables` | `table-a`, `table-b` (loads after `table-a`), each with `patches/*.patch.toml` | both on; the report's "Table patches" lists `stage.music` row 0 from `table-a` and again from `table-b` over it, and `arena.ladder` row 37; errors for the unknown schema `stage.sounds` (row skipped) and the track 0x7000 (cell skipped) (phase 2 step 5) |
 
 Two cases are for the game runs of `node tools/mods-check.mjs all` (phase 1 step 3); the headless cases only see
 their manifests. The check adds the payload to its temporary copy, so no large or binary file is committed:
@@ -29,6 +30,7 @@ their manifests. The check adds the payload to its temporary copy, so no large o
 | `game-afs` | `title-music` | `files/oga_bgm.afs/0189.adx`: the bytes of the disc's `oga_bgm.afs` entry 191 (`bgm_tours.adx`, 0x3EC000 bytes at 0x11A97800) | `oga_bgm.afs` composed (189 replaced, 688 entries moved by 0x19000), `[mods] oga_bgm.afs:#189 bgm_title.adx (stream 0x80BD) from title-music` when the title music starts, `bgm_titlefx` (190) read at its moved offset 0x11865800 (phase 2 step 2) |
 | `game-pack` | `pack-logo` | nothing (its `packs/oga2.apf/buff/top_main.pac/pack.toml` is committed): a `patch` of `logo.gmf` (entry 19) that sets the first 0x2000 bytes of the title logo's image data (0x23020 of the unpacked entry) to 0xFF | `buff/top_main.pac` rebuilt (1 entry operation), `[mods] oga2.apf:/buff/top_main.pac from pack-logo`, the logo's top 16 texel rows white on the title screen (phase 2 step 3) |
 | `game-bank` | `face-swap` | `files/oga2.apf/buff/eventface.nxd/3.pac`: slot 6 of the disc's `buff/eventface.nxd` (`icon01_zor_normal.tpl`, 0x1800-byte slots at 0x1E61800 of `oga2.apf`) without its trailing zeros | the bank composed (1 slot replaced), `[mods] oga2.apf:/buff/eventface.nxd#3 from face-swap` when a new Grand Adventure (Luffy) shows its first scene, Zolo's face beside Luffy's first line (phase 2 step 4) |
+| `game-table` | `table-music` | nothing (its `patches/music.patch.toml` is committed): `stage.music` row `vanilla:fsm_a` = `vanilla:bgm_tours` (0x80BF) and row 11 = 0x80BD | `[mods] table stage.music row 0 track = 0x80BF (table-music)` and the row 11 line, read back from guest RAM after the DOL load; `OPGA_TEST_TABLE_PROBE` shows both values at the first frame, and 0x80A1 / 0x8090 with the mod off (phase 2 step 5) |
 
 One case is for the Mods page run of `node tools/mods-check.mjs page` (phase 1 step 4), together with
 `bad-manifest` for a row in error:

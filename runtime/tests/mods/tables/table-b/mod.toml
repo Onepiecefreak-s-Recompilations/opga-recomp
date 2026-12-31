@@ -1,0 +1,6 @@
+[mod]
+id = "table-b"
+name = "Table B"
+version = "1.0.0"
+api = "1"
+description = "Headless check: loads after table-a and sets stage.music row 0 again (an override); one cell out of range."

@@ -1,0 +1,6 @@
+[mod]
+id = "table-music"
+name = "Table music"
+version = "1.0.0"
+api = "1"
+description = "Game check: patches/music.patch.toml gives two stages other battle music in stage.music (0x802EE1B0)."

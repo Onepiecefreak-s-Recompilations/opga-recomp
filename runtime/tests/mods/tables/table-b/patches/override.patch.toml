@@ -1,0 +1,10 @@
+[[table]]
+schema = "stage.music"
+row = 0
+set = { track = 0x80BD }
+
+# An error: 0x7000 is no oga_bgm.afs stream id (the cell is skipped).
+[[table]]
+schema = "stage.music"
+key = "vanilla:arb_a"
+set = { track = 0x7000 }

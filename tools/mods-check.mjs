@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 4,
+// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 5,
 // docs/mod-system-phase2.md).
 //
 //   node tools/mods-check.mjs [all | game | page] [exe]      (default build/native/opga-recomp.exe)
@@ -71,6 +71,13 @@
 //     replaced, 137 slots) and "[mods] oga2.apf:/buff/eventface.nxd#3 from face-swap" once, and the report list the slot;
 //     with it off, nothing is composed. The face box left of the dialogue must differ between the two runs (mean channel
 //     difference >= 20) and the text box beside it must not (<= 8). Screenshots: build/logs/mods-check/bank_*.png.
+//   - table (phase 2 step 5): runtime/tests/mods/game-table (table-music) has patches/music.patch.toml: stage.music
+//     (0x802EE1B0, vault entities/battle-flow-and-hud) row fsm_a (0) = vanilla:bgm_tours (0x80BF) and row 11 (arb_b) =
+//     0x80BD. OPGA_TEST_TABLE_PROBE=stage.music:0,stage.music:11 logs both rows from guest RAM after the DOL load and at
+//     the first frame. With the mod on, the log must show "[mods] table stage.music row 0 track = 0x80BF (table-music)"
+//     and the row 11 line (read back from guest RAM) before the game's first milestone, the summary "2 cell(s) of 1
+//     schema(s)", both probes with the new values and the report rows with the game's values 0x80A1 and 0x8090; with it
+//     off, no cell is written and both probes show 0x80A1 and 0x8090.
 //
 // `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
 // runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
@@ -314,6 +321,26 @@ test('set cache: the current set and the two most recent others are kept', () =>
   return [p, res];
 });
 
+test('table patches (phase 2 step 5): planned at boot, the later mod wins a cell, errors skip a row or a cell', () => {
+  const p = [];
+  const { userData } = makeRoot('tables', ['tables'], ['table-a', 'table-b']);
+  const res = run(userData);
+  common(res, 0, p);
+  expectRow(res.report, 'table-a', 'on', p);
+  expectRow(res.report, 'table-b', 'on', p);
+  if (!res.report.includes('\n## Table patches\n')) p.push('report has no "## Table patches"');
+  for (const row of [
+    '| `stage.music` | 0 (`vanilla:fsm_a`) | `track` | `vanilla:bgm_tours` (0x80BF) | `table-a` | the game\'s value |',
+    '| `arena.ladder` | 37 | `character` | `vanilla:krk` (13) | `table-a` | the game\'s value |',
+    '| `arena.ladder` | 37 | `level` | 60 | `table-a` | the game\'s value |',
+    '| `stage.music` | 0 | `track` | 0x80BD | `table-b` | `table-a` |',
+  ]) if (!res.report.includes(`\n${row}\n`)) p.push(`report has no row ${row}`);
+  if ((res.report.match(/^\| `(stage\.music|arena\.ladder)` \|/gm) ?? []).length !== 4) p.push('the report does not list exactly 4 table values');
+  if (!/- \*\*error\*\* `table-a`: patches\/music\.patch\.toml:\d+: no schema 'stage\.sounds' \(this runtime has arena\.ladder, character\.start_exp, character\.start_stats, stage\.music\); row skipped/.test(res.report)) p.push('no error for the unknown schema');
+  if (!/- \*\*error\*\* `table-b`: patches\/override\.patch\.toml:\d+: stage\.music track = 0x7000 is out of range 0x8000 to 0x9FFF; cell skipped/.test(res.report)) p.push('no error for the track out of range');
+  return [p, res];
+});
+
 // ---- game cases (step 3) ----
 
 const GAME_BASE = path.join(ROOT, 'build', 'mods-check-tmp');
@@ -371,12 +398,13 @@ let liveGame = null;
 process.on('exit', () => { if (liveGame && liveGame.exitCode === null) liveGame.kill(); });
 
 // One game run: ends `afterMs` after `until` (a RegExp, or a function of the output so far) shows in the output (and
-// after the captures, if any), or at `killMs` (GAME_KILL_MS). `pad` is the OPGA_PAD_SCRIPT (default CARD_ROUTE).
-function runGame(userData, { headless, until, afterMs = 1500, shots = null, input = null, killMs = GAME_KILL_MS, pad = CARD_ROUTE }) {
+// after the captures, if any), or at `killMs` (GAME_KILL_MS). `pad` is the OPGA_PAD_SCRIPT (default CARD_ROUTE);
+// `extraEnv` adds environment variables (the table case's OPGA_TEST_TABLE_PROBE).
+function runGame(userData, { headless, until, afterMs = 1500, shots = null, input = null, killMs = GAME_KILL_MS, pad = CARD_ROUTE, extraEnv = {} }) {
   return new Promise((resolve) => {
     const started = Date.now();
     const args = headless ? ['--headless'] : [];
-    const env = { ...process.env, OPGA_TEST_USER_DATA_DIR: userData, OPGA_PAD_SCRIPT: pad, OPGA_PAD_ISOLATE: '1' };
+    const env = { ...process.env, OPGA_TEST_USER_DATA_DIR: userData, OPGA_PAD_SCRIPT: pad, OPGA_PAD_ISOLATE: '1', ...extraEnv };
     delete env.OPGA_INPUT_SCRIPT;
     if (input) env.OPGA_INPUT_SCRIPT = input;
     const child = spawn(EXE, args, { cwd: path.dirname(EXE), env, windowsHide: headless });
@@ -892,6 +920,54 @@ gameTest('bank: face-swap replaces slot 3 of buff/eventface.nxd with slot 6 (Zol
     if (face === null || face < 20) p.push(`${path.basename(f)}: the face box differs by only ${face?.toFixed(1)} from the run without the mod`);
     if (text === null || text > 8) p.push(`${path.basename(f)}: the text box differs by ${text?.toFixed(1)} (not the same page as the run without the mod)`);
   }
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+
+// ---- table patches (phase 2 step 5) ----
+
+// OPGA_TEST_TABLE_PROBE (mods/boot.h) logs the probed rows from guest RAM after the DOL load and at the first frame.
+const TABLE_PROBE = 'stage.music:0,stage.music:11';
+const probeLine = (moment, row, value) => new RegExp(`^\\[mods\\] table probe \\(${moment}\\) stage\\.music row ${row} track = ${value}$`, 'm');
+
+gameTest('table: table-music sets stage.music for fsm_a and row 11 in guest RAM; off: the game\'s values', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('table', 'game-table', ['table-music'], { skipLogos: true, skipMovie: true });
+  const firstFrame = (out) => /^\[mods\] table probe \(first frame\) stage\.music row 11 /m.test(out);
+  firstFrame.description = 'the first-frame probe of stage.music';
+  const expect = (res, label, row0, row11) => {
+    for (const [moment, row, value] of [['after the DOL load', 0, row0], ['after the DOL load', 11, row11],
+      ['first frame', 0, row0], ['first frame', 11, row11]]) {
+      if (!probeLine(moment, row, value).test(res.output)) p.push(`${label}: no "table probe (${moment}) stage.music row ${row} track = ${value}"`);
+    }
+  };
+  const on = await runGameTwice(userData, { headless: true, until: firstFrame, afterMs: 1500, extraEnv: { OPGA_TEST_TABLE_PROBE: TABLE_PROBE } });
+  gameCommon(on, p);
+  if (!on.seen) p.push('mod on: no first-frame probe');
+  for (const line of ['[mods] table stage.music row 0 track = 0x80BF (table-music)',
+    '[mods] table stage.music row 11 track = 0x80BD (table-music)',
+    '[mods] tables: 2 cell(s) of 1 schema(s) written after the DOL load']) {
+    if (!on.output.split(/\r?\n/).includes(line)) p.push(`mod on: no "${line}"`);
+  }
+  // The readback lines come after the DOL load and before the game's first line ("[opga] milestone main").
+  const readback = on.output.indexOf('[mods] table stage.music row 0 ');
+  const main = on.output.indexOf('[opga] milestone main');
+  if (readback < 0 || main < 0 || readback > main) p.push('mod on: the readback is not before the game starts');
+  expect(on, 'mod on', '0x80BF', '0x80BD');
+  for (const row of ['| `stage.music` | 0 (`vanilla:fsm_a`) | `track` | `vanilla:bgm_tours` (0x80BF) | `table-music` | the game\'s value (0x80A1) |',
+    '| `stage.music` | 11 | `track` | 0x80BD | `table-music` | the game\'s value (0x8090) |']) {
+    if (!on.report.includes(`\n${row}\n`)) p.push(`mod on: the report has no row ${row}`);
+  }
+  const shown = (res) => (res.output.match(/^\[mods\] table (stage\.music row|probe \(first frame\)).*$/gm) ?? []).join(' | ');
+  console.log(`      mod on: ${shown(on) || 'no table lines'}`);
+
+  writeGameConfig(userData, [], { skipLogos: true, skipMovie: true });
+  const off = await runGameTwice(userData, { headless: true, until: firstFrame, afterMs: 1000, extraEnv: { OPGA_TEST_TABLE_PROBE: TABLE_PROBE } });
+  gameCommon(off, p);
+  if (!off.seen) p.push('mod off: no first-frame probe');
+  if (/^\[mods\] table stage\.music row /m.test(off.output) || /^\[mods\] tables: /m.test(off.output)) p.push('mod off: table cells were written');
+  expect(off, 'mod off', '0x80A1', '0x8090');
+  if (!off.report.includes('## Table patches\n\nNone.\n')) p.push('mod off: the report lists table patches');
+  console.log(`      mod off: ${shown(off) || 'no probe lines'}`);
   return [p, { ...on, seconds: on.seconds + off.seconds }];
 });
 

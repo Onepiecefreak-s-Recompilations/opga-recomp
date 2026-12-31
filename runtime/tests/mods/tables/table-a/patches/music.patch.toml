@@ -1,0 +1,16 @@
+# Fusha Village "On a serene afternoon" (stage 0) plays bgm_tours; Arena rank 38 is Don Krieg at level 60.
+[[table]]
+schema = "stage.music"
+key = "vanilla:fsm_a"
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "arena.ladder"
+row = 37
+set = { character = "vanilla:krk", level = 60 }
+
+# An error: no such schema (this row is skipped, the others apply).
+[[table]]
+schema = "stage.sounds"
+row = 0
+set = { track = 1 }

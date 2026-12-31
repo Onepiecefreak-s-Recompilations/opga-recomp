@@ -1,0 +1,28 @@
+# Arena tables (mod system phase 2 step 5; format: runtime/include/mods/tables.h).
+
+# The 100 places of the Arena ladder, row 0 = rank 1. GetArenaEntry 800735EC returns the entry of a rank index.
+# Checked in main.dol: lis r4,0x802F / addi r4,r4,-0xEC0 (0x802EF140) at 800735F4, cmpwi r3,0x64 at 80073618,
+# mulli r0,r3,10 at 80073620, addi r3,r4,0xB80 (0x802EFCC0) at 80073624; row 0 is 88 23 3C 0A 0A 0A 0A 0A 0A 26
+# (Trace, costume 0, support 35, level 60, stats 10 x 6, card class 1, The Villainous), and the card class table
+# 0x802F00A8 follows row 99.
+[[schema]]
+name = "arena.ladder"
+page = "entities/arena-mode (The opponent; The ladder); entities/card-collection"
+description = "The Arena opponents by rank: row 0 is rank 1, row 99 rank 100."
+location = { address = 0x802EFCC0 }
+row_size = 10
+rows = 100
+columns = [
+  { name = "character", type = "u8", offset = 0, shift = 3, width = 5, id = "character", range = [0, 23], description = "character id (upper 5 bits of byte 0)" },
+  { name = "costume", type = "u8", offset = 0, shift = 0, width = 3, range = [0, 4], description = "costume 0-4 (lower 3 bits of byte 0)" },
+  { name = "support", type = "u8", offset = 1, description = "support id (byte 1)" },
+  { name = "level", type = "u8", offset = 2, range = [1, 100], description = "level: limits the skill gauge; not shown" },
+  { name = "hp", type = "u8", offset = 3, range = [0, 20] },
+  { name = "atk", type = "u8", offset = 4, range = [0, 20] },
+  { name = "def", type = "u8", offset = 5, range = [0, 20] },
+  { name = "spr", type = "u8", offset = 6, range = [0, 20] },
+  { name = "spt", type = "u8", offset = 7, range = [0, 20] },
+  { name = "itm", type = "u8", offset = 8, range = [0, 20] },
+  { name = "card_class", type = "u8", offset = 9, shift = 5, width = 3, range = [0, 5], description = "trading card class 1-5, 0 = no card (upper 3 bits of byte 9)" },
+  { name = "special", type = "u8", offset = 9, shift = 0, width = 5, range = [0, 6], description = "special type 0-6, 0 = none (lower 5 bits of byte 9)" },
+]

@@ -18,7 +18,8 @@
 //
 // RenderReport is the Markdown of Logs/mods-report.md: the mods root and the set hash, the bundled mods on and off,
 // the user mods with state, version and reason, the load order, the file overrides, the archive entries and pack edits
-// (phase 2) and the texture layers (a game run fills them; --mods-check starts neither the DVD layer nor aurora), the errors and
+// (phase 2) and the texture layers (a game run fills them; --mods-check starts neither the DVD layer nor aurora), the
+// table patches (phase 2 step 5: planned by every start, with the game's values once they apply), the errors and
 // warnings, and the notes. It holds no time stamp, so the same mods and Config.toml give the same file.
 
 #include "mods/loader.h"
@@ -69,6 +70,19 @@ struct PackEdit {
     std::string detail;   // what changed: byte ranges, type and key words, sizes; and the base when a mod replaced the pack
 };
 
+// A value a mod's patches/*.patch.toml sets in a table (phase 2 step 5, mods/tables.h). One row per value set, so a cell
+// two mods set has two rows; the last one of a cell is the value the game reads.
+struct TablePatch {
+    std::string schema;   // "stage.music"
+    std::string row;      // "10", "10 (`vanilla:arb_a`)", or "key `vanilla:x`" for a key-column row not resolved yet
+    std::string column;   // "track"
+    std::string value;    // "`vanilla:bgm_tours` (0x80BF)", "60"
+    std::string mod;      // the id of the mod whose patch it is
+    std::string over;     // "vanilla" (the game's value) or the id of the mod whose value it replaces
+    std::string was;      // the cell's value before the patches, read from guest RAM when they apply; "" before
+    bool applied = false; // written into guest RAM as the cell's final value
+};
+
 // A mod's textures/ folder registered with aurora (phase 1 step 3, D5).
 struct TextureLayer {
     std::string mod;                  // the mod's id
@@ -95,6 +109,7 @@ struct BootResult {
     std::vector<TextureLayer> textureLayers;     // phase 1 step 3: the textures/ layers (after aurora_initialize)
     std::vector<ArchiveEntry> archiveEntries;    // phase 2: entries of composed archives (DVDInit of a game run)
     std::vector<PackEdit> packEdits;             // phase 2 step 3: entry operations of the rebuilt packs (same run)
+    std::vector<TablePatch> tablePatches;        // phase 2 step 5: planned by Boot, applied after the DOL load
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }

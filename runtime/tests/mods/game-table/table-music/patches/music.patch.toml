@@ -1,0 +1,12 @@
+# Fusha Village "On a serene afternoon" (stage 0, bgm_fsm_1 0x80A1) plays bgm_tours (0x80BF), and Alabasta Kingdom
+# "On the eve of battle" (stage 0xB, bgm_arb_2 0x8090) the title music bgm_title (0x80BD, by number: it is not a track
+# of the Music menu, so it has no vanilla name).
+[[table]]
+schema = "stage.music"
+key = "vanilla:fsm_a"
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 11
+set = { track = 0x80BD }
