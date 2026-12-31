@@ -98,9 +98,11 @@ void RecordFileOverrides(std::vector<FileOverride> overrides, std::vector<Report
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
 
-void RecordArchiveEntries(std::vector<ArchiveEntry> entries, std::vector<ReportLine> lines) {
+void RecordArchiveEntries(std::vector<ArchiveEntry> entries, std::vector<ReportLine> lines,
+                          std::vector<PackEdit> packEdits) {
     BootResult& result = BootState();
     result.archiveEntries = std::move(entries);
+    result.packEdits = std::move(packEdits);
     AddBootLines(result, std::move(lines));
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }

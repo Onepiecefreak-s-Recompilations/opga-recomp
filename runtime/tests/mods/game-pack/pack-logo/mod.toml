@@ -1,0 +1,6 @@
+[mod]
+id = "pack-logo"
+name = "Pack logo"
+version = "1.0.0"
+api = "1"
+description = "Game check: packs/oga2.apf/buff/top_main.pac/pack.toml patches logo.gmf (entry 19) so the first 16 texel rows of the title logo texture (256x128 RGB5A3, image data at 0x23020 of the unpacked entry) are opaque white."

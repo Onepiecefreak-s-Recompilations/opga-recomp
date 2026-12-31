@@ -814,6 +814,19 @@ void FileLayers() {
               Has(archiveText, "| `oga_bgm.afs` | 878 | `0x836E` | `mod_new.adx` | `b` | nothing (a new entry) |"),
           "report: AFS entries with index and stream id");
     Check(Has(mods::RenderReport(mods::BootResult{}), "## Archive entries\n\nNone.\n"), "report: no archive entries");
+
+    // Pack edits (phase 2 step 3): one row per entry operation.
+    mods::BootResult packs;
+    packs.packEdits.push_back({"oga2.apf", "/buff/top_main.pac", "logo.gmf", 19, "patch", "pack-logo",
+                               "0x23020-0x2501F of 0x70020 bytes, stored (was method 7)"});
+    packs.packEdits.push_back({"oga2.apf", "/buff/top_main.pac", "new.tpl", -1, "add", "b", ""});
+    const std::string packText = mods::RenderReport(packs);
+    Check(Has(packText, "## Pack edits\n\n| Archive | Pack | Entry | Index | Op | Mod | Detail |\n") &&
+              Has(packText, "| `oga2.apf` | `/buff/top_main.pac` | `logo.gmf` | 19 | patch | `pack-logo` | "
+                            "0x23020-0x2501F of 0x70020 bytes, stored (was method 7) |\n") &&
+              Has(packText, "| `oga2.apf` | `/buff/top_main.pac` | `new.tpl` | - | add | `b` | - |\n"),
+          "report: pack edit rows");
+    Check(Has(mods::RenderReport(mods::BootResult{}), "## Pack edits\n\nNone.\n"), "report: no pack edits");
 }
 
 }  // namespace

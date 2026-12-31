@@ -24,6 +24,13 @@
 // stack). Every composed table is read back with the ports of the walk 802520C0 and the lookup 80252DD4 before it is
 // served.
 //
+// Pack edits (step 3, mods/pack_edit.h): each source may also name its packs/oga2.apf/ folder. Every pack.toml there edits
+// the pack at its folder's path, on top of the pack as the files/ layers left it: the archive's own, or the whole-file
+// replacement of the last mod that replaced it (a pack.toml of a mod earlier than that one is not applied, warning; one of
+// that mod or a later one is, and its report rows say so). The rebuilt pack replaces the entry like a mod file; its
+// bytes are written to <cacheDirectory>/packs/<pack path> with <pack path>.stamp beside it, as for the head, and its
+// range is owned by the last mod whose rows applied (the first-read log line names that mod).
+//
 // The cache (E4): the head is written once per set to <cacheDirectory>/oga2.apf.head with oga2.apf.stamp beside it (the
 // writer version, the base archive's size and time, the head's size and FNV-1a 64). A start that finds both matching
 // the head it built reuses the file; anything else (a missing part, another writer version, another disc, other mod
@@ -54,8 +61,20 @@ struct ApfLimits {
 };
 
 struct ApfSource {
-    std::string id;                   // the mod's id
-    std::filesystem::path directory;  // <mod>/files/oga2.apf
+    std::string id;                        // the mod's id
+    std::filesystem::path directory;       // <mod>/files/oga2.apf; empty: none
+    std::filesystem::path packsDirectory;  // <mod>/packs/oga2.apf; empty: none (step 3)
+};
+
+// A pack the composition rebuilt from pack edits (step 3).
+struct ApfRebuiltPack {
+    std::string path;               // "/buff/top_main.pac"
+    std::vector<std::string> mods;  // whose rows applied, load order
+    size_t operations = 0;
+    uint64_t size = 0;
+    uint64_t baseSize = 0;
+    std::string baseOwner;          // "vanilla" (the archive's entry) or the id of the mod whose whole file it edits
+    const char* stored = "";        // "written to the set's cache", "reused from the set's cache", "kept in memory"
 };
 
 struct ApfComposeInput {
@@ -70,7 +89,9 @@ struct ApfComposeInput {
 struct ApfComposeResult {
     enum class Head { None, Written, Reused, Memory };
     std::shared_ptr<ComposedFile> file;  // null: no mod file to serve, or refused
-    std::vector<ArchiveEntry> entries;   // one per mod file served, by path, then load order
+    std::vector<ArchiveEntry> entries;   // one per mod file served (and per rebuilt pack), by path, then load order
+    std::vector<PackEdit> packEdits;     // the entry operations of the rebuilt packs, by pack, then load order
+    std::vector<ApfRebuiltPack> packs;   // by path
     std::vector<ReportLine> report;
     bool refused = false;
     Head head = Head::None;

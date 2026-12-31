@@ -184,6 +184,59 @@ As built (`runtime/src/mods/afs_writer.cpp`, header `runtime/include/mods/afs_wr
   (vault references/title-logo-textures; find the pack and entry and file them). The screenshot shows the changed
   pixels, and the logo is unchanged with the mod off.
 
+As built (`runtime/src/mods/pack_edit.cpp`, `cache_file.cpp`, `archive_compose.cpp`, `fsm_writer.cpp`,
+`hle/storage/dvd.cpp`; headers in `runtime/include/mods/`):
+- `cache_file` holds what `archive_compose.cpp` and `afs_writer.cpp` had twice: FNV-1a 64, the whole-file read, the atomic
+  write, the stamp text and `StoreStamped` (reuse when stamp and bytes match, else write both, the stamp last). The
+  stamps of the head files are the same text as before.
+- `fsm_writer` reads method 7 chunks with its own inflate (`DecodeMethod7`: zlib header, stored / fixed / dynamic
+  blocks, the adler-32 and the unpacked size checked). The runtime links no zlib of its own (aurora's zlib-ng exists
+  only in the GX build, not in the platform-only test build or the prebuilt package), so the decoder is
+  self-contained. `WriteNodeList` writes a node list in its own order. Every pack on the disc lists its files first and
+  then the developer's directory nodes, all with next index 0, so `BuildTree` does not apply to packs.
+- A pack (`pack::ReadPack` / `WritePack`) is the header, the nodes in table order and each file's packed bytes. The
+  rebuilt pack keeps the header fields (byte order, byte 1, align, index width, key words) and the directory nodes,
+  writes a stored node table, and lays the entries out one after the other on the pack's align in table order: an
+  unchanged entry keeps its chunk byte for byte (method, chunk byte order, the packing tool's garbage); a replaced,
+  patched or added one is a stored chunk in the byte order of the chunk it replaces, with key word 0 = 0x6E `n`.
+  Added entries go after the last file, before the directories, so no index moves.
+- `pack.toml` rows (`ParsePackToml`): `name` (matched without case) or `index` (the place among the file nodes, the
+  order of the pack reader `802527C0`), `op`, `type`, `keys` (key words 1-4), `file`, `patch = [{offset, u8 | u16 |
+  u32 | bytes}]`. Beyond the plan, `bytes` is a hex string or an array, and `repeat` repeats any value (the game check
+  writes 0x2000 bytes as `bytes = "FFFF", repeat = 4096`). A row with a problem is an error and skipped; the others
+  apply. `add` needs `type` or `keys`; entry names are at most 31 characters (the 32-byte name of the entry record).
+- E3 (`BuildPack`): a mod's names and indexes name the pack as the earlier mods left it, so its own removes do not shift
+  its indexes. Byte ranges are kept per entry across the mods; a patch overlapping another mod's range refuses the later
+  row with an error naming both mods. A replace or remove of an entry another mod patched drops that patch (warning).
+- `ComposeApf` takes `packsDirectory` per source (`<mod>/packs/oga2.apf`). Each edited pack starts from the pack as the
+  files/ layers left it: the archive's, or the whole file of the last mod that replaced it; a `pack.toml` of a mod
+  earlier than that mod is not applied (warning), one of that mod or a later one is, and its rows say "over the whole
+  pack of mod '...'". The rebuilt pack is a replaced entry whose range comes from
+  `Cache/mods/<set-hash>/packs/<pack path>` (stamped like the head; from memory when the cache cannot be written), owned
+  by the last mod whose rows applied, so the first read logs `[mods] oga2.apf:/<pack> from <id>`. It also gets an
+  "Archive entries" row. `dvd.cpp` passes every `packs/oga2.apf/` folder (other `packs/<x>/` folders are a warning) and
+  logs `[dvd] oga2.apf: pack /<pack> rebuilt from the pack.toml of <ids>: <n> entry operation(s), <size> bytes (was
+  <size>), <cache state>`. A `pack.toml` for a `.nxd` gets a note (step 4).
+- The report has a "Pack edits" section (archive, pack, entry, index, op, mod, detail: byte ranges, sizes, key words,
+  the base).
+- Tests (`opga_pack_edit_tests`): the method 7 decoder; `pack.toml` rows and refusals; add, replace, remove and patch on
+  a synthetic pack with its directories kept; the merge of two mods' patches and the overlap error; indexes after a
+  remove; a pack edit over a mod's whole pack; the rebuilt pack inside a composed `oga2.apf` with its cache file and
+  reuse. On the disc: all 15,955 entries of the 1,362 files unpack (method 0: 173, 3: 2,295, 7: 13,487); the 1,357
+  `.pac` files rebuild with no edit and read back entry for entry (names, key words, chunk bytes, directory nodes); six
+  packs (methods 7; 3 + 7 big-endian with align 0x800; 0; 0 + 3; 0 + 7; directories only) compared unpacked; the
+  title-logo patch composed over the disc.
+- The title logo `tex1_256x128_3bfcee483ef6be60_5` is texture 4 of the `.tpl` at 0x1D00 of `logo.gmf`, entry 19 of
+  `buff/top_main.pac` (type 1, model bank slot 0xC, method 7); its image data starts at 0x1D00 + 0x21320 = 0x23020 of
+  the unpacked entry (XXH64 of its 0x10000 bytes = 0x3bfcee483ef6be60). Texture 0 of the same `.tpl` is the glow,
+  `3bfa7b8deca10652`.
+- Game check `pack`: `pack-logo` patches 0x2000 bytes from 0x23020 to 0xFF (the logo's first four tile rows, 16 texel
+  rows) and the title shows a white bar over SHONEN JUMP'S (x 187-1109, y 63-126 of the 1296x999 capture). White pixels
+  (each channel 248 or more) in the top band of the logo area (x 25-75 %, y 5-15 %, 65,448 pixels): 39,458-39,512 on the
+  shots at 5, 7 and 9 s with the mod on (0 at 3 s, the logo still sliding in), 397 with it off. The pack grows from
+  1,634,126 to 2,024,302 bytes (logo.gmf stored). `tools/mods-check.mjs` takes `OPGA_MODS_CHECK_ONLY=<case>` to run one
+  game case.
+
 ### Step 4: `.nxd` slots
 
 - Replace and append slots of the five banks (references/fsm "Bank files"; E2), composed as part of `oga2.apf`.

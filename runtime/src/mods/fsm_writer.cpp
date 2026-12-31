@@ -46,6 +46,211 @@ std::string FsmHex(uint64_t value) {
     return text;
 }
 
+
+// ---- method 7: zlib (RFC 1950) around deflate (RFC 1951), inflate 802555E4 ----
+
+class FsmInflater {
+public:
+    FsmInflater(const uint8_t* data, size_t size, std::vector<uint8_t>& out) : data_(data), size_(size), out_(out) {}
+
+    bool Run(std::string& error) {
+        for (;;) {
+            const uint32_t last = Bits(1);
+            const uint32_t type = Bits(2);
+            if (failed_) return Fail(error, "the stream ends inside a block header");
+            bool ok = false;
+            if (type == 0) {
+                ok = Stored(error);
+            } else if (type == 1) {
+                ok = FixedBlock(error);
+            } else if (type == 2) {
+                ok = DynamicBlock(error);
+            } else {
+                return Fail(error, "block type 3");
+            }
+            if (!ok) return false;
+            if (last) break;
+        }
+        bitCount_ = 0;  // the adler-32 starts on a byte
+        return true;
+    }
+
+    size_t Position() const { return pos_; }
+
+private:
+    struct Huffman {
+        uint16_t counts[16] = {};
+        uint16_t symbols[320] = {};
+    };
+
+    static bool Fail(std::string& error, const char* text) {
+        error = std::string("method 7: ") + text;
+        return false;
+    }
+
+    uint32_t Bits(int need) {
+        while (bitCount_ < need) {
+            if (pos_ >= size_) {
+                failed_ = true;
+                return 0;
+            }
+            bitBuffer_ |= uint32_t{data_[pos_++]} << bitCount_;
+            bitCount_ += 8;
+        }
+        const uint32_t value = bitBuffer_ & ((1u << need) - 1u);
+        bitBuffer_ >>= need;
+        bitCount_ -= need;
+        return value;
+    }
+
+    // Canonical codes from code lengths; false when the set is over-subscribed.
+    static bool Build(Huffman& h, const uint8_t* lengths, int count) {
+        std::memset(h.counts, 0, sizeof(h.counts));
+        for (int i = 0; i < count; ++i) ++h.counts[lengths[i]];
+        h.counts[0] = 0;
+        int left = 1;
+        for (int len = 1; len < 16; ++len) {
+            left <<= 1;
+            left -= h.counts[len];
+            if (left < 0) return false;
+        }
+        uint16_t offsets[16] = {};
+        for (int len = 1; len < 15; ++len) offsets[len + 1] = static_cast<uint16_t>(offsets[len] + h.counts[len]);
+        for (int i = 0; i < count; ++i) {
+            if (lengths[i] != 0) h.symbols[offsets[lengths[i]]++] = static_cast<uint16_t>(i);
+        }
+        return true;
+    }
+
+    int Decode(const Huffman& h) {
+        int code = 0, first = 0, index = 0;
+        for (int len = 1; len < 16; ++len) {
+            code |= static_cast<int>(Bits(1));
+            if (failed_) return -1;
+            const int count = h.counts[len];
+            if (code - count < first) return h.symbols[index + (code - first)];
+            index += count;
+            first += count;
+            first <<= 1;
+            code <<= 1;
+        }
+        return -1;
+    }
+
+    bool Stored(std::string& error) {
+        bitBuffer_ = 0;
+        bitCount_ = 0;
+        if (pos_ + 4 > size_) return Fail(error, "a stored block ends inside its length");
+        const uint32_t len = data_[pos_] | (uint32_t{data_[pos_ + 1]} << 8);
+        const uint32_t nlen = data_[pos_ + 2] | (uint32_t{data_[pos_ + 3]} << 8);
+        pos_ += 4;
+        if (len != (~nlen & 0xFFFFu)) return Fail(error, "a stored block's length check fails");
+        if (pos_ + len > size_) return Fail(error, "a stored block runs past the data");
+        out_.insert(out_.end(), data_ + pos_, data_ + pos_ + len);
+        pos_ += len;
+        return true;
+    }
+
+    bool Codes(const Huffman& lengthCodes, const Huffman& distanceCodes, std::string& error) {
+        static const uint16_t kLengthBase[29] = {3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
+                                                 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+        static const uint8_t kLengthExtra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
+                                                 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+        static const uint16_t kDistBase[30] = {1,   2,   3,   4,   5,   7,    9,    13,   17,   25,
+                                               33,  49,  65,  97,  129, 193,  257,  385,  513,  769,
+                                               1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+        static const uint8_t kDistExtra[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6,
+                                               6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+        for (;;) {
+            int symbol = Decode(lengthCodes);
+            if (symbol < 0) return Fail(error, "a bad literal / length code");
+            if (symbol < 256) {
+                out_.push_back(static_cast<uint8_t>(symbol));
+                continue;
+            }
+            if (symbol == 256) return true;
+            symbol -= 257;
+            if (symbol >= 29) return Fail(error, "a length symbol past 285");
+            const uint32_t length = kLengthBase[symbol] + Bits(kLengthExtra[symbol]);
+            const int d = Decode(distanceCodes);
+            if (d < 0 || d >= 30) return Fail(error, "a bad distance code");
+            const uint32_t distance = kDistBase[d] + Bits(kDistExtra[d]);
+            if (failed_) return Fail(error, "the stream ends inside a match");
+            if (distance > out_.size()) return Fail(error, "a match reaches before the start");
+            const size_t from = out_.size() - distance;
+            for (uint32_t i = 0; i < length; ++i) out_.push_back(out_[from + i]);
+        }
+    }
+
+    bool FixedBlock(std::string& error) {
+        struct Fixed {
+            Huffman lengthCodes, distanceCodes;
+            Fixed() {
+                uint8_t lengths[288];
+                int i = 0;
+                for (; i < 144; ++i) lengths[i] = 8;
+                for (; i < 256; ++i) lengths[i] = 9;
+                for (; i < 280; ++i) lengths[i] = 7;
+                for (; i < 288; ++i) lengths[i] = 8;
+                Build(lengthCodes, lengths, 288);
+                for (i = 0; i < 30; ++i) lengths[i] = 5;
+                Build(distanceCodes, lengths, 30);
+            }
+        };
+        static const Fixed fixed;  // thread-safe initialisation
+        return Codes(fixed.lengthCodes, fixed.distanceCodes, error);
+    }
+
+    bool DynamicBlock(std::string& error) {
+        static const uint8_t kOrder[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+        const int nlen = static_cast<int>(Bits(5)) + 257;
+        const int ndist = static_cast<int>(Bits(5)) + 1;
+        const int ncode = static_cast<int>(Bits(4)) + 4;
+        if (failed_) return Fail(error, "the stream ends inside a dynamic block header");
+        if (nlen > 286 || ndist > 30) return Fail(error, "too many length or distance codes");
+        uint8_t lengths[320] = {};
+        for (int i = 0; i < ncode; ++i) lengths[kOrder[i]] = static_cast<uint8_t>(Bits(3));
+        Huffman lengthCodes, distanceCodes;
+        if (!Build(lengthCodes, lengths, 19)) return Fail(error, "bad code length codes");
+        int index = 0;
+        while (index < nlen + ndist) {
+            int symbol = Decode(lengthCodes);
+            if (symbol < 0) return Fail(error, "a bad code length code");
+            if (symbol < 16) {
+                lengths[index++] = static_cast<uint8_t>(symbol);
+                continue;
+            }
+            uint8_t value = 0;
+            int repeat = 0;
+            if (symbol == 16) {
+                if (index == 0) return Fail(error, "a repeat with no earlier length");
+                value = lengths[index - 1];
+                repeat = 3 + static_cast<int>(Bits(2));
+            } else if (symbol == 17) {
+                repeat = 3 + static_cast<int>(Bits(3));
+            } else {
+                repeat = 11 + static_cast<int>(Bits(7));
+            }
+            if (index + repeat > nlen + ndist) return Fail(error, "code lengths past the counts");
+            while (repeat-- > 0) lengths[index++] = value;
+        }
+        if (failed_) return Fail(error, "the stream ends inside the code lengths");
+        if (lengths[256] == 0) return Fail(error, "no end-of-block code");
+        if (!Build(lengthCodes, lengths, nlen) || !Build(distanceCodes, lengths + nlen, ndist)) {
+            return Fail(error, "bad literal / length or distance codes");
+        }
+        return Codes(lengthCodes, distanceCodes, error);
+    }
+
+    const uint8_t* data_;
+    size_t size_;
+    std::vector<uint8_t>& out_;
+    size_t pos_ = 0;
+    uint32_t bitBuffer_ = 0;
+    int bitCount_ = 0;
+    bool failed_ = false;
+};
+
 }  // namespace
 
 std::string GameLower(std::string_view text) {
@@ -191,6 +396,49 @@ bool DecodeMethod3(const uint8_t* packed, size_t size, size_t unpackedSize, bool
     return true;
 }
 
+bool DecodeMethod7(const uint8_t* packed, size_t size, size_t unpackedSize, std::vector<uint8_t>& out,
+                   std::string* error) {
+    if (size < 6) {
+        FsmSetError(error, "method 7: shorter than a zlib stream");
+        return false;
+    }
+    const uint32_t cmf = packed[0], flg = packed[1];
+    if ((cmf & 0x0F) != 8 || (cmf >> 4) > 7 || ((cmf << 8) | flg) % 31 != 0 || (flg & 0x20) != 0) {
+        FsmSetError(error, "method 7: no zlib header (" + FsmHex((cmf << 8) | flg) + ")");
+        return false;
+    }
+    std::vector<uint8_t> o;
+    o.reserve(unpackedSize);
+    FsmInflater inflater(packed + 2, size - 2, o);
+    std::string failure;
+    if (!inflater.Run(failure)) {
+        FsmSetError(error, failure);
+        return false;
+    }
+    const size_t end = 2 + inflater.Position();
+    if (end + 4 > size) {
+        FsmSetError(error, "method 7: no adler-32 after the data");
+        return false;
+    }
+    uint32_t a = 1, b = 0;
+    for (const uint8_t byte : o) {
+        a = (a + byte) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    const uint32_t stored = (uint32_t{packed[end]} << 24) | (uint32_t{packed[end + 1]} << 16) |
+                            (uint32_t{packed[end + 2]} << 8) | packed[end + 3];
+    if (((b << 16) | a) != stored) {
+        FsmSetError(error, "method 7: the adler-32 does not match");
+        return false;
+    }
+    if (o.size() != unpackedSize) {
+        FsmSetError(error, "method 7: " + FsmHex(o.size()) + " bytes unpacked, the header says " + FsmHex(unpackedSize));
+        return false;
+    }
+    out = std::move(o);
+    return true;
+}
+
 bool UnpackChunk(const uint8_t* chunk, size_t available, std::vector<uint8_t>& out, std::string* error) {
     if (available < kChunkHeaderSize) {
         FsmSetError(error, "shorter than a chunk header");
@@ -212,8 +460,10 @@ bool UnpackChunk(const uint8_t* chunk, size_t available, std::vector<uint8_t>& o
         return true;
     case 3:
         return DecodeMethod3(data, std::min<size_t>(left, packed), unpacked, bigEndian, out, error);
+    case 7:
+        return DecodeMethod7(data, std::min<size_t>(left, packed), unpacked, out, error);
     default:
-        FsmSetError(error, "chunk method " + std::to_string(method) + " (only 0 and 3 are read)");
+        FsmSetError(error, "chunk method " + std::to_string(method) + " (0, 3 and 7 are read)");
         return false;
     }
 }
@@ -381,6 +631,46 @@ std::optional<WrittenTable> WriteNodeTable(const Tree& tree, bool bigEndian, uin
         body.push_back(0);
         FsmPadTo(body, 4);
         names += FsmPaddedNameSize(name);
+    }
+    FsmPadTo(offsets, 4);
+    table.bytes = std::move(offsets);
+    table.bytes.insert(table.bytes.end(), body.begin(), body.end());
+    return table;
+}
+
+std::optional<WrittenTable> WriteNodeList(const std::vector<Node>& nodes, uint32_t keyWords, bool bigEndian,
+                                          uint32_t indexWidth, std::string* error) {
+    WrittenTable table;
+    const size_t width = indexWidth ? 4 : 2;
+    std::vector<uint8_t> offsets;
+    std::vector<uint8_t> body;
+    uint64_t names = 0;
+    for (const Node& node : nodes) {
+        if (width == 2 && names > 0xFFFF) {
+            FsmSetError(error, "the names pass the 0xFFFF of a u16 name offset");
+            return std::nullopt;
+        }
+        if (width == 4) {
+            FsmPut32(offsets, static_cast<uint32_t>(names), bigEndian);
+        } else {
+            FsmPut16(offsets, static_cast<uint16_t>(names), bigEndian);
+        }
+        if (node.directory) {
+            FsmPut32(body, node.flags | kDirectoryFlag, bigEndian);
+            FsmPut32(body, node.a, bigEndian);
+            FsmPut32(body, node.b, bigEndian);
+            ++table.directories;
+        } else {
+            FsmPut32(body, node.flags & ~kDirectoryFlag, bigEndian);
+            FsmPut32(body, node.a, bigEndian);
+            FsmPut32(body, node.b, bigEndian);
+            for (uint32_t k = 0; k < keyWords; ++k) FsmPut32(body, k < node.keys.size() ? node.keys[k] : 0, bigEndian);
+            ++table.files;
+        }
+        body.insert(body.end(), node.name.begin(), node.name.end());
+        body.push_back(0);
+        FsmPadTo(body, 4);
+        names += FsmPaddedNameSize(node.name);
     }
     FsmPadTo(offsets, 4);
     table.bytes = std::move(offsets);

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 and 2,
+// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 3,
 // docs/mod-system-phase2.md).
 //
 //   node tools/mods-check.mjs [all | game | page] [exe]      (default build/native/opga-recomp.exe)
@@ -53,6 +53,15 @@
 //     which the title starts about 18 s later, must be read at its moved offset 0x11865800 (ADXF's rule over the written
 //     header), not at the vanilla 0x1184C800. This run may take 75 s. With the mod off there is no range map: no
 //     composed line, the title music read at 0x11479800.
+//   - pack (phase 2 step 3): runtime/tests/mods/game-pack (pack-logo) has packs/oga2.apf/buff/top_main.pac/pack.toml, a
+//     patch of logo.gmf (entry 19 of buff/top_main.pac, type 1, method 7) that sets 0x2000 bytes from 0x23020 of the
+//     unpacked entry to 0xFF: the first four tile rows (16 texel rows) of the title logo texture
+//     tex1_256x128_3bfcee483ef6be60_5 (RGB5A3; texture 4 of the .tpl at 0x1D00, image data at +0x21320) in opaque
+//     white. Captured like the textures case. With the mod on, the log must say the pack was rebuilt (1 entry operation,
+//     written to the set's cache) and "[mods] oga2.apf:/buff/top_main.pac from pack-logo", the report list the pack
+//     edit and the rebuilt pack, Cache/mods/<hash>/packs/buff/top_main.pac and .stamp exist, and at least 10 % of the
+//     logo area's top band (x 25-75 %, y 5-15 % of the window) must be white (each channel >= 248); with it off, at
+//     most 1 %. The white counts are printed.
 //
 // `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
 // runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
@@ -63,6 +72,8 @@
 // script finished. Config.toml must then hold enabled = ["page-second", "page-first"], disabled =
 // ["no-such-bundled-mod", "credits-skip"], skip_logos = false, and every other line as written. A second run,
 // --mods-check on the same root, must report page-second before page-first in the load order and credits-skip off.
+//
+// OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
 // failed.
@@ -733,6 +744,73 @@ gameTest('afs: title-music replaces oga_bgm.afs entry 189 (bgm_title, the title 
   return [p, { ...on, seconds: on.seconds + off.seconds }];
 });
 
+// ---- pack entry edits (phase 2 step 3) ----
+
+// Opaque white pixels (each channel >= 248): in the logo area of magentaCounts (x 25-75 %, y 5-50 % of the window) and
+// in its top band (y 5-15 %), where the logo's top 16 texel rows are drawn (the logo quad starts near y 6 %).
+function whiteCounts(file) {
+  const { width, height, channels, pixels } = readPng(file);
+  const x0 = Math.floor(width * 0.25), x1 = Math.ceil(width * 0.75), y0 = Math.floor(height * 0.05), y1 = Math.ceil(height * 0.5);
+  const yb = Math.ceil(height * 0.15);
+  let area = 0, band = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * width + x) * channels;
+      if (pixels[i] >= 248 && pixels[i + 1] >= 248 && pixels[i + 2] >= 248) {
+        area++;
+        if (y < yb) band++;
+      }
+    }
+  }
+  return { area, band, areaSize: (x1 - x0) * (y1 - y0), bandSize: (x1 - x0) * (yb - y0) };
+}
+
+gameTest('pack: pack-logo patches logo.gmf inside buff/top_main.pac (the title logo\'s top rows white); off: not', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('pack', 'game-pack', ['pack-logo'], { skipLogos: true, skipMovie: true });
+  const shots = (prefix) => ({ prefix, times: [3, 5, 7, 9] });
+  const title = /quick start: logos skipped, opening movie skipped/;
+  const counts = (res) => res.captured.map((f) => ({ file: path.basename(f), ...whiteCounts(f) }));
+  const describe = (list) => list.map((c) => `${c.file} ${c.area}/${c.areaSize} white in the logo area, ${c.band}/${c.bandSize} in its top band`).join('; ');
+  const rebuilt = /^\[dvd\] oga2\.apf: pack \/buff\/top_main\.pac rebuilt from the pack\.toml of pack-logo: 1 entry operation\(s\), (\d+) bytes \(was 1634126\), (.*)$/m;
+  const modLine = /^\[mods\] oga2\.apf:\/buff\/top_main\.pac from pack-logo$/m;
+
+  const on = await runGameTwice(userData, { headless: false, until: title, shots: shots('pack_on_') });
+  gameCommon(on, p);
+  if (!on.seen) p.push('mod on: the title did not start');
+  const pack = on.output.match(rebuilt);
+  if (!pack) p.push('mod on: no "[dvd] oga2.apf: pack /buff/top_main.pac rebuilt from the pack.toml of pack-logo: 1 entry operation(s)" line');
+  else if (pack[2] !== "written to the set's cache") p.push(`mod on: the rebuilt pack was ${pack[2]}`);
+  const composedLine = on.output.match(/^\[dvd\] oga2\.apf composed .*$/m);
+  if (!composedLine || !/: 1 replaced, 0 added, 1362 files, 56 directories, data area 0xB800 \(was 0x5800\)/.test(composedLine[0])) p.push(`mod on: ${composedLine ? composedLine[0] : 'no "[dvd] oga2.apf composed" line'}`);
+  if (!modLine.test(on.output)) p.push('mod on: no "[mods] oga2.apf:/buff/top_main.pac from pack-logo" line');
+  if ((on.output.match(/^\[mods\] oga2\.apf:/gm) ?? []).length !== 1) p.push('mod on: not exactly one [mods] oga2.apf line');
+  if (!/^\| `oga2\.apf` \| `\/buff\/top_main\.pac` \| `logo\.gmf` \| 19 \| patch \| `pack-logo` \| 0x23020-0x2501F of 0x[0-9A-F]+ bytes, stored \(was method 7\) \|$/m.test(on.report)) p.push('mod on: the report has no Pack edits row for logo.gmf (19, patch 0x23020-0x2501F)');
+  if (!/\| `oga2\.apf` \| `\/buff\/top_main\.pac` \| `pack-logo` \| the archive's entry \|/.test(on.report)) p.push('mod on: the report has no archive entry row for the rebuilt pack');
+  const hash = setHashOf(on.report);
+  const cached = hash ? path.join(userData, 'Cache', 'mods', hash, 'packs', 'buff', 'top_main.pac') : null;
+  if (!cached || !fs.existsSync(cached) || !fs.existsSync(`${cached}.stamp`)) p.push('mod on: no packs/buff/top_main.pac and .stamp in the set folder');
+  else if (pack && fs.statSync(cached).size !== Number(pack[1])) p.push('mod on: the cached pack does not have the logged size');
+  const onCounts = counts(on);
+  const best = onCounts.reduce((a, c) => (c.band > (a?.band ?? -1) ? c : a), null);
+  console.log(`      mod on: ${[pack?.[0], on.output.match(modLine)?.[0]].filter(Boolean).join(' | ') || 'no pack lines'}`);
+  console.log(`      mod on: ${describe(onCounts) || 'no screenshot'}`);
+  if (!best) p.push('mod on: no screenshot');
+  else if (best.band < 0.1 * best.bandSize) p.push(`mod on: only ${best.band} white pixels in the logo's top band (want >= 10 % of ${best.bandSize})`);
+
+  writeGameConfig(userData, [], { skipLogos: true, skipMovie: true });
+  const off = await runGameTwice(userData, { headless: false, until: title, shots: shots('pack_off_') });
+  gameCommon(off, p);
+  if (!off.seen) p.push('mod off: the title did not start');
+  if (/^\[dvd\] oga2\.apf(:| composed)/m.test(off.output)) p.push('mod off: oga2.apf was composed or a pack rebuilt');
+  if (!off.report.includes('## Pack edits\n\nNone.\n')) p.push('mod off: the report lists pack edits');
+  const offCounts = counts(off);
+  console.log(`      mod off: ${describe(offCounts) || 'no screenshot'}`);
+  if (!offCounts.length) p.push('mod off: no screenshot');
+  for (const c of offCounts) if (c.band > 0.01 * c.bandSize) p.push(`mod off: ${c.band} white pixels in the logo's top band of ${c.file}`);
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+
 // ---- the Mods page (step 4) ----
 
 // The page case's Config.toml: comments, an unknown id in [mods] disabled, the options and keys of other sections.
@@ -847,7 +925,9 @@ for (const c of cases) {
   }
   report(c, problems, res);
 }
-const games = MODE === 'headless' ? [] : GAME_CASES.filter((c) => MODE === 'all' || (MODE === 'page') === c.page);
+const ONLY = process.env.OPGA_MODS_CHECK_ONLY ?? '';
+const games = MODE === 'headless' ? [] : GAME_CASES.filter((c) => (MODE === 'all' || (MODE === 'page') === c.page) &&
+  (!ONLY || c.name.startsWith(`${ONLY}:`)));
 if (games.length) {
   if (!fs.existsSync(path.join(DISC, 'files', 'movie', 'e3demo.sfd'))) {
     console.error(`mods-check: the game cases need the extracted disc at ${DISC}`);

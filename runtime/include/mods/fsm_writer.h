@@ -48,11 +48,17 @@ struct Header {
 std::optional<Header> ParseHeader(const uint8_t* data, size_t size, std::string* error = nullptr);
 std::vector<uint8_t> WriteHeader(const Header& header);
 
-// One chunk (0x20-byte header + data) unpacked: method 0 (stored) and 3 (LZ, 8 KiB window, 16-bit flag words) only,
-// which is what a node table uses. `available` is the number of bytes from `chunk` on.
+// One chunk (0x20-byte header + data) unpacked: method 0 (stored), 3 (LZ, 8 KiB window, 16-bit flag words; node
+// tables and 2,295 pack entries) and 7 (zlib; 13,487 pack entries). Method 5 is in the code only and refused.
+// `available` is the number of bytes from `chunk` on.
 bool UnpackChunk(const uint8_t* chunk, size_t available, std::vector<uint8_t>& out, std::string* error = nullptr);
 // The method 3 decoder (8024FB6C -> 80250DC0) on the packed bytes after the chunk header.
 bool DecodeMethod3(const uint8_t* packed, size_t size, size_t unpackedSize, bool bigEndian, std::vector<uint8_t>& out,
+                   std::string* error = nullptr);
+// The method 7 decoder (8024FB6C -> 80254358, inflate 802555E4): a zlib stream (2-byte header, deflate blocks,
+// adler-32), the output checked against the adler-32 and the unpacked size. Self-contained (no zlib library), so the
+// platform-only test build has it too.
+bool DecodeMethod7(const uint8_t* packed, size_t size, size_t unpackedSize, std::vector<uint8_t>& out,
                    std::string* error = nullptr);
 // A stored (method 0) chunk of `data`, its header in the given byte order.
 std::vector<uint8_t> StoredChunk(const std::vector<uint8_t>& data, bool bigEndian = true);
@@ -103,6 +109,12 @@ struct WrittenTable {
 // The node table of `tree` by the rules above. Fails when a u16 name offset (index width 0) overflows.
 std::optional<WrittenTable> WriteNodeTable(const Tree& tree, bool bigEndian, uint32_t indexWidth,
                                            std::string* error = nullptr);
+
+// The node table of `nodes` in the order given (mod system phase 2 step 3: a pack keeps the developer's directory
+// nodes after its files, which the pack reader 802527C0 skips): directory nodes as they are (flags, next index, count),
+// file nodes with their block, size and `keyWords` key words. Fails when a u16 name offset (index width 0) overflows.
+std::optional<WrittenTable> WriteNodeList(const std::vector<Node>& nodes, uint32_t keyWords, bool bigEndian,
+                                          uint32_t indexWidth, std::string* error = nullptr);
 
 // Header + stored table chunk, each padded to `align`: the bytes before the data area of a composed archive. The
 // header copies `like` (byte order, align, index width, byte 1, key words) with the table's counts and tableSize.

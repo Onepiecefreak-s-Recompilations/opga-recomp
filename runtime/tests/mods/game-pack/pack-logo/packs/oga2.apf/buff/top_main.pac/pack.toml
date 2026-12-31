@@ -1,0 +1,7 @@
+# The title logo, tex1_256x128_3bfcee483ef6be60_5 (vault references/title-logo-textures): texture 4 of the .tpl at
+# 0x1D00 of logo.gmf (entry 19 of buff/top_main.pac, type 1, method 7), image data at 0x1D00 + 0x21320. A 256-wide
+# RGB5A3 tile row (4 texel rows) is 64 tiles of 32 bytes; four tile rows of 0xFFFF are the logo's top 16 rows in white.
+[[entry]]
+name = "logo.gmf"
+op = "patch"
+patch = [ { offset = 0x23020, bytes = "FFFF", repeat = 4096 } ]

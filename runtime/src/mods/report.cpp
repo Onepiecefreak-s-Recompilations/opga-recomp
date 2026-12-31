@@ -297,6 +297,20 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    out << "\n## Pack edits\n\n";
+    if (result.packEdits.empty()) {
+        out << "None.\n";
+    } else {
+        // Phase 2 step 3: the entry operations of each rebuilt pack, in load order per pack.
+        out << "| Archive | Pack | Entry | Index | Op | Mod | Detail |\n| --- | --- | --- | --- | --- | --- | --- |\n";
+        for (const PackEdit& edit : result.packEdits) {
+            out << "| " << ReportCode(edit.archive) << " | " << ReportCode(edit.pack) << " | " << ReportCode(edit.entry)
+                << " | " << (edit.index >= 0 ? std::to_string(edit.index) : std::string("-")) << " | " << edit.op
+                << " | " << ReportCode(edit.mod) << " | " << (edit.detail.empty() ? std::string("-") : edit.detail)
+                << " |\n";
+        }
+    }
+
     out << "\n## Texture layers\n\n";
     if (result.textureLayers.empty()) {
         out << "None.\n";

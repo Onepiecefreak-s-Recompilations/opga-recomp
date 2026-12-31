@@ -11,6 +11,7 @@
 #include "mods/boot.h"
 #include "mods/composed_file.h"
 #include "mods/file_layers.h"
+#include "mods/pack_edit.h"
 
 // Defined in hle/gx/gx_objects.cpp. DVD reads are DMA-class writes to guest
 // RAM: the game brackets them with DCInvalidateRange (not a flush), so the GX
@@ -541,20 +542,50 @@ static void ScanDirectory(const fs::path& root, const std::string& virtualPrefix
     WalkDirectory(root, registerEntry);
 }
 
-// The composed archives (mod system phase 2 steps 1 and 2, mods/archive_compose.h and mods/afs_writer.h): every
-// files/oga2.apf/ and files/<name>.afs/ folder of the mods that are on is composed over the archive the disc layer
-// serves now (the disc's, or a mod's whole file), and that entry becomes a range map with the composed size. A folder
-// of a mod earlier in the load order than a mod that replaces the whole archive is not applied (warning). The entries
-// and the composers' lines go to the report (mods::RecordArchiveEntries). Nothing runs without such a folder.
+// The composed archives (mod system phase 2 steps 1 to 3, mods/archive_compose.h, mods/afs_writer.h and
+// mods/pack_edit.h): every files/oga2.apf/ and files/<name>.afs/ folder, and every packs/oga2.apf/ folder (pack edits),
+// of the mods that are on is composed over the archive the disc layer serves now (the disc's, or a mod's whole file),
+// and that entry becomes a range map with the composed size. A folder of a mod earlier in the load order than a mod that
+// replaces the whole archive is not applied (warning). The entries, the pack edits and the composers' lines go to the
+// report (mods::RecordArchiveEntries). Nothing runs without such a folder.
 static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
-                               const std::vector<mods::FileLayerSource>& sources) {
-    if (folders.empty()) {
+                               const std::vector<mods::FileLayerSource>& sources,
+                               const std::vector<fs::path>& packRoots) {
+    std::vector<mods::ReportLine> lines;
+    // packs/<archive>/ folders: only packs/oga2.apf/ holds pack edits (step 3).
+    std::map<size_t, fs::path> packFolders;
+    for (size_t layer = 0; layer < packRoots.size() && layer < sources.size(); ++layer) {
+        std::error_code ec;
+        if (!fs::is_directory(packRoots[layer], ec)) {
+            continue;
+        }
+        for (fs::directory_iterator it(packRoots[layer], fs::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end; it.increment(ec)) {
+            const std::string folderName = HostPathText(it->path().filename());
+            std::error_code kindEc;
+            if (mods::FileLayerKey("/" + folderName) == mods::FileLayerKey(std::string("/") + mods::kApfName) && it->is_directory(kindEc)) {
+                packFolders[layer] = it->path();
+            } else {
+                lines.push_back({mods::ReportLine::Level::Warning, sources[layer].id,
+                                 std::string(mods::kModPacksFolder) + "/" + folderName +
+                                     ": only packs/oga2.apf/<pack path>/pack.toml holds pack edits (skipped)"});
+            }
+        }
+    }
+    if (folders.empty() && packFolders.empty()) {
+        if (!lines.empty()) {
+            mods::RecordArchiveEntries({}, std::move(lines));
+        }
         return;
     }
     std::map<std::string, std::vector<const mods::ArchiveFolder*>> byArchive;
     for (const mods::ArchiveFolder& folder : folders) byArchive[NormalizePath(folder.dvdPath)].push_back(&folder);
+    const std::string apfKey = NormalizePath(std::string("/") + mods::kApfName);
+    if (!packFolders.empty()) {
+        byArchive[apfKey];
+    }
     std::vector<mods::ArchiveEntry> entries;
-    std::vector<mods::ReportLine> lines;
+    std::vector<mods::PackEdit> packEdits;
     for (const auto& [key, list] : byArchive) {
         const auto mapped = g_pathToEntry.find(key);
         if (mapped == g_pathToEntry.end() || mapped->second < 0 ||
@@ -567,14 +598,27 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
         input.base = entry.hostPath;
         input.baseOwner = entry.modLayer < 0 ? std::string("vanilla") : sources[static_cast<size_t>(entry.modLayer)].id;
         input.cacheDirectory = mods::BootReport().setDirectory;
+        // Per mod in load order: its files/<archive>/ folder and (oga2.apf) its packs/oga2.apf/ folder.
+        std::map<size_t, mods::ApfSource> byLayer;
         for (const mods::ArchiveFolder* folder : list) {
-            if (static_cast<int32_t>(folder->layer) < entry.modLayer) {
-                lines.push_back({mods::ReportLine::Level::Warning, sources[folder->layer].id,
-                                 "files/" + input.name + "/ is not applied: mod '" + input.baseOwner +
+            byLayer[folder->layer].id = sources[folder->layer].id;
+            byLayer[folder->layer].directory = folder->directory;
+        }
+        if (key == apfKey) {
+            for (const auto& [layer, directory] : packFolders) {
+                byLayer[layer].id = sources[layer].id;
+                byLayer[layer].packsDirectory = directory;
+            }
+        }
+        for (const auto& [layer, source] : byLayer) {
+            if (static_cast<int32_t>(layer) < entry.modLayer) {
+                lines.push_back({mods::ReportLine::Level::Warning, source.id,
+                                 std::string(source.directory.empty() ? "packs/" : "files/") + input.name +
+                                     "/ is not applied: mod '" + input.baseOwner +
                                      "', later in the load order, replaces the whole " + input.name});
                 continue;
             }
-            input.sources.push_back({sources[folder->layer].id, folder->directory});
+            input.sources.push_back(source);
         }
         if (input.sources.empty()) {
             continue;
@@ -606,6 +650,16 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
             mods::ApfComposeResult result = mods::ComposeApf(input);
             for (mods::ReportLine& line : result.report) lines.push_back(std::move(line));
             for (mods::ArchiveEntry& archiveEntry : result.entries) entries.push_back(std::move(archiveEntry));
+            for (mods::PackEdit& edit : result.packEdits) packEdits.push_back(std::move(edit));
+            if (result.file) {
+                for (const mods::ApfRebuiltPack& rebuilt : result.packs) {
+                    std::string ids;
+                    for (const std::string& id : rebuilt.mods) ids += (ids.empty() ? "" : ", ") + id;
+                    RT_LOG(RT_TAG_DVD) << input.name << ": pack " << rebuilt.path << " rebuilt from the pack.toml of "
+                                       << ids << ": " << rebuilt.operations << " entry operation(s), " << rebuilt.size
+                                       << " bytes (was " << rebuilt.baseSize << "), " << rebuilt.stored << std::endl;
+                }
+            }
             file = result.file;
             refused = result.refused;
             if (file) {
@@ -627,7 +681,7 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
         RT_LOG(RT_TAG_DVD) << input.name << " composed from the files/" << input.name << "/ of " << input.sources.size()
                            << " mod(s): " << summary.str() << std::endl;
     }
-    mods::RecordArchiveEntries(std::move(entries), std::move(lines));
+    mods::RecordArchiveEntries(std::move(entries), std::move(lines), std::move(packEdits));
 }
 
 // The user mods' files/ layers (mod system phase 1 step 3, mods/file_layers.h), registered after the disc's files/
@@ -640,9 +694,11 @@ static void ScanModFileLayers() {
         return;
     }
     std::vector<mods::FileLayerSource> sources;
+    std::vector<fs::path> packRoots;
     sources.reserve(ordered.size());
     for (const mods::PlannedMod* mod : ordered) {
         sources.push_back({mod->id, mod->path / mods::kModFilesFolder});
+        packRoots.push_back(mod->path / mods::kModPacksFolder);
     }
     std::set<std::string> vanilla;
     for (const auto& [key, index] : g_pathToEntry) {
@@ -659,7 +715,7 @@ static void ScanModFileLayers() {
     RT_LOG(RT_TAG_DVD) << "user mods: " << plan.files.size() << " file(s) from the files/ of " << sources.size()
                        << " enabled mod(s)" << std::endl;
     mods::RecordFileOverrides(std::move(plan.overrides), std::move(plan.report));
-    ComposeModArchives(plan.archiveFolders, sources);
+    ComposeModArchives(plan.archiveFolders, sources, packRoots);
 }
 
 [[noreturn]] static void FailRuntimeFst(const std::string& reason) {

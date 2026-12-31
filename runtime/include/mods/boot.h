@@ -45,8 +45,10 @@ const BootResult& BootReport();
 // as the boot summary does.
 void RecordFileOverrides(std::vector<FileOverride> overrides, std::vector<ReportLine> lines = {});
 // Phase 2: the entries the composed archives serve from mod files (hle/storage/dvd.cpp DVDInit,
-// mods/archive_compose.h), with the composer's report lines; rewrites Logs/mods-report.md like the two above.
-void RecordArchiveEntries(std::vector<ArchiveEntry> entries, std::vector<ReportLine> lines = {});
+// mods/archive_compose.h) and the entry operations of the rebuilt packs (step 3, mods/pack_edit.h), with the
+// composer's report lines; rewrites Logs/mods-report.md like the two above.
+void RecordArchiveEntries(std::vector<ArchiveEntry> entries, std::vector<ReportLine> lines = {},
+                          std::vector<PackEdit> packEdits = {});
 void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLine> lines = {});
 
 }  // namespace mods

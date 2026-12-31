@@ -1,6 +1,9 @@
 // The composed oga2.apf (runtime/include/mods/archive_compose.h; docs/mod-system-phase2.md step 1).
 #include "mods/archive_compose.h"
 
+#include "mods/cache_file.h"
+#include "mods/pack_edit.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
@@ -44,21 +47,6 @@ bool ApfPrintableAscii(std::string_view text) {
     return true;
 }
 
-uint64_t ApfFnv(const std::vector<uint8_t>& bytes) {
-    uint64_t value = 0xcbf29ce484222325ull;
-    for (const uint8_t b : bytes) {
-        value ^= b;
-        value *= 0x100000001b3ull;
-    }
-    return value;
-}
-
-std::string ApfHex16(uint64_t value) {
-    char text[20];
-    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(value));
-    return text;
-}
-
 bool ApfReadRange(std::ifstream& file, uint64_t offset, size_t length, std::vector<uint8_t>& out) {
     out.assign(length, 0);
     file.clear();
@@ -66,36 +54,6 @@ bool ApfReadRange(std::ifstream& file, uint64_t offset, size_t length, std::vect
     if (!file) return false;
     file.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(length));
     return file.gcount() == static_cast<std::streamsize>(length);
-}
-
-std::optional<std::vector<uint8_t>> ApfReadWhole(const fs::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return std::nullopt;
-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    return bytes;
-}
-
-std::optional<std::string> ApfReadText(const fs::path& path) {
-    const auto bytes = ApfReadWhole(path);
-    if (!bytes) return std::nullopt;
-    return std::string(bytes->begin(), bytes->end());
-}
-
-bool ApfWriteAtomically(const fs::path& path, const void* data, size_t size) {
-    const fs::path temp = fs::path(path).concat(".tmp");
-    {
-        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-        if (!file) return false;
-        file.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
-        if (!file) return false;
-    }
-    std::error_code ec;
-    fs::rename(temp, path, ec);
-    if (ec) {
-        fs::remove(temp, ec);
-        return false;
-    }
-    return true;
 }
 
 // One file of a mod's files/oga2.apf/.
@@ -223,6 +181,8 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
         result.refused = true;
         result.file.reset();
         result.entries.clear();
+        result.packEdits.clear();
+        result.packs.clear();
         return result;
     };
 
@@ -234,7 +194,16 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
         ApfCollectFiles(input.sources[layer].directory, "", layer, 0, modFiles, result.report, input.sources[layer].id,
                      shown);
     }
-    if (modFiles.empty()) return result;
+    // Pack edits (step 3): every pack.toml of the sources' packs/oga2.apf/.
+    std::vector<PackLayer> packLayers;
+    for (size_t layer = 0; layer < input.sources.size(); ++layer) {
+        if (input.sources[layer].packsDirectory.empty()) continue;
+        for (PackEditFile& file :
+             CollectPackEdits(input.sources[layer].packsDirectory, input.sources[layer].id, result.report)) {
+            packLayers.push_back({layer, input.sources[layer].id, std::move(file)});
+        }
+    }
+    if (modFiles.empty() && packLayers.empty()) return result;
 
     // 2. The archive's header and node table.
     std::error_code sizeEc;
@@ -268,6 +237,8 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
         fs::path host;
         uint32_t size = 0;
         bool added = false;
+        std::shared_ptr<const std::vector<uint8_t>> rebuilt;  // a rebuilt pack (step 3): the bytes
+        bool cached = false;                                  // ... and `host` is its file in the set's cache
     };
     std::map<std::string, std::string> owner;  // key -> "vanilla" (the base) or the mod id; only for touched keys
     std::map<std::string, Change> changes;
@@ -342,6 +313,121 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
         changes[key] = {mod.layer, mod.host, static_cast<uint32_t>(mod.size), added};
         keyedEntries.push_back({key, {name, "/" + key, id, over}});
     }
+
+    // 3b. Pack edits (step 3): each edited pack is rebuilt over the pack as the files/ layers left it.
+    std::map<std::string, std::vector<const PackLayer*>> byPack;
+    for (const PackLayer& layer : packLayers) byPack[fsm::GameLower(layer.file.pack)].push_back(&layer);
+    for (const auto& [key, layers] : byPack) {
+        const PackLayer& first = *layers.front();
+        const std::string folder = "packs/" + name + "/" + first.file.pack + "/";
+        if (key.size() > 4 && key.compare(key.size() - 4, 4, ".nxd") == 0) {
+            result.report.push_back({ReportLine::Level::Note, first.id,
+                                     folder + ": edits of .nxd bank slots come in phase 2 step 4 (skipped)"});
+            continue;
+        }
+        const auto file = files.find(key);
+        if (file == files.end()) {
+            for (const PackLayer* layer : layers) {
+                result.report.push_back({ReportLine::Level::Warning, layer->id,
+                                         "packs/" + name + "/" + layer->file.pack + "/: " + name +
+                                             " has no pack /" + key + (dirs.count(key) ? " (it is a folder)" : "") +
+                                             " (skipped)"});
+            }
+            continue;
+        }
+        PackBuildInput build;
+        build.archive = name;
+        build.pack = "/" + key;
+        size_t minLayer = 0;
+        const auto change = changes.find(key);
+        if (change != changes.end()) {
+            const auto bytes = cache::ReadWhole(change->second.host);
+            if (!bytes) {
+                result.report.push_back({ReportLine::Level::Error, owner[key],
+                                         "cannot read " + ApfUtf8(change->second.host) + " for the pack edits of /" + key +
+                                             " (not applied)"});
+                continue;
+            }
+            build.base = *bytes;
+            build.baseOwner = owner[key];
+            minLayer = change->second.layer;
+        } else {
+            const fsm::FileNode& node = file->second.dir->files[file->second.index];
+            if (!ApfReadRange(base, header->DataStart() + uint64_t{node.block} * header->align, node.size,
+                              build.base)) {
+                result.report.push_back({ReportLine::Level::Error, first.id,
+                                         "cannot read /" + key + " from " + ApfUtf8(input.base) +
+                                             " for its pack edits (not applied)"});
+                continue;
+            }
+            build.baseOwner = input.baseOwner;
+        }
+        for (const PackLayer* layer : layers) {
+            if (layer->layer < minLayer) {
+                result.report.push_back({ReportLine::Level::Warning, layer->id,
+                                         "packs/" + name + "/" + layer->file.pack + "/pack.toml is not applied: mod '" +
+                                             owner[key] + "', later in the load order, replaces the whole pack /" +
+                                             key});
+                continue;
+            }
+            build.layers.push_back(*layer);
+        }
+        if (build.layers.empty()) continue;
+        PackBuildResult built = BuildPack(build);
+        for (ReportLine& line : built.report) result.report.push_back(std::move(line));
+        if (!built.bytes) continue;
+        if (built.bytes->size() > 0xFFFFFFFFull) {
+            result.report.push_back({ReportLine::Level::Error, built.mods.back(),
+                                     "the rebuilt pack /" + key + " is 4 GiB or larger (not applied)"});
+            continue;
+        }
+        const std::string lastId = input.sources[static_cast<size_t>(built.lastLayer)].id;
+        Change rebuilt;
+        rebuilt.layer = static_cast<size_t>(built.lastLayer);
+        rebuilt.size = static_cast<uint32_t>(built.bytes->size());
+        rebuilt.added = change != changes.end() && change->second.added;
+        rebuilt.rebuilt = std::make_shared<const std::vector<uint8_t>>(std::move(*built.bytes));
+        ApfRebuiltPack info{"/" + key, built.mods, built.edits.size(), rebuilt.size, build.base.size(),
+                            build.baseOwner, "kept in memory"};
+        if (!input.cacheDirectory.empty()) {
+            const fs::path packPath = input.cacheDirectory / kModPacksFolder / fs::path(key);
+            const fs::path stampPath = fs::path(packPath).concat(".stamp");
+            const std::string stamp = cache::StampText(
+                "The pack /" + key + " of " + name + " rebuilt from the pack edits of this set (runtime/src/mods/pack_edit.cpp).",
+                "A start that builds other bytes (writer, disc, mod files or pack.toml changed) writes both files again.",
+                kPackWriterVersion, input.base, baseSize, *rebuilt.rebuilt, "pack");
+            switch (cache::StoreStamped(packPath, stampPath, *rebuilt.rebuilt, stamp)) {
+            case cache::Stored::Reused:
+                info.stored = "reused from the set's cache";
+                break;
+            case cache::Stored::Written:
+                info.stored = "written to the set's cache";
+                break;
+            case cache::Stored::Failed:
+                result.report.push_back({ReportLine::Level::Warning, "",
+                                         "cannot write " + ApfUtf8(packPath) + "; the rebuilt pack is served from memory"});
+                break;
+            }
+            if (std::string_view(info.stored) != "kept in memory") {
+                rebuilt.host = packPath;
+                rebuilt.cached = true;
+            }
+        }
+        const std::string over = change != changes.end() ? owner[key] : input.baseOwner;
+        owner[key] = lastId;
+        if (changes.count(key) == 0) changeOrder.push_back(key);
+        changes[key] = std::move(rebuilt);
+        keyedEntries.push_back({key, {name, "/" + key, lastId, over}});
+        for (PackEdit& edit : built.edits) result.packEdits.push_back(std::move(edit));
+        std::string ids;
+        for (const std::string& id : info.mods) ids += (ids.empty() ? "" : ", ") + id;
+        result.report.push_back({ReportLine::Level::Note, "",
+                                 name + ": /" + key + " rebuilt from the pack.toml of " + ids + ": " +
+                                     std::to_string(info.operations) + " entry operation(s), " +
+                                     std::to_string(info.size) + " bytes (was " + std::to_string(info.baseSize) +
+                                     "); " + info.stored});
+        result.packs.push_back(std::move(info));
+    }
     if (changes.empty()) return result;
 
     // 4. Blocks: the vanilla data keeps its blocks; new and changed data follows it, each entry on a block.
@@ -405,40 +491,20 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
     composed->files.push_back(input.base);
     ComposedRange headRange{0, dataStart, RangeSource::Memory, 0, 0, -1, "/(header and node table)"};
     if (!input.cacheDirectory.empty()) {
-        std::error_code timeEc;
-        const auto baseTime = fs::last_write_time(input.base, timeEc);
-        std::ostringstream stamp;
-        stamp << "# The composed " << name << " head of this set (runtime/src/mods/archive_compose.cpp).\n"
-              << "# A start that builds another head (writer, disc or mod files changed) writes both files again.\n"
-              << "writer = " << kApfWriterVersion << "\n"
-              << "base_size = " << baseSize << "\n"
-              << "base_time = " << (timeEc ? 0 : static_cast<long long>(baseTime.time_since_epoch().count())) << "\n"
-              << "head_size = " << head.size() << "\n"
-              << "head_fnv = \"" << ApfHex16(ApfFnv(head)) << "\"\n";
+        const std::string stamp = cache::StampText(
+            "The composed " + name + " head of this set (runtime/src/mods/archive_compose.cpp).",
+            "A start that builds another head (writer, disc or mod files changed) writes both files again.",
+            kApfWriterVersion, input.base, baseSize, head);
         const fs::path headPath = input.cacheDirectory / kApfHeadFile;
         const fs::path stampPath = input.cacheDirectory / kApfStampFile;
-        const std::optional<std::string> oldStamp = ApfReadText(stampPath);
-        bool reuse = false;
-        if (oldStamp && *oldStamp == stamp.str()) {
-            const auto cached = ApfReadWhole(headPath);
-            reuse = cached && *cached == head;
-        }
-        if (reuse) {
-            result.head = ApfComposeResult::Head::Reused;
-        } else {
-            std::error_code dirEc;
-            fs::create_directories(input.cacheDirectory, dirEc);
-            std::error_code removeEc;
-            fs::remove(stampPath, removeEc);  // a head without its stamp is stale
-            const std::string stampText = stamp.str();
-            if (!dirEc && ApfWriteAtomically(headPath, head.data(), head.size()) &&
-                ApfWriteAtomically(stampPath, stampText.data(), stampText.size())) {
-                result.head = ApfComposeResult::Head::Written;
-            } else {
-                result.report.push_back({ReportLine::Level::Warning, "",
-                                         "cannot write " + ApfUtf8(headPath) + "; the " + name +
-                                             " head is served from memory"});
-            }
+        switch (cache::StoreStamped(headPath, stampPath, head, stamp)) {
+        case cache::Stored::Reused: result.head = ApfComposeResult::Head::Reused; break;
+        case cache::Stored::Written: result.head = ApfComposeResult::Head::Written; break;
+        case cache::Stored::Failed:
+            result.report.push_back({ReportLine::Level::Warning, "",
+                                     "cannot write " + ApfUtf8(headPath) + "; the " + name +
+                                         " head is served from memory"});
+            break;
         }
         if (result.head != ApfComposeResult::Head::None) {
             composed->files.push_back(headPath);
@@ -459,9 +525,18 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
         const Change& change = changes[key];
         const ApfFileRef ref = files[key];
         const fsm::FileNode& node = ref.dir->files[ref.index];
-        composed->files.push_back(change.host);
-        composed->ranges.push_back({dataStart + uint64_t{node.block} * align, change.size, RangeSource::Mod,
-                                    static_cast<uint32_t>(composed->files.size() - 1), 0,
+        RangeSource source = RangeSource::Mod;
+        uint32_t index = 0;
+        if (change.rebuilt && !change.cached) {
+            composed->blobs.push_back(change.rebuilt);
+            source = RangeSource::Memory;
+            index = static_cast<uint32_t>(composed->blobs.size() - 1);
+        } else {
+            composed->files.push_back(change.host);
+            source = change.rebuilt ? RangeSource::Cache : RangeSource::Mod;
+            index = static_cast<uint32_t>(composed->files.size() - 1);
+        }
+        composed->ranges.push_back({dataStart + uint64_t{node.block} * align, change.size, source, index, 0,
                                     static_cast<int32_t>(change.layer), "/" + key});
     }
     if (!composed->Finalize(&error)) return refuse("", error);

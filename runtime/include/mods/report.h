@@ -17,8 +17,8 @@
 // else in cacheRoot is left alone. With no hash (no user mod on) nothing is created.
 //
 // RenderReport is the Markdown of Logs/mods-report.md: the mods root and the set hash, the bundled mods on and off,
-// the user mods with state, version and reason, the load order, the file overrides, the archive entries (phase 2) and the
-// texture layers (a game run fills them; --mods-check starts neither the DVD layer nor aurora), the errors and
+// the user mods with state, version and reason, the load order, the file overrides, the archive entries and pack edits
+// (phase 2) and the texture layers (a game run fills them; --mods-check starts neither the DVD layer nor aurora), the errors and
 // warnings, and the notes. It holds no time stamp, so the same mods and Config.toml give the same file.
 
 #include "mods/loader.h"
@@ -54,6 +54,18 @@ struct ArchiveEntry {
     uint32_t streamId = 0;  // an AFS entry's stream id (0x8000 + index for oga_bgm.afs, 0xA000 + index for eventeng.afs); 0: none
 };
 
+// One entry operation of a pack edit (phase 2 step 3: packs/oga2.apf/<pack path>/pack.toml, mods/pack_edit.h) that was
+// applied to the rebuilt pack.
+struct PackEdit {
+    std::string archive;  // "oga2.apf"
+    std::string pack;     // the pack's path inside the archive, lower case: "/buff/top_main.pac"
+    std::string entry;    // the entry's name, lower case: "logo.gmf"
+    int64_t index = -1;   // the entry's index in the pack the operation applied to (the pack reader's file order)
+    std::string op;       // "add", "replace", "remove", "patch"
+    std::string mod;      // the id of the mod whose pack.toml it is
+    std::string detail;   // what changed: byte ranges, type and key words, sizes; and the base when a mod replaced the pack
+};
+
 // A mod's textures/ folder registered with aurora (phase 1 step 3, D5).
 struct TextureLayer {
     std::string mod;                  // the mod's id
@@ -79,6 +91,7 @@ struct BootResult {
     std::vector<FileOverride> fileOverrides;     // phase 1 step 3: the files/ layers (DVDInit of a game run)
     std::vector<TextureLayer> textureLayers;     // phase 1 step 3: the textures/ layers (after aurora_initialize)
     std::vector<ArchiveEntry> archiveEntries;    // phase 2: entries of composed archives (DVDInit of a game run)
+    std::vector<PackEdit> packEdits;             // phase 2 step 3: entry operations of the rebuilt packs (same run)
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }

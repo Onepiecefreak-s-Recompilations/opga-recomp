@@ -2,6 +2,8 @@
 // (runtime/include/mods/afs_writer.h; docs/mod-system-phase2.md step 2).
 #include "mods/afs_writer.h"
 
+#include "mods/cache_file.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -226,38 +228,6 @@ bool AfsPrintableAscii(std::string_view text) {
     for (const char c : text) {
         const auto u = static_cast<unsigned char>(c);
         if (u < 0x20 || u > 0x7E) return false;
-    }
-    return true;
-}
-
-uint64_t AfsFnv(const std::vector<uint8_t>& bytes) {
-    uint64_t value = 0xcbf29ce484222325ull;
-    for (const uint8_t b : bytes) {
-        value ^= b;
-        value *= 0x100000001b3ull;
-    }
-    return value;
-}
-
-std::optional<std::vector<uint8_t>> AfsReadWhole(const fs::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return std::nullopt;
-    return std::vector<uint8_t>((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-}
-
-bool AfsWriteAtomically(const fs::path& path, const void* data, size_t size) {
-    const fs::path temp = fs::path(path).concat(".tmp");
-    {
-        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-        if (!file) return false;
-        file.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
-        if (!file) return false;
-    }
-    std::error_code ec;
-    fs::rename(temp, path, ec);
-    if (ec) {
-        fs::remove(temp, ec);
-        return false;
     }
     return true;
 }
@@ -554,42 +524,20 @@ AfsComposeResult ComposeAfs(const AfsComposeInput& input) {
     RangeSource headSource = RangeSource::Memory;
     uint32_t headFile = 0;
     if (!input.cacheDirectory.empty()) {
-        std::error_code timeEc;
-        const auto baseTime = fs::last_write_time(input.base, timeEc);
-        std::ostringstream stamp;
-        char fnv[20];
-        std::snprintf(fnv, sizeof(fnv), "%016llx", static_cast<unsigned long long>(AfsFnv(head)));
-        stamp << "# The composed " << name << " header and name table of this set (runtime/src/mods/afs_writer.cpp).\n"
-              << "# A start that builds other bytes (writer, disc or mod files changed) writes both files again.\n"
-              << "writer = " << kAfsWriterVersion << "\n"
-              << "base_size = " << base->fileSize << "\n"
-              << "base_time = " << (timeEc ? 0 : static_cast<long long>(baseTime.time_since_epoch().count())) << "\n"
-              << "head_size = " << head.size() << "\n"
-              << "head_fnv = \"" << fnv << "\"\n";
+        const std::string stampText = cache::StampText(
+            "The composed " + name + " header and name table of this set (runtime/src/mods/afs_writer.cpp).",
+            "A start that builds other bytes (writer, disc or mod files changed) writes both files again.",
+            kAfsWriterVersion, input.base, base->fileSize, head);
         const fs::path headPath = input.cacheDirectory / (name + ".head");
         const fs::path stampPath = input.cacheDirectory / (name + ".stamp");
-        const std::optional<std::vector<uint8_t>> oldStamp = AfsReadWhole(stampPath);
-        const std::string stampText = stamp.str();
-        bool reuse = false;
-        if (oldStamp && std::string(oldStamp->begin(), oldStamp->end()) == stampText) {
-            const auto cached = AfsReadWhole(headPath);
-            reuse = cached && *cached == head;
-        }
-        if (reuse) {
-            result.head = AfsComposeResult::Head::Reused;
-        } else {
-            std::error_code dirEc;
-            fs::create_directories(input.cacheDirectory, dirEc);
-            std::error_code removeEc;
-            fs::remove(stampPath, removeEc);  // a head without its stamp is stale
-            if (!dirEc && AfsWriteAtomically(headPath, head.data(), head.size()) &&
-                AfsWriteAtomically(stampPath, stampText.data(), stampText.size())) {
-                result.head = AfsComposeResult::Head::Written;
-            } else {
-                result.report.push_back({ReportLine::Level::Warning, "",
-                                         "cannot write " + AfsUtf8(headPath) + "; the " + name +
-                                             " header and name table are served from memory"});
-            }
+        switch (cache::StoreStamped(headPath, stampPath, head, stampText)) {
+        case cache::Stored::Reused: result.head = AfsComposeResult::Head::Reused; break;
+        case cache::Stored::Written: result.head = AfsComposeResult::Head::Written; break;
+        case cache::Stored::Failed:
+            result.report.push_back({ReportLine::Level::Warning, "",
+                                     "cannot write " + AfsUtf8(headPath) + "; the " + name +
+                                         " header and name table are served from memory"});
+            break;
         }
         if (result.head != AfsComposeResult::Head::None) {
             composed->files.push_back(headPath);
