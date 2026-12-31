@@ -1,5 +1,5 @@
-// Bundled mod model-outline: the dark line around characters and other models ([video] model_outline, off by default;
-// F10 > Graphics; opga-recomp issue 4). Game facts: vault entities/model-outline.
+// Bundled mod model-outline: the dark line around characters and other models ([mods.model-outline] model_outline,
+// off by default; F10 > Graphics; opga-recomp issue 4). Game facts: vault entities/model-outline.
 //
 // The line is not a second mesh. GcOutline::Draw (802E13F8, MAP.txt g_GcOutline__Draw) copies the alpha channel of the
 // frame into a 512x448 A8 texture and blends a flat colour wherever a pixel's alpha differs from its right or lower
@@ -12,10 +12,8 @@
 //
 // Hook points: gfx.outline (veto). With the mod turned off ([mods] disabled, --disable-mod model-outline) the game
 // always draws its line, whatever the setting says.
-// Switch: OPGA_HLE_MODEL_OUTLINE=0 always runs the game's pass, whatever the setting says.
 #include "model_outline.h"
 
-#include "hle/opga/opga_hle_switch.h"
 #include "mods/bundled.h"
 #include "mods/points/gfx.h"
 #include "runtime_config.h"
@@ -30,8 +28,7 @@ namespace {
 std::atomic_int g_enabled{-1};
 
 bool AllowOutline(mods::points::gfx::Outline&) {
-    static const bool hle = OpgaHleEnabled("OPGA_HLE_MODEL_OUTLINE");
-    return !hle || ModelOutline::Enabled();
+    return ModelOutline::Enabled();
 }
 
 void Subscribe(mods::OwnerId owner) {

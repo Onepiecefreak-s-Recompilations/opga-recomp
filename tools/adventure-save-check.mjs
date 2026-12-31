@@ -8,7 +8,7 @@
 // one of tools/mouse-menus-check.mjs "adventure": main menu -> Grand Adventure -> Luffy -> intro pages -> sea map.
 // OPGA_TEST_ADVENTURE_SAVE=1 makes the first idle frame of the map save, as a battle's return would, and dumps the
 // record after the save (build/native/adventure_record.bin).
-//   save:  [game] adventure_auto_save = true. Expect the save lines in order, the GCI rewritten, Luffy's slot in the
+//   save:  [mods.adventure-autosave] adventure_auto_save = true. Expect the save lines in order, the GCI rewritten, Luffy's slot in the
 //          dumped record used and equal to the GCI's copy, and "Saving" in the screenshots taken while saving.
 //   off:   the option off (default). Expect no save line and the GCI untouched.
 //   credits / creditsoff: OPGA_TEST_CREDITS=2 opens the credits in place of the first top menu and leaves an unlock
@@ -39,7 +39,7 @@ const CREDITS_ROUTE = ['20:MOUSE_LEFT', '23:MOUSE_LEFT', `23.3:${at(0.98, 0.02)}
 
 const CASES = {
   save: {
-    seconds: 60, shots: [44.5, 45, 45.5, 46, 46.5, 47, 47.5, 48.5, 55], config: '[game]\nadventure_auto_save = true\n',
+    seconds: 60, shots: [44.5, 45, 45.5, 46, 46.5, 47, 47.5, 48.5, 55], config: '[mods.adventure-autosave]\nadventure_auto_save = true\n',
     expect: [/adventure save: saving test \(captain 0/, /adventure save: "Saving" hint cut from message picture 45/,
       /adventure save: saved$/],
     forbid: [/memory-card window shown/],
@@ -47,7 +47,7 @@ const CASES = {
   },
   // OPGA_TEST_ADVENTURE_SAVE=4: as save, with the game's own Auto Save turned off first: nothing is written.
   gameautosaveoff: {
-    seconds: 56, shots: [47], config: '[game]\nadventure_auto_save = true\n', env: { OPGA_TEST_ADVENTURE_SAVE: '4' },
+    seconds: 56, shots: [47], config: '[mods.adventure-autosave]\nadventure_auto_save = true\n', env: { OPGA_TEST_ADVENTURE_SAVE: '4' },
     expect: [/adventure save: test: the game's Auto Save turned off \(option 0\)/, /adventure save: no save \(test\): the game's Auto Save is off/],
     forbid: [/adventure save: saving/, /CARD: write/],
     gciChanged: false,
@@ -63,7 +63,7 @@ const CASES = {
   // map (801A68F0), which saves once the map is idle. G is A here (the pointer ignores clicks beside menu items).
   battle: {
     seconds: Number(process.env.ADV_SECONDS ?? 106), shots: (process.env.ADV_SHOTS ?? '95,96,96.5,97,97.5,98,98.5,99,100,102').split(',').map(Number),
-    config: '[game]\nadventure_auto_save = true\n[keyboard]\na = ["Mouse Left", "G"]\n',
+    config: '[mods.adventure-autosave]\nadventure_auto_save = true\n[keyboard]\na = ["Mouse Left", "G"]\n',
     route: [...ROUTE.slice(0, -1), ...(process.env.ADV_BATTLE ?? `52:${at(0.62, 0.31)};52.5:MOUSE_LEFT;57:KEY_G;61:KEY_G;65:KEY_G;68:KEY_G;71:KEY_G;79:KEY_G;82:KEY_G;88:KEY_Return;90:KEY_Down;91.5:KEY_G;93.5:KEY_Up;94.5:KEY_G;95:${at(0.98, 0.02)}`).split(';')],
     env: { OPGA_TEST_ADVENTURE_SAVE: '2' },
     expect: [/adventure save: saving after a battle/, /adventure save: saved$/],
@@ -75,7 +75,7 @@ const CASES = {
   // new area's map is idle.
   area: {
     seconds: Number(process.env.ADV_SECONDS ?? 112), shots: (process.env.ADV_SHOTS ?? '64,72,90,100,102,103,104,105,106').split(',').map(Number),
-    config: '[game]\nadventure_auto_save = true\n[keyboard]\na = ["Mouse Left", "G"]\n',
+    config: '[mods.adventure-autosave]\nadventure_auto_save = true\n[keyboard]\na = ["Mouse Left", "G"]\n',
     // World Map item 19 is the cell right of the current area (24); then A through the new area's opening script.
     route: [...ROUTE.slice(0, -1), ...(process.env.ADV_AREA ?? [`52:${at(0.5, 0.6)}`, '55:MOUSE_RIGHT', `59:${at(0.2, 0.25)}`, '59.5:MOUSE_LEFT',
       `63:${at(0.29, 0.67)}`, `63.5:${at(0.2905, 0.67)}`, ...[66, 70, 74, 76, 78.5, 81, 83.5, 86, 88.5, 91, 93.5, 96, 98.5, 101].map((t) => `${t}:KEY_G`),
@@ -86,7 +86,7 @@ const CASES = {
     gciChanged: true,
   },
   credits: {
-    seconds: 34, shots: [23.5, 24, 24.5, 25, 25.5, 26, 28], config: '[game]\nadventure_auto_save = true\n',
+    seconds: 34, shots: [23.5, 24, 24.5, 25, 25.5, 26, 28], config: '[mods.adventure-autosave]\nadventure_auto_save = true\n',
     route: CREDITS_ROUTE, env: { OPGA_TEST_CREDITS: '2', OPGA_TEST_ADVENTURE_SAVE: '' },
     expect: [/credits: started/, /adventure save: the credits are over/, /adventure save: "Saving" hint cut/,
       /adventure save: saved after the credits/, /credits: main menu/],

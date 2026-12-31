@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -67,20 +68,24 @@ struct RuntimeUserConfig {
     std::map<std::string, std::vector<std::string>> keyboardBindings;
     std::optional<int32_t> keyboardPort;
     std::optional<std::string> keyboardCameraDrag;
-    std::optional<bool> cheatsMenu;
-    // [game] mouse_menus: the menu pointer (mouse_pointer.h, mods/bundled/mouse-menus.cpp). On by default.
-    std::optional<bool> mouseMenus;
-    // [game] auto_load_save / skip_logos / skip_opening_movie: the quicker start (mods/bundled/quick-start.cpp).
+    // [mods.quick-start] auto_load_save / skip_logos / skip_opening_movie: the quicker start
+    // (mods/bundled/quick-start.cpp).
     std::optional<bool> autoLoadSave;
     std::optional<bool> skipLogos;
     std::optional<bool> skipOpeningMovie;
-    // [game] adventure_auto_save: saves during Grand Adventure (mods/bundled/adventure-autosave.cpp). Off by default.
+    // [mods.adventure-autosave] adventure_auto_save: saves during Grand Adventure (mods/bundled/adventure-autosave.cpp).
+    // Off by default.
     std::optional<bool> adventureAutoSave;
     // [mods] disabled: the bundled mods turned off, by id (mods/bundled.h). Read once, at startup.
     std::optional<std::vector<std::string>> modsDisabled;
     std::optional<bool> showFps;
-    // [video] model_outline: the dark line the game draws around models (mods/bundled/model-outline.cpp). Off by default.
+    // [mods.model-outline] model_outline: the dark line the game draws around models (mods/bundled/model-outline.cpp).
+    // Off by default.
     std::optional<bool> modelOutline;
+    // What MigrateLegacyModKeys moved when the file was read (one line each), and the file's text after the move;
+    // empty when the file had none of the old keys. LoadConfigFile writes the text back once.
+    std::vector<std::string> migrationNotes;
+    std::string migratedText;
     std::optional<float> audioVolume;
     std::optional<float> audioMusicVolume;
     std::optional<float> audioSoundEffectsVolume;
@@ -102,7 +107,9 @@ struct RuntimeUserConfig {
 // wii_rumble; [paths] nand_root, overlay_roots (mods come with the mod system, docs/mod-system-design.md);
 // [game] mouse_camera,
 // mouse_camera_sensitivity, mouse_camera_invert_y, pc_button_art, dev_menu. A settings write keeps them in the
-// file untouched (UpdateSettingText only rewrites the key it sets).
+// file untouched (UpdateSettingText only rewrites the key it sets). The bundled mods' keys of before the mod system
+// ([game] cheats_menu, mouse_menus, auto_load_save, skip_logos, skip_opening_movie, adventure_auto_save; [video]
+// model_outline) are moved to [mods] / [mods.<id>] when the file is read (MigrateLegacyModKeys).
 
 namespace RuntimeConfigFile {
 
@@ -314,9 +321,6 @@ inline void EnsureConfigFile() {
               "# Edge smoothing (multisample anti-aliasing): 1 = off, 4 = 4x. Read once, at startup.\n"
               "msaa = 4\n"
               "show_fps = true\n"
-              "# The dark green-brown line the game draws around characters and other\n"
-              "# models. Off by default; true keeps the original look.\n"
-              "model_outline = false\n"
               "# Dolphin-style custom textures. When enabled, the renderer indexes\n"
               "# texture_replacements/ next to this file at startup and substitutes\n"
               "# any tex1_<W>x<H>_<hash>[_<tlut hash>]_<format>.dds or .png it finds\n"
@@ -346,31 +350,37 @@ inline void EnsureConfigFile() {
               "[controller]\n"
               "# GameCube controller vibration (the game's PADControlMotor calls).\n"
               "rumble = true\n\n"
-              "[game]\n"
-              "# A Cheats item in the battle pause menu (Infinite HP, Infinite Gauge, No\n"
-              "# Knockdown, Always Defense Break for player 1, Infinite time; not in the\n"
-              "# game). Read once, at startup.\n"
-              "cheats_menu = true\n"
-              "# Point and click in menus: an arrow follows the mouse, pointing at an\n"
-              "# item selects it and a left click on it accepts it (hidden in fights).\n"
-              "mouse_menus = true\n"
-              "# Quicker start. auto_load_save loads the save at power-on without the\n"
-              "# memory-card windows; with no save, or a corrupt one, it deletes the\n"
-              "# corrupt file and creates a new save; any other problem with the card\n"
-              "# still shows the windows. skip_logos leaves out the Bandai Namco,\n"
-              "# Ganbarion and CRI logos, skip_opening_movie the opening movie at\n"
-              "# power-on (the title screen still plays it when left alone).\n"
+              "[mods]\n"
+              "# Bundled mods to turn off, by id, e.g. [\"cheats-menu\", \"mouse-menus\"]. Read once, at startup.\n"
+              "#   cheats-menu         a Cheats item in the battle pause menu (Infinite HP, Infinite Gauge, No\n"
+              "#                       Knockdown, Always Defense Break for player 1, Infinite time; not in the game)\n"
+              "#   mouse-menus         point and click in menus: an arrow follows the mouse, pointing at an item\n"
+              "#                       selects it and a left click on it accepts it (hidden in fights)\n"
+              "#   credits-skip        a left click (or the gamepad button that does the same) skips the staff roll\n"
+              "#   quick-start         the quicker start, [mods.quick-start] below\n"
+              "#   adventure-autosave  Auto Save during Grand Adventure, [mods.adventure-autosave] below\n"
+              "#   model-outline       the switch for the line around models, [mods.model-outline] below\n"
+              "disabled = []\n\n"
+              "[mods.quick-start]\n"
+              "# auto_load_save loads the save at power-on without the memory-card\n"
+              "# windows; with no save, or a corrupt one, it deletes the corrupt file and\n"
+              "# creates a new save; any other problem with the card still shows the\n"
+              "# windows. skip_logos leaves out the Bandai Namco, Ganbarion and CRI logos,\n"
+              "# skip_opening_movie the opening movie at power-on (the title screen still\n"
+              "# plays it when left alone).\n"
               "auto_load_save = true\n"
               "skip_logos = true\n"
-              "skip_opening_movie = true\n"
-              "# Auto Save during Grand Adventure: with the game's own Options > Auto\n"
-              "# Save on, the adventure (map progress included) is also saved after each\n"
-              "# battle once the sea map is back, after moving to a new area and after an\n"
-              "# adventure is cleared. \"Saving\" shows in a corner meanwhile; no windows.\n"
+              "skip_opening_movie = true\n\n"
+              "[mods.adventure-autosave]\n"
+              "# With the game's own Options > Auto Save on, the adventure (map progress\n"
+              "# included) is also saved after each battle once the sea map is back, after\n"
+              "# moving to a new area and after an adventure is cleared. \"Saving\" shows\n"
+              "# in a corner meanwhile; no windows. Read once, at startup.\n"
               "adventure_auto_save = false\n\n"
-              "[mods]\n"
-              "# Bundled mods to turn off, by id. Read once, at startup.\n"
-              "disabled = []\n\n"
+              "[mods.model-outline]\n"
+              "# The dark green-brown line the game draws around characters and other\n"
+              "# models (F10 > Graphics). Off by default; true keeps the original look.\n"
+              "model_outline = false\n\n"
               "[discord]\n"
               "# Rich Presence talks only to a locally-running Discord client.\n"
               "# Off until client_id is set: put a Discord application ID there\n"
@@ -424,6 +434,107 @@ inline std::optional<float> FindConfigFloat(
         return std::nullopt;
     }
     return static_cast<float>(*value);
+}
+
+// [mods.<mod>] <key>: an option of a bundled mod (docs/mod-system-design.md 11.4).
+template <typename T>
+inline std::optional<T> FindModOption(const toml::value& document, std::string_view mod, std::string_view key) {
+    try {
+        return toml::find<T>(document, "mods", std::string(mod), std::string(key));
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+// The bundled mods' keys of before the mod system (docs/mod-system-design.md 9.6, mod system phase 0 step 10). The
+// two switches move to [mods] disabled (false names the mod there; true is the default and is just dropped), the
+// options to [mods.<id>] under the same key.
+struct LegacyModKey {
+    const char* section;
+    const char* key;
+    const char* mod;
+    bool isSwitch;
+};
+inline constexpr LegacyModKey kLegacyModKeys[] = {
+    {"game", "cheats_menu", "cheats-menu", true},
+    {"game", "mouse_menus", "mouse-menus", true},
+    {"game", "auto_load_save", "quick-start", false},
+    {"game", "skip_logos", "quick-start", false},
+    {"game", "skip_opening_movie", "quick-start", false},
+    {"game", "adventure_auto_save", "adventure-autosave", false},
+    {"video", "model_outline", "model-outline", false},
+};
+
+struct ConfigMigration {
+    std::string text;                // the document after the move
+    std::vector<std::string> notes;  // one line per key moved or dropped
+};
+
+// Moves the old keys of `text` (kLegacyModKeys) to their new place, keeping the rest of the document, its order and
+// its comments (a moved key takes its comment along). A key the new place already has is dropped, the new one wins;
+// a table the move leaves empty goes. nullopt when the document has none of the old keys or does not parse, or its
+// [mods] is not a table.
+inline std::optional<ConfigMigration> MigrateLegacyModKeys(const std::string& text) {
+    try {
+        auto root = toml::parse_str<toml::ordered_type_config>(text);
+        if (!root.is_table()) return std::nullopt;
+        auto& top = root.as_table();
+        const auto asTable = [](toml::ordered_value& value) -> toml::ordered_value& {
+            if (!value.is_table()) value = toml::ordered_value(toml::ordered_table{});
+            if (value.as_table_fmt().fmt == toml::table_format::implicit) {
+                value.as_table_fmt().fmt = toml::table_format::multiline;
+            }
+            return value;
+        };
+        if (top.contains("mods") && !top.at("mods").is_table()) return std::nullopt;
+
+        ConfigMigration migration;
+        for (const auto& legacy : kLegacyModKeys) {
+            if (!top.contains(legacy.section) || !top.at(legacy.section).is_table()) continue;
+            auto& section = top.at(legacy.section).as_table();
+            if (!section.contains(legacy.key)) continue;
+            toml::ordered_value value = section.at(legacy.key);
+            section.erase(legacy.key);
+            const std::string from = std::string("[") + legacy.section + "] " + legacy.key;
+            if (top.at(legacy.section).as_table().empty()) top.erase(legacy.section);
+
+            if (legacy.isSwitch && !(value.is_boolean() && !value.as_boolean())) {
+                migration.notes.push_back(from + " dropped (the mod is on unless [mods] disabled names it)");
+                continue;
+            }
+            auto& mods = asTable(top["mods"]);
+            if (legacy.isSwitch) {
+                auto& disabled = mods.as_table()["disabled"];
+                if (!disabled.is_array()) {
+                    if (!disabled.is_empty()) {
+                        migration.notes.push_back(from + " = false dropped: [mods] disabled is not a list");
+                        continue;
+                    }
+                    disabled = toml::ordered_value(toml::ordered_array{});
+                }
+                auto& ids = disabled.as_array();
+                const bool listed = std::any_of(ids.begin(), ids.end(), [&](const toml::ordered_value& id) {
+                    return id.is_string() && id.as_string() == legacy.mod;
+                });
+                if (!listed) ids.push_back(toml::ordered_value(std::string(legacy.mod)));
+                migration.notes.push_back(from + " = false moved to [mods] disabled (\"" + legacy.mod + "\")");
+                continue;
+            }
+            auto& options = asTable(mods.as_table()[legacy.mod]).as_table();
+            const std::string to = std::string("[mods.") + legacy.mod + "] " + legacy.key;
+            if (options.contains(legacy.key)) {
+                migration.notes.push_back(from + " dropped: " + to + " is set");
+                continue;
+            }
+            options[legacy.key] = std::move(value);
+            migration.notes.push_back(from + " moved to " + to);
+        }
+        if (migration.notes.empty()) return std::nullopt;
+        migration.text = toml::format(root);
+        return migration;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
 }
 
 // Reads every supported setting out of a parsed Config.toml document. Unknown keys (including the removed
@@ -490,17 +601,15 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
         }
     }
     config.showFps = FindConfigValue<bool>(document, "video", "show_fps");
-    config.modelOutline = FindConfigValue<bool>(document, "video", "model_outline");
+    config.modelOutline = FindModOption<bool>(document, "model-outline", "model_outline");
     config.textureReplacements = FindConfigValue<bool>(document, "video", "texture_replacements");
     config.textureDumps = FindConfigValue<bool>(document, "video", "texture_dumps");
     config.keyboardPrompts = FindConfigValue<bool>(document, "video", "keyboard_prompts");
     config.buttonPrompts = FindConfigValue<std::string>(document, "video", "button_prompts");
-    config.cheatsMenu = FindConfigValue<bool>(document, "game", "cheats_menu");
-    config.mouseMenus = FindConfigValue<bool>(document, "game", "mouse_menus");
-    config.autoLoadSave = FindConfigValue<bool>(document, "game", "auto_load_save");
-    config.skipLogos = FindConfigValue<bool>(document, "game", "skip_logos");
-    config.skipOpeningMovie = FindConfigValue<bool>(document, "game", "skip_opening_movie");
-    config.adventureAutoSave = FindConfigValue<bool>(document, "game", "adventure_auto_save");
+    config.autoLoadSave = FindModOption<bool>(document, "quick-start", "auto_load_save");
+    config.skipLogos = FindModOption<bool>(document, "quick-start", "skip_logos");
+    config.skipOpeningMovie = FindModOption<bool>(document, "quick-start", "skip_opening_movie");
+    config.adventureAutoSave = FindModOption<bool>(document, "adventure-autosave", "adventure_auto_save");
     config.modsDisabled = FindConfigValue<std::vector<std::string>>(document, "mods", "disabled");
 
     config.keyboardPort = FindConfigInt(document, "keyboard", "port");
@@ -531,9 +640,19 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     return config;
 }
 
+// The document's settings, after MigrateLegacyModKeys moved the old bundled-mod keys (the config then carries the notes
+// and the moved text).
 inline RuntimeUserConfig ParseConfig(std::istream& input, std::string sourceName = "Config.toml") {
     try {
-        return ParseConfigDocument(toml::parse(input, std::move(sourceName)));
+        const std::string text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+        auto migration = MigrateLegacyModKeys(text);
+        std::istringstream migrated(migration ? migration->text : text);
+        RuntimeUserConfig config = ParseConfigDocument(toml::parse(migrated, std::move(sourceName)));
+        if (migration) {
+            config.migrationNotes = std::move(migration->notes);
+            config.migratedText = std::move(migration->text);
+        }
+        return config;
     } catch (const std::exception& exception) {
         std::cerr << "[runtime-config] Invalid TOML; using built-in defaults: "
                   << exception.what() << std::endl;
@@ -541,10 +660,29 @@ inline RuntimeUserConfig ParseConfig(std::istream& input, std::string sourceName
     }
 }
 
+// Writes the moved keys back, once: the old ones are gone from the file afterwards (a failed write only leaves the move
+// to the next start).
+inline void SaveMigratedConfig(const RuntimeUserConfig& config) {
+    if (config.migrationNotes.empty()) return;
+    for (const auto& note : config.migrationNotes) {
+        std::cerr << "[runtime-config] Config.toml: " << note << std::endl;
+    }
+    std::lock_guard<std::mutex> lock(ConfigWriteMutex());
+    if (!RuntimeHostFile::WriteAtomically(ResolveConfigPath(), config.migratedText)) {
+        std::cerr << "[runtime-config] Unable to write the moved keys to " << PathToUtf8(ResolveConfigPath())
+                  << "; they are moved again at the next start" << std::endl;
+    }
+}
+
 inline RuntimeUserConfig LoadConfigFile() {
     EnsureConfigFile();
     std::ifstream file(ResolveConfigPath(), std::ios::binary);
-    return file ? ParseConfig(file, PathToUtf8(ResolveConfigPath())) : RuntimeUserConfig{};
+    if (!file) return RuntimeUserConfig{};
+    RuntimeUserConfig config = ParseConfig(file, PathToUtf8(ResolveConfigPath()));
+    file.close();
+    SaveMigratedConfig(config);
+    config.migratedText.clear();
+    return config;
 }
 
 inline const RuntimeUserConfig& Get() {
@@ -778,7 +916,7 @@ inline bool SetShowFps(bool value) {
 
 inline bool SetModelOutline(bool value) {
     Mutable().modelOutline = value;
-    return WriteSetting("video", "model_outline", value ? "true" : "false");
+    return WriteSetting("mods.model-outline", "model_outline", value ? "true" : "false");
 }
 
 inline bool RumbleEnabled(bool fallback = true) {
@@ -982,52 +1120,24 @@ inline bool SetButtonPrompts(std::string value) {
     return WriteSetting("video", "button_prompts", FormatString(value));
 }
 
-// The Cheats item in the battle pause menu (mods/bundled/cheats-menu.cpp). On by default.
-inline bool CheatsMenu(bool fallback = true) {
-    return Get().cheatsMenu.value_or(fallback);
-}
-
-// Point and click in menus (mouse_pointer.h, mods/bundled/mouse-menus.cpp). On by default (opga-recomp issue 4).
-inline bool MouseMenus(bool fallback = true) {
-    return Get().mouseMenus.value_or(fallback);
-}
-
-// The quicker start (mods/bundled/quick-start.cpp). All three on by default.
+// The options of the bundled mods ([mods.<id>], docs/mod-system-design.md 11.4). Whether a bundled mod is on at all
+// is [mods] disabled (DisabledMods) and --disable-mod.
+// quick-start (mods/bundled/quick-start.cpp): all three on by default.
 inline bool AutoLoadSave(bool fallback = true) {
     return Get().autoLoadSave.value_or(fallback);
-}
-
-inline bool SetAutoLoadSave(bool value) {
-    Mutable().autoLoadSave = value;
-    return WriteSetting("game", "auto_load_save", value ? "true" : "false");
 }
 
 inline bool SkipLogos(bool fallback = true) {
     return Get().skipLogos.value_or(fallback);
 }
 
-inline bool SetSkipLogos(bool value) {
-    Mutable().skipLogos = value;
-    return WriteSetting("game", "skip_logos", value ? "true" : "false");
-}
-
-// Auto Save during Grand Adventure (mods/bundled/adventure-autosave.cpp, opga-recomp issue 5). Off by default.
-inline bool AdventureAutoSave(bool fallback = false) {
-    return Get().adventureAutoSave.value_or(fallback);
-}
-
-inline bool SetAdventureAutoSave(bool value) {
-    Mutable().adventureAutoSave = value;
-    return WriteSetting("game", "adventure_auto_save", value ? "true" : "false");
-}
-
 inline bool SkipOpeningMovie(bool fallback = true) {
     return Get().skipOpeningMovie.value_or(fallback);
 }
 
-inline bool SetSkipOpeningMovie(bool value) {
-    Mutable().skipOpeningMovie = value;
-    return WriteSetting("game", "skip_opening_movie", value ? "true" : "false");
+// adventure-autosave (mods/bundled/adventure-autosave.cpp, opga-recomp issue 5): off by default.
+inline bool AdventureAutoSave(bool fallback = false) {
+    return Get().adventureAutoSave.value_or(fallback);
 }
 
 inline std::string GraphicsApi(std::string fallback = "auto") {
@@ -1144,12 +1254,6 @@ inline void LogLoadedConfig() {
                     std::cout << (i == 0 ? "" : ",") << (*config.modsDisabled)[i];
                 }
                 std::cout << "]";
-            }
-            if (config.cheatsMenu) {
-                std::cout << " cheats_menu=" << (*config.cheatsMenu ? "true" : "false");
-            }
-            if (config.mouseMenus) {
-                std::cout << " mouse_menus=" << (*config.mouseMenus ? "true" : "false");
             }
             if (config.autoLoadSave) {
                 std::cout << " auto_load_save=" << (*config.autoLoadSave ? "true" : "false");

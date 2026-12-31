@@ -83,18 +83,22 @@ public static class RuntimeConfiguration
 
     /// <summary>
     /// The features setup turns on, written out so <c>Config.toml</c> shows them: the keyboard / mouse button prompts
-    /// (<c>[video] keyboard_prompts</c>), the Cheats item in the battle pause menu (<c>[game] cheats_menu</c>) and the
-    /// quicker start (<c>[game] auto_load_save</c>, <c>skip_logos</c>, <c>skip_opening_movie</c>).
-    /// A key the file already has is left as it is, so a player who turned one off keeps it off across updates.
+    /// (<c>[video] keyboard_prompts</c>) and the options of the bundled mod quick-start (<c>[mods.quick-start]</c>
+    /// <c>auto_load_save</c>, <c>skip_logos</c>, <c>skip_opening_movie</c>). The bundled mods themselves (the Cheats item
+    /// in the battle pause menu among them) are on unless <c>[mods] disabled</c> names them, so they need no key.
+    /// A key the file already has is left as it is, so a player who turned one off keeps it off across updates; so is a
+    /// <c>[mods.&lt;id&gt;]</c> key the file still has under <c>[game]</c>, its place before the mod system: the runtime
+    /// moves it there when it reads the file (runtime/include/runtime_config.h, <c>MigrateLegacyModKeys</c>).
     /// </summary>
     public static readonly (string Section, string Key, bool Value)[] FeatureDefaults =
     [
         ("video", "keyboard_prompts", true),
-        ("game", "cheats_menu", true),
-        ("game", "auto_load_save", true),
-        ("game", "skip_logos", true),
-        ("game", "skip_opening_movie", true)
+        ("mods.quick-start", "auto_load_save", true),
+        ("mods.quick-start", "skip_logos", true),
+        ("mods.quick-start", "skip_opening_movie", true)
     ];
+
+    private const string LegacyModSection = "game";
 
     public static void EnsureFeatureDefaults(string configPath)
     {
@@ -102,18 +106,23 @@ public static class RuntimeConfiguration
         var changed = false;
         foreach (var (section, key, value) in FeatureDefaults)
         {
-            if (Find(document, [section], key) is not null) continue;
-            Append(document, [section], new KeyValueSyntax(key, new BooleanValueSyntax(value)));
+            var path = SectionPath(section);
+            if (Find(document, path, key) is not null) continue;
+            if (path[0] == "mods" && Find(document, [LegacyModSection], key) is not null) continue;
+            Append(document, path, new KeyValueSyntax(key, new BooleanValueSyntax(value)));
             changed = true;
         }
         if (changed) Save(configPath, document);
     }
 
-    /// <summary>A <c>[section] key = true/false</c> value, or null when the file has none.</summary>
+    /// <summary>A <c>[section] key = true/false</c> value (<paramref name="section"/> may be dotted,
+    /// <c>mods.quick-start</c>), or null when the file has none.</summary>
     public static bool? GetBool(string configPath, string section, string key) =>
-        TryLoad(configPath) is { } document && Find(document, [section], key)?.Item.Value is BooleanValueSyntax value
+        TryLoad(configPath) is { } document && Find(document, SectionPath(section), key)?.Item.Value is BooleanValueSyntax value
             ? value.Value
             : null;
+
+    private static string[] SectionPath(string section) => section.Split('.');
 
     public static void RemoveDvdRootIfOwned(string configPath, string dvdRoot) =>
         RemovePathIfOwned(configPath, "dvd_root", dvdRoot);

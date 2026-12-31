@@ -7,7 +7,8 @@
 // state that decides whether the arrow shows and whether the left button belongs to it.
 //
 // Positions on the game side are fractions of the game's picture (the display copy aurora presents): 0, 0 top left,
-// 1, 1 bottom right. [game] mouse_menus = false, or the bundled mod turned off, turns the whole feature off.
+// 1, 1 bottom right. The bundled mod mouse-menus turned off ([mods] disabled, --disable-mod) turns the whole feature
+// off.
 #pragma once
 
 #include <SDL3/SDL_events.h>
@@ -16,7 +17,7 @@
 
 namespace MousePointer {
 
-// [game] mouse_menus (read at startup) and the bundled mod mouse-menus on (SetMenusActive at boot).
+// The bundled mod mouse-menus is on (SetMenusActive at boot).
 bool Enabled();
 // The bundled mod mouse-menus is on (its subscribe, before the window opens): without it the arrow stays off and the
 // mouse buttons are the game's.

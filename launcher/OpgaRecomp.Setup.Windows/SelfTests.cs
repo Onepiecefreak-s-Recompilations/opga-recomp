@@ -591,8 +591,9 @@ internal static class SelfTests
     }
 
     /// <summary>
-    /// Setup turns the button prompts and the Cheats item on in Config.toml, but a value the player set stays,
-    /// and the rest of the file (other tables, comments) is kept as it was.
+    /// Setup turns the button prompts and the quicker start on in Config.toml, but a value the player set stays (also
+    /// one still under [game], where it was before the mod system), and the rest of the file (other tables, comments)
+    /// is kept as it was.
     /// </summary>
     private static void TestRuntimeConfigurationFeatureDefaults()
     {
@@ -603,11 +604,12 @@ internal static class SelfTests
             Directory.CreateDirectory(root);
             RuntimeConfiguration.EnsureFeatureDefaults(config);
             if (RuntimeConfiguration.GetBool(config, "video", "keyboard_prompts") != true ||
-                RuntimeConfiguration.GetBool(config, "game", "cheats_menu") != true ||
-                RuntimeConfiguration.GetBool(config, "game", "auto_load_save") != true ||
-                RuntimeConfiguration.GetBool(config, "game", "skip_logos") != true ||
-                RuntimeConfiguration.GetBool(config, "game", "skip_opening_movie") != true)
+                RuntimeConfiguration.GetBool(config, "mods.quick-start", "auto_load_save") != true ||
+                RuntimeConfiguration.GetBool(config, "mods.quick-start", "skip_logos") != true ||
+                RuntimeConfiguration.GetBool(config, "mods.quick-start", "skip_opening_movie") != true)
                 throw new Exception("A new Config.toml did not get every feature default turned on.");
+            if (!File.ReadAllText(config).Contains("[mods.quick-start]", StringComparison.Ordinal))
+                throw new Exception("The quicker start was not written as a [mods.quick-start] table.");
 
             File.WriteAllText(config,
                 "[video]\nwidescreen = true # mine\nkeyboard_prompts = false\n\n[audio]\nvolume = 0.5\n");
@@ -615,8 +617,8 @@ internal static class SelfTests
             var text = File.ReadAllText(config);
             if (RuntimeConfiguration.GetBool(config, "video", "keyboard_prompts") != false)
                 throw new Exception("keyboard_prompts = false set by the player was overwritten.");
-            if (RuntimeConfiguration.GetBool(config, "game", "cheats_menu") != true)
-                throw new Exception("A missing cheats_menu was not added.");
+            if (RuntimeConfiguration.GetBool(config, "mods.quick-start", "skip_logos") != true)
+                throw new Exception("A missing skip_logos was not added.");
             if (!text.Contains("widescreen = true # mine", StringComparison.Ordinal) ||
                 !text.Contains("volume = 0.5", StringComparison.Ordinal))
                 throw new Exception("Adding the feature defaults changed other settings.");
@@ -625,6 +627,16 @@ internal static class SelfTests
             RuntimeConfiguration.EnsureFeatureDefaults(config);
             if (File.ReadAllText(config) != before)
                 throw new Exception("A second run rewrote a Config.toml that already had every feature key.");
+
+            // A file of before the mod system: [game] auto_load_save = false is the player's, and the runtime moves it
+            // to [mods.quick-start]; setup must not add a true there that would win over it.
+            File.WriteAllText(config, "[game]\nauto_load_save = false\ncheats_menu = false\n");
+            RuntimeConfiguration.EnsureFeatureDefaults(config);
+            if (RuntimeConfiguration.GetBool(config, "mods.quick-start", "auto_load_save") is not null ||
+                RuntimeConfiguration.GetBool(config, "game", "auto_load_save") != false ||
+                RuntimeConfiguration.GetBool(config, "game", "cheats_menu") != false ||
+                RuntimeConfiguration.GetBool(config, "mods.quick-start", "skip_logos") != true)
+                throw new Exception("A quicker-start key still under [game] got a [mods.quick-start] default beside it.");
         }
         finally
         {

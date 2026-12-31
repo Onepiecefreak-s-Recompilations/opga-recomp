@@ -1,5 +1,5 @@
-// Bundled mod adventure-autosave: Auto Save during Grand Adventure ([game] adventure_auto_save, off by default;
-// opga-recomp issue 5). Not in the game.
+// Bundled mod adventure-autosave: Auto Save during Grand Adventure ([mods.adventure-autosave] adventure_auto_save, off
+// by default; opga-recomp issue 5). Not in the game.
 //
 // The game writes an adventure only from the map menu's Save/Quit, and its own Auto Save (Options > Auto Save, record
 // +0x728 bit 2) runs only on entering the main menu and the Grand Battle menu, never on the sea map, and not after the
@@ -17,7 +17,7 @@
 // record 0 is copied to record 1 (8007607C), so leaving the map later does not roll the slot back (8019D378). The map
 // takes no input while the task runs (adventure.map.idle's Hold(): its idle state is skipped).
 //
-// The card window stays hidden, the way [game] auto_load_save hides the boot save (quick-start.cpp): 2 "Checking" and
+// The card window stays hidden, the way quick-start hides the boot save (auto_load_save): 2 "Checking" and
 // 0x10 "Saving" need nothing, 0x14 "OK to save?" and 0x15 "Overwrite?" are answered YES, 0x11 "Saved game data." A.
 // Any other text (no card, no space, an error, a changed card) shows the window, and the player answers as usual.
 //
@@ -33,8 +33,8 @@
 // quick-start; each mod handles only the tasks it adopted. The sea map's idle frame reaches mouse-menus (menu.update)
 // only when this mod does not hold the map.
 //
-// Switch: [game] adventure_auto_save; OPGA_HLE_ADVENTURE_SAVE=0 / 1 overrides it for one run; the mod turned off
-// ([mods] disabled, --disable-mod adventure-autosave) saves nothing and keeps no guest block.
+// Option: [mods.adventure-autosave] adventure_auto_save (read once); the mod turned off ([mods] disabled,
+// --disable-mod adventure-autosave) saves nothing and keeps no guest block.
 // Test:   OPGA_TEST_ADVENTURE_SAVE=1 also saves at the first idle frame of the map (a new adventure); 1 and 2 write the
 //         record to adventure_record.bin after each save of this module; 3 also opens every area of the adventure in
 //         memory (state +0x1B, 16 bits), so the World Map can change the area; 4 is 1 with the game's Auto Save turned off

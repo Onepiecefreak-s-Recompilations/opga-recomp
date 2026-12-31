@@ -27,8 +27,10 @@ It adds a desktop and Start menu shortcut and an Apps & features entry. Running 
 game); if the installation needs a rebuild it says why and rebuilds first.
 Running a newer downloaded setup updates the installation (the disc image is asked for again).
 Setup turns two features on in `Config.toml`, unless the file already has the key: the button prompts
-(`[video] keyboard_prompts = true`) and the Cheats item in the battle pause menu (`[game] cheats_menu = true`). A player
-who set either to `false` keeps it off across updates.
+(`[video] keyboard_prompts = true`) and the quicker start (`[mods.quick-start]` `auto_load_save`, `skip_logos`,
+`skip_opening_movie = true`; a key still under `[game]`, its place before the mod system, counts, and the runtime moves
+it). A player who set one to `false` keeps it off across updates. The bundled mods (the Cheats item in the battle pause
+menu, mouse menus, ...) are on unless `[mods] disabled` names them.
 
 **Linux.** `opga-recomp-setup-x86_64.AppImage` / `-aarch64.AppImage`, same flow in the terminal.
 **macOS.** `opga-recomp-setup.pkg` installs a setup app that runs the same flow in Terminal.

@@ -1,5 +1,5 @@
-// Bundled mod cheats-menu: the Cheats item in the battle pause menu ([game] cheats_menu, on by default;
-// OPGA_HLE_CHEATS=0 turns it off for one run, as does [mods] disabled / --disable-mod cheats-menu). Not in the game:
+// Bundled mod cheats-menu: the Cheats item in the battle pause menu (on unless [mods] disabled or --disable-mod
+// cheats-menu turns it off). Not in the game:
 // the Dolphin patch BP-001 (programs/CheatsMenu/build.mjs, opga-work catalog bp-001-cheats-menu.md) done by the
 // runtime on hook points instead of patched DOL words, so the translated game stays the retail main.dol. Game facts:
 // vault entities/battle-pause-menu-and-cheats.

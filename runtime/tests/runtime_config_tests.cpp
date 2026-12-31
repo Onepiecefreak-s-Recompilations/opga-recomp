@@ -83,6 +83,77 @@ int main() {
         if (!Require(!config.modsDisabled, "a [mods] disabled that is not a list was accepted")) return 1;
     }
     {
+        // The bundled mods' settings as the mod system writes them: [mods] disabled and [mods.<id>].
+        std::istringstream input(
+            "[mods]\ndisabled = [\"mouse-menus\"]\n\n"
+            "[mods.quick-start]\nauto_load_save = false\nskip_logos = true\nskip_opening_movie = false\n\n"
+            "[mods.adventure-autosave]\nadventure_auto_save = true\n\n"
+            "[mods.model-outline]\nmodel_outline = true\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "mods-new.toml");
+        if (!Require(config.modsDisabled == std::optional<std::vector<std::string>>{{"mouse-menus"}} &&
+                         config.autoLoadSave == std::optional<bool>{false} &&
+                         config.skipLogos == std::optional<bool>{true} &&
+                         config.skipOpeningMovie == std::optional<bool>{false} &&
+                         config.adventureAutoSave == std::optional<bool>{true} &&
+                         config.modelOutline == std::optional<bool>{true} && config.migrationNotes.empty() &&
+                         config.migratedText.empty(),
+                     "the [mods] / [mods.<id>] settings were not loaded")) return 1;
+    }
+    {
+        // A Config.toml of before the mod system: the [game] / [video] keys move to [mods] / [mods.<id>] with the
+        // same values, a moved key keeps its comment, the emptied [game] goes and the rest of the file stays.
+        const std::string old =
+            "[video]\nwidescreen = true\nmodel_outline = true\n\n"
+            "[game]\ncheats_menu = false\nmouse_menus = true\n# quicker start\nauto_load_save = false\n"
+            "skip_logos = false\nskip_opening_movie = true\nadventure_auto_save = true\n";
+        std::istringstream input(old);
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "mods-old.toml");
+        if (!Require(config.modsDisabled == std::optional<std::vector<std::string>>{{"cheats-menu"}} &&
+                         config.autoLoadSave == std::optional<bool>{false} &&
+                         config.skipLogos == std::optional<bool>{false} &&
+                         config.skipOpeningMovie == std::optional<bool>{true} &&
+                         config.adventureAutoSave == std::optional<bool>{true} &&
+                         config.modelOutline == std::optional<bool>{true} &&
+                         config.widescreen == std::optional<bool>{true} && config.migrationNotes.size() == 7,
+                     "the old [game] / [video] keys did not give the same mod state")) return 1;
+        const auto moved = toml::parse_str<toml::ordered_type_config>(config.migratedText);
+        if (!Require(!moved.contains("game") && !moved.at("video").contains("model_outline") &&
+                         moved.at("video").at("widescreen").as_boolean() &&
+                         moved.at("mods").at("quick-start").at("auto_load_save").comments().size() == 1 &&
+                         config.migratedText.find("# quicker start") != std::string::npos,
+                     "the moved Config.toml is not as expected")) return 1;
+        std::istringstream again(config.migratedText);
+        const RuntimeUserConfig reread = RuntimeConfigFile::ParseConfig(again, "mods-moved.toml");
+        if (!Require(reread.migrationNotes.empty() && reread.modsDisabled == config.modsDisabled &&
+                         reread.autoLoadSave == config.autoLoadSave && reread.skipLogos == config.skipLogos &&
+                         reread.skipOpeningMovie == config.skipOpeningMovie &&
+                         reread.adventureAutoSave == config.adventureAutoSave &&
+                         reread.modelOutline == config.modelOutline,
+                     "the moved Config.toml did not read back the same")) return 1;
+    }
+    {
+        // Old and new keys together (a file of phase 0 step 8): the new place wins, a switch's false joins the list,
+        // [game] cheats_menu = true is only dropped.
+        std::istringstream input(
+            "[game]\ncheats_menu = true\nmouse_menus = false\nauto_load_save = false\n\n"
+            "[mods]\ndisabled = [\"credits-skip\"]\n\n[mods.quick-start]\nauto_load_save = true\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "mods-both.toml");
+        if (!Require(config.modsDisabled ==
+                             std::optional<std::vector<std::string>>{{"credits-skip", "mouse-menus"}} &&
+                         config.autoLoadSave == std::optional<bool>{true} && config.migrationNotes.size() == 3 &&
+                         config.migratedText.find("[game]") == std::string::npos,
+                     "old and new mod keys together did not keep the new ones")) return 1;
+    }
+    {
+        // F10 writes the model outline under [mods.model-outline].
+        std::string text;
+        const auto document = Update("[mods]\ndisabled = []\n", "mods.model-outline", "model_outline", "true", &text);
+        if (!Require(document && document->at("mods").at("model-outline").at("model_outline").as_boolean() &&
+                         document->at("mods").at("disabled").as_array().empty() &&
+                         text.find("[mods.model-outline]") != std::string::npos,
+                     "the model outline was not written to [mods.model-outline]")) return 1;
+    }
+    {
         std::istringstream input("[video]\nmetalfx_spatial_upscaling = true\n");
         const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "enabled.toml");
         if (!Require(config.metalFxSpatialUpscaling == std::optional<bool>{true},

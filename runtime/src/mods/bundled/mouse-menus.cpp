@@ -1,9 +1,8 @@
 // Bundled mod mouse-menus: menus that follow the mouse (opga-recomp issue 4; the arrow itself is mouse_pointer.cpp).
 //
 // Pointing at a menu item selects it, the way the stick would (same sound, same cursor motion); a left click on an item
-// accepts it (A); a click beside the items does nothing. The game's own cursors stay as they are. [game] mouse_menus =
-// false, OPGA_HLE_MOUSE_MENUS=0 or the mod turned off ([mods] disabled, --disable-mod mouse-menus) turns it off, and
-// the arrow with it.
+// accepts it (A); a click beside the items does nothing. The game's own cursors stay as they are. The mod turned
+// off ([mods] disabled, --disable-mod mouse-menus) takes the arrow with it.
 //
 // Hook points: menu.update (17 screens; on the sea map after adventure.map.idle, which adventure-autosave may hold),
 // input.pad_read (frame count, the fight state for the pointer).

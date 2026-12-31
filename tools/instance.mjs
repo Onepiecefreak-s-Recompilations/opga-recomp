@@ -21,8 +21,8 @@ export function prepareInstance(name, configExtra = '', video = '') {
   fs.writeFileSync(path.join(dir, 'portable.txt'), 'test instance (tools/instance.mjs)\n');
   const size = /window_width/.test(video) ? '' : 'window_width = 1280\nwindow_height = 960\n';
   // The timed routes follow the game's own start (memory-card window, logos, movie): the quicker start stays off unless the
-  // caller's TOML sets [game] itself.
-  const game = /^\s*\[game\]/m.test(configExtra) ? '' : '[game]\nauto_load_save = false\nskip_logos = false\nskip_opening_movie = false\n';
+  // caller's TOML sets [mods.quick-start] itself.
+  const game = /^\s*\[mods\.quick-start\]/m.test(configExtra) ? '' : '[mods.quick-start]\nauto_load_save = false\nskip_logos = false\nskip_opening_movie = false\n';
   fs.writeFileSync(path.join(dir, 'UserData', 'Config.toml'),
     `[paths]\ndvd_root = "${path.join(ROOT, 'data', 'extract').replaceAll('\\', '/')}"\n${game}[video]\n${size}${video}\n${configExtra}\n`);
   return dir;

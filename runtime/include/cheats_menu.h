@@ -1,8 +1,8 @@
 #pragma once
 
-// The Cheats item in the battle pause menu ([game] cheats_menu, on by default): the bundled mod cheats-menu
-// (mods/bundled/cheats-menu.cpp), the Dolphin patch BP-001 (programs/CheatsMenu, opga-work catalog) done by the runtime
-// instead of in main.dol.
+// The Cheats item in the battle pause menu: the bundled mod cheats-menu (mods/bundled/cheats-menu.cpp; on unless
+// [mods] disabled or --disable-mod names it), the Dolphin patch BP-001 (programs/CheatsMenu, opga-work catalog) done by
+// the runtime instead of in main.dol.
 
 #include "guest_abi/guest_region.h"
 #include "runtime_config.h"
@@ -26,14 +26,10 @@ inline std::atomic<bool>& ModOn() {
     return on;
 }
 
-// Whether the menu is on for this run: the bundled mod on, [game] cheats_menu, and no OPGA_HLE_CHEATS=0. Inline, so
-// system_bridge.cpp (and its unit test) can decide the arena without linking the mod.
+// Whether the menu is on for this run: the bundled mod is on. Inline, so system_bridge.cpp (and its unit test) can
+// decide the arena without linking the mod.
 inline bool Enabled() {
-    static const bool enabled = [] {
-        const char* v = std::getenv("OPGA_HLE_CHEATS");
-        return RuntimeConfigFile::CheatsMenu() && !(v && v[0] == '0');
-    }();
-    return enabled && ModOn().load(std::memory_order_relaxed);
+    return ModOn().load(std::memory_order_relaxed);
 }
 
 } // namespace CheatsMenu

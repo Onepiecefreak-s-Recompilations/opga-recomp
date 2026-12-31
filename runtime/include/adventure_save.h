@@ -1,7 +1,7 @@
 #pragma once
 
-// Auto Save during Grand Adventure ([game] adventure_auto_save, off by default; the bundled mod adventure-autosave,
-// mods/bundled/adventure-autosave.cpp, opga-recomp issue 5). Not in the game.
+// Auto Save during Grand Adventure ([mods.adventure-autosave] adventure_auto_save, off by default; the bundled mod
+// adventure-autosave, mods/bundled/adventure-autosave.cpp, opga-recomp issue 5). Not in the game.
 
 #include "cheats_menu.h"
 #include "guest_abi/guest_region.h"
@@ -28,16 +28,11 @@ inline std::atomic<bool>& ModOn() {
     return on;
 }
 
-// Whether the option is on for this run: the bundled mod on and [game] adventure_auto_save (OPGA_HLE_ADVENTURE_SAVE=0
-// turns it off for one run, =1 on). Inline, so system_bridge.cpp can decide the arena without linking the mod.
+// Whether the option is on for this run: the bundled mod on and [mods.adventure-autosave] adventure_auto_save (read
+// once). Inline, so system_bridge.cpp can decide the arena without linking the mod.
 inline bool Enabled() {
     if (!ModOn().load(std::memory_order_relaxed)) return false;
-    static const bool enabled = [] {
-        const char* v = std::getenv("OPGA_HLE_ADVENTURE_SAVE");
-        if (v && v[0] == '0') return false;
-        if (v && v[0] == '1') return true;
-        return RuntimeConfigFile::AdventureAutoSave();
-    }();
+    static const bool enabled = RuntimeConfigFile::AdventureAutoSave();
     return enabled;
 }
 

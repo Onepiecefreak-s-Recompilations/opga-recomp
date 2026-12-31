@@ -39,11 +39,6 @@ constexpr uint64_t kClickLifeMs = 150;      // a click not taken by a menu withi
 constexpr uint32_t kMenuReads = 3;          // a menu that ran within this many PADReads still holds the left button
 constexpr int16_t kStickWake = 16000;       // a gamepad stick past this hides the arrow
 
-const bool g_configured = [] {
-    const char* v = std::getenv("OPGA_HLE_MOUSE_MENUS");
-    return RuntimeConfigFile::MouseMenus() && !(v && v[0] == '0');
-}();
-
 // Host side.
 std::atomic<float> g_windowX{0.0f}, g_windowY{0.0f};  // the mouse in window coordinates
 std::atomic<bool> g_moved{false};                       // the mouse has moved over the window since the start
@@ -138,7 +133,7 @@ std::atomic<bool> g_shown{false};
 
 std::atomic<bool> g_menusActive{false};
 
-bool Enabled() { return g_configured && g_menusActive.load(std::memory_order_relaxed); }
+bool Enabled() { return g_menusActive.load(std::memory_order_relaxed); }
 
 void SetMenusActive(bool active) { g_menusActive.store(active, std::memory_order_relaxed); }
 

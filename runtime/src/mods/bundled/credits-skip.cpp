@@ -12,10 +12,9 @@
 // run. Presses before the scroll starts do not count, nor do presses while the F10 menu holds the input.
 //
 // Hook points: adventure.credits.scroll, adventure.credits.scroll_end, adventure.credits.end, menu.top.mode (test only).
-// Switch: OPGA_HLE_CREDITS_SKIP=0 leaves the credits as they are.
+// Turned off ([mods] disabled, --disable-mod credits-skip) the credits are as the game has them.
 // Test:   OPGA_TEST_CREDITS=1 opens the credits instead of the first top menu; =2 also leaves an unlock notice for them.
 //         With either, the save record is written to credits_record.bin when the main menu is back.
-#include "hle/opga/opga_hle_switch.h"
 #include "input_mapping.h"
 #include "memory.h"
 #include "mods/bundled.h"
@@ -50,13 +49,12 @@ int TestMode() {
 
 // 801CE2D4(menu): one frame of the scroll, before the game's step.
 void OnScroll(adventure::CreditsScroll& scroll) {
-    static const bool enabled = OpgaHleEnabled("OPGA_HLE_CREDITS_SKIP");
     const uint32_t clicks = InputMapping::LeftClicks() + PadMapping::LeftClickPresses();
     if (scroll.frame == 0) {
         g_clicksBefore = clicks;
         g_creditsRan = true;
         std::fprintf(stderr, "[opga] credits: started\n");
-    } else if (enabled && clicks != g_clicksBefore && scroll.frame < kLastScrollFrame) {
+    } else if (clicks != g_clicksBefore && scroll.frame < kLastScrollFrame) {
         const uint32_t frame = scroll.frame;
         scroll.Skip();
         std::fprintf(stderr, "[opga] credits: skipped at frame %u of %u\n", frame, kLastScrollFrame);

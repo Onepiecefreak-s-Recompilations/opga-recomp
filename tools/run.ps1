@@ -10,7 +10,7 @@ param(
     [string] $ShotAt = '',   # extra captures at these seconds, e.g. '10,14.5,20' -> build/logs/run_<sec>.png
     [string] $Exe = '',
     [string] $ConfigExtra = '',  # TOML appended to the generated Config.toml, e.g. "[controller]`nrumble = false"
-    [switch] $QuickStart         # keep [game] auto_load_save / skip_logos / skip_opening_movie at their defaults (on)
+    [switch] $QuickStart         # keep [mods.quick-start] auto_load_save / skip_logos / skip_opening_movie at their defaults (on)
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -34,9 +34,9 @@ Set-Content -Encoding ascii (Join-Path $native 'portable.txt') 'One Piece: Grand
 $dvd = (Join-Path $data 'extract') -replace '\\', '/'
 $extra = $ConfigExtra
 # The timed input scripts of the check tools follow the game's own start (memory-card window, logos, movie), so a run turns
-# the quicker start off unless -QuickStart is given or the extra TOML has a [game] table of its own.
-if (-not $QuickStart -and $extra -notmatch '(?m)^\s*\[game\]') {
-    $extra = "[game]`nauto_load_save = false`nskip_logos = false`nskip_opening_movie = false`n" + $extra
+# the quicker start off unless -QuickStart is given or the extra TOML has a [mods.quick-start] table of its own.
+if (-not $QuickStart -and $extra -notmatch '(?m)^\s*\[mods\.quick-start\]') {
+    $extra = "[mods.quick-start]`nauto_load_save = false`nskip_logos = false`nskip_opening_movie = false`n" + $extra
 }
 @"
 # Written by tools/run.ps1

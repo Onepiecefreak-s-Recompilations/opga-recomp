@@ -1,6 +1,6 @@
-// Bundled mod quick-start: the quicker start ([game] auto_load_save, skip_logos and skip_opening_movie in Config.toml,
-// all on by default; opga-recomp issue #3). None of it is in the game. With all three off, or the mod turned off
-// ([mods] disabled, --disable-mod quick-start), the start is the game's own: autoload, logos, opening movie, title.
+// Bundled mod quick-start: the quicker start ([mods.quick-start] auto_load_save, skip_logos and skip_opening_movie in
+// Config.toml, all on by default; opga-recomp issue #3). None of it is in the game. With all three off, or the mod
+// turned off ([mods] disabled, --disable-mod quick-start), the start is the game's own: autoload, logos, opening movie, title.
 //
 // auto_load_save: the boot load without its window, and a new save when there is none.
 //   The autoload scene (KSAutoLoad) starts the card task in mode 2: MemoryCard::Create 8007C488, called only at

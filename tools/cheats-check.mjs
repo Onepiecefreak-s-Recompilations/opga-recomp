@@ -62,7 +62,7 @@ function run() {
   const p = spawnSync('powershell', ['-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'run.ps1'),
     '-Seconds', String(SECONDS), '-ShotAt', SHOTS.join(',')], {
     cwd: ROOT, encoding: 'utf8', windowsHide: true,
-    env: { ...process.env, OPGA_INPUT_SCRIPT: '', OPGA_TEST_ITD: '', OPGA_AUDIO_DUMP: '', OPGA_HLE_CHEATS: '',
+    env: { ...process.env, OPGA_INPUT_SCRIPT: '', OPGA_TEST_ITD: '', OPGA_AUDIO_DUMP: '',
       OPGA_PAD_ISOLATE: '1', OPGA_PAD_SCRIPT: PAD, OPGA_TRACE_BATTLE: '1' },
   });
   const log = path.join(ROOT, 'build', 'logs', 'run.log');
