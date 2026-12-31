@@ -1,0 +1,432 @@
+# Mod system phase 3: scripts and services
+
+Status: in progress (started 2026-12-31, after phase 2 completed: design 17.6). The user asked that the phases run back to back, so the open questions of the draft were settled with their recommendations ("Decisions taken" at the end).
+
+Phase 3 of `docs/mod-system-design.md` 18.1 adds the following, on branch `feature/mod-system` with one commit per
+verified step, on top of phase 2:
+
+- mod RAM at `0x81800000` (design 11.3), its allocator and the mod heap (slot 14);
+- the callback thunk pool (design 9.5);
+- the Luau script host, one sandboxed VM per mod (design 10.1, 10.2, 16);
+- the script API core (design 10.3, 10.4, 15);
+- the options service (design 11.4);
+- the text service (design 11.1);
+- the sound service and the MusyX deferred pop fix (design 11.2, 9.6.1);
+- the first user hook points: menu lists, battle, stage music, AI level (Appendix A.3, A.8, A.12, A.13).
+
+R6 is settled (18.2). R6f (mod RAM on macOS) stays blocked: the macOS build must compile every step, but the runtime
+check needs a Mac. The prototype branch `research/modram` that R6c used no longer exists in the repository, so step 1
+rebuilds it from design 11.3.
+
+## Decisions (where this plan narrows or fixes the design)
+
+- **F1. Mod RAM layout.** 8 MiB at `0x81800000` with the aliases `0x01800000` and `0xC1800000` (design 11.3). Split:
+  - `0x81800000`-`0x81BFFFFF` (4 MiB): the runtime arena. The host keeps its bookkeeping (no guest headers), with
+    first-fit allocation, free and an owner tag per block. It holds text textures, records, the mount's list (step 2)
+    and the blocks the bundled mods keep at ArenaLo today.
+  - `0x81C00000`-`0x81FFBFFF`: the mod heap, slot 14 (step 3).
+  - `0x81FFC000`-`0x81FFFFFF`: the thunk pool, filled with `trap` `0x7FE00008`.
+  - Memory is not a design limit (section 11). When a part runs out, the fix is widening the window to 40 MiB
+    (design 11.3), not a smaller mod. The report lists use per owner.
+- **F2. The thunk pool is one `[thunks]` table, not 4,096 rows.** `projects/opga/sites.toml` gets
+  `[thunks] count = 4096, base = 0x81FFC000`. Pool addresses are not `MAP.txt` function starts, so per-address
+  `kind = "thunk"` rows cannot pass `check-sites`' function-start rule. `check-sites` compares the table with the
+  runtime's constants (`mods/thunks.h`), the way it compares rows with the code. `kind = "thunk"` rows stay rejected.
+  - Codegen does not change. Indirect calls already resolve through `FindRawByAddressPtr` (a hash lookup,
+    `guest_abi/dispatch.h`), so the runtime registers 4,096 natives before `TranslatedFunctionRegistry::Finalize`.
+  - Each native is one instance of a template entry `ThunkEntry<I>`, so it knows its index without reading CTR or LR.
+  - Thunks are C++ only. Services and registries hand them out with a typed handler; scripts never see one.
+  - A call to a thunk nobody took is a fatal report naming the index, as an unknown address is today.
+- **F3. Luau.** Vendored as `runtime/third_party/luau`, beside `toml11` and `libco` (the runtime's third-party
+  folder, not the repository's `third_party/`, which holds aurora). Licence MIT.
+  - Pin the newest upstream release tag at the time of step 4, recording the tag and commit in
+    `runtime/third_party/luau/VERSION`.
+  - Only `Common`, `Ast`, `Compiler` and `VM` are built, as a static library from our own
+    `runtime/cmake/Luau.cmake`. No CLI, no tests, no `CodeGen` (JIT), so the NativePrebuilt and macOS paths need no
+    extra platform support. The JIT can come later behind a switch.
+- **F4. Budget by interrupt, not by instruction count.** Luau has no instruction-count hook. The budget uses
+  `lua_callbacks()->interrupt`, which runs at calls and loop back-edges, and checks elapsed time:
+  - a warning past 2 ms in one handler call (developer mode);
+  - stopped past 100 ms, after which the mod's scripts are disabled;
+  - the top-level chunk at load gets 2 s.
+
+  The numbers are starting values; the report shows per-handler maxima. There is no memory cap (section 11; the
+  user's rule: the runtime gives mods what they need), but each VM's allocation total is reported.
+- **F5. Errors disable the mod's scripts, not its files.** Every call from the hub into a VM is protected (pcall,
+  and no Luau error or C++ exception crosses into guest code or a fiber switch). On the first error or budget stop,
+  the mod's handlers become pass-throughs:
+  - a filter returns its input;
+  - a veto allows;
+  - a provider calls `vanilla()`;
+  - a list makes no edit;
+  - phased halves do nothing.
+
+  The chain shape stays frozen (design 9.3). The error goes to the log with a Luau traceback, to the report, and to
+  the Mods page row ("scripts stopped: <reason>"). An on-screen toast is not built in phase 3 (no toast system
+  exists in the runtime; searched `runtime/src`).
+- **F6. Script bindings are a separate, opt-in layer over the C++ points.** A point is visible to scripts only when
+  its group registers a script binding: name, kind, context fields (type, read-only or writable), value type and key
+  type. Bindings expose typed fields from guest state, never the `CpuContext` that phase-0 contexts still carry
+  (correction B3). `opga.api.has(name)` is true exactly for bound points and services. Points on `job` or `interrupt`
+  threads (design 9.7) cannot be bound.
+- **F7. Load-time rules.** Each mod's entry chunk runs inside `mods::Boot`, before `HookHub::Freeze`, so that is
+  when its subscriptions are made. Guest memory does not exist yet: guest-reading API calls at top level fail with
+  "not available while loading". `require` resolves only inside the mod's `scripts/` folder (read once at load).
+  There is no other file API in phase 3.
+- **F8. Capabilities.**
+  - A mod with `[scripts] entry` but without `capabilities.scripts = true` is in error (load rule in `mods::Resolve`),
+    so the Mods page never runs code it did not show.
+  - `opga.mem` (read and write of MEM1 and mod RAM, marked unstable) needs `memory_raw`; otherwise calling it raises
+    "capability memory_raw not declared".
+  - `save`, `input_host`, `settings_write` and `card_errors` parse, but their APIs come in later phases.
+    `opga.api.has` says false for them.
+- **F9. Developer reload is not in phase 3.** Design 10.2's `developer = true` reload is not in the 18.1 row; it
+  comes later and swaps handlers inside the frozen subscriptions.
+- **F10. Options are read live; there is no change event yet.**
+  - `options.toml` declares `[[option]]` rows with `key`, `type` (bool, int, choice, string), `label`,
+    `description`, `default`, and per type `min` / `max` / `step`, `choices = [{ value, label }]` or `max_length`.
+  - Values live in `Config.toml` `[mods.<id>]`.
+  - The Mods page writes them, and `opga.options.get` reads a mutex-guarded store the page updates, so a script
+    sees a change on its next call.
+  - A bad row is dropped with a warning; a stored value of the wrong type or out of range falls back to the default
+    with a warning.
+  - `options.changed` comes later.
+- **F11. The text service starts from the game's own glyphs.** Phase 3 generalizes the cheats menu's label builder
+  (`runtime/src/hle/opga/cheats_labels.*`: the 33-px menu font cut from group 0xB words in guest RAM) into
+  `mods/text_service.*`. Labels are C4 textures with texture records in mod RAM, served through `menu.texture`
+  keys. A string with a letter the font lacks is refused with an error that names the letters. The bundled font and
+  the dialogue styles (41-px lines, name plates; design 11.1) are not in phase 3: see open question 2.
+- **F12. Sound in phase 3 is ADX only, plus the pop fix.**
+  - Mods ship 16-bit PCM WAV at any rate, mono or stereo. The loader resamples to 48,000 Hz and encodes CRI ADX
+    encoding 3, 4-bit (vault references/afs), cached per set hash.
+  - Music (stereo) is appended to `oga_bgm.afs` (stream ids `0x8000 + index`); mono clips go to `eventeng.afs`
+    (`0xA000 + index`), the way the game plays one-channel clips through `80231A20` / `80231928` (vault
+    entities/main-dol-layout, LsStream).
+  - Cues (`content/sounds/*.toml`) give string ids to vanilla AFS entries, mod files, and vanilla MusyX game sound
+    ids.
+  - Not in phase 3, because nothing in phase 3 needs a MusyX macro or positional mode (design 11.2 "Fallback"):
+    FLAC and OGG input (open question 3), the MusyX mod bank writer, DSP-ADPCM encoding, the resident bank
+    (`sound.resident_bank`) and `treasure.voice_group`. They come with phase 6 (fighter voices).
+  - The MusyX deferred pop fix (`sound.pop_group`, 9.6.1) is a runtime-tier integrated change and is built here.
+- **F13. The mod heap's retry lives in the runtime tier.** `heap_watch.cpp` already holds the runtime-tier handler
+  of `802BC2C4` / `802BBEE4` (one per site, `HookHub::AttachRuntime`), and a retry runs the allocator twice, which no
+  hook kind may do. So the slot-14 retry joins that handler: the report part keeps `OPGA_HLE_HEAP_WATCH`, and the
+  retry is always on once slot 14 exists. The secret-attack leftover report (design 11.3) is deferred: no scripted
+  route reaches a secret attack.
+- **F14. List points for scripts edit; they do not add behaviour.** Scripts may remove and move entries of
+  `menu.top` and `menu.grand_battle` (phase 2 step 6 ids). Adding an entry there needs a mod screen (design 12.1)
+  and is refused ("adding entries comes with mod screens"). The one list a script may add to in phase 3 is
+  `menu.pause`: an item with a text-service label and an `on_select` callback (step 9). It is bounded by the eight
+  rows the adapter allows (`mods/points/menu.h`).
+
+## Steps
+
+Each step ends with:
+
+- a build (`build/all.ps1 build`);
+- ctest through `build/all.ps1` only;
+- the step's own check;
+- one commit;
+- one ledger point, verified by opga-verifier.
+
+Game runs use `OPGA_TEST_USER_DATA_DIR` roots under `build/mods-check-tmp/` and fresh test cards. They never use
+`build/native/UserData`, and nothing moves the dev memory card: `tools/cheats-check.mjs`, `m9-check.mjs` and
+`adventure-save-check.mjs` move it aside, so routes are ported into `tools/mods-check.mjs` instead of run through
+them. A card write is fine only inside the test root.
+
+Ghidra work is read-only in project `opga` (`.claude/ghidra-mcp/project.md`, through the ghidra-mcp agent), and
+results are filed in the vault by the step that finds them. Each step lists its questions as RQ. These are small
+per-step lookups, not a restart of the closed research loop (memory: mod research loop).
+
+### Step 1: mod RAM region and the runtime arena
+
+- `Memory::Config` (`runtime/src/memory.cpp`) gets `MODRAM_PHYS`, `MODRAM` and `MODRAM_UNCACHED` on the MEM1 backing
+  (`ClassifyBacking`). `guest_flat_memory.cpp` sizes the section from the highest region end (32 MiB).
+- Widen the helpers design 11.3 names to the mod-RAM windows:
+  - `CanonicalizeGxMainRamAddress` (`gx_guest_write.h`);
+  - `MixResolveRange` (`hle/audio/ax_internal.h`);
+  - the aurora write-tracking alias (`hle/gx/gx_guest_write_hooks.cpp`);
+  - `InRam` (`hle/opga/heap_watch.cpp`);
+  - also `milestones.cpp`'s `0x81800000` bound and `tables.cpp`'s schema check (which keeps MEM1 only).
+- `mods/mod_ram.h` / `.cpp`: the runtime arena of F1 (allocate, free, owner, report rows), and the pool fill with
+  `trap` words.
+- Move the cheats-menu and adventure-autosave blocks from ArenaLo (`system_bridge.cpp` 480-484) into the arena, so
+  ArenaLo is vanilla again (design 11.3: "the reserved block under ArenaLo is not needed").
+- Test switch `OPGA_TEST_MODRAM=1` (R6c redone): stage disc reads, CMPR / C4 / C8 textures, ARQ uploads and AI DMA
+  blocks through mod RAM.
+- Unit tests (`opga_mod_ram_tests`, named in design 11.3):
+  - aliasing at both ends of all three windows;
+  - one host range across `0x81800000`;
+  - `0x82000000` unmapped;
+  - arena allocate / free / merge / owner rows;
+  - the trap fill.
+- Game check (`tools/mods-check.mjs modram`):
+  - a 40 s run to the title with `OPGA_TEST_MODRAM=1` logs the staged counts with no mismatch, and the title capture
+    matches a run without it (pixel diff below the noise of phase 1's texture check);
+  - with no switch, the log shows ArenaLo at its vanilla value, and the "Saving" texture block's address in mod RAM
+    (the auto-save allocation is made at boot).
+- Shared vault (`@recomp`): the mod RAM mapping is a runtime pattern; record it on `projects/opga.md` and on the
+  matching runtime page.
+
+### Step 2: the thunk pool, and its first user: the mount fallback
+
+- `[thunks]` table (F2) in `sites.toml`; `Translator.Core/Sites` parses it; `check-sites` checks it against
+  `runtime/include/mods/thunks.h`.
+- `Thunks::Take(owner, name, handler)` returns a guest address; `Thunks::Freeze` registers the 4,096 entries in
+  `Sites::Freeze`. The report gets a "Thunks" section (index, address, owner, name).
+- First user (design 6.2, vault references/fsm "Boot headroom" / "Fallbacks"): wrap the mount `80252FB0` as
+  `vfs.mount` (A.17, runtime-internal). For the call it sets the alloc / free hook words `0x80356708` /
+  `0x8035670C` to two thunks on the step-1 arena, and clears them after.
+  - `archive_compose.cpp` E5 stops refusing a file count past heap 1's headroom when the fallback is on.
+  - The 300-level depth limit stays a refusal (a host walk is later).
+- RQ:
+  - the arguments and return of the two hook words as the mount calls them (size, alignment, what free gets);
+  - which blocks stay allocated after the mount (the list) and which it frees;
+  - whether `80252084` (the other reader) runs after boot.
+- Unit tests (`opga_thunk_tests`):
+  - index and address mapping;
+  - taking after the freeze is refused;
+  - an untaken thunk is fatal;
+  - the `[thunks]` parse and `check-sites` cross-check in the translator tests.
+- Game check:
+  - `archive-huge` adds 4,000 files (past the 3,762 refusal) and reaches the title;
+  - the log shows the mount's arena blocks and the thunk calls;
+  - a heap probe (`GetHeapInfo(1)`, R1e's method) after `PrjRoot::Create` gives the same heap-1 free size as a
+    vanilla run;
+  - `archive-many` (2,000 files) is unchanged.
+
+### Step 3: the mod heap (slot 14)
+
+- Build slot 14 at `0x81C00000` (F1) after the game creates slot 15 (`RunGameLoop` `8007F1C0`), stored at
+  `0x803E2F40` (vault entities/main-dol-layout, "Heap module and free paths").
+- Add the slot-14 retry to the runtime handler (F13): a 0 from slot 15, or from -1 while the current heap is 15, is
+  retried with 14. Slot 5 passes through, and a slot that was never created is reported and not retried.
+- `heap.mod_heap_reset`: a runtime-tier handler on `Mem::DestroyHeap` `802BC99C` rebuilds slot 14 as one free block
+  after slot 15 is destroyed.
+- RQ:
+  - Whether `InitializeSub` `802BCC58(slot, size)` takes its block through the alloc hook `r13-0x6EE4`. If it does,
+    the runtime calls it with a temporary hook that returns the mod-heap range, so slot 14 has the game's own layout.
+    Otherwise write the layout by hand (descriptor +0x00 first block, +0x08 handle table of 256, +0x18 size; block
+    header 0x20 bytes, slot at +0x18).
+  - The one-free-block layout `ResetHeap` `802BC88C` writes.
+  - A pad route that reaches `Main::SoftReset` `8007F3D0` (vault "Reset switch and memory-card probe";
+    `OPGA_TEST_RESET_OPEN` may already do it).
+- Unit tests (`opga_mod_heap_tests`, a fake guest heap): the descriptor and ring layout, the retry rule by slot,
+  rebuild after destroy.
+- Game check:
+  - `OPGA_TEST_HEAP_FAIL=<tag>` fails the first slot-15 request with that tag at boot;
+  - the log shows "heap: <tag> 0x… bytes from the mod heap (slot 14)", and the game reaches the main menu;
+  - a slot-14 walk at the next scene change finds the block freed by the game's own path;
+  - if RQ finds a reset route, after a soft reset slot 14 is one free block again;
+  - otherwise the rebuild is covered by the unit test only, and the as-built note says so.
+
+### Step 4: Luau and the script host
+
+- Vendor Luau (F3): `runtime/third_party/luau/` with `LICENSE.txt`, `VERSION` and a README naming what is built.
+  Add `runtime/cmake/Luau.cmake`, linked by `RuntimeLibrary.cmake` and the tests.
+- Find where the runtime's third-party code is fingerprinted and shipped (the "own package fingerprint" of
+  `RuntimeFingerprint.cmake`, the launcher's local build, NativePrebuilt) and add Luau there. Add its licence to the
+  installer's third-party notices.
+- `mods/script_host.h` / `.cpp`:
+  - one `lua_State` per mod;
+  - sandbox: base, `string`, `table`, `math`, `bit32`, `utf8`, `coroutine`; no `io`, `os` (except `os.clock`),
+    `debug` (except `traceback`), `loadstring`, `getfenv` / `setfenv`, or bytecode loading; `luaL_sandbox` after
+    setup;
+  - `require` (F7), the budget (F4), errors (F5), capabilities (F8).
+- `mods::Boot`: compile and run each on-mod's entry in load order, after the bundled mods subscribe and before the
+  freeze.
+- The report gets a "Scripts" section: entry, modules, VM memory, subscriptions, errors with file:line.
+  `--mods-check` runs this too, so script errors fail it.
+- Fixtures (`runtime/tests/mods/scripts-*`):
+  - a good script;
+  - a syntax error;
+  - an error at load;
+  - access to `io` / `os.execute` / `loadstring`;
+  - `require` outside `scripts/`;
+  - `opga.mem` without `memory_raw`;
+  - an endless top-level loop;
+  - `[scripts]` without `capabilities.scripts`.
+- Unit tests (`opga_script_host_tests`): each fixture's outcome; the sandbox globals; the budget stop; the pass-through
+  after an error; two VMs isolated.
+- Checks:
+  - headless `scripts` cases in `tools/mods-check.mjs` and `tools/cli-check.mjs` (exit codes, report rows);
+  - a game run with the good fixture reaches the title, with its load line in the log.
+
+### Step 5: the script API core
+
+- `opga.log` (levels; lines `[mod:<id>] ...`), `opga.api.has`, and `opga.api.version`.
+- `opga.hook.event / filter / veto / provide / list` over the bindings of F6. `provide` passes `vanilla` and takes
+  `{ override = true }`; `filter` takes `{ priority = n }`.
+- `opga.mem` behind `memory_raw` (F8).
+- A new `frame` event (A.1) and its action queue (design 10.4: actions queued to the next frame run there).
+  - RQ: the function `8007F1C0` calls exactly once per loop pass on the game fiber. Begin frame `8025A544` is the
+    candidate; the update pass `80258F6C` can run twice when VBlanks were missed (vault entities/menu-framework).
+- Bindings for the points that exist and are safe to expose:
+  - `scene.change`, with context `from`, `to`, `branch`;
+  - `scene.result`, a phased filter with a writable `result`.
+
+  The binding layer (`mods/script_bindings.*`) turns schema-typed context fields into Luau values; the per-group
+  binding tables live in `points/<group>.cpp`.
+- The thread check: a VM call off the game fiber is a fatal report.
+- Unit tests (`opga_script_api_tests`, with the test hub of `mod_points_tests.cpp`):
+  - each kind from Luau, combined with a C++ bundled subscriber in tier order;
+  - provider `vanilla()` and override reporting;
+  - list edits and their report lines;
+  - writable vs read-only fields;
+  - `opga.api.has` for bound and unbound names.
+- Game check (fresh card to the title):
+  - `script-scenes` logs every `scene.change` and a `frame` count once a second;
+  - `script-broken` errors on its third `scene.change` call: one traceback, then silence, the Mods page row and the
+    report say "scripts stopped", and the game reaches the title;
+  - `script-slow` busy-loops in one `frame` call and is stopped at the 100 ms limit, with the same outcome.
+
+### Step 6: options
+
+- `mods/options.h` / `.cpp`: parse `options.toml` (F10), the live store, and `opga.options.get(key)`.
+- `RuntimeConfigFile` writes int and quoted string values under `[mods.<id>]`.
+- The Mods page (`runtime/src/mods_page.cpp`) draws each user mod's options under its row: checkbox, slider or
+  `InputInt`, combo, `InputText`. They are disabled while the mod is off, and each control is a test item. The report
+  lists the options and their values.
+- Unit tests (`opga_mod_options_tests`): every type, refusals, stored-value fallback, the store across a write.
+- Checks:
+  - `tools/mods-check.mjs page` drives the four controls of a fixture with `OPGA_INPUT_SCRIPT` and checks
+    `Config.toml`;
+  - a game run of the same fixture logs `opga.options.get` at each `scene.change`, and shows the value changed
+    through the page during the run;
+  - `--mods-check` reports a bad option row as a warning.
+
+### Step 7: menu lists for scripts
+
+- Bind `menu.top` and `menu.grand_battle` (phase 2 step 6) for scripts: entries by their stable ids, with remove
+  and move; add is refused (F14).
+- Bind the phase-0 `menu.top.mode` (read-only use).
+- Unit tests: script list edits combined with `content/remove.toml` (the runtime-tier subscriber of phase 2) in tier
+  order; the refused add.
+- Game check (fresh card, the main-menu route of phase 2 step 6):
+  - a script moves Options above Grand Battle and removes Card Collection;
+  - a screenshot shows the order, the cursor skips nothing that is visible, and record +0x15D8 is unchanged;
+  - with the mod off, the vanilla list shows.
+
+### Step 8: a battle route and the battle, AI and stage-music points
+
+- **Route first.** Port the Versus route of `tools/cheats-check.mjs` (`ROUTE`) into `tools/mods-check.mjs` on a test
+  root.
+  - Phase 2 step 5 found that route ending in Grand Adventure on the check's fresh card. A likely cause
+    ^[inferred] is the bundled `quick-start` (on by default in a fresh `Config.toml`, 17.4 item 9) shifting the
+    timings against `m9-check.mjs`'s dev configuration. Try `--disable-mod quick-start` and re-time.
+  - Signal: the `[AI] P2 cpu level` line (`80035F48`) and `OPGA_TRACE_BATTLE` clock lines.
+  - If no route reaches a Versus fight, use the first Grand Adventure battle (the phase 2 step 4 route plus A presses)
+    and say so in the as-built note.
+- **Points** (A.8, A.12, A.13), with sites and bindings:
+  - `battle.damage`: phased; writable `amount`; fields `player`, `max_hp`, `hp_taken`;
+  - `battle.tick`, and `battle.clock` (phased, writable clock);
+  - new: `battle.start` / `battle.round_start` / `battle.ko` / `battle.end` (stage HandleEvent 5 / 6, vault
+    entities/battle-flow-and-hud);
+  - `ai.level` (filter: `8001F6B4`, `80035F48`);
+  - `stage.music` (filter: `8004E428`), which takes a track number; cues come in step 10.
+- RQ:
+  - the sites and arguments of `battle.start`, `round_start`, `ko` and `end`;
+  - what `80035F48` and `8001F6B4` take and return (the level 0-3 and its source);
+  - where `8004E428` hands the chosen track on (a call or a stored word), so the filter changes the track the game
+    plays and not a copy.
+- Unit tests: each binding's fields against a fake guest, phased writes, the AI level range.
+- Game check (one battle run):
+  - `battle-script` halves all damage to P1 (P1's HP-taken trace against a run without it);
+  - it sets the CPU level to 3 (the `[AI] ... cpu level 3` line);
+  - it returns `bgm_tours` (0x80BF) for the stage music (AX trace: slot 0 plays file 0x80BF);
+  - it logs `battle.start` / `round_start` / `ko` or `end` once each;
+  - with the mod off, the vanilla values show.
+
+### Step 9: the text service and a scripted pause item
+
+- `mods/text_service.*` (F11): the cheats-menu builder generalized.
+  - `lang/<language>.toml` is read (English only).
+  - `opga.text.get(key)` returns the string; `opga.text.label(text_or_key)` returns a picture handle, served through
+    `menu.texture`, with keys from a range the service owns. Textures and records go in the step-1 arena.
+  - RQ: the record fields the pause draw path reads (record 0x18 bytes, `TexObj::AttachHeader` `802CC5F4`, vault
+    references/menu-texture-groups), and that group-0xB keys past the group's count are safe through the provider
+    (the cheats menu already uses 0xB:0x100-0x105).
+- Port `cheats-menu` onto the service; its labels must come out byte-identical.
+- Bind `menu.pause` (list, F14) with an add that takes `{ label = handle, on_select = fn }`; the selection comes
+  through `menu.pause.input`.
+- Unit tests (`opga_text_service_tests`): cheats labels equal before and after the port; a label with a missing
+  letter is refused, naming the letter; `lang` lookup and fallback.
+- Game check (step 8's battle route):
+  - `pause-item` adds "MOD TEST", and the pause menu screenshot shows it under the vanilla items and Cheats;
+  - A on it logs the callback once;
+  - the cheats item still toggles Infinite HP (its log line);
+  - with the mod off, the vanilla pause menu and Cheats show.
+
+### Step 10: the sound service and the MusyX pop fix
+
+- `mods/sound_service.*` (F12):
+  - read WAV; resample to 48,000 Hz;
+  - encode ADX encoding 3 with a vanilla-shaped header;
+  - cache `Cache/mods/<set-hash>/sounds/<mod>/<name>.adx` with a stamp;
+  - append through the phase-2 AFS composer (`afs_writer.cpp`, a cache range).
+- Cues: `content/sounds/*.toml` (`<mod>:<name>` ids → AFS entry or game sound id). The report gets a "Sounds"
+  section (cue, source, archive, index, stream id).
+- `opga.sound.play(cue)`: an action queued to `frame`. It calls `Sound::Play` `80231A20` for clips and MusyX ids,
+  and `LsStream::Play` `80232FC0` with 2 channels for music. Busy slots return false and are logged (`80232FC0`
+  returns 0 when no slot is free).
+- `stage.music` and `opga.sound` accept cue ids.
+- RQ:
+  - the arguments of `80231A20` / `80231928` / `80232FC0` and whether one may be called from the `frame` point;
+  - the ADX header fields CRI checks: version, loop data, highpass cutoff (vault references/afs, filed there).
+- **Pop fix** (`hle/opga/sound_pop.cpp`, runtime tier on a new `wrap` row `80231520`, `OPGA_HLE_SOUND_POP`):
+  - the handler snapshots the deferred lists `0x80369818` / `0x803697D8` (count `0x803F84D4`) and runs the layer
+    below it;
+  - for each deferred word that was drained, it clears its FX base itself (u16 `0x80369900[word >> 23] = 0xFFFF`,
+    as `ClearFxBase` `80232730`), since the drain cleared the caller's (vault references/musyx-banks, "Push, pop and
+    the resource table").
+  - The shared vault page `synthesis/shared-hle-runtime.md` has no MusyX pop row (read 2026-12-31). This is
+    Ganbarion library code, not SDK HLE. Add an OPGA row to the fix matrix, with the Wii Ganbarion games as
+    candidates only.
+- Unit tests (`opga_sound_service_tests`):
+  - WAV parse;
+  - resampler;
+  - ADX encode, then decode with the test's own decoder: SNR above a threshold set from a vanilla entry decoded and
+    re-encoded;
+  - the cue parse;
+  - the pop fix on a fake stack (push A, push B, pop A deferred, pop B drains A: A's FX base is 0xFFFF with the fix,
+    kept without).
+- Game checks:
+  - `sound-menu`: a script plays a mod cue (a 1 s mono WAV) at the main menu; log "[mods] eventeng.afs:#1409 ... from
+    sound-menu" and the AX trace's voice start;
+  - `sound-battle` (step 8 route): `stage.music` returns a mod music cue, and the appended `oga_bgm.afs` entry plays
+    on slot 0;
+  - pop fix: `OPGA_TRACE_SOUND_GROUPS=1` logs push, pop, defer and drain on the battle and Grand Adventure routes. If
+    no vanilla route defers ^[inferred: stage and fighter releases follow the push order], the run shows the handler
+    changed nothing, and the out-of-order release stays the 18.2 check for phase 6 (mod fighter banks).
+
+### Step 11: docs
+
+- `docs/mod-system-design.md`:
+  - 17.7 "Phase 3 as built": F1-F14 and what changed while building;
+  - pointers from 9.1, 9.5, 10.1-10.4, 11.1-11.4, A.17-A.19 and 18.1;
+  - A.19 gains the script-bound points.
+- README, STATUS and CONTRIBUTING: scripting, `options.toml`, `lang/`, `content/sounds/`, the new checks and
+  switches.
+- A short modder guide (`docs/modding-scripts.md`): the API surface as built, with the fixtures as examples.
+- Shared vault `@recomp`:
+  - a phase 3 entry on `projects/opga.md`;
+  - the mod RAM mapping, the thunk pool via the dispatch registry, the Luau embedding (sandbox, budget, error
+    isolation) and the pop-fix row, on their pages;
+  - then `obsidian-wiki memory sync --vault @recomp`.
+- OPGA vault: each step files its game facts (RQ answers, ADX header rules, routes) when it finds them, and step 11
+  checks that `index.md`, `log.md` and `hot.md` were synced.
+
+## Decisions taken (2026-12-31)
+
+The draft asked six questions. They were settled with the draft's recommendations; any of them can be reopened later:
+
+1. **Battle route.** Try a Versus route on a fresh test card first (with quick-start off). If none works, the first
+   Grand Adventure battle serves the battle checks.
+2. **Font.** No bundled rasterizer or font in phase 3: labels use the game's glyphs. A font comes with dialogue (phase 7).
+3. **Audio input.** WAV only in phase 3; FLAC / OGG later.
+4. **MusyX mod banks.** The bank writer, DSP-ADPCM, `sound.resident_bank` and `treasure.voice_group` move to phase 6.
+5. **Errors.** Script errors show on the Mods page, in the log and in the report; no on-screen toast in phase 3.
+6. **Luau JIT.** Interpreter only; revisit when per-frame hook costs are measured (design 19).
+
+Also deferred with the draft's reasons: design 10.2's developer reload (F9), an `options.changed` event (F10), and the
+secret-attack leftover report (no scripted route reaches a secret attack).
