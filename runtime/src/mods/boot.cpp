@@ -22,6 +22,7 @@
 #include "mods/script_host.h"
 #include "mods/sites.h"
 #include "mods/sites_backend.h"
+#include "mods/text_service.h"
 #include "mods/tables.h"
 #include "mods/thunks.h"
 #include "fiber_manager.h"
@@ -208,7 +209,16 @@ void Boot(const BootOptions& options) {
     for (const PlannedMod* mod : result.Ordered()) HookHub::RegisterOwner(mod->id, Tier::User);
     // The options before the scripts, so an entry chunk can read them (opga.options.get at top level, phase 3 step 5).
     LoadOptions(result, options.configFile);
+    // Phase 3 step 9 (mods/text_service.h): each folder mod's lang/ strings, before the scripts (opga.text.get at top
+    // level), then the service's menu.texture providers when a picture exists or a script runs.
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind == FoundMod::Kind::Folder) text::LoadLanguages(mod->id, mod->path, result.plan.report);
+    }
     LoadScripts(result);
+    bool scriptsRunning = false;
+    for (scripts::Vm* vm : scripts::Live().All()) scriptsRunning = scriptsRunning || !vm->Stopped();
+    text::Arm(scriptsRunning);
+    text::SetModRamListener([] { RecordModRam(); });
     // Phase 2 step 6: content/remove.toml of the mods that are on, given to the menu lists before the freeze.
     std::vector<content::RemoveRequest> removes;
     for (const PlannedMod* mod : result.Ordered()) {

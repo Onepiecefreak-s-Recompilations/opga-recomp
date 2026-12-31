@@ -10,15 +10,16 @@
 // battle.
 //
 // Guest memory: a block of the runtime arena in mod RAM (cheats_menu.h, mods/mod_ram.h), taken at subscribe, laid out
-// as BP-001's data: flags, selector x offset, selector table, message records, TPL image entries / headers, the
-// shared palette and the C4 label textures. The labels are made from the game's own menu-font words in RAM the
-// first time the pause menu is built (hle/opga/cheats_labels.cpp), so no game art is shipped.
+// as BP-001's data: flags, selector x offset, selector table. The 11 labels are pictures of the text service
+// (mods/text_service.h; phase 3 step 9), asked for at subscribe and drawn from the game's own menu-font words in RAM
+// the first time the pause menu is built, so no game art is shipped; their records and textures are the service's
+// arena blocks (owner cheats-menu). The service's builder is this mod's old one (hle/opga/cheats_labels.cpp until
+// step 9), moved unchanged, so the labels are the same bytes (opga_text_service_tests, mods-check pause-item).
 //
 // Hook points: menu.texture (provider of the labels 0xB:0x100-0x105), menu.pause (list: item 8), menu.pause.input,
 // menu.pause.selector, battle.tick, battle.damage, fighter.hit_reaction, battle.hit_result, battle.clock.
 #include "cheats_menu.h"
 
-#include "hle/opga/cheats_labels.h"
 #include "hle/opga/guest_call.h"
 #include "memory.h"
 #include "mods/bundled.h"
@@ -26,9 +27,12 @@
 #include "mods/points/battle.h"
 #include "mods/points/fighter.h"
 #include "mods/points/menu.h"
+#include "mods/text_service.h"
 #include "runtime_log.h"
 
+#include <algorithm>
 #include <array>
+#include <optional>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -42,9 +46,9 @@ namespace battle = mods::points::battle;
 namespace fighter = mods::points::fighter;
 namespace menu = mods::points::menu;
 
-using CheatsLabels::kHeight;
+namespace text = mods::text;
 
-// "time" in lower case: the game's menu-font words have no capital T (cheats_labels.cpp SourceWords).
+// "time" in lower case: the game's menu-font words have no capital T (text::font::SourceWords).
 constexpr const char* kCheats[] = {"Infinite HP", "Infinite Gauge", "No Knockdown", "Always Defense Break", "Infinite time"};
 constexpr uint32_t kCheatCount = 5;
 constexpr uint32_t kLabelCount = 1 + 2 * kCheatCount;  // 0 "Cheats", 1 + 2i "<cheat i>: Off", 2 + 2i "...: On"
@@ -55,7 +59,6 @@ constexpr uint32_t kMsgCheats = 0x100;      // our records: 0x100 "Cheats", 0x10
 constexpr uint32_t kItemCheats = 8;         // pause item type 8 (the unused "Vibration" slot, no case in the dispatch)
 constexpr uint32_t kItemLabelTable = 0x803118B8;  // u16 message per item type (main.dol data)
 constexpr uint32_t kActionFirst = 0x10;     // selector action 0x10 + i toggles cheat i
-constexpr uint32_t kMessageGroups = 0x803E3248;   // *(*(kMessageGroups + 4 * group)) + index * 0x18 = record
 constexpr uint32_t kFighters = 0x803F7E18;  // fighter i = *(kFighters + 4i) (r13-0x7F88)
 constexpr uint32_t kPads = 0x80392430;      // per player, stride 0x34: +8 trigger (0x8000 A, 0x40 START, 0x10000 B), +0x10 repeat
 
@@ -64,12 +67,8 @@ constexpr uint32_t kOffFlags = 0x0;
 constexpr uint32_t kOffXOffset = 0x8;
 constexpr uint32_t kOffTable = 0xC;
 static_assert(kCheatCount <= kOffXOffset - kOffFlags, "one flag byte per cheat");
-constexpr uint32_t kOffRecords = kOffTable + kCheatCount * 12;
-constexpr uint32_t kOffImageEntries = kOffRecords + kLabelCount * 0x18;
-constexpr uint32_t kOffTexHeaders = kOffImageEntries + kLabelCount * 8;
-constexpr uint32_t kOffPalHeader = kOffTexHeaders + kLabelCount * 0x24;
-constexpr uint32_t kOffPalette = (kOffPalHeader + 0xC + 31) & ~31u;
-constexpr uint32_t kOffTextures = kOffPalette + 32;
+static_assert(kOffTable + kCheatCount * 12 <= CheatsMenu::kBlockSize, "the block holds the selector table");
+static_assert(kMsgCheats + kCheatCount <= static_cast<uint32_t>(text::kCheatsLast), "the keys stay in cheats-menu's range");
 
 uint32_t Block(uint32_t offset) { return CheatsMenu::BlockBase() + offset; }
 bool Flag(uint32_t cheat) { return Memory::Read8(Block(kOffFlags + cheat)) != 0; }
@@ -83,83 +82,26 @@ void Note(uint32_t cheat, const char* what) {
 // 0 nothing yet, 1 ready, -1 the labels could not be made (the item stays out of the menu).
 int g_state = 0;
 
-uint32_t MenuRecord(uint32_t index) {
-    const uint32_t table = Memory::Read32(kMessageGroups + 4 * kGroupMenu);
-    if (table == 0) return 0;
-    const uint32_t records = Memory::Read32(table);
-    return records ? records + index * 0x18 : 0;
-}
-
-// One word of the game's pause font: record -> image entry {image header, palette header}; C4, 33 px high.
-bool ReadWord(uint32_t message, const char* text, CheatsLabels::SourceWord& out) {
-    const uint32_t record = MenuRecord(message);
-    if (!record) return false;
-    const uint32_t entry = Memory::Read32(record);
-    if (!entry) return false;
-    const uint32_t header = Memory::Read32(entry), palette = Memory::Read32(entry + 4);
-    if (!header || !palette) return false;
-    const int h = Memory::Read16(header), w = Memory::Read16(header + 2);
-    const uint32_t format = Memory::Read32(header + 4), data = Memory::Read32(header + 8);
-    if (h != kHeight || w <= 0 || w > 1024 || format != 8 || !data) return false;
-    out.text = text;
-    out.width = w;
-    out.indices.assign(static_cast<size_t>(w) * h, 0);
-    const int tw = (w + 7) / 8, th = (h + 7) / 8;
-    uint32_t p = data;
-    for (int ty = 0; ty < th; ++ty)
-        for (int tx = 0; tx < tw; ++tx)
-            for (int y = 0; y < 8; ++y)
-                for (int x = 0; x < 8; x += 2) {
-                    const uint8_t b = Memory::Read8(p++);
-                    const int X = tx * 8 + x, Y = ty * 8 + y;
-                    if (Y < h) {
-                        if (X < w) out.indices[Y * w + X] = b >> 4;
-                        if (X + 1 < w) out.indices[Y * w + X + 1] = b & 15;
-                    }
-                }
-    const uint32_t entries = Memory::Read16(palette), paletteData = Memory::Read32(palette + 8);
-    if (entries < 16 || !paletteData) return false;
-    out.palette.clear();
-    for (uint32_t k = 0; k < 16; ++k) out.palette.push_back(Memory::Read16(paletteData + 2 * k));
-    return true;
-}
-
-void WriteBytes(uint32_t address, const std::vector<uint8_t>& bytes) {
-    for (size_t i = 0; i < bytes.size(); ++i) Memory::Write8(address + static_cast<uint32_t>(i), bytes[i]);
-}
+// The text service's pictures of the labels, asked for at subscribe: 0 "Cheats", 1 + 2i "<cheat i>: Off", 2 + 2i ": On".
+uint32_t g_pictures[kLabelCount] = {};
+bool g_picturesOk = false;
 
 // Builds the block once, the first time the pause menu is built (the font words are in RAM then).
 bool EnsureReady() {
     if (g_state != 0) return g_state > 0;
-    std::vector<CheatsLabels::SourceWord> words;
-    for (const auto& spec : CheatsLabels::SourceWords()) {
-        CheatsLabels::SourceWord word;
-        if (ReadWord(spec.message, spec.text, word)) words.push_back(std::move(word));
+    if (!g_picturesOk) {
+        g_state = -1;
+        return false;
     }
-    if (words.empty()) return false;  // the menu font is not loaded yet: try again next time
-    const CheatsLabels::Builder builder(words);
-    std::vector<std::string> texts{"Cheats"};
-    for (const char* name : kCheats) {
-        texts.push_back(std::string(name) + ": Off");
-        texts.push_back(std::string(name) + ": On");
-    }
-    std::vector<CheatsLabels::Label> labels;
-    uint32_t end = kOffTextures;
-    for (const auto& text : texts) {
-        auto label = builder.Render(text);
-        if (!label) {
-            RT_LOG(RT_TAG_HLE) << "cheats_menu: no glyph for \"" << text << "\" in the game's menu font ("
-                               << words.size() << " words read); the Cheats item stays out" << std::endl;
-            g_state = -1;
-            return false;
-        }
-        end = (end + 31) & ~31u;
-        end += static_cast<uint32_t>(label->c4.size());
-        labels.push_back(std::move(*label));
-    }
-    if (end > CheatsMenu::kBlockSize) {
-        RT_LOG(RT_TAG_HLE) << "cheats_menu: labels need 0x" << std::hex << end << " bytes, the block has 0x"
-                           << CheatsMenu::kBlockSize << std::dec << "; the Cheats item stays out" << std::endl;
+    uint32_t records[kLabelCount] = {};
+    for (uint32_t i = 0; i < kLabelCount; ++i) {
+        records[i] = text::Record(g_pictures[i]);
+        if (records[i] != 0) continue;
+        if (text::FontWords() == 0) return false;  // the menu font is not loaded yet: try again next time
+        const std::optional<text::Picture> picture = text::Find(g_pictures[i]);
+        RT_LOG(RT_TAG_HLE) << "cheats_menu: no glyph for \"" << (picture ? picture->text : std::string("?"))
+                           << "\" in the game's menu font (" << text::FontWords() << " words read); the Cheats item stays out"
+                           << std::endl;
         g_state = -1;
         return false;
     }
@@ -175,48 +117,20 @@ bool EnsureReady() {
         Memory::Write32(Block(kOffTable + i * 12 + 4), (kMsgCheats + 1 + i) << 16);
         Memory::Write32(Block(kOffTable + i * 12 + 8), 1);
     }
-    // shared palette: TPL CLUT header {u16 entries, u8 unpacked, pad, u32 format RGB5A3, u32 data}
-    Memory::Write16(Block(kOffPalHeader), 16);
-    Memory::Write8(Block(kOffPalHeader + 2), 1);
-    Memory::Write8(Block(kOffPalHeader + 3), 0);
-    Memory::Write32(Block(kOffPalHeader + 4), 2);
-    Memory::Write32(Block(kOffPalHeader + 8), Block(kOffPalette));
-    const auto& palette = CheatsLabels::Palette();
-    for (uint32_t k = 0; k < 16; ++k) Memory::Write16(Block(kOffPalette + 2 * k), palette[k]);
-    uint32_t at = kOffTextures;
-    for (uint32_t i = 0; i < kLabelCount; ++i) {
-        at = (at + 31) & ~31u;
-        const auto& label = labels[i];
-        const uint32_t header = Block(kOffTexHeaders + i * 0x24), entry = Block(kOffImageEntries + i * 8);
-        const uint32_t record = Block(kOffRecords + i * 0x18);
-        for (uint32_t k = 0; k < 0x24; k += 4) Memory::Write32(header + k, 0);
-        // TPL image header like the game's own message textures: C4, clamp, linear, unpacked
-        Memory::Write16(header, kHeight);
-        Memory::Write16(header + 2, static_cast<uint16_t>(label.width));
-        Memory::Write32(header + 4, 8);
-        Memory::Write32(header + 8, Block(at));
-        Memory::Write32(header + 0x14, 1);
-        Memory::Write32(header + 0x18, 1);
-        Memory::Write32(header + 0x20, 1);
-        Memory::Write32(entry, header);
-        Memory::Write32(entry + 4, Block(kOffPalHeader));
-        // message record {image entry, TPL base (0: not the owner), 0, u32 format 8, u16 W, u16 H, 0}
-        for (uint32_t k = 0; k < 0x18; k += 4) Memory::Write32(record + k, 0);
-        Memory::Write32(record, entry);
-        Memory::Write32(record + 0xC, 8);
-        Memory::Write16(record + 0x10, static_cast<uint16_t>(label.width));
-        Memory::Write16(record + 0x12, kHeight);
-        WriteBytes(Block(at), label.c4);
-        at += static_cast<uint32_t>(label.c4.size());
-    }
     // The flags start off; the block is outside every game heap, so they keep their value from battle to battle.
     for (uint32_t i = kOffFlags; i < kOffXOffset; ++i) Memory::Write8(Block(i), 0);
     // pause item type 8 shows "Cheats" (main.dol's label for it is message 0x56 "Vibration")
     Memory::Write16(kItemLabelTable + 2 * kItemCheats, kMsgCheats);
     g_state = 1;
-    RT_LOG(RT_TAG_HLE) << "cheats_menu: " << kLabelCount << " labels made from " << words.size()
-                       << " words of the game's menu font; block 0x" << std::hex << CheatsMenu::BlockBase()
-                       << "-0x" << Block(at) << std::dec << std::endl;
+    uint32_t low = records[0], high = records[0];
+    for (const uint32_t record : records) {
+        low = std::min(low, record);
+        high = std::max(high, record);
+    }
+    RT_LOG(RT_TAG_HLE) << "cheats_menu: " << kLabelCount << " labels made from " << text::FontWords()
+                       << " words of the game's menu font (text service pictures 0x" << std::hex << g_pictures[0]
+                       << "-0x" << g_pictures[kLabelCount - 1] << ", records 0x" << low << "-0x" << high << "); block 0x"
+                       << CheatsMenu::BlockBase() << std::dec << std::endl;
     return true;
 }
 
@@ -231,7 +145,8 @@ uint32_t ProvideLabel(menu::Texture& lookup, const menu::TexturePoint::Vanilla& 
         const uint32_t cheat = static_cast<uint32_t>(lookup.index) - kMsgCheats - 1;
         label = 1 + 2 * cheat + (Flag(cheat) ? 1 : 0);
     }
-    return Block(kOffRecords + label * 0x18);
+    const uint32_t record = text::Record(g_pictures[label]);
+    return record != 0 ? record : vanilla(lookup);
 }
 
 // (2) menu.pause, PauseMenu::BuildItemList 8015F70C(work): item 8 (Cheats) after the mode's items. The group's
@@ -489,8 +404,25 @@ void AfterClock(battle::Clock&) {
 
 void Subscribe(mods::OwnerId owner) {
     // The block (flags, selector table, labels) in the runtime arena; without it the item stays out.
-    const uint32_t block = mods::modram::Allocate(CheatsMenu::kBlockSize, "cheats-menu", "flags, selector table, labels");
+    const uint32_t block = mods::modram::Allocate(CheatsMenu::kBlockSize, "cheats-menu", "flags, selector table");
     if (block == 0) return;
+    // The labels: pictures of the text service (drawn when the pause menu is first built).
+    std::vector<std::string> texts{"Cheats"};
+    for (const char* name : kCheats) {
+        texts.push_back(std::string(name) + ": Off");
+        texts.push_back(std::string(name) + ": On");
+    }
+    g_picturesOk = true;
+    for (uint32_t i = 0; i < kLabelCount; ++i) {
+        std::string why;
+        const std::optional<uint32_t> picture = text::Label("cheats-menu", texts[i], &why);
+        if (!picture) {
+            RT_LOG(RT_TAG_HLE) << "cheats_menu: label \"" << texts[i] << "\" refused: " << why << std::endl;
+            g_picturesOk = false;
+            break;
+        }
+        g_pictures[i] = *picture;
+    }
     CheatsMenu::BlockAddress().store(block, std::memory_order_relaxed);
     CheatsMenu::ModOn().store(true, std::memory_order_relaxed);
     for (uint32_t index = kMsgCheats; index <= kMsgCheats + kCheatCount; ++index) {

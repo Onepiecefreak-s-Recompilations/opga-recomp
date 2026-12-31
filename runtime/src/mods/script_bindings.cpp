@@ -13,6 +13,11 @@ std::vector<std::unique_ptr<Binding>>& BindingRegistry() {
     return registry;
 }
 
+CallbackRunner& BindingCallbackRunner() {
+    static CallbackRunner runner;
+    return runner;
+}
+
 }  // namespace
 
 const char* ValueTypeName(ValueType type) {
@@ -99,6 +104,13 @@ std::vector<const Binding*> All() {
     std::vector<const Binding*> all;
     for (const auto& binding : BindingRegistry()) all.push_back(binding.get());
     return all;
+}
+
+void SetCallbackRunner(CallbackRunner runner) { BindingCallbackRunner() = std::move(runner); }
+
+bool RunCallback(int64_t callback, const std::string& what) {
+    const CallbackRunner& runner = BindingCallbackRunner();
+    return runner ? runner(callback, what) : false;
 }
 
 void detail::ResetBindingsForTesting() { BindingRegistry().clear(); }

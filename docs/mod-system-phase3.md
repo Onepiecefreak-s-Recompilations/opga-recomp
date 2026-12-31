@@ -1016,6 +1016,118 @@ tests `runtime/tests/script_api_tests.cpp` `BattleBindings`, `tests/mod_points_h
   - the cheats item still toggles Infinite HP (its log line);
   - with the mod off, the vanilla pause menu and Cheats show.
 
+As built (`runtime/include/mods/text_service.h`, `src/mods/text_service.cpp`, `src/mods/text_points.cpp`,
+`src/mods/points/menu.{h,cpp}`, `src/mods/points/battle.{h,cpp}`, `include/mods/script_bindings.h`,
+`src/mods/script_bindings.cpp`, `include/mods/script_api.h`, `src/mods/script_api.cpp`, `src/mods/boot.cpp`,
+`src/mods/bundled/cheats-menu.cpp`, `include/cheats_menu.h`; removed `src/hle/opga/cheats_labels.{h,cpp}`; tests
+`runtime/tests/text_service_tests.cpp` with the reference copy `tests/cheats_labels_v1.{h,cpp}`, `script_api_tests.cpp`
+`PauseItems`; fixture `runtime/tests/mods/pause-item`; checks `tools/mods-check.mjs`):
+
+- **The service** (`mods::text`, F11).
+  - The label builder is the cheats menu's, moved into `text::font` without a change (`Builder`, `SourceWords`,
+    `Palette`; `GlyphWidth` added). `font::ReadWord` (the guest read of one word) and `GameRecord(group, index)` (the
+    group table `0x803E3248` read directly, not through `TexMan::Get`) moved with it.
+  - **Strings.** `lang/<code>.toml` of every folder mod that is on is read in `mods::Boot` before the scripts (so a
+    top-level `opga.text.get` works): flat keys, or tables joined with `.`. A value that is not a string is a warning; a
+    file that is not TOML is a report error with no strings; each file read is a note (`lang/en.toml: 1 strings`).
+    `Get(mod, key)` looks in the current language (`Language()`, `"en"`), then English, else nil.
+  - **Pictures.** `Label(owner, text)` checks the text against the font's letters (`font::Letters()`: the 28 source
+    words' letters plus the drawn `w`, `K`, `B`, `:`, which is `':ABCDEFGHIJKMNOPRSUVYabcdefghiklmnoprstuwy`), at most
+    48 bytes, not empty, and caches by (owner, text). A missing letter is refused naming each once (`the game's menu
+    font has no 'T', 'x' (in "Debug Text")`; a byte outside ASCII as `0xC3`). The picture id is its key's index.
+  - `Record(picture)` renders on first use: it reads the 28 words once group 0xB holds them (0 before, so callers try
+    again), renders, and takes an arena block owned by the picture's owner (`text: "<text>"`): record +0, image entry
+    +0x18, TPL image header +0x20, texels +0x60. The 16-word palette is one shared block of `runtime:text`. A game font
+    that lacks a letter (a word that did not read) is logged once and the picture is not drawn. Each new block calls the
+    boot's listener (`mods::RecordModRam`), so the report's "Mod RAM" section shows the text blocks.
+  - **The record** (RQ, Ghidra `opga`, read-only, the research report): `PauseMenu::Draw` `801605B0` reads record +0
+    (the image entry), +0x10 / +0x12 (`DrawSpriteImage` `80157360`) and the tag +0x14 (`DrawPrim::SetupState`
+    `802DDE70`; 1 selects the swap-table TEV). The service writes +0 entry, +4 = +8 = 0, +0xC = 8, +0x10 width, +0x12
+    33, +0x14 = 0, as the cheats menu did.
+  - **Keys** (group 0xB; `TexMan::Get` `802CC200` has no bound check, the group is opened with 0xBD records at
+    `8015E60C`): 0x100-0x10E the cheats menu, 0x10F the pause menu's scripted rows, 0x110-0x1FF the service's 240
+    pictures. `text::Arm` (`text_points.cpp`, after the scripts load, before the freeze) gives each picture key a
+    `menu.texture` provider of the owner `runtime:text` when a picture exists or a script runs; a key without a drawn
+    picture falls back to the game's 0xB:0x22, so no caller gets a record past the group's end.
+  - `OPGA_TEST_TEXT_DUMP=<file>` appends the 28 words when the font is read and each picture's texels and record as
+    written to guest memory.
+- **The cheats menu on the service.** It asks for its 11 labels at subscribe (`text::Label("cheats-menu", ...)`,
+  pictures 0x110-0x11A) and gets their records at its first pause menu; its own providers 0xB:0x100-0x105 return the
+  service's records (Off / On by the flag). Its block is now 0x100 bytes (flags, x offset, selector table); the labels
+  are the service's blocks. The log line keeps its form (`cheats_menu: 11 labels made from 28 words of the game's menu
+  font (text service pictures 0x110-0x11a, records ...); block 0x81801000`).
+- **Byte-identical labels.** `opga_text_service_tests` keeps the builder of `fa636e8` as `tests/cheats_labels_v1.*`
+  (only its namespace changed) and is built with the runtime library's float flags (`-O3 -ffast-math`, the baseline CPU
+  profile). On a synthetic font it renders the 11 cheats texts and eight more with both builders: same width and texels.
+  With a dump file it renders every label of a game run from the run's own words with the old builder and compares
+  width, texels and record fields with what the game wrote. In every game run of the check all labels were the same
+  bytes: 12 of 12 with the mod (the 11 cheats labels and "Mod item", 28 words read) and 11 of 11 without it.
+- **`menu.pause` for scripts** (F14: the one list scripts may add to).
+  - Bound as a list with the field `mode` (battle parameter block `*(0x803F85A0)` +4) and an adder. A script's
+    `list:add(id, { label = picture or text, on_select = fn }, anchor)` passes a table: the script API turns a table
+    entry into a `Record` (a function becomes a kept callback id, `bindings::RunCallback`; a picture or a text a picture
+    id; integers and booleans themselves; the same function keeps its id). The adder takes `label` and `on_select` only.
+  - The item is the game's type 9 in its slot: no case in the dispatch `8015FBA8` (types > 7 fall to the default), and
+    the draw's table entry 9 is the halfword `0x803118CA`, which only `PauseMenu::Draw` reads (as part of the word at
+    `0x803118C8`, Ghidra xref `80160618`; nothing refers to `0x803118CA`; it was 0x0023). The adapter sets it to 0x10F.
+  - **Per-row labels.** The draw fetches the title 0xB:0x22, then the highlighted row's label, then the others in slot
+    order without it (Ghidra `opga` decompile of `801605B0`). The provider of 0x22 (owner `runtime:pause-items`) resets
+    a count and calls the game; the provider of 0x10F gives the n-th lookup since the title the n-th scripted row in
+    that order (the highlighted one first when it is scripted).
+  - **A on an item** (`menu.pause.input`, runtime owner): the game's own A conditions (+0xE8 == 0, +0xF0 != 0, +0xE4 ==
+    0, trigger 0x8000 without START, `8016E890` != 0), then the confirm sound (`800A6040(1)`, `800A75A8(0, 1)`), the log
+    line `[mods] menu.pause: '<id>' selected`, and `on_select` on the game fiber. `PauseTask::TakeInput()` (new) hides
+    the paused player's pad words +8 / +0x10 from the game's update for that call and puts them back, so the game does
+    not also buzz (sound 6) for an A on a type without a case.
+  - **Rules.** Scripts may also remove and move the game's items (`item.<type>`, `cheats-menu.cheats`). Beyond the plan:
+    the adapter now writes -1 into the slots after the list (a shorter list left stale types there), a list left empty
+    keeps the game's list with a report warning (the cursor loop skips -1 slots and would not end), and scripted items
+    past the 8th row or whose label cannot be drawn yet are left out with a hub note. The adapter logs `[mods]
+    menu.pause: scripted item '<id>' in slot N of M` per pause menu.
+- **`opga.text`** (script API): `opga.text.get(key)`, `opga.text.label(text_or_key)` (a picture userdata: `.key`,
+  `.group`, `.index`, `.text`, `.width` once drawn; `tostring` `picture 0xB:0x110 "Mod item"`; `==` by id; works at top
+  level), `opga.text.language` (`"en"`). `opga.api.has` is true for `text`, `text.get`, `text.label`.
+- **Fixture** `pause-item`: `lang/en.toml` `mod_item = "Mod item"`; the label from the key; the item added at the end of
+  the list; its `on_select` logs `Mod item selected (n): slow clock on|off` and turns a `battle.clock` before half on
+  that gives back 5/9 of the 10/9 step, so the time limit runs at half speed. "MOD TEST" of the plan has a T, which the
+  font lacks (the refusal is a unit test).
+- **Tests.** `opga_text_service_tests` (new): the builder against the reference, the layout (x = 3, 2 px between
+  letters, 8 px a space, the width a multiple of 8 with 3 px right margin, 5 rows of C4 tiles), the letters and every
+  refusal, lang parsing, the fallback to English, the key ranges and the 241st picture refused, the records, entry,
+  header, palette and texels in mod RAM from a font in guest memory, a game font without "Jump" (J not drawn, marked
+  failed, the rest drawn). `opga_script_api_tests` `PauseItems`: the label of a lang key, the refusal of "MOD TEST", the
+  table entry, the slots `0, 3, 9, 1, 9, -1, -1, -1` after a move and two adds (one with an anchor), table entry 9 =
+  0x10F, the per-row label for the cursor on a scripted and on a game row, A on each scripted item (once, the game's
+  update without A, the pad words back, the confirm sound), A on a game row and before the sprite pack loaded left to
+  the game, the item table not growing on a second menu, an `on_select` that raises stopping the mod, and a list emptied
+  keeping the game's list with a warning.
+- **Checks** (`tools/mods-check.mjs`): the headless `pause-item` case (two subscriptions, its picture 0x11B after the
+  cheats menu's eleven, the lang note) and the game case `pause-item` (in `all` and `game`; the battle route, then START
+  at 128 s, UP, A on the item, UP, A on Cheats, A on Infinite HP, B, START at 140 s; captures 1.5, 3.5, 13 and 20 s
+  after the cheats menu made its labels; about 300 s). Results (two runs alone and the `all` run):
+  - mod on: `[mods] menu.pause: scripted item 'pause-item.mod_item' in slot 4 of 5`; the script's list line `pause menu
+    (mode 1): item.3, item.1, item.0, cheats-menu.cheats, pause-item.mod_item; added true`; the selection once (`[mods]
+    menu.pause: 'pause-item.mod_item' selected`, `Mod item selected (1): slow clock on`), then `cheats_menu: Infinite HP
+    on` (and 3-10 P1 hits set to 0 after the pause menu closed), the slow clock's first tick only after it closed, and
+    the time limit falling 33.3 a second over the last six battle traces (66.7 without; the last two runs check it); 13
+    text blocks in the report's "Mod RAM" section (11 cheats labels, Mod item, the palette).
+  - The captures (`build/logs/mods-check/pause_on_3.5.png`): Command Chart, Fighter Select, Main Menu, Cheats and "Mod
+    item" in the game's font, the cursor on Mod item drawn in the highlight colour. From the capture with the cursor on
+    the first row, the Mod item row changed by a mean 14.1-15.0 per channel, the first row by 12.7-13.9, a middle row by
+    0.4-0.6.
+  - mod off: no script line and no `[mods] menu.pause:` line; the pause menu shows the game's three items and Cheats
+    (`pause_off_1.5.png`).
+- **Beyond the plan: `battle.clock`'s after half** now reads the clock the game's step left (the adapter refreshes
+  `clock` after the base). The fixture needs it: `UpdateTimer` `800A2C38` still runs every frame while the pause menu is
+  open but does not count then (the parameter flags of 0x7E, vault entities/main-dol-layout "Battle timer"), so a before
+  half that adds a half step must take it back after a frame the game did not count. `opga_script_api_tests`
+  `BattleBindings` checks the after half sees the stepped clock.
+- **No translate rerun**: no site row changed (check-sites 296/296).
+- **Regressions** (P142): build ok; ctest through `build/all.ps1` 311 passed (310 + `opga_text_service_tests`) plus the
+  14 aurora `NOT_BUILT`; check-sites 296/296; mods-check all 50/50 (30 headless with `pause-item`, 19 game and page
+  cases with `pause-item`, the dev UserData untouched); credits-check 25/25; cli-check 9/9; controls-check 3837/3885
+  (the 48 failures are all prompt lines); m3-gate and m10-gate FINISHED.
+
 ### Step 10: the sound service and the MusyX pop fix
 
 - `mods/sound_service.*` (F12):

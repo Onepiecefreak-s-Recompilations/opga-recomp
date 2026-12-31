@@ -262,6 +262,16 @@ void Register(Binding binding, SiteThread thread = SiteThread::Game);
 const Binding* Find(std::string_view name);
 std::vector<const Binding*> All();  // in registration order
 
+// Script functions kept for later (phase 3 step 9): a list entry a script gives as a table ({ label = picture,
+// on_select = fn }) reaches the binding's adder as a Record whose function fields are callback ids (the script API keeps
+// the function; ids start at 1, the same function of a VM keeps its id) and whose picture or string fields are text
+// service picture ids. A group runs a callback later, on the game fiber, with RunCallback: false when no runner is set,
+// the id is unknown, or the mod's scripts are stopped (F5: nothing runs then). `what` names the call in the report and
+// in budget errors ("menu.pause item 'x' on_select"). api::Install sets the runner.
+using CallbackRunner = std::function<bool(int64_t callback, const std::string& what)>;
+void SetCallbackRunner(CallbackRunner runner);
+bool RunCallback(int64_t callback, const std::string& what);
+
 namespace detail {
 void ResetBindingsForTesting();
 

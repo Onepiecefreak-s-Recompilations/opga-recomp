@@ -291,6 +291,35 @@ endif()
 add_test(NAME opga_mod_ram_tests COMMAND opga_mod_ram_tests)
 set_tests_properties(opga_mod_ram_tests PROPERTIES TIMEOUT 60)
 
+# The text service (runtime/src/mods/text_service.cpp, docs/mod-system-phase3.md step 9): the label builder against the
+# cheats-menu builder it was moved from (tests/cheats_labels_v1.*), the layout, the font's letters and refusals, lang/
+# strings and their fallback, the key ranges, and the records it writes to mod RAM from a font in guest memory. With a
+# file argument it compares an OPGA_TEST_TEXT_DUMP of a game run with the reference builder (tools/mods-check.mjs
+# pause-item). It is built with the runtime library's floating-point flags (-O3 -ffast-math and the baseline CPU
+# profile, cmake/RuntimeLibrary.cmake), so the reference builder here and the service in the game make the same float
+# decisions.
+add_executable(opga_text_service_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/text_service_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/tests/cheats_labels_v1.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/text_service.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
+    "${MKW_MEMORY_TEST_MAPPING_SOURCE}")
+target_include_directories(opga_text_service_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_text_service_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_text_service_tests PRIVATE cxx_std_20)
+target_compile_options(opga_text_service_tests PRIVATE -O3 -ffast-math -w)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$")
+    target_compile_options(opga_text_service_tests PRIVATE -march=x86-64-${MKW_X86_CPU_PROFILE})
+endif()
+if(MKW_PLATFORM_WINDOWS)
+    target_link_libraries(opga_text_service_tests PRIVATE dbghelp)
+endif()
+add_test(NAME opga_text_service_tests COMMAND opga_text_service_tests)
+set_tests_properties(opga_text_service_tests PROPERTIES TIMEOUT 60)
+
 # The callback thunk pool (runtime/src/mods/thunks.cpp, docs/mod-system-phase3.md step 2) against a fake function
 # registry: index and address mapping, the 4,096 entries, allocation, release, exhaustion, a guest indirect call into
 # typed and raw handlers, and the fatal report of a thunk nobody holds.
@@ -336,7 +365,7 @@ target_link_libraries(opga_mod_points_tests PRIVATE Threads::Threads)
 # C++ subscriber in tier order, provider vanilla() and overrides, list edits, writable and read-only fields, the scene
 # bindings, opga.api, the pass-through after an error, the per-frame budget, opga.mem, opga.options, the action queue,
 # the game fiber check and the host stack reserve; the menu lists for scripts with content/remove.toml's runtime owner
-# (hidden_content.cpp; phase 3 step 7).
+# (hidden_content.cpp; phase 3 step 7); opga.text and the scripted pause items (text_service.cpp, phase 3 step 9).
 add_executable(opga_script_api_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/script_api_tests.cpp"
     ${MKW_MOD_POINT_SOURCES}
@@ -349,6 +378,10 @@ add_executable(opga_script_api_tests
     "${MKW_TEST_RUNTIME_DIR}/src/mods/hidden_content.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/script_host.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/options.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/text_service.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/text_points.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/loader.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/report.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/file_layers.cpp"
@@ -405,6 +438,7 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(opga_memory_access_tests PRIVATE Threads::Threads)
 target_link_libraries(opga_mod_ram_tests PRIVATE Threads::Threads)
+target_link_libraries(opga_text_service_tests PRIVATE Threads::Threads)
 target_link_libraries(opga_thunk_tests PRIVATE Threads::Threads)
 target_link_libraries(opga_runtime_config_tests PRIVATE Threads::Threads)
 

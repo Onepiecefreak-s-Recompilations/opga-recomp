@@ -68,6 +68,23 @@
 //                                 one entry shown at least, every id once) apply to what the last one left.
 //   menu.top.mode                 bound as an event (read-only use): `mode`, the mode KSTopMenu::Create opens in after
 //                                 the C++ subscribers' filters (credits-skip). Scripts read it; they cannot change it.
+//   menu.pause                    list (phase 3 step 9, F14: the one list scripts may add to), field `mode` (the
+//                                 battle mode, battle parameter block +4). The ids are "item.<type>" for the game's items
+//                                 (and cheats-menu's "cheats-menu.cheats"); a script may remove and move them and add
+//                                 its own: list:add(id, { label = picture or text, on_select = function }, anchor). The
+//                                 label is a text service picture (opga.text.label; a string goes through it). The item
+//                                 is the game's type 9 in its slot; the draw's table entry 9 (0x803118CA, read only by
+//                                 PauseMenu::Draw 801605B0 as part of the word at 0x803118C8) becomes key 0xB:0x10F, and
+//                                 its provider resolves each call to the item of the row being drawn: the draw fetches
+//                                 the title 0xB:0x22 first (the provider of 0x22 only marks that and calls the game),
+//                                 then the highlighted row, then the others in slot order skipping it (Ghidra opga,
+//                                 read-only). A on the item (the game's A conditions: +0xE8 == 0, +0xF0 != 0, +0xE4 == 0,
+//                                 trigger 0x8000 without START, the cursor sprite pack loaded, 8016E890) plays the
+//                                 confirm sound (800A6040(1), 800A75A8(0, 1)), hides this frame's input from the game
+//                                 (TakeInput) and runs on_select on the game fiber (scripts::bindings::RunCallback),
+//                                 logging "[mods] menu.pause: '<id>' selected". The list keeps at most 8 rows: scripted
+//                                 items past the 8th are left out (a note); a list left empty keeps the game's list (a
+//                                 warning: the cursor loop needs one row). The slots after the list's end get -1.
 
 #include "guest_abi/cpu_context.h"
 #include "mods/hook_hub.h"
@@ -75,6 +92,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace mods::points::menu {
 
@@ -106,6 +124,11 @@ using PauseList = ListPoint<Pause, uint32_t>;  // entries: pause item types
 struct PauseTask {
     CpuContext* cpu;
     uint32_t task;  // r3: the task (work = task +0x14)
+    bool takeInput = false;  // menu.pause.input: set by TakeInput()
+    // menu.pause.input only: the pause menu's base does not see this frame's pad words (the paused player's trigger +8
+    // and repeat +0x10 read as 0 for the call and are put back after it), so a subscriber that acted on A keeps the
+    // game from acting on it too (the game plays sound 6 for an A on a type without a case).
+    void TakeInput() { takeInput = true; }
 };
 
 enum class Screen : uint8_t {
@@ -161,5 +184,26 @@ extern EventPoint<Update> update;                        // "menu.update"
 // show, so the game's list is kept): it goes to the hub's notes and to this sink. mods::Boot points the sink at the
 // report (mods::RecordRuntimeLine); a test at its own capture; empty, the notes only (phase 3 step 7).
 void SetWarningSink(std::function<void(const std::string&)> sink);
+
+// The record of a text service picture (mods/text_service.h Record; 0 when it cannot be drawn), for menu.pause's
+// scripted rows. text::Arm sets it; unset, a scripted item is left out of the list.
+void SetPictureResolver(std::function<uint32_t(uint32_t picture)> resolver);
+
+// menu.pause's scripted items (phase 3 step 9): the entry value of a script's item is kScriptItemTag | its index in the
+// item table; the game's slot holds type kScriptItemType (no case in the dispatch 8015FBA8, table entry 9 of the draw).
+inline constexpr uint32_t kScriptItemTag = 0x80000000u;
+inline constexpr uint32_t kScriptItemType = 9;
+struct ScriptItem {
+    uint32_t picture = 0;   // text service picture id
+    int64_t callback = 0;   // scripts::bindings callback id (0: none)
+};
+std::vector<ScriptItem> ScriptItems();  // tests and the report
+// The scripted item in each slot of the pause menu built last (-1: none or a game item), and that menu's work.
+struct ScriptRows {
+    uint32_t work = 0;
+    int32_t item[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    std::string id[8];
+};
+ScriptRows CurrentScriptRows();
 
 }  // namespace mods::points::menu

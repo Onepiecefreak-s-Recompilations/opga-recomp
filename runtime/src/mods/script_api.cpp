@@ -8,10 +8,12 @@
 #include "mods/options.h"
 #include "mods/points/scene.h"
 #include "mods/script_bindings.h"
+#include "mods/text_service.h"
 
 #include "lua.h"
 #include "lualib.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -41,10 +43,12 @@ namespace mods::scripts::api {
 namespace {
 
 namespace b = ::mods::scripts::bindings;
+namespace txt = ::mods::text;
 
 constexpr const char* kApiOwner = "runtime:scripts";
 constexpr const char* kApiContextMeta = "opga.context";
 constexpr const char* kApiListMeta = "opga.list";
+constexpr const char* kApiPictureMeta = "opga.picture";
 
 FiberCheck& ApiFiberCheck() {
     static FiberCheck check;
@@ -286,6 +290,139 @@ int ApiListMove(lua_State* L) {
     lua_pushboolean(L, state->list->Move(id, ApiAnchor(L, 3)));
     return 1;
 }
+// --------------------------------------------------------------------------------- pictures and kept callbacks
+
+// A text service picture (opga.text.label): a userdata holding its id, with key, index, group and text.
+uint32_t* ApiTestPicture(lua_State* L, int index) {
+    const int absolute = index < 0 ? lua_gettop(L) + index + 1 : index;
+    void* data = lua_touserdata(L, absolute);
+    if (data == nullptr || lua_getmetatable(L, absolute) == 0) return nullptr;
+    luaL_getmetatable(L, kApiPictureMeta);
+    const bool same = lua_rawequal(L, -1, -2) != 0;
+    lua_pop(L, 2);
+    return same ? static_cast<uint32_t*>(data) : nullptr;
+}
+
+int ApiPictureIndex(lua_State* L) {
+    const uint32_t id = *static_cast<uint32_t*>(luaL_checkudata(L, 1, kApiPictureMeta));
+    const std::string key = luaL_checkstring(L, 2);
+    const std::optional<txt::Picture> picture = txt::Find(id);
+    if (key == "index") lua_pushnumber(L, id);
+    else if (key == "group") lua_pushnumber(L, txt::kGroup);
+    else if (key == "key") lua_pushnumber(L, static_cast<double>((static_cast<uint32_t>(txt::kGroup) << 16) | id));
+    else if (key == "text" && picture) lua_pushlstring(L, picture->text.data(), picture->text.size());
+    else if (key == "width") {
+        if (picture && picture->width > 0) lua_pushnumber(L, picture->width);
+        else lua_pushnil(L);
+    } else luaL_error(L, "a picture has no field '%s' (key, group, index, text, width)", key.c_str());
+    return 1;
+}
+
+int ApiPictureToString(lua_State* L) {
+    const uint32_t id = *static_cast<uint32_t*>(luaL_checkudata(L, 1, kApiPictureMeta));
+    const std::optional<txt::Picture> picture = txt::Find(id);
+    char head[48];
+    std::snprintf(head, sizeof head, "picture 0x%X:0x%X ", static_cast<unsigned>(txt::kGroup), id);
+    const std::string shown = head + std::string("\"") + (picture ? picture->text : std::string("?")) + "\"";
+    lua_pushlstring(L, shown.data(), shown.size());
+    return 1;
+}
+
+int ApiPictureEq(lua_State* L) {
+    const uint32_t* a = ApiTestPicture(L, 1);
+    const uint32_t* b = ApiTestPicture(L, 2);
+    lua_pushboolean(L, a != nullptr && b != nullptr && *a == *b);
+    return 1;
+}
+
+void ApiPushPicture(lua_State* L, uint32_t id) {
+    auto* box = static_cast<uint32_t*>(lua_newuserdata(L, sizeof(uint32_t)));
+    *box = id;
+    if (luaL_newmetatable(L, kApiPictureMeta)) {
+        lua_pushcfunction(L, ApiPictureIndex, "picture.__index");
+        lua_setfield(L, -2, "__index");
+        lua_pushcfunction(L, ApiPictureToString, "picture.__tostring");
+        lua_setfield(L, -2, "__tostring");
+        lua_pushcfunction(L, ApiPictureEq, "picture.__eq");
+        lua_setfield(L, -2, "__eq");
+        lua_pushstring(L, "a picture of the text service");
+        lua_setfield(L, -2, "__metatable");
+    }
+    lua_setmetatable(L, -2);
+}
+
+// The picture at `index`: a picture, or a string through opga.text.label's rules (a lang key, else the text). Raises
+// the script's error when a string cannot be a label.
+uint32_t ApiPictureArg(lua_State* L, int index, const char* api) {
+    if (const uint32_t* picture = ApiTestPicture(L, index)) return *picture;
+    if (lua_type(L, index) != LUA_TSTRING) {
+        luaL_error(L, "%s: a picture (opga.text.label) or a text was expected, got a %s", api, luaL_typename(L, index));
+    }
+    std::string why;
+    const std::optional<uint32_t> picture = txt::LabelFor(Vm::Of(L).Mod(), lua_tostring(L, index), &why);
+    if (!picture) luaL_error(L, "%s: %s", api, why.c_str());
+    return *picture;
+}
+
+struct ApiCallback {
+    Vm* vm;
+    Handler handler;
+};
+std::vector<ApiCallback>& ApiCallbacks() {
+    static std::vector<ApiCallback> callbacks;
+    return callbacks;
+}
+
+// Keeps the function at `index` for a later RunCallback; the same function of the same VM keeps its id.
+int64_t ApiKeepCallback(lua_State* L, int index, Vm& vm) {
+    std::vector<ApiCallback>& callbacks = ApiCallbacks();
+    const int absolute = index < 0 ? lua_gettop(L) + index + 1 : index;
+    for (size_t i = 0; i < callbacks.size(); ++i) {
+        if (callbacks[i].vm != &vm) continue;
+        lua_getref(L, callbacks[i].handler.ref);
+        const bool same = lua_rawequal(L, -1, absolute) != 0;
+        lua_pop(L, 1);
+        if (same) return static_cast<int64_t>(i + 1);
+    }
+    callbacks.push_back({&vm, vm.Keep(L, absolute)});
+    return static_cast<int64_t>(callbacks.size());
+}
+
+// A list entry given as a table: a record of its string keys. A function is kept (its callback id), a picture or a
+// string is a picture id (opga.text.label's rules), an integer or a boolean is itself; anything else is the script's
+// error.
+b::Value ApiTableEntry(lua_State* L, int index, Vm& vm, const char* what) {
+    const std::string api = std::string(what) + ": list:add";
+    b::Record record;
+    lua_pushnil(L);
+    while (lua_next(L, index) != 0) {
+        if (lua_type(L, -2) != LUA_TSTRING) luaL_error(L, "%s: an entry table has string keys only", api.c_str());
+        const std::string key = lua_tostring(L, -2);
+        int64_t value = 0;
+        switch (lua_type(L, -1)) {
+        case LUA_TFUNCTION: value = ApiKeepCallback(L, -1, vm); break;
+        case LUA_TBOOLEAN: value = lua_toboolean(L, -1) != 0 ? 1 : 0; break;
+        case LUA_TNUMBER: {
+            const double d = lua_tonumber(L, -1);
+            if (d != std::floor(d) || std::fabs(d) > 9007199254740992.0) {
+                luaL_error(L, "%s: field '%s' must be an integer", api.c_str(), key.c_str());
+            }
+            value = static_cast<int64_t>(d);
+            break;
+        }
+        case LUA_TSTRING:
+        case LUA_TUSERDATA: value = ApiPictureArg(L, -1, (api + " field '" + key + "'").c_str()); break;
+        default:
+            luaL_error(L, "%s: field '%s' is a %s (an entry holds functions, pictures, texts, integers, booleans)",
+                       api.c_str(), key.c_str(), luaL_typename(L, -1));
+        }
+        record.fields.emplace_back(key, value);
+        lua_pop(L, 1);
+    }
+    std::sort(record.fields.begin(), record.fields.end());
+    return record;
+}
+
 int ApiListAdd(lua_State* L) {
     ApiListState* state = ApiListOf(L);
     std::string id = luaL_checkstring(L, 2);
@@ -295,6 +432,7 @@ int ApiListAdd(lua_State* L) {
     case LUA_TBOOLEAN: entry = lua_toboolean(L, 3) != 0; break;
     case LUA_TNUMBER: entry = static_cast<double>(lua_tonumber(L, 3)); break;
     case LUA_TSTRING: entry = std::string(lua_tostring(L, 3)); break;
+    case LUA_TTABLE: entry = ApiTableEntry(L, 3, *state->vm, state->what); break;
     default: break;
     }
     std::string why;
@@ -337,6 +475,40 @@ int ApiVanilla(lua_State* L) {
 }
 
 // --------------------------------------------------------------------------------------------- the subscriptions
+
+// The checks before a call into the VM: stopped scripts pass through, a call off the game fiber is fatal, too little
+// host stack stops the mod's scripts. `firstCall` logs the host stack of the first call.
+bool ApiEnter(Vm& vm, const std::string& what, bool& firstCall) {
+    if (vm.Stopped() || vm.State() == nullptr) return false;
+    std::string where;
+    if (ApiFiberCheck() && !ApiFiberCheck()(&where)) {
+        ApiFatal("[scripts] " + vm.Mod() + ": " + what + " was called off the game fiber (" + where +
+                 "); scripts run only on the game fiber (design 9.7). This is a runtime bug: a point bound for "
+                 "scripts fired on another thread.");
+    }
+    const std::optional<size_t> headroom = StackHeadroom();
+    if (!firstCall) {
+        firstCall = true;
+        std::fprintf(stderr, "[scripts] %s: first %s call: %s of host stack left\n", vm.Mod().c_str(), what.c_str(),
+                     headroom ? ApiKiB(*headroom).c_str() : "unknown");
+    }
+    if (headroom && ApiStackReserve() != 0 && *headroom < ApiStackReserve()) {
+        vm.Stop(what + " was called with " + ApiKiB(*headroom) + " of host stack left, under the " +
+                ApiKiB(ApiStackReserve()) + " a call into Luau keeps in reserve");
+        return false;
+    }
+    return true;
+}
+
+// scripts::bindings::RunCallback (api::Install sets it): a kept function, called without arguments.
+bool ApiRunCallback(int64_t id, const std::string& what) {
+    std::vector<ApiCallback>& callbacks = ApiCallbacks();
+    if (id < 1 || static_cast<size_t>(id) > callbacks.size()) return false;
+    ApiCallback& callback = callbacks[static_cast<size_t>(id - 1)];
+    static bool firstCall = false;
+    if (!ApiEnter(*callback.vm, what, firstCall)) return false;
+    return callback.vm->Call(callback.handler, what) == CallResult::Ok;
+}
 
 struct ApiHandlers {
     Handler main, before, after;
@@ -465,27 +637,7 @@ public:
 private:
     // The checks before a call into the VM: stopped scripts pass through, a call off the game fiber is fatal, too little
     // host stack stops the mod's scripts.
-    bool Enter(const std::string& what) {
-        if (vm_.Stopped() || vm_.State() == nullptr) return false;
-        std::string where;
-        if (ApiFiberCheck() && !ApiFiberCheck()(&where)) {
-            ApiFatal("[scripts] " + vm_.Mod() + ": " + what + " was called off the game fiber (" + where +
-                     "); scripts run only on the game fiber (design 9.7). This is a runtime bug: a point bound for "
-                     "scripts fired on another thread.");
-        }
-        const std::optional<size_t> headroom = StackHeadroom();
-        if (!firstCall_) {
-            firstCall_ = true;
-            std::fprintf(stderr, "[scripts] %s: first %s call: %s of host stack left\n", vm_.Mod().c_str(), what.c_str(),
-                         headroom ? ApiKiB(*headroom).c_str() : "unknown");
-        }
-        if (headroom && ApiStackReserve() != 0 && *headroom < ApiStackReserve()) {
-            vm_.Stop(what + " was called with " + ApiKiB(*headroom) + " of host stack left, under the " +
-                     ApiKiB(ApiStackReserve()) + " a call into Luau keeps in reserve");
-            return false;
-        }
-        return true;
-    }
+    bool Enter(const std::string& what) { return ApiEnter(vm_, what, firstCall_); }
 
     // A filter's or a half's result: nil keeps the value; another type than the binding's is the script's error.
     void ReadResult(lua_State* L, b::Value& out) {
@@ -701,7 +853,8 @@ int ApiLog(lua_State* L) {
 
 // -------------------------------------------------------------------------------------------------------- opga.api
 
-const char* const kApiServices[] = {"log", "api", "hook", "options", "actions", "actions.ping"};
+const char* const kApiServices[] = {"log", "api", "hook", "options", "actions", "actions.ping", "text", "text.get",
+                                    "text.label"};
 
 int ApiHas(lua_State* L) {
     Vm& vm = Vm::Of(L);
@@ -812,6 +965,26 @@ int ApiActionsPing(lua_State* L) {
     return 1;
 }
 
+// -------------------------------------------------------------------------------------------------------- opga.text
+
+int ApiTextGet(lua_State* L) {
+    Vm& vm = Vm::Of(L);
+    const std::optional<std::string> value = txt::Get(vm.Mod(), luaL_checkstring(L, 1));
+    if (value) lua_pushlstring(L, value->data(), value->size());
+    else lua_pushnil(L);
+    return 1;
+}
+
+int ApiTextLabel(lua_State* L) {
+    if (ApiTestPicture(L, 1) != nullptr) {
+        lua_pushvalue(L, 1);
+        return 1;
+    }
+    luaL_checkstring(L, 1);
+    ApiPushPicture(L, ApiPictureArg(L, 1, "opga.text.label"));
+    return 1;
+}
+
 // ------------------------------------------------------------------------------------------------------ installers
 
 void ApiSetFunctions(lua_State* L, const char* table, std::initializer_list<luaL_Reg> functions) {
@@ -857,6 +1030,13 @@ void ApiInstallMem(lua_State* L, Vm&) {
     lua_setfield(L, -2, "mem");
 }
 
+void ApiInstallText(lua_State* L, Vm&) {
+    ApiSetFunctions(L, "text", {{"get", ApiTextGet}, {"label", ApiTextLabel}});
+    lua_pushstring(L, txt::Language());
+    lua_setfield(L, -2, "language");
+    lua_setfield(L, -2, "text");
+}
+
 void ApiInstallActions(lua_State* L, Vm&) {
     ApiSetFunctions(L, "actions", {{"ping", ApiActionsPing}});
     lua_setfield(L, -2, "actions");
@@ -873,6 +1053,8 @@ void Install() {
     Host::RegisterApi("options", ApiInstallOptions);
     Host::RegisterApi("mem", ApiInstallMem);
     Host::RegisterApi("actions", ApiInstallActions);
+    Host::RegisterApi("text", ApiInstallText);
+    b::SetCallbackRunner(&ApiRunCallback);
 }
 
 void SetFiberCheck(FiberCheck check) { ApiFiberCheck() = std::move(check); }
@@ -972,6 +1154,7 @@ void detail::ResetApiForTesting() {
         std::lock_guard<std::mutex> lock(ApiLogMutex());
         ApiLogWindows().clear();
     }
+    ApiCallbacks().clear();
     ApiFiberCheck() = nullptr;
     ApiFatalHandler() = nullptr;
     ApiArmed() = false;

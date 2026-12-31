@@ -126,6 +126,20 @@
 //     0x80BF, battle.start / battle.end once (round_start at least once, the first round 0; ko at most once a round),
 //     battle-script's lines once each, its Scripts row running. Off: no script line, no hit changed, the game's CPU
 //     level (not 3) and stage track (not 0x80BF, played). About 7 minutes.
+//   - pause-item (phase 3 step 9): runtime/tests/mods/pause-item (pause-item) on the battle route, windowed,
+//     OPGA_TEST_BATTLE_PROBE=1, OPGA_TRACE_BATTLE=1 and OPGA_TEST_TEXT_DUMP=<root>/text-dump-<on|off>.txt. START at 128 s
+//     opens the pause menu (Versus: Command Chart, Fighter Select, Main Menu, Cheats, then the script's Mod item); UP at
+//     130.5 s puts the cursor on the last row (Mod item; Cheats without the mod), A at 132 s selects it, UP at 134 s goes
+//     to Cheats (the selector without the mod), A at 135.5 s opens the Cheats selector (selects in it without the mod),
+//     A at 137 s turns Infinite HP on, B at 138.5 s goes back, START at 140 s closes the pause menu. The window is captured
+//     1.5, 3.5, 13 and 20 s after the cheats menu made its labels (the first pause menu); the run ends after the last
+//     capture. With the mod on: the menu.pause line "scripted item 'pause-item.mod_item' in slot 4 of 5", the script's
+//     list line, its selection once ("[mods] menu.pause: 'pause-item.mod_item' selected" and "Mod item selected (1): slow
+//     clock on"), "cheats_menu: Infinite HP on" after it, the slow clock's first tick after the pause menu closed; the
+//     capture with the cursor on Mod item differs from the one with the cursor on the first row in the Mod item row
+//     (the highlight colour on a drawn label) and in the first row. Off: no script line, no scripted item, the cheats
+//     menu's labels made. In both runs opga_text_service_tests <dump> must find the 11 cheats-menu labels (and Mod item)
+//     byte-identical to the cheats-menu builder of fa636e8. Screenshots: build/logs/mods-check/pause_{on,off}_*.png.
 //
 // The headless script cases (phase 3 step 4) run the fixtures runtime/tests/mods/scripts-*: script-good loads (exit 0,
 // a Scripts row "running"); script-syntax, script-error, script-loop (the 2 s load limit), script-capability (opga.mem
@@ -140,6 +154,8 @@
 // Phase 3 step 7 adds the headless scripts-menu case: the three fixtures of runtime/tests/mods/scripts-menu load and run
 // with their list subscriptions (menu.top, menu.grand_battle) and script-menu-add's menu.top.mode (event).
 // Phase 3 step 8 adds the headless battle-script case: the fixture loads with its seven subscriptions and its load line.
+// Phase 3 step 9 adds the headless pause-item case: the fixture loads with its two subscriptions, its load line (its
+// picture after the cheats menu's eleven) and the report note of its lang/en.toml.
 //
 // `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
 // runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
@@ -167,14 +183,15 @@
 //     read from copies in mod RAM through the physical window; the last "[mods] mod RAM test: staged ..." line must show
 //     at least 20 disc reads, 100 ARQ transfers, 100 AI blocks and 10 moved textures with 0 mismatches. Both runs must log
 //     the layout line (4096 trap words read back), the two bundled blocks (adventure-autosave 0x81800000 +0x1000, the
-//     "Saving" texture; cheats-menu 0x81801000 +0x10000), ArenaLo at the vanilla 0x8040E4A0 and the report's "Mod RAM"
+//     "Saving" texture; cheats-menu 0x81801000 +0x100: flags and selector table, its labels being text service blocks
+//     since step 9), ArenaLo at the vanilla 0x8040E4A0 and the report's "Mod RAM"
 //     rows. The two titles must match: mean difference per channel <= 4 over the picture, <= 8 over the logo area.
 //     Screenshots: build/logs/mods-check/modram_{on,off}_{6,9}.png.
 //   - modram-autosave: tools/adventure-save-check.mjs "credits" on a root with a copy of the dev card (read, never
 //     written): OPGA_TEST_CREDITS=2, the quick start loading the save, a click skipping the credits; the main menu's
 //     auto-save test then saves with the hidden window and the "Saving" hint cut into and drawn from its block in mod
-//     RAM (>= 30 frames, OPGA_TRACE_ADVENTURE_SAVE=1), and the root's card copy changes. The cheats menu's block has no
-//     game case yet: it is built at the first battle pause menu (the battle route is phase 3 step 8).
+//     RAM (>= 30 frames, OPGA_TRACE_ADVENTURE_SAVE=1), and the root's card copy changes. The cheats menu's labels are
+//     made at the first battle pause menu: the pause-item case (step 9) runs that route.
 //   - modram-thunks (step 2): a root without mods, logos and movie skipped, OPGA_TEST_THUNKS=1, headless. Boot takes thunk 0
 //     (0x81FFC000) for runtime:thunk-test; at the first scene.change it goes into the task-update hook word 0x80399570,
 //     which Task::RunUpdates 80258F6C calls with bctrl (80258FDC) before each update node. The run ends after the 1000th
@@ -661,6 +678,27 @@ test('battle-script: exit 0, the battle fixture loads with its seven subscriptio
     if (row[4] !== BATTLE_SCRIPT_SUBSCRIPTIONS) p.push(`battle-script: subscriptions ${row[4]}`);
   }
   if (!/^\[mod:battle-script\] loaded: battle\.damage true, ai\.level true, stage\.music true, battle\.start true$/m.test(res.output)) p.push('no load line of battle-script');
+  return [p, res];
+});
+
+// Phase 3 step 9: pause-item's subscriptions, its load line (its picture comes after the cheats menu's eleven, 0x110 to
+// 0x11A, which the bundled mod asks for when it subscribes) and the lang note.
+const PAUSE_ITEM_SUBSCRIPTIONS = '2 (`menu.pause (list)`, `battle.clock (phased filter)`)';
+const PAUSE_ITEM_LOADED = /^\[mod:pause-item\] loaded: picture 0xB:0x11B "Mod item", text Mod item, menu\.pause true, battle\.clock true$/m;
+test('pause-item: exit 0, the pause item fixture loads with its two subscriptions, its picture and its lang file', () => {
+  const p = [];
+  const { userData } = makeRoot('pause-item', ['pause-item'], ['pause-item']);
+  const res = run(userData);
+  common(res, 0, p);
+  expectRow(res.report, 'pause-item', 'on', p);
+  const row = scriptRow(res.report, 'pause-item');
+  if (!row) p.push('no Scripts row for pause-item');
+  else {
+    if (row[5] !== 'running') p.push(`pause-item: state ${row[5]}`);
+    if (row[4] !== PAUSE_ITEM_SUBSCRIPTIONS) p.push(`pause-item: subscriptions ${row[4]}`);
+  }
+  if (!PAUSE_ITEM_LOADED.test(res.output)) p.push(`no load line of pause-item (${res.output.match(/^\[mod:pause-item\].*$/m)?.[0] ?? 'none'})`);
+  if (!res.report.includes('lang/en.toml: 1 strings')) p.push('the report has no note "lang/en.toml: 1 strings"');
   return [p, res];
 });
 
@@ -1389,7 +1427,7 @@ const HIDDEN_TOP_SLOTS = [0.02, 0.2, 0.45, 0.4];
 // The layout line mods::modram::InitializeGuest logs, the arena blocks the bundled mods take at boot, and the low-memory
 // line with the arena (ArenaLo is the vanilla 0x8040E4A0: the blocks no longer sit under it).
 const MODRAM_LAYOUT = /^\[mods\] mod RAM: 8 MiB at 0x81800000 \(physical 0x01800000, uncached 0xC1800000\): arena 0x81800000-0x81FFBFFF, thunk pool 0x81FFC000-0x81FFFFFF \(4096 trap words\)$/m;
-const CHEATS_BLOCK = /^\[mods\] mod RAM: 0x81801000 \+0x10000 for cheats-menu \(flags, selector table, labels\)$/m;
+const CHEATS_BLOCK = /^\[mods\] mod RAM: 0x81801000 \+0x100 for cheats-menu \(flags, selector table\)$/m;
 const SAVING_BLOCK = /^\[mods\] mod RAM: 0x81800000 \+0x1000 for adventure-autosave \("Saving" texture\)$/m;
 const ARENA_LO = /^\[runtime\] GameCube low memory: MEM1 24 MB, arena 0x8040E4A0 - 0x817F0000, /m;
 const modramSummary = (out) => {
@@ -1399,7 +1437,7 @@ const modramSummary = (out) => {
 };
 // The report's arena rows for the two bundled blocks.
 const MODRAM_ROWS = ['| `0x81800000` | 0x1000 | `adventure-autosave` | "Saving" texture |',
-  '| `0x81801000` | 0x10000 | `cheats-menu` | flags, selector table, labels |'];
+  '| `0x81801000` | 0x100 | `cheats-menu` | flags, selector table |'];
 
 gameTest('modram: OPGA_TEST_MODRAM=1 stages disc reads, ARQ, AI DMA and CMPR / C4 / C8 textures in mod RAM; the title matches a run without it; ArenaLo is vanilla', async () => {
   const p = [];
@@ -1410,7 +1448,7 @@ gameTest('modram: OPGA_TEST_MODRAM=1 stages disc reads, ARQ, AI DMA and CMPR / C
     gameCommon(res, p);
     if (!res.seen) p.push(`${label}: the title did not start`);
     if (!MODRAM_LAYOUT.test(res.output)) p.push(`${label}: no mod RAM layout line with the 4096 trap words read back`);
-    if (!CHEATS_BLOCK.test(res.output)) p.push(`${label}: no "[mods] mod RAM: 0x81801000 +0x10000 for cheats-menu" line`);
+    if (!CHEATS_BLOCK.test(res.output)) p.push(`${label}: no "[mods] mod RAM: 0x81801000 +0x100 for cheats-menu" line`);
     if (!SAVING_BLOCK.test(res.output)) p.push(`${label}: no "[mods] mod RAM: 0x81800000 +0x1000 for adventure-autosave" line (the "Saving" texture block)`);
     if (!ARENA_LO.test(res.output)) p.push(`${label}: ArenaLo is not the vanilla 0x8040E4A0 (${res.output.match(/^\[runtime\] GameCube low memory: .*$/m)?.[0] ?? 'no low-memory line'})`);
     for (const row of MODRAM_ROWS) if (!res.report.includes(`\n${row}\n`)) p.push(`${label}: the report has no mod RAM row ${row}`);
@@ -2012,6 +2050,103 @@ gameTest('battle: battle-script halves P1\'s damage, sets the CPU level to 3 and
   else if (!sOff.slots.some((s) => s.file === vanillaTrack)) p.push(`mod off: no AX voice playing the vanilla track ${vanillaTrack}`);
   if (vanillaTrack === '0x80BF') p.push('mod off: the vanilla stage music is already bgm_tours');
   if (sOff.slots.some((s) => s.file === '0x80BF')) p.push('mod off: bgm_tours played');
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+
+// ---- phase 3 step 9: the text service and a scripted pause item ----
+
+// The battle route to the fight, then the pause menu (times from the first PADRead; the header's pause-item item).
+const PAUSE_ROUTE = [BATTLE_ROUTE, '128:START:0.2', '130.5:UP:0.15', '132:A:0.2', '134:UP:0.15', '135.5:A:0.2',
+  '137:A:0.2', '138.5:B:0.2', '140:START:0.2'].join(';');
+const CHEATS_READY = /cheats_menu: \d+ labels made from \d+ words/m;
+// The rows of the pause list on the 1280x960 capture (fractions): row i of n has its centre at
+// y = 0.5 + 0.0814 (i + 1) - 0.0407 (n + 1) and starts at x = 0.3 (vault entities/battle-pause-menu-and-cheats).
+const pauseRow = (i, n) => {
+  const y = 0.5 + 0.08143 * (i + 1) - 0.5 * 0.08143 * (n + 1);
+  return [0.3, y - 0.03, 0.55, y + 0.03];
+};
+const TEXT_TESTS = path.join(path.dirname(EXE), process.platform === 'win32' ? 'opga_text_service_tests.exe' : 'opga_text_service_tests');
+
+gameTest('pause-item: the scripted pause item shows under the game\'s items and Cheats, A runs its on_select, the cheats still toggle, the labels are the old builder\'s bytes; off: the game\'s items and Cheats', async () => {
+  const p = [];
+  const { root, userData } = makeGameRoot('pause-item', 'pause-item', ['pause-item'], { skipLogos: false, skipMovie: false });
+  writeBattleConfig(userData, ['pause-item']);
+  const shots = (prefix) => ({ prefix, times: [1.5, 3.5, 13, 20] });
+  const dumpOn = path.join(root, 'text-dump-on.txt'), dumpOff = path.join(root, 'text-dump-off.txt');
+  for (const f of [dumpOn, dumpOff]) fs.rmSync(f, { force: true });
+  const options = (dump, prefix) => ({ headless: false, until: CHEATS_READY, shots: shots(prefix), pad: PAUSE_ROUTE, killMs: 260000,
+    extraEnv: { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_BATTLE: '1', OPGA_TEST_TEXT_DUMP: dump } });
+  const lines = (out) => out.split(/\r?\n/);
+  const compareDump = (label, dump) => {
+    if (!fs.existsSync(TEXT_TESTS)) { p.push(`${label}: ${TEXT_TESTS} does not exist`); return; }
+    if (!fs.existsSync(dump)) { p.push(`${label}: no text dump`); return; }
+    const r = spawnSync(TEXT_TESTS, [dump], { encoding: 'utf8', timeout: 60000 });
+    const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+    const summary = out.match(/^(\d+) of (\d+) labels of the game run are byte-identical .*$/m);
+    console.log(`      ${label}: ${summary ? summary[0] : out.trim().split(/\r?\n/).slice(-3).join(' / ')}`);
+    if (r.status !== 0 || !summary || summary[1] !== summary[2]) p.push(`${label}: the game's labels are not the old builder's bytes (${summary ? summary[0] : `exit ${r.status}`})`);
+    return out;
+  };
+
+  const on = await runGameTwice(userData, options(dumpOn, 'pause_on_'));
+  gameCommon(on, p);
+  if (!on.seen) p.push('mod on: no pause menu (no "cheats_menu: ... labels made")');
+  const out = lines(on.output);
+  const at = (re) => out.findIndex((l) => re.test(l));
+  const count = (re) => out.filter((l) => re.test(l)).length;
+  const slotLine = at(/^\[mods\] menu\.pause: scripted item 'pause-item\.mod_item' in slot 4 of 5$/);
+  if (slotLine < 0) p.push(`mod on: no "scripted item 'pause-item.mod_item' in slot 4 of 5" (${out.find((l) => l.startsWith('[mods] menu.pause:')) ?? 'none'})`);
+  if (at(/^\[mod:pause-item\] pause menu \(mode 1\): item\.3, item\.1, item\.0, cheats-menu\.cheats, pause-item\.mod_item; added true$/) < 0) {
+    p.push(`mod on: no list line of pause-item (${out.find((l) => l.startsWith('[mod:pause-item] pause menu')) ?? 'none'})`);
+  }
+  const selected = at(/^\[mods\] menu\.pause: 'pause-item\.mod_item' selected$/);
+  if (count(/^\[mods\] menu\.pause: 'pause-item\.mod_item' selected$/) !== 1) p.push(`mod on: the item was selected ${count(/^\[mods\] menu\.pause: 'pause-item\.mod_item' selected$/)} times`);
+  if (count(/^\[mod:pause-item\] Mod item selected \(1\): slow clock on$/) !== 1 || count(/^\[mod:pause-item\] Mod item selected/) !== 1) p.push('mod on: the on_select line did not come once');
+  const hpOn = at(/cheats_menu: Infinite HP on$/);
+  if (hpOn < 0) p.push('mod on: the Cheats selector did not turn Infinite HP on');
+  else if (selected >= 0 && hpOn < selected) p.push('mod on: Infinite HP came before the item\'s selection');
+  const tick = at(/^\[mod:pause-item\] slow clock: tick 1, clock /);
+  if (tick < 0) p.push('mod on: the slow clock never ticked after the pause menu closed');
+  else if (hpOn >= 0 && tick < hpOn) p.push('mod on: the slow clock ticked while the pause menu was open');
+  // The time limit's rate after the pause menu closed (OPGA_TRACE_BATTLE, about one line a second): half of 66.7 a
+  // second with the slow clock on.
+  const traces = [...on.output.matchAll(/^\[opga\] battle t=(\d+)s retraces=\d+ start=([\d.-]+) remaining=([\d.-]+)/gm)]
+    .map((m) => ({ t: Number(m[1]), remaining: Number(m[3]) }));
+  const tail = traces.slice(-6);
+  const rate = tail.length >= 3 ? (tail[0].remaining - tail.at(-1).remaining) / (tail.at(-1).t - tail[0].t) : null;
+  console.log(`      mod on: the time limit fell ${rate?.toFixed(1) ?? '-'} a second over the last ${tail.length} traces (66.7 without the slow clock)`);
+  if (rate === null || rate < 20 || rate > 45) p.push(`mod on: the slow clock did not halve the time limit's rate (${rate?.toFixed(1)} a second)`);
+  const row = scriptRow(on.report, 'pause-item');
+  if (!row || row[5] !== 'running') p.push('mod on: the Scripts row of pause-item is not running');
+  const textBlocks = [...on.report.matchAll(/^\| `0x8180[0-9A-F]+` \| 0x[0-9A-F]+ \| `(cheats-menu|pause-item|runtime:text)` \| (text palette|text: )/gm)];
+  if (textBlocks.length < 13) p.push(`mod on: the report lists ${textBlocks.length} text blocks (11 cheats labels, Mod item, the palette)`);
+  const zeroed = probeDamage(on.output).filter((d) => d.player === 1 && d.amount < 0 && d.applied === 0).length;
+  console.log(`      mod on: slot line ${slotLine >= 0}, selected at line ${selected}, Infinite HP on at line ${hpOn}, slow clock tick at line ${tick}; ${zeroed} P1 hits set to 0 by Infinite HP; ${textBlocks.length} text blocks`);
+  // The captures: cursor on the first row (1.5 s) and on Mod item (3.5 s).
+  const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
+  const first = shot(on, 'pause_on_', 1.5), onItem = shot(on, 'pause_on_', 3.5);
+  if (!first || !onItem) p.push('mod on: no pair of pause menu captures');
+  else {
+    const itemRow = boxDifference(first, onItem, pauseRow(4, 5)), firstRow = boxDifference(first, onItem, pauseRow(0, 5));
+    const middle = boxDifference(first, onItem, pauseRow(2, 5));
+    console.log(`      mod on: cursor first row -> Mod item: Mod item row ${itemRow?.toFixed(1)}, first row ${firstRow?.toFixed(1)}, middle row ${middle?.toFixed(1)}`);
+    if (itemRow === null || itemRow < 4) p.push(`mod on: the Mod item row changed by only ${itemRow?.toFixed(1)} when the cursor came on it`);
+    if (firstRow === null || firstRow < 4) p.push(`mod on: the first row changed by only ${firstRow?.toFixed(1)} when the cursor left it`);
+  }
+  compareDump('mod on', dumpOn);
+
+  writeBattleConfig(userData, []);
+  const off = await runGameTwice(userData, options(dumpOff, 'pause_off_'));
+  gameCommon(off, p);
+  if (!off.seen) p.push('mod off: no pause menu');
+  if (/^\[mod:pause-item\]/m.test(off.output)) p.push('mod off: pause-item ran');
+  if (/^\[mods\] menu\.pause: /m.test(off.output)) p.push('mod off: a scripted item was built or selected');
+  const offFirst = shot(off, 'pause_off_', 1.5);
+  if (first && offFirst) {
+    const bottom = boxDifference(first, offFirst, pauseRow(4, 5));
+    console.log(`      mod on vs off, cursor on the first row: the Mod item row differs by ${bottom?.toFixed(1)}`);
+  }
+  compareDump('mod off', dumpOff);
   return [p, { ...on, seconds: on.seconds + off.seconds }];
 });
 

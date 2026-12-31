@@ -1,0 +1,12 @@
+[mod]
+id = "pause-item"
+name = "Script: pause item"
+version = "1.0.0"
+api = "1"
+description = "The text service and a scripted pause item (phase 3 step 9): adds \"Mod item\" (lang key mod_item) under the battle pause menu's items and Cheats; selecting it logs and turns a half-speed battle clock on or off."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

@@ -1,12 +1,14 @@
+// The cheats-menu label builder as it was before phase 3 step 9 (runtime/src/hle/opga/cheats_labels.cpp at fa636e8),
+// unchanged but for its namespace and include: the reference of opga_text_service_tests.
 // cheats_labels.cpp - see cheats_labels.h. Every step mirrors programs/CheatsMenu/glyphs.mjs (same thresholds, same
 // order, float32 storage, JavaScript's Math.round), so both produce the same texels from the same words.
-#include "cheats_labels.h"
+#include "cheats_labels_v1.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 
-namespace CheatsLabels {
+namespace CheatsLabelsV1 {
 namespace {
 
 constexpr int H = kHeight;
@@ -358,4 +360,4 @@ std::optional<Label> Builder::Render(const std::string& text) const {
     return Label{W, EncodeC4(out, W)};
 }
 
-} // namespace CheatsLabels
+} // namespace CheatsLabelsV1

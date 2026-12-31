@@ -105,6 +105,10 @@ void UpdateTimerAdapter(CpuContext* cpu) {
             Memory::TryWrite32(controller + 0xC, out);
         }
         Sites::Base(site::game_BattleMain__UpdateTimer)(cpu);
+        // The after halves see the clock the game's step left (phase 3 step 9: a script can tell a tick from a frame the
+        // game did not count, the pause menu's).
+        uint32_t after = 0;
+        if (controller != 0 && Memory::TryRead32(controller + 0xC, after)) std::memcpy(&call.clock, &after, sizeof(after));
     });
 }
 

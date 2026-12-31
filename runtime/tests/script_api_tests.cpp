@@ -8,7 +8,9 @@
 // step 7: menu.top / menu.grand_battle edits after content/remove.toml's runtime owner, the refused add, the read-only
 // menu.top.mode, a list left empty kept as the game's with a warning); the battle, AI level and stage music bindings
 // (phase 3 step 8: fields, the writable damage amount and clock, the ranges, the scope of stage.music, the once-per-event
-// guards).
+// guards); opga.text and menu.pause's scripted items (phase 3 step 9: the label handle, lang keys, the refusal of a
+// letter the font lacks, the table entry, the slots and the draw's table entry 9, the per-row label of the draw, A on an
+// item running its on_select on the game fiber with the game's input hidden, removing and moving the game's items).
 #include "mod_points_harness.h"
 
 #include "mods/content_remove.h"
@@ -16,6 +18,7 @@
 #include "mods/script_api.h"
 #include "mods/script_bindings.h"
 #include "mods/script_host.h"
+#include "mods/text_service.h"
 
 #include "lua.h"
 #include "lualib.h"
@@ -133,10 +136,13 @@ void BootScripts(const std::vector<scripts::ModSpec>& specs, const std::function
         g_host = std::make_unique<scripts::Host>(limits);
         g_report.clear();
         g_notes.clear();
+        mods::text::detail::ResetForTesting();
+        for (const scripts::ModSpec& spec : specs) mods::text::LoadLanguages(spec.id, spec.folder, g_report);
         api::Install();
         InstallTestApi();
         g_host->Load(specs, g_report);
         api::Arm(*g_host);
+        mods::text::Arm(true);
     });
 }
 
@@ -494,6 +500,183 @@ void MenuLists() {
     points::menu::SetWarningSink({});
 }
 
+// --- menu.pause and opga.text (phase 3 step 9) ---
+
+constexpr uint32_t kPauseTask = 0x80A00000u, kPauseWork = 0x80A10000u, kPad0 = 0x80392430u;
+
+void FillPause(const std::vector<uint32_t>& types) {
+    Memory::Write16(kPauseWork + 8, static_cast<uint16_t>(types.size()));
+    for (uint32_t i = 0; i < 8; ++i) Memory::Write32(kPauseWork + 0x310 + 4 * i, i < types.size() ? types[i] : 0xFFFFFFFFu);
+}
+std::vector<uint32_t> PauseTypes() { return MenuWords(kPauseWork + 0x310, 4, 8); }
+uint32_t Lookup(int32_t index) {
+    CpuContext cpu = NewCpu();
+    cpu.gpr[3] = 0xB;
+    cpu.gpr[4] = static_cast<uint32_t>(index);
+    Call(0x802CC200u, cpu);
+    return cpu.gpr[3];
+}
+// A press of A in the pause list with the cursor on `slot`: the game's A conditions hold. Returns the trigger word the
+// game's update saw.
+uint32_t PressA(int16_t slot) {
+    Memory::Write32(kPauseTask + 0x14, kPauseWork);
+    Memory::Write32(kPauseWork + 4, 0);
+    Memory::Write32(kPauseWork + 0xE8, 0);
+    Memory::Write32(kPauseWork + 0xF0, 1);
+    Memory::Write32(kPauseWork + 0xE4, 0);
+    Memory::Write32(kPauseWork + 0x354, 0x80A20000u);
+    Memory::Write16(kPauseWork + 2, static_cast<uint16_t>(slot));
+    Memory::Write32(kPad0 + 8, 0x8000);
+    Memory::Write32(kPad0 + 0x10, 0x8000);
+    uint32_t seen = 0xFFFFFFFFu;
+    g_bodyHooks[0x8015FBA8u] = [&](CpuContext*) { seen = Memory::Read32(kPad0 + 8); };
+    CpuContext cpu = NewCpu();
+    cpu.gpr[3] = kPauseTask;
+    Call(0x8015FBA8u, cpu);
+    g_bodyHooks.erase(0x8015FBA8u);
+    return seen;
+}
+
+void PauseItems() {
+    const auto pauseMod = [](const std::string& id, const std::string& main) {
+        scripts::ModSpec spec = Mod(id, main);
+        fs::create_directories(spec.folder / "lang");
+        std::ofstream(spec.folder / "lang" / "en.toml", std::ios::binary) << "mod_item = \"Mod item\"\n";
+        return spec;
+    };
+    const std::string items = R"(
+        local pic = opga.text.label("mod_item")
+        opga.test.note("label", tostring(pic), string.format("0x%X", pic.index), string.format("0x%X", pic.key), pic.text,
+            opga.text.get("mod_item"), tostring(opga.text.get("nope")), opga.text.language, pic == opga.text.label("Mod item"))
+        local ok, err = pcall(opga.text.label, "MOD TEST")
+        opga.test.note("refused", ok, err)
+        opga.test.note("has", opga.api.has("text"), opga.api.has("text.label"), opga.api.has("menu.pause"))
+        local selected = 0
+        local function on_records() opga.test.note("records") end
+        local function on_select()
+            selected += 1
+            opga.test.note("selected", selected)
+        end
+        opga.hook.list("menu.pause", function(ctx, list)
+            opga.test.note("pause sees", table.concat(list:ids(), ","), tostring(ctx.mode))
+            opga.test.note("adds", list:add("items.mod_item", { label = pic, on_select = on_select }),
+                list:add("items.records", { label = "Records", on_select = on_records },
+                    { after = "item.3" }),
+                list:add("items.bad", { label = pic, colour = 3 }), list:add("items.number", 42))
+            list:move("item.0", "start")
+        end)
+    )";
+    BootScripts({pauseMod("items", items)});
+    CheckS(!VmOf("items").Stopped(), "the pause script loads: " + StopOf("items"));
+    const b::Binding* binding = b::Find("menu.pause");
+    Check(binding != nullptr && binding->kind == mods::HookKind::List && binding->listAdds && binding->FindField("mode"),
+          "menu.pause is bound as a list with adds and the field mode");
+    CheckS(Has(Notes(), "items: label picture 0xB:0x110 \"Mod item\" 0x110 0xB0110 Mod item Mod item nil en true"),
+           "opga.text.label of a lang key, opga.text.get: " + Notes());
+    CheckS(Has(Notes(), "items: refused false ") &&
+               Has(Notes(), "opga.text.label: the game's menu font has no 'T' (in \"MOD TEST\")"),
+           "a label with a letter the font lacks is the caller's error, naming it: " + Notes());
+    CheckS(Has(Notes(), "items: has true true true"), "opga.api.has: " + Notes());
+    // Pictures resolve to fake records here (the text service's own records are opga_text_service_tests').
+    points::menu::SetPictureResolver([](uint32_t picture) { return 0x81900000u + picture * 0x20; });
+    const uint32_t params = 0x80A30000u;
+    Memory::Write32(0x803F85A0u, params);
+    Memory::Write32(params + 4, 1);
+    g_bodyHooks[0x8015F70Cu] = [](CpuContext*) { FillPause({3, 1, 0}); };
+    g_notes.clear();
+    CpuContext build = NewCpu();
+    build.gpr[3] = kPauseWork;
+    Call(0x8015F70Cu, build);
+    CheckS(Has(Notes(), "items: pause sees item.3,item.1,item.0 1"), "the script sees the game's items and the mode: " + Notes());
+    CheckS(Has(Notes(), "items: adds true true false false"), "two items added, a bad field and a number refused: " + Notes());
+    CheckS(PauseTypes() == std::vector<uint32_t>{0, 3, 9, 1, 9, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu} &&
+               Memory::Read16(kPauseWork + 8) == 5,
+           "slots: Main Menu moved first, the Records item after Command Chart, Mod item last, -1 after the list");
+    Check(Memory::Read16(0x803118CAu) == 0x10F, "the draw's table entry 9 is key 0xB:0x10F");
+    const points::menu::ScriptRows rows = points::menu::CurrentScriptRows();
+    Check(rows.work == kPauseWork && rows.item[2] >= 0 && rows.item[4] >= 0 && rows.item[0] < 0 && rows.id[2] == "items.records" &&
+              rows.id[4] == "items.mod_item",
+          "the scripted rows are slots 2 and 4");
+    const std::vector<points::menu::ScriptItem> table = points::menu::ScriptItems();
+    const uint32_t modPicture = table[static_cast<size_t>(rows.item[4])].picture;
+    const uint32_t recordsPicture = table[static_cast<size_t>(rows.item[2])].picture;
+    Check(modPicture == 0x110 && recordsPicture == 0x111, "the items' pictures: the label handle and the text \"Records\"");
+    // The draw: the title, then the highlighted row, then the others in slot order.
+    Memory::Write16(kPauseWork + 2, 4);
+    Lookup(0x22);
+    const uint32_t first = Lookup(0x10F), second = Lookup(0x10F);
+    CheckS(first == 0x81900000u + modPicture * 0x20 && second == 0x81900000u + recordsPicture * 0x20,
+           "cursor on Mod item: its label first, then the Records row's (" + Hex(first) + ", " + Hex(second) + ")");
+    Memory::Write16(kPauseWork + 2, 0);
+    Lookup(0x22);
+    const uint32_t a = Lookup(0x10F), c = Lookup(0x10F);
+    CheckS(a == 0x81900000u + recordsPicture * 0x20 && c == 0x81900000u + modPicture * 0x20,
+           "cursor on a game row: the scripted rows in slot order");
+    // A on Mod item: the confirm sound, on_select once, the game's update sees no A, the pad word comes back.
+    g_notes.clear();
+    g_log.clear();
+    g_guestResults[0x8016E890u] = 1;
+    const uint32_t seen = PressA(4);
+    CheckS(Notes() == "items: selected 1", "A on Mod item runs its on_select: " + Notes());
+    Check(seen == 0 && Memory::Read32(kPad0 + 8) == 0x8000 && Memory::Read32(kPad0 + 0x10) == 0x8000,
+          "the game's update did not see the A; the pad words are back after it");
+    CheckS(Logged("guest 800A6040(00000001)") && Logged("guest 800A75A8(00000000,00000001)"),
+           "the confirm sound is played: " + Joined());
+    g_notes.clear();
+    Check(PressA(2) == 0 && Notes() == "items: records", "A on the Records item runs its own function");
+    g_notes.clear();
+    Check(PressA(1) == 0x8000 && Notes().empty(), "A on Command Chart is the game's");
+    g_guestResults[0x8016E890u] = 0;
+    g_notes.clear();
+    Check(PressA(4) == 0x8000 && Notes().empty(), "no A before the cursor sprite pack is loaded (8016E890)");
+    g_guestResults[0x8016E890u] = 1;
+    // A second pause menu (the same function keeps its callback; the table does not grow).
+    const size_t tableSize = points::menu::ScriptItems().size();
+    Call(0x8015F70Cu, build);
+    Check(points::menu::ScriptItems().size() == tableSize, "the same items again: the item table does not grow");
+    g_notes.clear();
+    PressA(4);
+    CheckS(Notes() == "items: selected 2", "the second menu's item runs the same function: " + Notes());
+
+    // A script that removes every item: the game's list stays, with a warning.
+    std::vector<std::string> warnings;
+    BootScripts({Mod("empty", R"(
+        opga.hook.list("menu.pause", function(ctx, list)
+            for _, id in ipairs(list:ids()) do list:remove(id) end
+        end)
+    )"), Mod("broken", R"(
+        opga.hook.list("menu.pause", function(ctx, list)
+            list:add("broken.item", { label = "Records", on_select = function() error("boom") end })
+        end)
+    )")});
+    points::menu::SetWarningSink([&](const std::string& text) { warnings.push_back(text); });
+    points::menu::SetPictureResolver([](uint32_t picture) { return 0x81900000u + picture * 0x20; });
+    g_bodyHooks[0x8015F70Cu] = [](CpuContext*) { FillPause({3, 1, 0}); };
+    g_guestResults[0x8016E890u] = 1;
+    Call(0x8015F70Cu, build);
+    CheckS(PauseTypes() == std::vector<uint32_t>{9, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+                                                 0xFFFFFFFFu, 0xFFFFFFFFu},
+           "the game's items removed, the broken mod's item alone");
+    g_notes.clear();
+    PressA(0);
+    CheckS(VmOf("broken").Stopped() && Has(StopOf("broken"), "boom"), "an on_select that raises stops the mod's scripts: " +
+                                                                        StopOf("broken"));
+    Check(PressA(0) == 0, "a stopped mod's item takes A and runs nothing");
+    BootScripts({Mod("empty", R"(
+        opga.hook.list("menu.pause", function(ctx, list)
+            for _, id in ipairs(list:ids()) do list:remove(id) end
+        end)
+    )")});
+    points::menu::SetWarningSink([&](const std::string& text) { warnings.push_back(text); });
+    g_bodyHooks[0x8015F70Cu] = [](CpuContext*) { FillPause({3, 1, 0}); };
+    Call(0x8015F70Cu, build);
+    CheckS(PauseTypes() == std::vector<uint32_t>{3, 1, 0, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu},
+           "every item removed: the game's list is kept");
+    CheckS(warnings.size() == 1 && Has(warnings[0], "menu.pause: its subscribers (empty) left no item"),
+           "with a warning: " + (warnings.empty() ? std::string("none") : warnings[0]));
+    points::menu::SetWarningSink({});
+}
+
 void ApiHasAndVersion() {
     BootScripts({Mod("has", R"(
         opga.test.note(opga.api.version, opga.api.major, opga.api.minor)
@@ -725,7 +908,8 @@ void BattleBindings() {
             opga.test.note("damage", ctx.player, ctx.max_hp, ctx.hp_taken, ctx.amount)
             if ctx.player == 0 and ctx.amount < 0 then ctx.amount = -((-ctx.amount) // 2) end
         end)
-        opga.hook.filter("battle.clock", { before = function(ctx) ctx.clock = 30.5 end })
+        opga.hook.filter("battle.clock", { before = function(ctx) ctx.clock = 30.5 end,
+            after = function(ctx) opga.test.note("clock after", ctx.clock) end })
         opga.hook.event("battle.tick", function(ctx) opga.test.note("tick", ctx.remaining, ctx.elapsed) end)
         opga.hook.filter("ai.level", function(ctx, level) opga.test.note("ai", ctx.player, level); return 3 end)
         opga.hook.filter("stage.music", function(ctx, track)
@@ -754,9 +938,13 @@ void BattleBindings() {
     // battle.clock: the before half's clock is written to controller +0xC before the game's step.
     float clockSeen = 0.0f;
     SetFloat(kController + 0xC, 45.0f);
-    g_bodyHooks[0x800A2C38u] = [&](CpuContext*) { clockSeen = GetFloat(kController + 0xC); };
+    g_bodyHooks[0x800A2C38u] = [&](CpuContext*) {
+        clockSeen = GetFloat(kController + 0xC);
+        SetFloat(kController + 0xC, clockSeen - 1.0f);  // the game's step
+    };
     CallSite(0x800A2C38u, kController);
     Check(clockSeen == 30.5f, "battle.clock: the script's clock reaches the game");
+    CheckS(Has(Notes(), "battle: clock after 29.5"), "battle.clock: the after half sees the clock after the game's step: " + Notes());
     CallSite(0x800A2EBCu, kBattleWork);
 
     // ai.level: a CPU's word 2 (level 1) becomes 3 (word 4); a human and no block are not filtered.
@@ -811,7 +999,8 @@ void BattleBindings() {
     CallSite(0x800501D4u, 0, 0, 0x800A26F0u);  // the guard: the battle is already over, no second event
 
     const std::string want =
-        "battle: damage 0 400 30 -21 | battle: damage 1 380 0 -21 | battle: damage 0 400 30 12 | battle: tick 59.5 0.5 | "
+        "battle: damage 0 400 30 -21 | battle: damage 1 380 0 -21 | battle: damage 0 400 30 12 | "
+        "battle: clock after 29.5 | battle: tick 59.5 0.5 | "
         "battle: ai 1 1 | battle: music 1 14 0x80B5 | battle: start 1 14 false 1 0 0 1 33 1 2 | battle: round 0 0 0 | "
         "battle: ko 0 2 | battle: end forfeit 0 0 1";
     CheckS(Notes() == want, "battle bindings: " + Notes());
@@ -887,6 +1076,7 @@ int main() {
         PassThrough();
         MenuLists();
         BattleBindings();
+        PauseItems();
         ApiHasAndVersion();
         FrameBudget();
         Mem();

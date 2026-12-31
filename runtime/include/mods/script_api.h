@@ -9,7 +9,8 @@
 //                                               ("[mod:<id>] (N log lines dropped by the limit of 60 a second)").
 //   opga.api.has(name)                          true for a point bound for scripts (mods/script_bindings.h) and for the
 //                                               services "opga.log", "opga.api", "opga.hook", "opga.options",
-//                                               "opga.actions", "opga.actions.ping" ("opga." may be left out);
+//                                               "opga.actions", "opga.actions.ping", "opga.text", "opga.text.get",
+//                                               "opga.text.label" ("opga." may be left out);
 //                                               "opga.mem" only with capabilities.memory_raw; false otherwise (save,
 //                                               input_host, settings_write, card_errors come later: F8)
 //   opga.api.version, .major, .minor            "1.0", 1, 0
@@ -25,6 +26,19 @@
 //   opga.mem.write8/16/32(address, value)       not while loading (F7); an address range that is not mapped guest
 //                                               memory (MEM1, mod RAM, their aliases, the locked cache) is an error;
 //                                               reads are unsigned, writes take -2^(n-1) .. 2^n - 1
+//   opga.text.get(key)                          the mod's string of `key` (lang/<language>.toml, then lang/en.toml;
+//                                               mods/text_service.h); nil when neither has it
+//   opga.text.label(text_or_key)                a picture handle (userdata: .key = group << 16 | index, .group 0xB,
+//                                               .index 0x110.., .text, .width once drawn; tostring "picture 0xB:0x110
+//                                               \"Mod item\""; equal handles compare ==): a key of the mod's lang files
+//                                               gives its string, anything else is the text. A letter the game's menu
+//                                               font lacks is the caller's error naming it ("... has no 'T' (in ...)").
+//                                               Also at top level: the picture is drawn when it is first needed
+//   opga.text.language                          "en"
+//   list:add(id, { label = ..., on_select = fn })  a table entry (phase 3 step 9): string keys; a function is kept
+//                                               (scripts::bindings callback id), a picture or a text is a picture id,
+//                                               integers and booleans are themselves; the binding's adder gets the
+//                                               record (only menu.pause takes one)
 //   opga.actions.ping(tag)                      the action queue's probe (design 10.4): queued, it runs at the next
 //                                               frame point and logs "[mod:<id>] action ping '<tag>' queued in frame
 //                                               M, ran in frame N"; returns true

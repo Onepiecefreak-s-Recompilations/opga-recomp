@@ -2,7 +2,7 @@
 // menu.grand_battle), the top menu's mode and auto-save test, the texture lookup, the battle pause menu's item list,
 // input and selectors, and menu.update on the per-frame process of each screen (the sea map's is in group adventure,
 // which fires adventure.map.idle first). The script bindings of menu.top, menu.grand_battle and menu.top.mode (phase 3
-// step 7).
+// step 7), and of menu.pause with its scripted items (phase 3 step 9).
 #include "mods/points/menu.h"
 
 #include "memory.h"
@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -360,12 +361,42 @@ void LayOutPauseRows(uint32_t work, int count) {
     WriteFloat(work + kPauseRows + 4, ReadFloat(work + kPauseRows + 4) - lift);
 }
 
+// --- scripted items (phase 3 step 9) ---
+
+constexpr uint32_t kPauseLabelTable9 = 0x803118CA;  // the draw's label table, entry 9 (types 0-9 at 0x803118B8)
+constexpr int32_t kPauseRowsKey = 0x10F, kPauseTitleKey = 0x22, kPauseGroup = 0xB;
+constexpr uint32_t kPads = 0x80392430;  // per player, stride 0x34: +8 trigger, +0x10 repeat
+constexpr uint32_t kCursorPackLoaded = 0x8016E890, kPlaySe = 0x800A6040, kPlaySeChannel = 0x800A75A8;
+
+std::function<uint32_t(uint32_t)>& PictureResolver() {
+    static std::function<uint32_t(uint32_t)> resolver;
+    return resolver;
+}
+std::vector<ScriptItem>& ScriptItemTable() {
+    static std::vector<ScriptItem> items;
+    return items;
+}
+struct PauseRowsState {
+    ScriptRows rows;
+    uint32_t drawn = 0;  // the 0xB:0x10F lookups since the draw fetched the title
+};
+PauseRowsState& PauseRows() {
+    static PauseRowsState state;
+    return state;
+}
+
+uint32_t ResolvePicture(uint32_t picture) {
+    return PictureResolver() ? PictureResolver()(picture) : 0;
+}
+
 // Nothing after the item switch of 8015F70C calls out; the rest of the function only lays the rows out, and its one
 // caller PAUSE_MENU_Init 80160CC0 reads them after the return.
 void BuildItemListAdapter(CpuContext* cpu) {
     const uint32_t work = cpu->gpr[3];
     Sites::Base(site::game_PauseMenu__BuildItemList)(cpu);
     if (work == 0) return;
+    PauseRowsState& rowsState = PauseRows();
+    rowsState = PauseRowsState{};
     const int16_t count = static_cast<int16_t>(Memory::Read16(work + kPauseCount));
     if (count < 0 || static_cast<size_t>(count) > kPauseMaxItems) return;
     std::vector<PauseList::Item> items;
@@ -377,23 +408,149 @@ void BuildItemListAdapter(CpuContext* cpu) {
     }
     Pause ctx{cpu, work};
     pause.Apply(ctx, items);
+    // A scripted item becomes type 9 in its slot; one whose picture cannot be drawn, or past the 8th row, stays out.
     std::vector<uint32_t> types;
-    for (const auto& item : items) types.push_back(item.entry);
+    ScriptRows rows;
+    rows.work = work;
+    size_t gameItems = 0, scriptedKept = 0;
+    for (const auto& item : items) gameItems += (item.entry & kScriptItemTag) == 0 ? 1 : 0;
+    for (const auto& item : items) {
+        if ((item.entry & kScriptItemTag) == 0) {
+            types.push_back(item.entry);
+            continue;
+        }
+        const uint32_t index = item.entry & ~kScriptItemTag;
+        const std::vector<ScriptItem>& table = ScriptItemTable();
+        if (index >= table.size()) continue;
+        if (gameItems + scriptedKept >= kPauseMaxItems) {
+            HookHub::Note("list menu.pause: '" + item.id + "' left out: the pause menu holds " +
+                          std::to_string(kPauseMaxItems) + " rows");
+            continue;
+        }
+        if (ResolvePicture(table[index].picture) == 0) {
+            HookHub::Note("list menu.pause: '" + item.id + "' left out: its label cannot be drawn yet");
+            continue;
+        }
+        if (types.size() < kPauseMaxItems) {
+            rows.item[types.size()] = static_cast<int32_t>(index);
+            rows.id[types.size()] = item.id;
+        }
+        types.push_back(kScriptItemType);
+        ++scriptedKept;
+    }
     if (types == vanilla) return;
+    if (types.empty()) {
+        const std::string warning = "menu.pause: its subscribers (" + SubscriberNames(pause) +
+                                    ") left no item; the pause menu needs one, so the game's list is kept";
+        std::vector<std::string>& warned = Warned();
+        if (std::find(warned.begin(), warned.end(), warning) == warned.end()) {
+            warned.push_back(warning);
+            if (WarningSink()) WarningSink()(warning);
+            else std::fprintf(stderr, "[mods] warning: %s\n", warning.c_str());
+        }
+        return;
+    }
     if (types.size() > kPauseMaxItems) {
         HookHub::Note("list menu.pause: " + std::to_string(types.size()) + " items, the pause menu holds " +
                       std::to_string(kPauseMaxItems) + "; the game's list is kept");
         return;
     }
-    for (size_t i = 0; i < types.size(); ++i) Memory::Write32(work + kPauseItems + 4 * static_cast<uint32_t>(i), types[i]);
+    for (size_t i = 0; i < kPauseMaxItems; ++i) {
+        Memory::Write32(work + kPauseItems + 4 * static_cast<uint32_t>(i), i < types.size() ? types[i] : 0xFFFFFFFFu);
+    }
     Memory::Write16(work + kPauseCount, static_cast<uint16_t>(types.size()));
     LayOutPauseRows(work, static_cast<int>(types.size()));
+    bool scripted = false;
+    for (size_t i = 0; i < types.size(); ++i) {
+        if (rows.item[i] < 0) continue;
+        scripted = true;
+        std::fprintf(stderr, "[mods] menu.pause: scripted item '%s' in slot %zu of %zu\n", rows.id[i].c_str(), i,
+                     types.size());
+    }
+    if (scripted && Memory::Read16(kPauseLabelTable9) != kPauseRowsKey) {
+        Memory::Write16(kPauseLabelTable9, static_cast<uint16_t>(kPauseRowsKey));
+    }
+    rowsState.rows = rows;
+}
+
+// TexMan::Get(0xB, 0x22): the draw's title, fetched before its rows (PauseMenu::Draw 801605B0).
+uint32_t ProvidePauseTitle(Texture& lookup, const TexturePoint::Vanilla& vanilla) {
+    PauseRows().drawn = 0;
+    return vanilla(lookup);
+}
+
+// TexMan::Get(0xB, 0x10F): the label of the scripted row being drawn. The draw fetches the highlighted row first, then
+// the others in slot order without it; the n-th lookup since the title is the n-th scripted row in that order.
+uint32_t ProvidePauseRow(Texture& lookup, const TexturePoint::Vanilla& vanilla) {
+    PauseRowsState& state = PauseRows();
+    const ScriptRows& rows = state.rows;
+    std::vector<int32_t> order;
+    if (rows.work != 0) {
+        const int16_t cursor = static_cast<int16_t>(Memory::Read16(rows.work + 2));
+        if (cursor >= 0 && cursor < 8 && rows.item[cursor] >= 0) order.push_back(rows.item[cursor]);
+        for (int i = 0; i < 8; ++i) {
+            if (i != cursor && rows.item[i] >= 0) order.push_back(rows.item[i]);
+        }
+    }
+    const uint32_t n = state.drawn++;
+    if (!order.empty()) {
+        const int32_t item = order[std::min<size_t>(n, order.size() - 1)];
+        const std::vector<ScriptItem>& table = ScriptItemTable();
+        if (static_cast<size_t>(item) < table.size()) {
+            const uint32_t record = ResolvePicture(table[static_cast<size_t>(item)].picture);
+            if (record != 0) return record;
+        }
+    }
+    // No scripted row (a stale table entry): the game's entry 9, Command Chart.
+    if (lookup.cpu != nullptr) lookup.cpu->gpr[4] = 0x23;
+    return vanilla(lookup);
+}
+
+// menu.pause.input for the scripted items: A on one runs its on_select.
+void OnPauseInputForItems(PauseTask& pause) {
+    const uint32_t task = pause.task;
+    const uint32_t work = task ? Memory::Read32(task + 0x14) : 0;
+    const ScriptRows& rows = PauseRows().rows;
+    if (work == 0 || work != rows.work || Memory::Read32(work + 0xE8) != 0 || Memory::Read32(work + 0xF0) == 0 ||
+        Memory::Read32(work + 0xE4) != 0) {
+        return;
+    }
+    const uint32_t player = Memory::Read32(work + 4);
+    const uint32_t trigger = Memory::Read32(kPads + 0x34 * player + 8);
+    const int16_t cursor = static_cast<int16_t>(Memory::Read16(work + 2));
+    if (!(trigger & 0x8000) || (trigger & 0x40) || cursor < 0 || cursor >= 8 || rows.item[cursor] < 0 ||
+        Memory::Read32(work + kPauseItems + 4 * static_cast<uint32_t>(cursor)) != kScriptItemType) {
+        return;
+    }
+    if (detail::CallGuest(*pause.cpu, kCursorPackLoaded, {Memory::Read32(work + 0x354)}) == 0) return;
+    const std::vector<ScriptItem>& table = ScriptItemTable();
+    const size_t index = static_cast<size_t>(rows.item[cursor]);
+    if (index >= table.size()) return;
+    const std::string id = rows.id[cursor];
+    pause.TakeInput();
+    detail::CallGuest(*pause.cpu, kPlaySe, {1});
+    detail::CallGuest(*pause.cpu, kPlaySeChannel, {0, 1});
+    std::fprintf(stderr, "[mods] menu.pause: '%s' selected\n", id.c_str());
+    if (table[index].callback != 0) {
+        ::mods::scripts::bindings::RunCallback(table[index].callback, "menu.pause item '" + id + "' on_select");
+    }
 }
 
 void PauseUpdateAdapter(CpuContext* cpu) {
     PauseTask ctx{cpu, cpu->gpr[3]};
     pauseInput.Fire(ctx);
+    const uint32_t work = ctx.takeInput && ctx.task ? Memory::Read32(ctx.task + 0x14) : 0;
+    if (work == 0) {
+        Sites::Base(site::game_PauseMenu__Update)(cpu);
+        return;
+    }
+    const uint32_t pad = kPads + 0x34 * Memory::Read32(work + 4);
+    const uint32_t trigger = Memory::Read32(pad + 8), repeat = Memory::Read32(pad + 0x10);
+    Memory::Write32(pad + 8, 0);
+    Memory::Write32(pad + 0x10, 0);
     Sites::Base(site::game_PauseMenu__Update)(cpu);
+    Memory::Write32(pad + 8, trigger);
+    Memory::Write32(pad + 0x10, repeat);
 }
 
 void PauseSelectorAdapter(CpuContext* cpu) {
@@ -471,10 +628,68 @@ bindings::Binding TopModeBinding() {
     return binding;
 }
 
+// menu.pause for scripts (phase 3 step 9): the battle mode (battle parameter block *(0x803F85A0) +4; nil without one),
+// and an adder that takes { label = picture, on_select = callback } (the script API turns the table into this record).
+constexpr const char* kPauseItemsOwner = "runtime:pause-items";
+constexpr uint32_t kBattleParams = 0x803F85A0;
+
+std::optional<uint32_t> AddPauseItem(const bindings::Value& value, std::string* why) {
+    auto fail = [&](const std::string& text) -> std::optional<uint32_t> {
+        if (why) *why = text;
+        return std::nullopt;
+    };
+    const bindings::Record* record = std::get_if<bindings::Record>(&value);
+    if (record == nullptr) {
+        return fail("a pause item is { label = picture, on_select = function }, not " + bindings::Describe(value));
+    }
+    ScriptItem item;
+    for (const auto& [name, field] : record->fields) {
+        if (name == "label") item.picture = static_cast<uint32_t>(field);
+        else if (name == "on_select") item.callback = field;
+        else return fail("a pause item has no field '" + name + "' (it takes label and on_select)");
+    }
+    if (item.picture == 0) return fail("a pause item needs a label (a picture of opga.text.label, or a text)");
+    std::vector<ScriptItem>& table = ScriptItemTable();
+    for (size_t i = 0; i < table.size(); ++i) {
+        if (table[i].picture == item.picture && table[i].callback == item.callback) {
+            return kScriptItemTag | static_cast<uint32_t>(i);
+        }
+    }
+    if (table.size() >= 0xFFFF) return fail("too many pause items");
+    table.push_back(item);
+    return kScriptItemTag | static_cast<uint32_t>(table.size() - 1);
+}
+
+// The runtime's side of the scripted items, once per hub: the two providers of the draw and the input subscriber.
+void ArmPauseItems() {
+    if (HookHub::FindOwner(kPauseItemsOwner).Valid()) return;
+    const OwnerId owner = HookHub::RegisterOwner(kPauseItemsOwner, Tier::Runtime);
+    texture.Provide(owner, TextureKey(kPauseGroup, kPauseTitleKey), &ProvidePauseTitle);
+    texture.Provide(owner, TextureKey(kPauseGroup, kPauseRowsKey), &ProvidePauseRow);
+    pauseInput.Subscribe(owner, &OnPauseInputForItems);
+}
+
+bindings::Binding PauseBinding() {
+    bindings::Binding binding = bindings::List(pause, {
+        bindings::Computed<Pause>("mode", bindings::ValueType::Integer, [](const Pause&) -> bindings::Value {
+            const uint32_t params = Memory::Read32(kBattleParams);
+            if (params == 0 || !Memory::Contains(params + 4, 4)) return std::monostate{};
+            return static_cast<int64_t>(Memory::Read32(params + 4));
+        }),
+    }, std::function<std::optional<uint32_t>(const bindings::Value&, std::string*)>(&AddPauseItem));
+    auto subscribe = std::move(binding.subscribe);
+    binding.subscribe = [subscribe](const bindings::SubscribeRequest& request, std::string* why) {
+        ArmPauseItems();
+        return subscribe(request, why);
+    };
+    return binding;
+}
+
 void BindScripts() {
     bindings::Register(bindings::List(top, {}, {}, kAddRefusal));
     bindings::Register(bindings::List(grandBattle, {}, {}, kAddRefusal));
     bindings::Register(TopModeBinding());
+    bindings::Register(PauseBinding());
 }
 
 }  // namespace
@@ -483,6 +698,12 @@ void SetWarningSink(std::function<void(const std::string&)> sink) {
     WarningSink() = std::move(sink);
     Warned().clear();
 }
+
+void SetPictureResolver(std::function<uint32_t(uint32_t picture)> resolver) { PictureResolver() = std::move(resolver); }
+
+std::vector<ScriptItem> ScriptItems() { return ScriptItemTable(); }
+
+ScriptRows CurrentScriptRows() { return PauseRows().rows; }
 
 }  // namespace mods::points::menu
 

@@ -38,7 +38,8 @@
 // Script bindings (mods/script_bindings.h, phase 3 step 8):
 //   battle.tick        event           remaining, elapsed (the clock words +0x194 / +0x198 of the parameter block)
 //   battle.damage      phased filter   player, max_hp, hp_taken (before the call), amount (writable, -32768..32767)
-//   battle.clock       phased filter   clock (writable number)
+//   battle.clock       phased filter   clock (writable number in the before half; the after half reads the clock the
+//                                      game's step left: lower after a tick, unchanged while the round is paused)
 //   battle.start       event           type, stage, adventure, wins_needed, p1, p2 (records {character, support,
 //                                      costume, cpu}: cpu = parameter +0x7C, 0 for a human)
 //   battle.round_start event           round, p1_wins, p2_wins

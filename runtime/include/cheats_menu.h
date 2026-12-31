@@ -12,10 +12,11 @@
 
 namespace CheatsMenu {
 
-// Guest memory for the cheat flags, the selector table and the label textures: a block of the runtime arena in mod RAM
-// (mods/mod_ram.h, docs/mod-system-phase3.md step 1), taken when the bundled mod subscribes (mods::Boot). It is
-// outside every game heap, so the flags keep their value from battle to battle, and ArenaLo stays the game's.
-inline constexpr uint32_t kBlockSize = 0x10000;  // the tables and 11 label textures take about 0xC300
+// Guest memory for the cheat flags and the selector table: a block of the runtime arena in mod RAM (mods/mod_ram.h,
+// docs/mod-system-phase3.md step 1), taken when the bundled mod subscribes (mods::Boot). It is outside every game heap,
+// so the flags keep their value from battle to battle, and ArenaLo stays the game's. The 11 label textures are the text
+// service's blocks since phase 3 step 9 (mods/text_service.h).
+inline constexpr uint32_t kBlockSize = 0x100;  // flags 8, x offset 4, selector table 5 x 12
 
 // The block's cached address; 0 before the mod subscribed (or when the arena had no room).
 inline std::atomic<uint32_t>& BlockAddress() {

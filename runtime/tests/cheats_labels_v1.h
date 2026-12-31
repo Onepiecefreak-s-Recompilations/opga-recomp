@@ -1,3 +1,6 @@
+// The cheats-menu label builder as it was before phase 3 step 9 (runtime/src/hle/opga/cheats_labels.h at fa636e8),
+// kept unchanged but for its namespace as the reference opga_text_service_tests holds the text service to: the
+// service's labels must be these bytes.
 #pragma once
 
 // Pause-menu labels for the Cheats item (cheats_menu.cpp), built from the game's own 33-px menu font.
@@ -13,7 +16,7 @@
 #include <string>
 #include <vector>
 
-namespace CheatsLabels {
+namespace CheatsLabelsV1 {
 
 inline constexpr int kHeight = 33;
 
@@ -56,4 +59,4 @@ private:
     const Glyph* Pick(char letter) const;
 };
 
-} // namespace CheatsLabels
+} // namespace CheatsLabelsV1
