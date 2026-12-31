@@ -11,11 +11,11 @@
 // line each:
 //   - a top-level entry named sys (any case): /sys/ holds the system files (boot.bin, bi2.bin, apploader.img, fst.bin,
 //     main.dol), which a mod cannot replace or add to in phase 1 (error);
-//   - a folder whose disc path is a file of the disc or of an earlier layer: an .apf folder (files/oga2.apf/) holds
-//     archive entries (phase 2 step 1): it is not served as files but listed in `archiveFolders` for the composer
-//     (mods/archive_compose.h); a disc .afs as a folder gets the note "AFS entry edits come in phase 2 step 2"; any
-//     other file as a folder is a warning. The archive itself as a plain file (files/oga2.apf) is a whole replacement
-//     like any other file;
+//   - a folder whose disc path is a file of the disc or of an earlier layer: an .apf folder (files/oga2.apf/) or an
+//     .afs folder (files/oga_bgm.afs/) holds archive entries (phase 2 steps 1 and 2): it is not served as files but
+//     listed in `archiveFolders` for the composers (mods/archive_compose.h, mods/afs_writer.h); any other file as a
+//     folder is a warning. The archive itself as a plain file (files/oga2.apf) is a whole replacement like any other
+//     file;
 //   - a file whose disc path is a folder of the disc or of an earlier layer (warning; the FST cannot hold both);
 //   - a file larger than a 32-bit DVD file length, or one whose size cannot be read (warning).
 // Each file that is served gets one FileOverride: the disc's file ("vanilla"), an earlier mod's file (its id), or
@@ -48,7 +48,8 @@ struct LayerFile {
     size_t layer = 0;               // index into the sources
 };
 
-// A mod's folder named like an archive file it lies over (files/oga2.apf/): its files are archive entries.
+// A mod's folder named like an archive file it lies over (files/oga2.apf/, files/oga_bgm.afs/): its files are archive
+// entries.
 struct ArchiveFolder {
     std::string dvdPath;              // the archive's disc path, "/oga2.apf" (the case of the mod's folder name)
     std::filesystem::path directory;  // <mod>/files/oga2.apf

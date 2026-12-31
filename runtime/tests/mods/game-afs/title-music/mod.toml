@@ -1,0 +1,6 @@
+[mod]
+id = "title-music"
+name = "Title music"
+version = "1.0.0"
+api = "1"
+description = "Game check: files/oga_bgm.afs/0189.adx, which tools/mods-check.mjs writes as the disc's oga_bgm.afs entry 191 (bgm_tours.adx), replaces entry 189 (bgm_title.adx, stream 0x80BD), the title music."

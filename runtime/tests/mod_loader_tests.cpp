@@ -760,11 +760,15 @@ void FileLayers() {
     Check(!plan.files.empty() && plan.files.front().layer == 0 && plan.files.back().layer == 1 &&
               plan.files.front().size == 7,
           "file layers: registered in load order with sizes");
-    Check(plan.archiveFolders.size() == 1 && plan.archiveFolders[0].dvdPath == "/oga2.apf" &&
+    Check(plan.archiveFolders.size() == 2 && plan.archiveFolders[0].dvdPath == "/oga2.apf" &&
               plan.archiveFolders[0].layer == 0 && plan.archiveFolders[0].directory == root / "a" / "files" / "oga2.apf",
           "file layers: files/oga2.apf/ is an archive folder for the composer (phase 2 step 1)");
-    Check(LayerReportHas(plan, mods::ReportLine::Level::Note, "a", "files/oga_bgm.afs/: AFS entry edits come in phase 2 step 2"),
-          "file layers: an AFS folder is phase 2 step 2");
+    Check(plan.archiveFolders.size() == 2 && plan.archiveFolders[1].dvdPath == "/oga_bgm.afs" &&
+              plan.archiveFolders[1].layer == 0 &&
+              plan.archiveFolders[1].directory == root / "a" / "files" / "oga_bgm.afs",
+          "file layers: files/oga_bgm.afs/ is an archive folder for the AFS composer (phase 2 step 2)");
+    Check(!LayerReportHas(plan, mods::ReportLine::Level::Note, "a", "files/oga_bgm.afs/"),
+          "file layers: no note for an AFS folder any more");
     Check(LayerReportHas(plan, mods::ReportLine::Level::Error, "a", "files/sys/: /sys/ holds the disc's system files") &&
               LayerReportHas(plan, mods::ReportLine::Level::Error, "b", "files/Sys: /sys/"),
           "file layers: sys/ is refused, folder or file, any case");
@@ -774,7 +778,7 @@ void FileLayers() {
           "file layers: a file where an earlier mod has a folder");
     for (const mods::LayerFile& file : plan.files) {
         Check(file.dvdPath.rfind("/sys", 0) != 0 && file.dvdPath.rfind("/oga2.apf/", 0) != 0 &&
-                  file.dvdPath.rfind("/opening.bnr/", 0) != 0,
+                  file.dvdPath.rfind("/oga_bgm.afs/", 0) != 0 && file.dvdPath.rfind("/opening.bnr/", 0) != 0,
               "file layers: nothing served from a skipped folder: " + file.dvdPath);
     }
     Check(mods::FileLayerKey("\\Movie\\OGA2OP.sfd") == "/movie/oga2op.sfd", "file layers: the lookup key");
@@ -791,6 +795,25 @@ void FileLayers() {
           "report: texture layers");
     Check(Has(text, "| `/movie/oga2op.sfd` | `b` | `a` |"), "report: a mod over an earlier mod");
     Check(Has(mods::RenderReport(mods::BootResult{}), "## Texture layers\n\nNone.\n"), "report: no texture layers");
+
+    // Archive entries (phase 2): oga2.apf paths, then the AFS entries with index and stream id.
+    mods::BootResult archives;
+    archives.archiveEntries.push_back({"oga2.apf", "/chara/x.pac", "a", "vanilla"});
+    mods::ArchiveEntry title{"oga_bgm.afs", "bgm_title.adx", "b", "vanilla"};
+    title.index = 189;
+    title.streamId = 0x80BD;
+    archives.archiveEntries.push_back(title);
+    mods::ArchiveEntry added{"oga_bgm.afs", "mod_new.adx", "b", ""};
+    added.index = 878;
+    added.streamId = 0x836E;
+    archives.archiveEntries.push_back(added);
+    const std::string archiveText = mods::RenderReport(archives);
+    Check(Has(archiveText, "| `oga2.apf` | `/chara/x.pac` | `a` | the archive's entry |\n\n| Archive | Index | Stream id |"),
+          "report: oga2.apf paths, then the AFS table");
+    Check(Has(archiveText, "| `oga_bgm.afs` | 189 | `0x80BD` | `bgm_title.adx` | `b` | the archive's entry |") &&
+              Has(archiveText, "| `oga_bgm.afs` | 878 | `0x836E` | `mod_new.adx` | `b` | nothing (a new entry) |"),
+          "report: AFS entries with index and stream id");
+    Check(Has(mods::RenderReport(mods::BootResult{}), "## Archive entries\n\nNone.\n"), "report: no archive entries");
 }
 
 }  // namespace

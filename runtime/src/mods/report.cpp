@@ -3,6 +3,7 @@
 #include "mods/report.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -267,13 +268,32 @@ std::string RenderReport(const BootResult& result) {
     if (result.archiveEntries.empty()) {
         out << "None.\n";
     } else {
-        out << "| Archive | Path | Mod | Replaces |\n| --- | --- | --- | --- |\n";
-        for (const ArchiveEntry& entry : result.archiveEntries) {
-            const std::string over = entry.over.empty()          ? "nothing (a new entry)"
-                                     : entry.over == "vanilla"   ? "the archive's entry"
-                                                                 : ReportCode(entry.over);
-            out << "| " << ReportCode(entry.archive) << " | " << ReportCode(entry.path) << " | " << ReportCode(entry.mod)
-                << " | " << over << " |\n";
+        const auto overText = [](const ArchiveEntry& entry) {
+            return entry.over.empty()          ? std::string("nothing (a new entry)")
+                   : entry.over == "vanilla"   ? std::string("the archive's entry")
+                                               : ReportCode(entry.over);
+        };
+        bool paths = false, afsEntries = false;
+        for (const ArchiveEntry& entry : result.archiveEntries) (entry.index < 0 ? paths : afsEntries) = true;
+        if (paths) {
+            out << "| Archive | Path | Mod | Replaces |\n| --- | --- | --- | --- |\n";
+            for (const ArchiveEntry& entry : result.archiveEntries) {
+                if (entry.index >= 0) continue;
+                out << "| " << ReportCode(entry.archive) << " | " << ReportCode(entry.path) << " | "
+                    << ReportCode(entry.mod) << " | " << overText(entry) << " |\n";
+            }
+        }
+        if (afsEntries) {
+            // AFS entries (phase 2 step 2): the index, and the stream id the game plays it by.
+            if (paths) out << "\n";
+            out << "| Archive | Index | Stream id | Entry | Mod | Replaces |\n| --- | --- | --- | --- | --- | --- |\n";
+            for (const ArchiveEntry& entry : result.archiveEntries) {
+                if (entry.index < 0) continue;
+                char id[16] = "-";
+                if (entry.streamId != 0) std::snprintf(id, sizeof(id), "`0x%04X`", entry.streamId);
+                out << "| " << ReportCode(entry.archive) << " | " << entry.index << " | " << id << " | "
+                    << ReportCode(entry.path) << " | " << ReportCode(entry.mod) << " | " << overText(entry) << " |\n";
+            }
         }
     }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 step 1,
+// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 and 2,
 // docs/mod-system-phase2.md).
 //
 //   node tools/mods-check.mjs [all | game | page] [exe]      (default build/native/opga-recomp.exe)
@@ -43,6 +43,16 @@
 //   - archive-many: runtime/tests/mods/game-archive-many (archive-many) gets 2,000 files of 16 bytes under
 //     files/oga2.apf/zz_mods_check/; oga2.apf must be composed with 3,362 files and the game must reach the title
 //     (the boot headroom of design 6.2: each file costs 0x4C bytes of heap 1).
+//   - afs (phase 2 step 2): runtime/tests/mods/game-afs (title-music) gets files/oga_bgm.afs/0189.adx: the bytes of the
+//     disc's oga_bgm.afs entry 191 (bgm_tours.adx, 0x3EC000 bytes), over entry 189 (bgm_title.adx, 0x3D3000 bytes, stream
+//     0x80BD), which the title plays on stream slot 0 (vault entities/boot-and-title, entities/top-menu; a vanilla run
+//     reads it at 0x11479800 as the title starts). With the mod on, oga_bgm.afs must be composed ("[dvd] oga_bgm.afs
+//     composed ... 1 replaced, 0 appended, 878 entries ... 688 moved"), the log say "[mods] oga_bgm.afs:#189 bgm_title.adx
+//     (stream 0x80BD) from title-music" once, the AX log show slot 0 playing file 0x80BD, the report list the entry with
+//     its index and stream id, and Cache/mods/<hash>/oga_bgm.afs.head and .stamp exist; bgm_titlefx (190, stream 0x80BE),
+//     which the title starts about 18 s later, must be read at its moved offset 0x11865800 (ADXF's rule over the written
+//     header), not at the vanilla 0x1184C800. This run may take 75 s. With the mod off there is no range map: no
+//     composed line, the title music read at 0x11479800.
 //
 // `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
 // runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
@@ -341,8 +351,8 @@ let liveGame = null;
 process.on('exit', () => { if (liveGame && liveGame.exitCode === null) liveGame.kill(); });
 
 // One game run: ends `afterMs` after `until` (a RegExp, or a function of the output so far) shows in the output (and
-// after the captures, if any), or at GAME_KILL_MS.
-function runGame(userData, { headless, until, afterMs = 1500, shots = null, input = null }) {
+// after the captures, if any), or at `killMs` (GAME_KILL_MS).
+function runGame(userData, { headless, until, afterMs = 1500, shots = null, input = null, killMs = GAME_KILL_MS }) {
   return new Promise((resolve) => {
     const started = Date.now();
     const args = headless ? ['--headless'] : [];
@@ -354,7 +364,7 @@ function runGame(userData, { headless, until, afterMs = 1500, shots = null, inpu
     let out = '', seen = false, done = false;
     const captured = [];
     const stop = () => { if (!done) { done = true; child.kill(); } };
-    const timer = setTimeout(stop, GAME_KILL_MS);
+    const timer = setTimeout(stop, killMs);
     const read = (b) => {
       out += b;
       if (seen || !(typeof until === 'function' ? until(out) : until.test(out))) return;
@@ -640,6 +650,87 @@ gameTest('archive-many: archive-many adds 2,000 files to oga2.apf; the game stil
   if (rows !== 2000) p.push(`the report lists ${rows} added entries, expected 2000`);
   console.log(`      ${composedLine ? composedLine[0] : 'not composed'}; title ${res.seen ? 'reached' : 'not reached'}`);
   return [p, res];
+});
+
+// ---- composed AFS (phase 2 step 2) ----
+
+const BGM = path.join(DISC, 'files', 'oga_bgm.afs');
+const TITLE_BGM = { index: 189, name: 'bgm_title.adx', offset: 0x11479800 };   // the title music, stream 0x80BD, slot 0
+const TITLEFX = { index: 190, name: 'bgm_titlefx.adx', offset: 0x1184C800 };  // stream 0x80BE, slot 1, ~18 s later
+const TOURS = { index: 191, name: 'bgm_tours.adx' };                          // the replacement's bytes
+const BGM_SIZE = 0x1542F800;
+const bgmRead = (offset) => new RegExp(`^\\[opga\\] dvd read #\\d+ /oga_bgm\\.afs off=${hex(offset)} len=0x[0-9A-F]+$`, 'm');
+// An entry of an AFS file on disk: its offset, size, name-table name and bytes (vault references/afs "Layout").
+function afsEntry(file, index) {
+  const fd = fs.openSync(file, 'r');
+  const head = Buffer.alloc(8);
+  fs.readSync(fd, head, 0, 8, 0);
+  const count = head.readUInt32LE(4);
+  const table = Buffer.alloc(8 * (count + 1));
+  fs.readSync(fd, table, 0, table.length, 8);
+  const record = Buffer.alloc(0x30);
+  fs.readSync(fd, record, 0, 0x30, table.readUInt32LE(8 * count) + index * 0x30);
+  const entry = { offset: table.readUInt32LE(8 * index), size: table.readUInt32LE(8 * index + 4),
+    name: record.toString('latin1', 0, record.indexOf(0)) };
+  entry.bytes = Buffer.alloc(entry.size);
+  fs.readSync(fd, entry.bytes, 0, entry.size, entry.offset);
+  fs.closeSync(fd);
+  return entry;
+}
+
+gameTest('afs: title-music replaces oga_bgm.afs entry 189 (bgm_title, the title music) with bgm_tours; off: no range map', async () => {
+  const p = [];
+  const { userData, mods } = makeGameRoot('afs', 'game-afs', ['title-music'], { skipLogos: true, skipMovie: true });
+  const title = afsEntry(BGM, TITLE_BGM.index);
+  const titlefx = afsEntry(BGM, TITLEFX.index);
+  const tours = afsEntry(BGM, TOURS.index);
+  if (title.name !== TITLE_BGM.name || title.offset !== TITLE_BGM.offset) p.push(`oga_bgm.afs entry 189 is ${title.name} at ${hex(title.offset)}`);
+  if (titlefx.name !== TITLEFX.name || titlefx.offset !== TITLEFX.offset || tours.name !== TOURS.name) p.push('oga_bgm.afs entries 190 / 191 are not bgm_titlefx / bgm_tours');
+  if (tours.bytes.readUInt16BE(0) !== 0x8000) p.push('entry 191 is not an ADX');
+  const target = path.join(mods, 'title-music', 'files', 'oga_bgm.afs', '0189.adx');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, tours.bytes);
+  const shift = (Math.ceil(tours.size / 0x800) - Math.ceil(title.size / 0x800)) * 0x800;
+  const movedFx = titlefx.offset + shift;
+  const modLine = /^\[mods\] oga_bgm\.afs:#189 bgm_title\.adx \(stream 0x80BD\) from title-music$/m;
+  const slot0 = /^\[audio\] AX\(GC\): voice pb 0x[0-9A-F]+ -> music \(stream: slot 0 file 0x80BD\)$/m;
+  const until = (out) => modLine.test(out) && bgmRead(movedFx).test(out);
+  until.description = `the title music from the mod and bgm_titlefx at ${hex(movedFx)}`;
+
+  const on = await runGameTwice(userData, { headless: true, until, afterMs: 1500, killMs: 75000 });
+  gameCommon(on, p);
+  const composedLine = on.output.match(/^\[dvd\] oga_bgm\.afs composed .*$/m);
+  if (!composedLine) p.push('mod on: no "[dvd] oga_bgm.afs composed" line');
+  else {
+    if (!/: 1 replaced, 0 appended, 878 entries \(878 before\), entry 0 at 0x2000 \(was 0x2000\), 688 moved, /.test(composedLine[0])) p.push(`mod on: ${composedLine[0]}`);
+    if (!composedLine[0].includes(`, ${BGM_SIZE + shift} bytes, `)) p.push(`mod on: the composed size is not ${hex(BGM_SIZE + shift)}`);
+    if (!/head written to the set's cache$/.test(composedLine[0])) p.push('mod on: the head was not written to the cache');
+  }
+  if (!modLine.test(on.output)) p.push('mod on: no "[mods] oga_bgm.afs:#189 bgm_title.adx (stream 0x80BD) from title-music" line');
+  if ((on.output.match(/^\[mods\] oga_bgm\.afs:/gm) ?? []).length !== 1) p.push('mod on: not exactly one [mods] oga_bgm.afs line');
+  if (!bgmRead(TITLE_BGM.offset).test(on.output)) p.push(`mod on: entry 189 was not read at ${hex(TITLE_BGM.offset)}`);
+  if (!slot0.test(on.output)) p.push('mod on: no AX voice of slot 0 playing file 0x80BD');
+  if (!bgmRead(movedFx).test(on.output)) p.push(`mod on: bgm_titlefx was not read at its moved offset ${hex(movedFx)}`);
+  if (bgmRead(titlefx.offset).test(on.output)) p.push(`mod on: bgm_titlefx was read at its vanilla offset ${hex(titlefx.offset)}`);
+  if (/oga_bgm\.afs is not composed/.test(on.output)) p.push('mod on: the composition was refused');
+  if (!/\| `oga_bgm\.afs` \| 189 \| `0x80BD` \| `bgm_title\.adx` \| `title-music` \| the archive's entry \|/.test(on.report)) p.push('mod on: the report has no AFS entry row');
+  const hash = setHashOf(on.report);
+  const setDir = hash ? path.join(userData, 'Cache', 'mods', hash) : null;
+  if (!setDir || !fs.existsSync(path.join(setDir, 'oga_bgm.afs.head')) || !fs.existsSync(path.join(setDir, 'oga_bgm.afs.stamp'))) p.push('mod on: no oga_bgm.afs.head and .stamp in the set folder');
+  else if (fs.statSync(path.join(setDir, 'oga_bgm.afs.head')).size !== 0x2000 + 878 * 0x30) p.push('mod on: the cached head is not 0x2000 + 878 * 0x30 bytes');
+  const lines = (res) => [res.output.match(/^\[dvd\] oga_bgm\.afs composed .*$/m)?.[0], res.output.match(modLine)?.[0],
+    res.output.match(slot0)?.[0], res.output.match(bgmRead(movedFx))?.[0]].filter(Boolean).join(' | ');
+  console.log(`      mod on: ${lines(on) || 'no composed lines'}`);
+
+  writeGameConfig(userData, [], { skipLogos: true, skipMovie: true });
+  const off = await runGameTwice(userData, { headless: true, until: bgmRead(TITLE_BGM.offset), afterMs: 1500 });
+  gameCommon(off, p);
+  if (!off.seen) p.push(`mod off: the title music was not read at ${hex(TITLE_BGM.offset)}`);
+  if (/^\[dvd\] oga_bgm\.afs composed/m.test(off.output)) p.push('mod off: oga_bgm.afs was composed');
+  if (/^\[mods\] oga_bgm\.afs:/m.test(off.output)) p.push('mod off: a [mods] oga_bgm.afs line');
+  if (!off.report.includes('## Archive entries\n\nNone.\n')) p.push('mod off: the report lists archive entries');
+  console.log(`      mod off: ${off.output.match(bgmRead(TITLE_BGM.offset))?.[0] ?? 'no title music read'}`);
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
 });
 
 // ---- the Mods page (step 4) ----

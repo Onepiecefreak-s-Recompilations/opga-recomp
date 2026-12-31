@@ -26,6 +26,7 @@ their manifests. The check adds the payload to its temporary copy, so no large o
 | `game-textures` | `logo-paint` | `textures/tex1_256x128_3bfcee483ef6be60_5.png`, solid magenta 256x128 | the title screen logo drawn magenta |
 | `game-archive` | `archive-swap` | `files/oga2.apf/MEMORYCARD/Memorycard_Eng.pac`: the disc's `memorycard/memorycard_eng.pac` (6,417 bytes at 0xD0BF000 of `oga2.apf`) and 0x800 bytes of 0xA5 | `[mods] oga2.apf:/memorycard/memorycard_eng.pac from archive-swap`, the entry read from block 0x31741 of the composed archive, the title (phase 2 step 1) |
 | `game-archive-many` | `archive-many` | 2,000 files of 16 bytes, `files/oga2.apf/zz_mods_check/f0000.bin` to `f1999.bin` | `oga2.apf` composed with 3,362 files, and the title still reached |
+| `game-afs` | `title-music` | `files/oga_bgm.afs/0189.adx`: the bytes of the disc's `oga_bgm.afs` entry 191 (`bgm_tours.adx`, 0x3EC000 bytes at 0x11A97800) | `oga_bgm.afs` composed (189 replaced, 688 entries moved by 0x19000), `[mods] oga_bgm.afs:#189 bgm_title.adx (stream 0x80BD) from title-music` when the title music starts, `bgm_titlefx` (190) read at its moved offset 0x11865800 (phase 2 step 2) |
 
 One case is for the Mods page run of `node tools/mods-check.mjs page` (phase 1 step 4), together with
 `bad-manifest` for a row in error:

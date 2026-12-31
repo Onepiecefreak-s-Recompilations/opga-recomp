@@ -137,6 +137,20 @@ target_compile_features(opga_fsm_writer_tests PRIVATE cxx_std_20)
 add_test(NAME opga_fsm_writer_tests COMMAND opga_fsm_writer_tests)
 set_tests_properties(opga_fsm_writer_tests PROPERTIES TIMEOUT 120)
 
+# The AFS writer, the ports of ADXF's partition load and lookup, and the composed AFS files
+# (runtime/src/mods/afs_writer.cpp, docs/mod-system-phase2.md step 2). The disc checks read the workspace's extracted
+# oga_bgm.afs and eventeng.afs (data/extract/files, or OPGA_TEST_DISC_FILES) and are skipped without them.
+get_filename_component(MKW_TEST_DISC_FILES "${MKW_TEST_RUNTIME_DIR}/../../../data/extract/files" ABSOLUTE)
+add_executable(opga_afs_writer_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/afs_writer_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/afs_writer.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/composed_file.cpp")
+target_include_directories(opga_afs_writer_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+target_compile_definitions(opga_afs_writer_tests PRIVATE "OPGA_TEST_DISC_FILES=\"${MKW_TEST_DISC_FILES}\"")
+target_compile_features(opga_afs_writer_tests PRIVATE cxx_std_20)
+add_test(NAME opga_afs_writer_tests COMMAND opga_afs_writer_tests)
+set_tests_properties(opga_afs_writer_tests PROPERTIES TIMEOUT 120)
+
 if(MKW_PLATFORM_MACOS)
     set(MKW_MEMORY_TEST_MAPPING_SOURCE "${MKW_TEST_RUNTIME_DIR}/src/guest_flat_memory_macos.cpp")
 else()

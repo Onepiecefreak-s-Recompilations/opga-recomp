@@ -138,6 +138,38 @@ As built (`runtime/src/mods/fsm_writer.cpp`, `composed_file.cpp`, `archive_compo
   from the mod. Find the title BGM's index in the vault (entities/boot-and-title, entities/sound-and-music or the
   name table) and file it if it is missing.
 
+As built (`runtime/src/mods/afs_writer.cpp`, header `runtime/include/mods/afs_writer.h`; `file_layers.cpp`, `report.cpp`,
+`hle/storage/dvd.cpp`):
+- `afs::ReadArchive` reads the header and the name table; `afs::Place` and `afs::WriteHeader` lay entries out back to
+  back (entry 0 at the archive's first offset, or later when the header passes it, the name table after the last entry,
+  the file end on a sector); `afs::CriLoad` / `afs::CriFind` port `adxf_GetPtStat` `802AA258` and
+  `adxf_GetFnameRangeEx` `802A883C`. Rebuilt with no change, both disc headers come out byte for byte (`oga_bgm.afs`
+  0x2000 bytes, `eventeng.afs` 0x3000), with every offset, the name table offset and the file size.
+- `ComposeAfs` takes one folder level. Per mod in load order, `<index>.<ext>` (up to nine digits) and `@<name>` (case
+  folded) replace an entry as the earlier mods left it, so a later mod can replace an earlier mod's appended entry; then
+  the other files are appended in file-name order. A replaced entry keeps its name record, an appended one gets its
+  file name (date and the last u32 zero). An appended name that an entry already has is a warning (the file is still
+  appended; the warning names the `@` and index forms). Subfolders, an index past the count and an unknown name are
+  warnings.
+- Ranges: the header from the cache file, runs of untouched entries as single vanilla ranges (adjacent on the disc,
+  adjacent in the composed file), each mod file, and the name table from the same cache file after the header. The
+  log label of a mod range is `#<index> <name> (stream 0x....)`.
+- E5 refusals (the archive is served as it is, with a report error): more than 0x2000 entries, an entry of 0x10000
+  sectors or more (0x7FFF800 bytes is the largest), a composed file of 2 GiB or more, an appended name over 31
+  characters or outside printable ASCII, two files of one mod naming one entry. The written header is read back with
+  the CRI ports before it is served. A base whose stored offsets break the CRI rule (only a mod's whole file can) is a
+  warning, and its entries are taken at their stored offsets.
+- The cache is `Cache/mods/<set-hash>/<name>.head` (header, then name table) and `<name>.stamp`, as for `oga2.apf`.
+  The report's "Archive entries" section gets a second table for AFS entries (archive, index, stream id, entry name,
+  mod, what it replaces); `ArchiveEntry` has `index` and `streamId`. `files/<name>.afs/` folders go to
+  `archiveFolders` and `ComposeModArchives` picks the composer by extension; the step-2 note is gone.
+- Game check `afs`: `title-music` puts the bytes of entry 191 (`bgm_tours.adx`, 0x3EC000) at `0189.adx` over
+  `bgm_title.adx` (189, 0x3D3000, stream 0x80BD), the title music on stream slot 0 (a vanilla run reads it at
+  0x11479800 as the title starts, and `bgm_titlefx`, 190, stream 0x80BE, on slot 1 about 18 s later at 0x1184C800).
+  With the mod on: "[mods] oga_bgm.afs:#189 bgm_title.adx (stream 0x80BD) from title-music", AX slot 0 playing file
+  0x80BD, and `bgm_titlefx` read at its moved offset 0x11865800 (+0x19000; 688 entries moved). With it off: no range
+  map, the title music at 0x11479800. `runGame` takes a `killMs` for this run (75 s).
+
 ### Step 3: pack entry edits
 
 - `packs/oga2.apf/<pack path>/pack.toml` with `[[entry]]` rows: `name` or `index`, and `op` = `add`, `replace`,

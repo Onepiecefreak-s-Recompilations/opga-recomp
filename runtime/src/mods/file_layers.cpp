@@ -87,14 +87,9 @@ struct LayerWalk {
             }
             if (isDirectory) {
                 if (const auto owner = fileOwner.find(key); owner != fileOwner.end()) {
-                    const std::string lower = LayerLower(name);
-                    const bool apf = lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".apf") == 0;
-                    if (apf) {
+                    if (LayerIsArchiveName(name)) {
+                        // files/oga2.apf/ (step 1) and files/<name>.afs/ (step 2): entries for the composers.
                         plan.archiveFolders.push_back({DvdFstContract::CanonicalizePath(dvdPath), entry.path(), layer});
-                    } else if (owner->second == "vanilla" && LayerIsArchiveName(name)) {
-                        Line(ReportLine::Level::Note, layer,
-                             rel + "/: AFS entry edits come in phase 2 step 2 (skipped); a whole " + name +
-                                 " as a plain file replaces the archive");
                     } else {
                         Line(ReportLine::Level::Warning, layer,
                              rel + "/ is a folder, but " + OwnerText(owner->second) + " has a file at " + dvdPath +

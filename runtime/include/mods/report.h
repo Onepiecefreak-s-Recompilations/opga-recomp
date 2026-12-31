@@ -42,12 +42,16 @@ struct FileOverride {
     std::string over;  // what it replaces: "vanilla", the id of an earlier mod, or "" for a file the disc lacks
 };
 
-// An entry of a composed disc archive that a mod's file serves (phase 2: files/oga2.apf/<path>, mods/archive_compose.h).
+// An entry of a composed disc archive that a mod's file serves (phase 2: files/oga2.apf/<path>, mods/archive_compose.h;
+// files/<name>.afs/<file>, mods/afs_writer.h).
 struct ArchiveEntry {
-    std::string archive;  // "oga2.apf"
-    std::string path;     // the entry's path inside it, lower case like the game's lookup: "/chara/luf_1p_a.pac"
-    std::string mod;      // the id of the mod whose file it is
-    std::string over;     // "vanilla" (the archive's own entry), the id of an earlier mod, or "" for a new entry
+    std::string archive;    // "oga2.apf", "oga_bgm.afs"
+    std::string path;       // oga2.apf: the path inside it, lower case like the game's lookup: "/chara/luf_1p_a.pac";
+                            // an AFS: the entry's name in the name table, "bgm_title.adx"
+    std::string mod;        // the id of the mod whose file it is
+    std::string over;       // "vanilla" (the archive's own entry), the id of an earlier mod, or "" for a new entry
+    int64_t index = -1;     // an AFS entry's index; -1 for an oga2.apf path
+    uint32_t streamId = 0;  // an AFS entry's stream id (0x8000 + index for oga_bgm.afs, 0xA000 + index for eventeng.afs); 0: none
 };
 
 // A mod's textures/ folder registered with aurora (phase 1 step 3, D5).

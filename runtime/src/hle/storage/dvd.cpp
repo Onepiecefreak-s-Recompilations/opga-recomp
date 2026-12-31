@@ -6,6 +6,7 @@
 #include "hle/dvd_contract.h"
 #include "hle/runtime_parse_helpers.h"
 #include "memory.h"
+#include "mods/afs_writer.h"
 #include "mods/archive_compose.h"
 #include "mods/boot.h"
 #include "mods/composed_file.h"
@@ -540,11 +541,11 @@ static void ScanDirectory(const fs::path& root, const std::string& virtualPrefix
     WalkDirectory(root, registerEntry);
 }
 
-// The composed archives (mod system phase 2 step 1, mods/archive_compose.h): every files/oga2.apf/ folder of the mods
-// that are on is composed over the archive the disc layer serves now (the disc's, or a mod's whole file), and that
-// entry becomes a range map with the composed size. A folder of a mod earlier in the load order than a mod that
-// replaces the whole archive is not applied (warning). The entries and the composer's lines go to the report
-// (mods::RecordArchiveEntries). Nothing runs without such a folder.
+// The composed archives (mod system phase 2 steps 1 and 2, mods/archive_compose.h and mods/afs_writer.h): every
+// files/oga2.apf/ and files/<name>.afs/ folder of the mods that are on is composed over the archive the disc layer
+// serves now (the disc's, or a mod's whole file), and that entry becomes a range map with the composed size. A folder
+// of a mod earlier in the load order than a mod that replaces the whole archive is not applied (warning). The entries
+// and the composers' lines go to the report (mods::RecordArchiveEntries). Nothing runs without such a folder.
 static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
                                const std::vector<mods::FileLayerSource>& sources) {
     if (folders.empty()) {
@@ -578,23 +579,53 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
         if (input.sources.empty()) {
             continue;
         }
-        mods::ApfComposeResult result = mods::ComposeApf(input);
-        for (mods::ReportLine& line : result.report) lines.push_back(std::move(line));
-        for (mods::ArchiveEntry& archiveEntry : result.entries) entries.push_back(std::move(archiveEntry));
-        if (!result.file) {
-            RT_LOG(RT_TAG_DVD) << input.name << ": " << (result.refused ? "not composed (see the mods report)"
-                                                                         : "no mod file to compose")
+        std::shared_ptr<mods::ComposedFile> file;
+        bool refused = false;
+        std::ostringstream summary;
+        const std::string lower = mods::FileLayerKey(input.name);
+        if (lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".afs") == 0) {
+            // An AFS (phase 2 step 2, mods/afs_writer.h): oga_bgm.afs, eventeng.afs.
+            mods::AfsComposeInput afsInput;
+            afsInput.name = input.name;
+            afsInput.base = input.base;
+            afsInput.baseOwner = input.baseOwner;
+            afsInput.cacheDirectory = input.cacheDirectory;
+            for (const mods::ApfSource& source : input.sources) afsInput.sources.push_back({source.id, source.directory});
+            mods::AfsComposeResult result = mods::ComposeAfs(afsInput);
+            for (mods::ReportLine& line : result.report) lines.push_back(std::move(line));
+            for (mods::ArchiveEntry& archiveEntry : result.entries) entries.push_back(std::move(archiveEntry));
+            file = result.file;
+            refused = result.refused;
+            if (file) {
+                summary << result.replaced << " replaced, " << result.appended << " appended, " << result.count
+                        << " entries (" << result.baseCount << " before), entry 0 at 0x" << std::hex << std::uppercase
+                        << result.first << " (was 0x" << result.baseFirst << ")" << std::dec << std::nouppercase << ", "
+                        << result.moved << " moved, " << file->size << " bytes, head " << mods::AfsHeadName(result.head);
+            }
+        } else {
+            mods::ApfComposeResult result = mods::ComposeApf(input);
+            for (mods::ReportLine& line : result.report) lines.push_back(std::move(line));
+            for (mods::ArchiveEntry& archiveEntry : result.entries) entries.push_back(std::move(archiveEntry));
+            file = result.file;
+            refused = result.refused;
+            if (file) {
+                summary << result.replaced << " replaced, " << result.added << " added, " << result.files << " files, "
+                        << result.directories << " directories, data area 0x" << std::hex << std::uppercase
+                        << result.dataStart << " (was 0x" << result.baseDataStart << ")" << std::dec
+                        << std::nouppercase << ", " << file->size << " bytes, walk depth " << result.walkDepth
+                        << ", head " << mods::ApfHeadName(result.head);
+            }
+        }
+        if (!file) {
+            RT_LOG(RT_TAG_DVD) << input.name << ": " << (refused ? "not composed (see the mods report)"
+                                                                 : "no mod file to compose")
                                << "; served as it is" << std::endl;
             continue;
         }
-        entry.size = static_cast<uint32_t>(result.file->size);
-        entry.composed = result.file;
+        entry.size = static_cast<uint32_t>(file->size);
+        entry.composed = file;
         RT_LOG(RT_TAG_DVD) << input.name << " composed from the files/" << input.name << "/ of " << input.sources.size()
-                           << " mod(s): " << result.replaced << " replaced, " << result.added << " added, "
-                           << result.files << " files, " << result.directories << " directories, data area 0x"
-                           << std::hex << std::uppercase << result.dataStart << " (was 0x" << result.baseDataStart
-                           << ")" << std::dec << std::nouppercase << ", " << result.file->size << " bytes, walk depth "
-                           << result.walkDepth << ", head " << mods::ApfHeadName(result.head) << std::endl;
+                           << " mod(s): " << summary.str() << std::endl;
     }
     mods::RecordArchiveEntries(std::move(entries), std::move(lines));
 }
