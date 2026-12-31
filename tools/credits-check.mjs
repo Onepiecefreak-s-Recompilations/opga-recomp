@@ -11,6 +11,8 @@ import { ROOT, INSTANCES, prepareInstance } from './instance.mjs';
 
 const ROUTE = '8:LEFT:0.2;9:A:0.2;' + [12, 15, 18, 21, 24].map((t) => `${t}:START:0.2;${t + 1.5}:A:0.2`).join(';');
 const LOGS = path.join(ROOT, 'build', 'logs', 'controls');
+// More runtime options for every run, as tools/run.ps1 takes them (e.g. '--disable-mod credits-skip').
+const EXTRA_ARGS = (process.env.OPGA_RUN_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean);
 const PADS = ['xbox360', 'xboxone', 'xboxseries', 'ps3', 'ps4', 'ps5', 'gamecube', 'gamecube2', 'switchpro', 'switch2pro', 'joyconpair', 'joycon2pair',
   'joyconleft', 'joyconright', 'steam1', 'steam2', 'steamdeck'];
 // skip: the input that must end the credits; not: inputs that must do nothing.
@@ -41,7 +43,7 @@ async function run(name) {
   const env = { ...process.env, OPGA_TEST_CREDITS: '1', OPGA_PAD_SCRIPT: ROUTE, OPGA_INPUT_SCRIPT: script, OPGA_VIRTUAL_PADS: c.pads ?? '' };
   const text = await new Promise((resolve, reject) => {
     let out = '';
-    const child = spawn(path.join(dir, 'opga-recomp.exe'), ['--headless'], { cwd: dir, env, windowsHide: true });
+    const child = spawn(path.join(dir, 'opga-recomp.exe'), ['--headless', ...EXTRA_ARGS], { cwd: dir, env, windowsHide: true });
     const timer = setTimeout(() => child.kill(), (t + 14) * 1000);
     const read = (b) => { out += b; if (out.includes('credits: main menu')) setTimeout(() => child.kill(), 300); };
     child.stdout.on('data', read); child.stderr.on('data', read); child.on('error', reject);

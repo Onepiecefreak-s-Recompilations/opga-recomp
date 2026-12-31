@@ -50,6 +50,9 @@ $out = Join-Path $logs 'run.stdout.log'
 $err = Join-Path $logs 'run.stderr.log'
 $runArgs = @()
 if ($Headless) { $runArgs += '--headless' }
+# OPGA_RUN_EXTRA_ARGS: more runtime options for every run, e.g. '--disable-mod cheats-menu' (a check tool run with a
+# bundled mod turned off; the runtime accepts only --headless and --disable-mod <id>).
+if ($env:OPGA_RUN_EXTRA_ARGS) { $runArgs += ($env:OPGA_RUN_EXTRA_ARGS -split '\s+' | Where-Object { $_ }) }
 $llvm = (Get-ChildItem "$env:LOCALAPPDATA/Microsoft/WinGet/Packages/MartinStorsjo.LLVM-MinGW.UCRT*/llvm-mingw-*/bin" -Directory |
     Sort-Object Name -Descending | Select-Object -First 1).FullName
 if ($llvm) { $env:Path = "$llvm;" + $env:Path }   # libc++/libunwind DLLs when the exe is not statically linked
