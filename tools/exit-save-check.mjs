@@ -34,7 +34,7 @@ async function closeAfterMove(delay, attempt = 1) {
   };
   game.stdout.on('data', read);
   game.stderr.on('data', read);
-  const timer = setTimeout(() => game.kill(), 20000);
+  const timer = setTimeout(() => game.kill(), 45000); // six instances start at once; the first frame can take 10 s or more
   const code = await new Promise((r) => game.on('exit', r));
   clearTimeout(timer);
   closer.kill();
@@ -56,7 +56,7 @@ async function closeAfterMove(delay, attempt = 1) {
 
 let failed = 0, total = 0;
 for (let round = 0; round < 3; ++round) {
-  for (const ok of await Promise.all(DELAYS.map(closeAfterMove))) { ++total; if (!ok) ++failed; }
+  for (const ok of await Promise.all(DELAYS.map((delay) => closeAfterMove(delay)))) { ++total; if (!ok) ++failed; }
 }
 writing = false;
 await Promise.all(load);
