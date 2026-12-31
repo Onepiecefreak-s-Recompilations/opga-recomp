@@ -1928,10 +1928,10 @@ costume, portraits), entities/battle-records (`8014A470`), references/moveset-fi
   read the table: the five functions above and `SetupFighter` `80035F48`, which forms the base `0x802E6D78`
   (`80035F64`) and adds 0x2A7C at `800363F0` and `80036414`. It calls `GetModelVariant(fighter +0xC, +0x10)`
   (`800363E4`), multiplies by 0x90 (`800363EC`), passes record +0x10 (the part names) with the model +0x40 to
-  `CharaAction::InitShapeTable` `80036B48` (`8003640C`; its only caller; it clears the 32-node table at fighter
-  +0x1958 and fills it with `LibObjMan::FindNode`), and the record words +0 / +4 (`lwzx` `80036434`, `lwz` `80036438`)
-  as show / hide masks to `CharaAction::SetShapeVisibility` `80036894` (`8003643C`; 15 callers, the others motion
-  commands). No call lies between `8003640C` and `8003643C`.
+  `CharaAction::InitShapeTable` `80036B48` (`8003640C`; its only caller; it clears 0x500 bytes from fighter
+  +0x1958 (`80036B74`) and stores up to 32 node words there with `LibObjMan::FindNode`), and the record words +0 / +4 (`lwzx` `80036434`, `lwz` `80036438`)
+  as show / hide masks to `CharaAction::SetShapeVisibility` `80036894` (`8003643C`; 15 calls in 11 functions: the others are the motion command handler `OnStateCommand` `800278E8`,
+  `CharaSpecial::UpdateCrc` and `CharaFirearm` projectile handlers). No call lies between `8003640C` and `8003643C`.
 - Head offset: `BattleData::GetCharaHeadOffsetY` `800AD3F0` reads the float `0x803025F8 + 0x14 x id + 4 x index`
   (`tables.toml` `character.head_offset_y`, site `800AD400`) and returns slot 0 when it is negative (`fcmpo` with 0.0,
   `bgelr` `800AD410`). `DrawPlayerMarker` `800413E0` (`80041434`), `CharaStateFx::Update` `80082BE4` (`80083F44`, the
@@ -2018,8 +2018,8 @@ and the Treasure viewer's Z; the call of `OpenCostumeList` at `801B3FC0` lies be
 **Five-slot rows.** Three per-fighter tables hold five slots per fighter: the model numbers `0x80300DF0` (5 bytes),
 the part records `0x802E97F4` (5 x 0x90) and the head offsets `0x803025F8` (5 floats). Relocation (8.3) gives an
 extended fighter its rows, but no row has room for index 5 and up: the code fixes the strides (`mulli` 5, 0x2D0,
-0x14), and 0x2D0 = 5 x 0x90, so slot 5 of one fighter is slot 0 of the next. Following the relocated-getter rule of 8.3
-(one wrap per function, the vanilla rows read from the relocated copy, an extended answer from the registry), every
+0x14), and 0x2D0 = 5 x 0x90, so slot 5 of one fighter is slot 0 of the next. Following the relocated getters of 8.3 and
+A.17 (one wrap per function, the vanilla rows read from the relocated copy, an extended answer from the registry), every
 reader of these rows is covered by a wrap (A.17); with an index of 0-4 each base body runs unchanged:
 
 - `fighter.model` (`GetModelVariant` `80098678`): for an extended costume the variant n - 1, which is its index, from
