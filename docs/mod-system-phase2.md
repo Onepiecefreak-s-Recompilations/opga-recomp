@@ -1,0 +1,180 @@
+# Mod system phase 2: data
+
+Phase 2 of `docs/mod-system-design.md` 18.1 adds the following, on branch `feature/mod-system` with one commit per
+verified step, on top of phase 1 (`docs/mod-system-phase1.md`, design 17.5):
+
+- composed `oga2.apf`, AFS and `.nxd` files;
+- pack entry edits;
+- table schemas for documented tables;
+- hiding menu entries.
+
+The game keeps reading its own formats with its own code, and the runtime serves composed files (design 6.2). As in
+phase 1, nothing runs mod code yet.
+
+Format facts come from the vault: references/fsm ("Node table", "Key words of a pack entry", "Chunk", "Bank files",
+"Writing a node table", "Boot headroom"), references/afs ("Writing an AFS") and entities/disc-layout. The Python
+prototypes `programs/ModResearch/r1/fsmw.py` and `afsw.py` and the readers `programs/ApfTools/fsm.py` and `pac.py`
+are the reference implementations: each C++ writer is tested against them and against the disc.
+
+## Decisions
+
+- **E1. Composed files are range maps, not copies.**
+  - A composed archive is a list of ranges. Each range comes from the vanilla file, a mod file, or a small generated
+    file in `Cache/mods/<set-hash>/`: the header and node table, an AFS header, a rebuilt pack.
+  - The DVD layer (`dvd.cpp`) gets a range-mapped entry kind beside the plain host file. Its reads stitch the ranges
+    together, and its size and disc slot come from the composed length.
+  - Nothing large is copied, so a set that adds one texture to `oga2.apf` costs a few kilobytes in the cache.
+  - With no mod touching an archive, the vanilla file is served exactly as before.
+- **E2. Mod paths.**
+  - **`oga2.apf` entries:** `files/oga2.apf/<path inside the archive>`, matched without case like the game's lookup.
+    An existing path replaces that entry; a new path adds a file node, with its directories created as needed.
+  - **AFS entries:** `files/<name>.afs/<index>.<ext>` (decimal index, e.g. `0123.adx`) or `files/<name>.afs/@<name>`
+    (entry name from the name table) replaces an entry. Any other file name is appended. Appended entries take the
+    next indexes in load order and then by file name, and the report lists each appended entry with its index and its
+    stream id (`0x8000 + index` for `oga_bgm.afs`, `0xA000 + index` for `eventeng.afs`; vault references/afs). Stable
+    ids for appended sounds are the sound registry's job in phase 3.
+  - **`.nxd` slots:** `files/oga2.apf/<bank path>.nxd/<slot>.pac` replaces a slot (decimal index). Appending uses the
+    first free index or `+<name>.pac`, and the report gives the index. Every slot is padded to the bank's slot size, and
+    a slot pack larger than the slot size is a load error.
+  - **Pack edits:** `packs/oga2.apf/<pack path>/pack.toml` (design 7.1). The rebuilt pack is a replaced `oga2.apf`
+    entry.
+  - D6 of phase 1 (archive folders are skipped as "phase 2") is lifted for these three kinds.
+- **E3. Order and conflicts.**
+  - Mods apply in load order. A later whole-entry replacement wins and is reported as an override.
+  - A pack edit applies on top of the pack as the earlier layers left it, whether vanilla or replaced, and is reported
+    when it edits a replaced pack (design 5.5).
+  - Byte patches of one entry merge when their ranges do not overlap. Overlapping ranges are an error naming both mods.
+- **E4. The cache key** is the set hash (phase 1 D4). The generated parts are written once per set into
+  `Cache/mods/<set-hash>/`, and a set whose folder already holds them reuses them. A partial or stale folder (version
+  stamp, a missing part) is rebuilt.
+- **E5. Writer limits are checked, not assumed** (design 6.2):
+  - paths up to 63 characters, no duplicate paths;
+  - offsets below 2 GiB;
+  - for `oga2.apf`, the boot headroom: about 2,480 added files and 300 sibling levels. Past it, the set is refused with
+    a clear error. The mod-RAM fallback of design 6.2 comes with mod RAM in phase 3;
+  - AFS: at most 0x2000 entries, each entry below 128 MiB;
+  - `.nxd`: slot size.
+- **E6. Table schemas start with a small set of `main.dol` tables** whose layout the vault documents with addresses.
+  They are edited in guest RAM after the DOL is loaded and before the game reads them (design 7.2). Pack-internal
+  tables (event rows, routes) come with their systems in phases 7 and 8. Each schema is a TOML file in
+  `runtime/src/mods/schemas/`, embedded in the executable at build time.
+- **E7. Hiding menu entries** starts with the lists the vault documents well enough to hide an entry without touching
+  the save record: `menu.top` (entities/top-menu: the five entries come from record +0x15D8) and
+  `menu.grand_battle` (entities/grand-battle-menu). Others follow as their lists are reverse-engineered. A hidden entry
+  must not change what is saved: record +0x15D8 is part of the save.
+
+## Steps
+
+Each step ends with a build (`build/all.ps1 build`), ctest through `build/all.ps1` only, the step's own check, and
+one commit. Each step is a ledger point verified by opga-verifier. Game runs use `OPGA_TEST_USER_DATA_DIR` roots under
+`build/mods-check-tmp/` (phase 1 step 3), never `build/native/UserData`.
+
+### Step 1: range-mapped disc files and the composed `oga2.apf`
+
+- `runtime/src/mods/fsm_writer.*` (C++): read an FSM header and node table (methods 0 and 3 for the table, from
+  references/fsm "Chunk"; the runtime only needs to read the vanilla table), build a new node table, and write a
+  stored (method 0) header + table. The rules are those of references/fsm "Writing a node table": files first, then
+  subdirectories in pre-order, next-sibling indexes, padded names, and header counts.
+- Range map and DVD entry kind (E1): `runtime/src/mods/composed_file.*`. `dvd.cpp` serves a range-mapped entry, and its
+  first-read log line names the mod that owns the range a read starts in (`[mods] oga2.apf:/chara/luf_1p_a.pac from
+  <id>`).
+- Compose `oga2.apf` from `files/oga2.apf/...` of the mods that are on (E2, E3), with the limits of E5 and the cache of
+  E4. The report gets an "Archive entries" section with replaced and added paths, the mod, and what each replaced.
+- Unit tests:
+  - rebuilding the disc's table gives the vanilla unpacked table byte for byte (0xAC64 bytes, 1,418 nodes; the test
+    is skipped when the extracted disc is absent);
+  - a C++ port of the walk `802520C0` and the lookup `80252DD4` finds replaced and added entries at the written
+    blocks;
+  - the limits are checked.
+- Game check (`tools/mods-check.mjs`):
+  - a mod replaces an entry the boot always reads with a copy of another entry of the same type, and the log shows the
+    read served from the mod;
+  - a second case adds 2,000 small new files and the game still reaches the title screen (headroom; design 6.2 says
+    +2,000 booted);
+  - with the mods off, the vanilla file is served (no range map).
+
+### Step 2: composed AFS
+
+- `runtime/src/mods/afs_writer.*`: read the AFS header and name table, and write a new header with back-to-back
+  entries (references/afs "Writing an AFS": entry 0 on a sector, later entries at ceil(size / 0x800) steps, the header
+  growing past 0x2000 / 0x3000, the name table at the end).
+- Compose `oga_bgm.afs` and `eventeng.afs` from `files/<name>.afs/...` (E2) as range maps. The report lists replaced
+  and appended entries with index and stream id.
+- Unit tests:
+  - rebuilding each disc AFS with no change gives the vanilla header;
+  - the ported CRI placement rule (`802A883C`, `adxf_GetPtStat` `802AA258`) finds replaced and appended entries;
+  - the 0x2000 limit is enforced.
+- Game check: a mod replaces the title-screen music entry with another track's ADX, and the log shows the read served
+  from the mod. Find the title BGM's index in the vault (entities/boot-and-title, entities/sound-and-music or the
+  name table) and file it if it is missing.
+
+### Step 3: pack entry edits
+
+- `packs/oga2.apf/<pack path>/pack.toml` with `[[entry]]` rows: `name` or `index`, and `op` = `add`, `replace`,
+  `remove` or `patch` (design 7.1), plus `type`, `keys`, `file` and `patch = [{offset, u8|u16|u32|bytes}]`.
+- The rebuilt pack is an FSM archive with stored entries (method 0, `80251F54`). Unchanged entries keep their packed
+  bytes, with no recompression, and key words are carried over or taken from the row.
+- Merging follows E3. The report lists each pack and its entry operations.
+- Unit tests: rebuilding a disc pack with no edit reads back entry for entry (names, key words, unpacked bytes, using
+  the method 3 / 7 decoders, `ApfTools/pac.py` as the reference); add, replace, remove and patch; overlapping patches
+  from two mods are an error.
+- Game check: a pack edit patches bytes of the title-logo texture inside its pack, `tex1_256x128_3bfcee483ef6be60_5`
+  (vault references/title-logo-textures; find the pack and entry and file them). The screenshot shows the changed
+  pixels, and the logo is unchanged with the mod off.
+
+### Step 4: `.nxd` slots
+
+- Replace and append slots of the five banks (references/fsm "Bank files"; E2), composed as part of `oga2.apf`.
+  Slots are padded to the slot size, and the report lists each slot and its index.
+- Unit tests: slot offsets, padding, a slot that is too large, append indexes.
+- Game check: a mod replaces one `treasure/gallery_n.nxd` or `card/card_normal.nxd` slot with another slot of the same
+  bank, and the read log shows the slot served from the mod when that screen loads it. If no scripted run can reach a
+  screen that reads a bank, a headless check of the composed bytes plus the boot run is enough; say so in the step's
+  as-built note.
+
+### Step 5: table schemas
+
+- `runtime/src/mods/schemas/*.toml`, embedded at build time. A schema has:
+  - its location: a guest address, or a pack entry, which is parsed but refused until a pack-table schema exists;
+  - the row size and row count;
+  - typed columns: u8, u16, u32, s8, s16, s32, f32, and id columns with a key namespace;
+  - a key column, for rows addressed by key instead of index.
+- `patches/*.patch.toml` (design 7.2): `[[table]]` with `schema`, then `row` or `key`, and `set`. Merging is per cell;
+  the later mod wins and is reported.
+- Ids in phase 2 are the vanilla names (`vanilla:arb_0`, `vanilla:krk`) and numbers. Registry ids of mod content come
+  in phase 4.
+- Apply in guest RAM after the DOL is loaded and before the game reads the tables. Find the right moment, a boot event
+  of the scene group or the end of the DOL load, and say which in the as-built note.
+- First schemas, only where the vault gives address, row size and columns:
+  - `stage.music` (0x802EE1B0, entities/battle-flow-and-hud);
+  - `arena.ladder` (0x802EFCC0, entities/arena-mode);
+  - one or two more chosen from the vault with their pages cited.
+- Unit tests: schema parse, patch parse, cell merge and conflict report, key lookup, type range errors.
+- Check: a game run with a `stage.music` patch. A runtime readback line after the patches apply
+  (`[mods] table stage.music row … = …`), plus a guest-memory check that the value is in place, proves it. With the
+  mod off the table holds the vanilla value.
+
+### Step 6: hiding menu entries
+
+- Research first (Ghidra project `opga`, read-only, results filed in the vault):
+  - how KSTopMenu `801CF608` builds, draws and moves through its five entries from record +0x15D8, and what a
+    "hidden" entry needs (skipped by the cursor, not drawn, the others closing up or a gap);
+  - the same for KSBattleMenu `801B04B4`;
+  - which functions are the right `wrap` sites for a `list` hook point.
+- Then:
+  - new `sites.toml` rows, `check-sites` green;
+  - a `menu` group `list` point per list (design 9.3, A.3);
+  - `content/remove.toml` `menu_entries = ["top.card_collection", ...]` with stable entry ids per list;
+  - the remove list applied as a runtime-tier subscriber of the list point, driven by the mods that are on.
+  - Saves are untouched (E7). Hiding the entry the cursor starts on moves the cursor to the next visible entry.
+- Unit tests for the remove-list parse and id checks. Game check: a mod hides `top.card_collection`. A scripted run on
+  the main menu shows four entries (screenshot), the cursor never lands on the hidden one, and the save record bytes
+  at +0x15D8 are unchanged. With the mod off there are five.
+
+### Step 7: docs
+
+- `docs/mod-system-design.md` 17.6 "Phase 2 as built" (E1-E7 and what changed while building), with pointers from
+  6.2, 7.1-7.3, 12.1 and 18.1. Also README, STATUS and CONTRIBUTING (new checks, mod paths).
+- The shared vault `projects/opga.md` gets a phase 2 entry, and any SDK, aurora or tooling fact goes on its page.
+  Game facts (pack and entry of the title logo, the title BGM index, menu list code) are filed in the OPGA vault by the
+  step that finds them.
