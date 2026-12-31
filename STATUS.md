@@ -36,7 +36,7 @@ Done in the scaffold:
   `toolchain.yml`, pinned by SHA-256 in `launcher/prepare-portable-tools.sh`).
 
 Comments in `runtime/src` that describe Unlimited Adventure behaviour say "OPUA"; every guest address in
-`runtime/src/hle/**` (`MKW_GADDR`, `PPC_NATIVE_OVERRIDE`, `OPGA_TODO`, `OPGA_UNBOUND`) is still a `RIPEAF` address with
+`runtime/src/hle/**` (`MKW_GADDR`, `OPGA_TODO`, `OPGA_UNBOUND`; the replaced functions are `projects/opga/sites.toml` rows) is still a `RIPEAF` address with
 its `/*mkw:…*/` origin. None of them is evidence for OPGA.
 
 ## Milestones

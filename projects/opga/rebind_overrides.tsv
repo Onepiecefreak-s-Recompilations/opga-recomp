@@ -1,4 +1,4 @@
-# Manual rebind overrides for GOQEAF. Read by tools/rebind-runtime.mjs and tools/check-bindings.mjs.
+# Manual rebind overrides for GOQEAF. Read by tools/rebind-runtime.mjs and tools/check-sites.mjs.
 # MKWADDR<TAB>OPGAADDR|unbound<TAB>note (cite the GOQEAF function and instruction address seen in Ghidra project opga). None yet.
 801AADE0	unbound	__OSTimeToSystemTime is not in GOQEAF: only __OSGetSystemTime 801fd620 reads the system-time base 0x800030D8 (sole xref 801fd64c), and OSTime.o has no function between __OSGetSystemTime and GetDates 801fd684. Its only runtime use is the OSSetPeriodicAlarm HLE, which is unbound too.
 801A08E0	unbound	OSSetPeriodicAlarm is not in GOQEAF (dead-stripped): OSSetAlarm 801f62d0 is followed directly by OSCancelAlarm 801f6338 (handler == 0 check, unlink, decrementer re-arm).
