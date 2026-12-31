@@ -1,0 +1,12 @@
+[mod]
+id = "script-require-out"
+name = "Script: require outside scripts/"
+version = "1.0.0"
+api = "1"
+description = "Tries to require a file outside its scripts folder."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

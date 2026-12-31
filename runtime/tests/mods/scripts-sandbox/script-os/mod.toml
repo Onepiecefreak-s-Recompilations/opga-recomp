@@ -1,0 +1,12 @@
+[mod]
+id = "script-os"
+name = "Script: os.execute"
+version = "1.0.0"
+api = "1"
+description = "Tries os.execute."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

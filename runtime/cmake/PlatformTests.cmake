@@ -236,6 +236,23 @@ if(MKW_PLATFORM_WINDOWS)
 endif()
 add_test(NAME opga_mod_options_tests COMMAND opga_mod_options_tests)
 
+# The Luau script host (runtime/src/mods/script_host.cpp, docs/mod-system-phase3.md step 4) on the fixtures of
+# runtime/tests/mods/scripts-* and temporary mods: the sandbox, require, the load / per-call / per-frame budget, the
+# pass-through after an error, two VMs isolated, the capability and load-phase checks, the report rows.
+add_executable(opga_script_host_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/script_host_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/script_host.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/manifest.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/version.cpp")
+target_include_directories(opga_script_host_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+target_include_directories(opga_script_host_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_script_host_tests PRIVATE cxx_std_20)
+target_compile_definitions(opga_script_host_tests PRIVATE
+    "OPGA_TEST_MOD_FIXTURES=\"${MKW_TEST_RUNTIME_DIR}/tests/mods\"")
+target_link_libraries(opga_script_host_tests PRIVATE opga::luau)
+add_test(NAME opga_script_host_tests COMMAND opga_script_host_tests)
+set_tests_properties(opga_script_host_tests PROPERTIES TIMEOUT 60)
+
 if(MKW_PLATFORM_MACOS)
     set(MKW_MEMORY_TEST_MAPPING_SOURCE "${MKW_TEST_RUNTIME_DIR}/src/guest_flat_memory_macos.cpp")
 else()

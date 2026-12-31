@@ -1,0 +1,12 @@
+[mod]
+id = "script-error"
+name = "Script: error at load"
+version = "1.0.0"
+api = "1"
+description = "The entry chunk raises an error on line 3 while it loads."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

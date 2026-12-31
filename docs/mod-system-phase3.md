@@ -418,6 +418,103 @@ Dropped (F15): no mod heap, no slot-15 retry, no soft-reset rebuild.
   - headless `scripts` cases in `tools/mods-check.mjs` and `tools/cli-check.mjs` (exit codes, report rows);
   - a game run with the good fixture reaches the title, with its load line in the log.
 
+As built (`runtime/third_party/luau/`, `runtime/cmake/Luau.cmake`, `runtime/include/mods/script_host.h`,
+`script_rows.h`, `src/mods/script_host.cpp`; the F8 load rule in `src/mods/loader.cpp`; tests
+`runtime/tests/script_host_tests.cpp` and `mod_loader_tests.cpp`; fixtures `runtime/tests/mods/scripts-*`; checks
+`tools/mods-check.mjs` and `tools/cli-check.mjs`):
+
+- **Luau 0.751** (the newest release tag on 2026-12-31), commit `658989e5a686c2983fc47bbf28c20a4733aef232`, downloaded
+  with the user's approval. Deviations from F3:
+  - `Bytecode` is vendored and built too: upstream moved the `BytecodeBuilder` the compiler needs out of `Compiler`.
+  - The record is `runtime/third_party/luau/UPSTREAM.txt` (repository, tag, commit, folders kept, local changes: none),
+    not `VERSION` and a README. The 127 upstream files are byte-identical to the tag's blobs (LF, as upstream stores
+    them; the clone's CRLF working copy was converted back and checked with `git hash-object --no-filters`).
+  - `THIRD-PARTY-NOTICES.md` lists Luau and its Lua 5.1 licence.
+- **Build.** `Luau.cmake` makes the static library `opga_luau` (alias `opga::luau`) from the five `src` folders:
+  `UNITY_BUILD OFF`, warnings off (`-w`), `-fno-math-errno` as upstream sets it, and none of the runtime's `-ffast-math`
+  (Luau needs IEEE NaN and infinities). `CMakeLists.txt` includes it right after `HostLibraries.cmake`, so the
+  products and the platform-test configuration share one definition. It is linked through
+  `mkw_runtime_link_dependencies` (the runtime object library and the imported prebuilt runtime archive) and by
+  `mkw_configure_product`, since an object library does not pass its links on. It is compiled from source in every
+  configuration, like `opga_platform`: the native prebuilt package does not carry it. The package's third-party
+  source fingerprint (`Get-OpgaThirdPartySourceFingerprint`) already hashes all of `runtime/third_party`, so a Luau
+  update invalidates a harvested runtime archive. The macOS compile audit links it too. `script_host.cpp` stays in the
+  runtime's unity groups; its file-local helpers carry a `Script` prefix.
+- **The host** (`mods::scripts`): `Host` (`Load`, `Find`, `All`, `BeginFrame`, `Shutdown`, `Rows`, `StoppedCount`,
+  `SetStopListener`, `RegisterApi`) and `Vm` (`Keep` / `Release` / `Call` of handlers, `Stop`, `AddSubscription`,
+  `Of(L)`, `RequireCapability`, `RequireRunning`, `HasCapability`, `Loading`, `Stopped`, `StopReason`, `Row`).
+  `scripts::Live()` is the runtime's host; it is never destroyed (a static destructor at exit could close a VM another
+  thread still calls).
+- **The sandbox.** `lua_newstate` with a counting allocator (bytes now and peak per VM, no cap). Opened: base,
+  coroutine, table, string, math, utf8, bit32; `os` is replaced by a table with `clock` only and `debug` by one with
+  `traceback` only; `loadstring`, `getfenv` and `setfenv` are removed. `buffer` and `vector` are not opened (not in the
+  plan's list). `print` writes `[mod:<id>] <text>` to stderr. Every module is compiled from source with
+  `luau_compile` (optimization 1, debug level 1 for lines and names); nothing loads bytecode a mod ships. `luaL_sandbox`
+  seals the globals, the libraries, the string metatable and `opga`; the host also seals `opga`'s sub-tables. Each
+  module, the entry included, runs in its own environment (`luaL_sandboxthread`).
+- **`require`** (F7). The VM is made from a snapshot of every `*.luau` / `*.lua` file under the mod's `scripts/`,
+  read once; a file whose real path is outside the folder (a link) is skipped with a warning. A name with `./` or `../`
+  is relative to the requiring module's folder, any other name to `scripts/`; `.luau`, `.lua`, `/init.luau`, `/init.lua`
+  are tried. A name that leaves `scripts/`, a backslash, a drive, an absolute path or an `@alias` is refused, a cycle is
+  an error, a module runs once and its first result is cached (`true` when it returns nothing). Names are
+  case-sensitive on every platform.
+- **Lifetime** (F7). `mods::Boot` loads the VMs of the user mods that are on and have `[scripts] entry`, in load order,
+  right after their Hub owners are registered and before the hidden-content subscriptions and `HookHub::Freeze`.
+  `Vm::Loading()` is true while the entry runs; `RequireRunning(L, api)` raises "<api> is not available while
+  loading". `main.cpp` calls `scripts::Live().Shutdown()` after the fibers stop at a normal exit and before
+  `--mods-check` returns.
+- **Budget** (F4), in `lua_callbacks()->interrupt` (no instruction count in Luau): the entry chunk 2,000 ms, one call
+  100 ms, all calls of one frame 250 ms. The per-frame limit is new (the task asked for one); it is off until
+  `Host::BeginFrame` first runs, which step 5's `frame` event will call. Over a limit the interrupt raises
+  "<file>:<line>: <what> ran longer than <n> ms (the load | per-call | per-frame limit)" at the running Luau function
+  and keeps raising at every later safepoint, so `pcall` inside the script cannot swallow it (the `scripts-loop` fixture
+  tries). There is no developer mode in the runtime yet, so the 2 ms warning is not tied to one: every call over it is
+  counted per handler (the report's Calls table), and the first one per handler is logged.
+- **Errors** (F5). Every entry into a VM is `lua_pcall` with a traceback handler around a C body, inside a C++
+  `try`; no Luau error or C++ exception leaves `Load` or `Call`. The first error or budget stop stops the VM:
+  `Call` returns `Skipped` from then on (the caller passes through), the log gets
+  `[scripts] <id>: scripts stopped: <message>` and the traceback, the report gets an error
+  `scripts stopped: <message>` and the Scripts rows, the Mods page row shows "scripts stopped: <message>", and a stop
+  after the boot rewrites the report (the stop listener). The mod stays on: its files, tables and textures are kept.
+- **Capabilities** (F8). The loader turns `[scripts] entry` without `capabilities.scripts = true` into an error, and
+  an entry that is not a `.luau` / `.lua` path inside `scripts/` (forward slashes, no `.` or `..`) too
+  (`IsScriptEntryPath`). `opga.mem` (`read8/16/32`, `write8/16/32`) checks `memory_raw` first ("capability memory_raw
+  not declared"), then the load phase, then raises "comes with the script API core (phase 3 step 5)": the reads and
+  writes are step 5. Beyond the plan: the Mods page lists each user mod's declared capabilities under its row
+  (design 16: "shown on the Mods page").
+- **The report** gets a "Scripts" section after "Options": one row per VM (entry, modules loaded, VM memory,
+  subscriptions, running / stopped), a block per stopped VM with its error and traceback, and a Calls table (handler,
+  calls, longest, over 2 ms). The Calls times vary between runs, the only part of the report that does. The Result line
+  says "; the scripts of N stopped". `--mods-check` exits 1 when a VM stopped ("every enabled user mod loaded, but the
+  scripts of N mod(s) stopped").
+- **Fixtures** (`runtime/tests/mods/scripts-*`): `scripts-good` (`script-good`: two modules, a relative `../` require,
+  the sandbox asserts), `scripts-syntax`, `scripts-error` (an error at load with a traceback), `scripts-loop`,
+  `scripts-capability` (`opga.mem` without `memory_raw`), `scripts-sandbox` (`script-io`, `script-os`,
+  `script-loadstring`, `script-require-out`) and `scripts-nocap`.
+- **Unit tests** (`opga_script_host_tests`, with the fixtures and temp mods; a test API `opga.test` registered with
+  `RegisterApi` keeps handlers): each fixture's outcome and message; the sandbox's globals and read-only tables; require
+  (relative, cached, cycle, refused names, non-script files outside the snapshot); the load phase and the capability at
+  load and at call time; arguments and results of a call, a result of the wrong type; the pass-through after an error;
+  the per-call limit through `pcall`; the per-frame limit after `BeginFrame`; the warning count; two VMs' globals
+  isolated; the stop listener; `Shutdown`. `opga_mod_loader_tests` covers the F8 rule and the entry paths.
+- **Checks.** `tools/mods-check.mjs`: eight headless script cases (good; syntax; error; loop; capability; the four
+  sandbox mods; nocap; two mods isolated) and the game case `scripts-title` (in `all` and `game`; the good fixture's
+  load line and print line, no stop, the title reached, the report's row running). `tools/cli-check.mjs` gains
+  `--mods-check` on a root with `script-error` enabled (exit 1, "but the scripts of 1 mod stopped").
+- **For step 5.** The API core registers its modules with `Host::RegisterApi(name, install)` before `mods::Boot`
+  (an installer gets the `opga` table on the top of the stack; a name registered again replaces the earlier
+  installer, so step 5's `mem` replaces the stub). A subscription keeps its handler with `Vm::Keep(L, index)`, names it
+  with `Vm::AddSubscription(point)` and calls it with `Vm::Call(handler, point, args, nresults, results)`; `Skipped` and
+  `Failed` mean pass through. `Vm::Of(L)` gives the calling mod (for `opga.log` and `opga.options.get`),
+  `RequireCapability` / `RequireRunning` are the F8 / F7 checks, and the `frame` event calls `Host::BeginFrame` once
+  per frame. `mods::RecordScripts()` rewrites the report with fresh rows. The fiber check (a VM call off the game fiber
+  is fatal) belongs in the bindings. Options load after the freeze today (`LoadOptions` in `boot.cpp`); a top-level
+  `opga.options.get` needs them loaded before `LoadScripts`.
+- **Regressions** (P137): build ok; ctest through `build/all.ps1` 309 passed (308 + `opga_script_host_tests`) plus the
+  14 aurora `NOT_BUILT`; mods-check all 41/41 (25 headless with the 8 script cases, 15 game cases with `scripts-title`:
+  "scripts/main.luau loaded (3 modules, 475 KiB) in 5.3 ms", the title reached; the dev UserData untouched); cli-check
+  9/9 (8 + the failing-script case); credits-check 25/25; m3-gate and m10-gate FINISHED.
+
 ### Step 5: the script API core
 
 - `opga.log` (levels; lines `[mod:<id>] ...`), `opga.api.has`, and `opga.api.version`.

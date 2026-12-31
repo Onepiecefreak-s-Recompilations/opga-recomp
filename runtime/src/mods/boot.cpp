@@ -4,7 +4,9 @@
 // point groups bind their sites, the user mods are discovered and resolved, the bundled mods that are on subscribe,
 // the user mods that are on get their owners, the hub freezes (it attaches every site that has a layer) and then the
 // site layer freezes (it registers the providers and the entries, the sites without a layer on the game's code), then
-// the thunk pool registers its 4,096 entries (phase 3 step 2). Last, the set cache and the load report.
+// the thunk pool registers its 4,096 entries (phase 3 step 2). Last, the set cache and the load report. The script VMs
+// of the user mods (phase 3 step 4, mods/script_host.h) are made and run their entry chunks right after the user mods
+// get their owners, before the hub freezes (F7).
 #include "mods/boot.h"
 
 #include "mods/bundled.h"
@@ -14,6 +16,7 @@
 #include "mods/mod_ram.h"
 #include "mods/options.h"
 #include "mods/points/points.h"
+#include "mods/script_host.h"
 #include "mods/sites.h"
 #include "mods/tables.h"
 #include "mods/thunks.h"
@@ -117,6 +120,22 @@ void LoadOptions(BootResult& result, const std::filesystem::path& configFile) {
     }
 }
 
+void RecordScriptStop(scripts::Vm& vm);
+
+// Phase 3 step 4 (mods/script_host.h): a VM for each user mod that is on and has [scripts] entry, in load order; each
+// runs its entry chunk now, before the freeze (F7). A VM that stops later rewrites the report (RecordScriptStop).
+void LoadScripts(BootResult& result) {
+    std::vector<scripts::ModSpec> specs;
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind != FoundMod::Kind::Folder || !mod->manifest || mod->manifest->scriptEntry.empty()) continue;
+        specs.push_back({mod->id, mod->path, mod->manifest->scriptEntry, mod->manifest->capabilities});
+    }
+    scripts::Host& host = scripts::Live();
+    host.SetStopListener(&RecordScriptStop);
+    if (!specs.empty()) host.Load(specs, result.plan.report);
+    result.scripts = host.Rows();
+}
+
 // Guest RAM through the runtime's memory layer.
 class RuntimeGuestMemory final : public tables::GuestMemory {
 public:
@@ -155,8 +174,9 @@ void Boot(const BootOptions& options) {
                                           "', which is neither a bundled mod nor a mod of the mods folder (ignored)"});
     }
 
-    // Phase 1 runs no mod code: a user mod gets its owner (for phase 3's subscriptions) but no handler yet.
+    // Each user mod that is on gets its owner (Tier::User, load order); its scripts subscribe through it (phase 3).
     for (const PlannedMod* mod : result.Ordered()) HookHub::RegisterOwner(mod->id, Tier::User);
+    LoadScripts(result);
     // Phase 2 step 6: content/remove.toml of the mods that are on, given to the menu lists before the freeze.
     std::vector<content::RemoveRequest> removes;
     for (const PlannedMod* mod : result.Ordered()) {
@@ -241,6 +261,21 @@ void RecordModRam() {
     ReadModRam(result);
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
+
+void RecordScripts() {
+    BootResult& result = BootState();
+    result.scripts = scripts::Live().Rows();
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
+namespace {
+
+void RecordScriptStop(scripts::Vm& vm) {
+    BootState().plan.report.push_back({ReportLine::Level::Error, vm.Mod(), "scripts stopped: " + vm.StopReason()});
+    RecordScripts();
+}
+
+}  // namespace
 
 void ApplyTablePatches() {
     static bool applied = false;

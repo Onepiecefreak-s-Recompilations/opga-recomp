@@ -337,6 +337,36 @@ void WrongGame() {
     Check(StateOf(plan, "ntsc") == mods::ModState::On, "game = GOQEAF is accepted");
 }
 
+// Phase 3 step 4 (F8): [scripts] entry needs capabilities.scripts, and the entry is a module inside scripts/.
+void ScriptEntryRules() {
+    const fs::path root = NewRoot("script-entry");
+    const std::string scripts = "[scripts]\nentry = \"scripts/main.luau\"\n";
+    AddMod(root, "no-cap", Manifest("no-cap", "1.0.0", scripts));
+    AddMod(root, "cap", Manifest("cap", "1.0.0", scripts + "[capabilities]\nscripts = true\n"));
+    AddMod(root, "cap-only", Manifest("cap-only", "1.0.0", "[capabilities]\nscripts = true\n"));
+    AddMod(root, "sub", Manifest("sub", "1.0.0", "[scripts]\nentry = \"scripts/lib/start.lua\"\n[capabilities]\nscripts = true\n"));
+    int index = 0;
+    std::vector<std::string> bad;
+    for (const char* entry : {"main.luau", "scripts/../main.luau", "scripts/./main.luau", "scripts//main.luau",
+                              "scripts\\\\main.luau", "scripts/main.txt", "/scripts/main.luau", "C:/scripts/main.luau",
+                              "scripts/"}) {
+        const std::string id = "bad-entry-" + std::to_string(index++);
+        AddMod(root, id, Manifest(id, "1.0.0", std::string("[scripts]\nentry = \"") + entry +
+                                              "\"\n[capabilities]\nscripts = true\n"));
+        bad.push_back(id);
+    }
+    std::vector<std::string> enabled = {"no-cap", "cap", "cap-only", "sub"};
+    enabled.insert(enabled.end(), bad.begin(), bad.end());
+    const mods::Plan plan = Load(root, enabled);
+    CheckError(plan, "no-cap", "scripts.entry needs capabilities.scripts = true", "an entry without the capability");
+    Check(StateOf(plan, "cap") == mods::ModState::On, "an entry with capabilities.scripts is on");
+    Check(StateOf(plan, "cap-only") == mods::ModState::On, "capabilities.scripts without an entry is on");
+    Check(StateOf(plan, "sub") == mods::ModState::On, "an entry in a sub-folder of scripts/ is on");
+    for (const std::string& id : bad) CheckError(plan, id, "is not a .luau or .lua file inside scripts/", id + ": a bad entry path");
+    Check(mods::IsScriptEntryPath("scripts/main.luau") && !mods::IsScriptEntryPath("scripts/main.luau/"),
+          "IsScriptEntryPath");
+}
+
 void UnknownKeyWarning() {
     const fs::path root = NewRoot("unknown");
     AddMod(root, "extra", Manifest("extra", "1.0.0",
@@ -737,6 +767,56 @@ void ReportModRam() {
           "report: the arena blocks, then the thunks");
 }
 
+// ---- the report's Scripts section (phase 3 step 4) ----
+
+void ReportScripts() {
+    Check(Has(mods::RenderReport(mods::BootResult{}), "## Scripts\n\nNo user mod that is on has scripts.\n"),
+          "report: no scripts");
+    mods::BootResult result;
+    result.plan.requested = {"good", "bad"};
+    mods::PlannedMod good, bad;
+    good.id = "good";
+    bad.id = "bad";
+    good.state = bad.state = mods::ModState::On;
+    result.plan.mods = {bad, good};
+    result.plan.order = {"good", "bad"};
+    mods::ScriptRow running;
+    running.mod = "good";
+    running.entry = "scripts/main.luau";
+    running.modules = {"scripts/main.luau", "scripts/util.luau"};
+    running.memoryBytes = 400 * 1024;
+    running.subscriptions = {"scene.change"};
+    running.handlers = {{"load", 1, 1.25, 0}, {"scene.change", 12, 3.5, 2}};
+    mods::ScriptRow stopped;
+    stopped.mod = "bad";
+    stopped.entry = "scripts/main.luau";
+    stopped.modules = {"scripts/main.luau"};
+    stopped.memoryBytes = 300 * 1024;
+    stopped.stopped = true;
+    stopped.error = "scripts/main.luau:3: attempt to index nil with `x`";
+    stopped.traceback = {"scripts/main.luau:3 function f", "scripts/main.luau:5"};
+    result.scripts = {running, stopped};
+    const std::string text = mods::RenderReport(result);
+    Check(Has(text, "## Scripts\n\n| Mod | Entry | Modules | VM memory | Subscriptions | State |\n"
+                    "| --- | --- | --- | --- | --- | --- |\n"
+                    "| `good` | `scripts/main.luau` | 2 (`scripts/main.luau`, `scripts/util.luau`) | 400 KiB | 1 "
+                    "(`scene.change`) | running |\n"
+                    "| `bad` | `scripts/main.luau` | 1 (`scripts/main.luau`) | 300 KiB | none | stopped |\n"),
+          "report: the Scripts rows");
+    Check(Has(text, "\n### `bad`: scripts stopped\n\n- Error: `scripts/main.luau:3: attempt to index nil with 'x'`\n"
+                    "- Traceback:\n  - `scripts/main.luau:3 function f`\n  - `scripts/main.luau:5`\n"),
+          "report: the stopped VM's error and traceback");
+    Check(Has(text, "| `good` | `load` | 1 | 1.2 ms | - |\n| `good` | `scene.change` | 12 | 3.5 ms | 2 |\n") ||
+              Has(text, "| `good` | `load` | 1 | 1.3 ms | - |\n| `good` | `scene.change` | 12 | 3.5 ms | 2 |\n"),
+          "report: the Calls table");
+    Check(Has(text, "- Result: every enabled user mod loaded (2 of 2); the scripts of 1 stopped\n"),
+          "report: the result line counts the stopped scripts");
+    Check(result.ScriptsStopped() == 1 && result.AllEnabledLoaded(), "ScriptsStopped");
+    const size_t scripts = text.find("\n## Scripts\n"), options = text.find("\n## Options\n"),
+                 modRam = text.find("\n## Mod RAM\n");
+    Check(options < scripts && scripts < modRam, "report: Scripts after Options, before Mod RAM");
+}
+
 // ---- files/ layers (phase 1 step 3, D6) ----
 
 bool HasOverride(const mods::FileLayerPlan& plan, const std::string& path, const std::string& mod,
@@ -903,6 +983,7 @@ int main() {
     DuplicateId();
     ApiMajor();
     WrongGame();
+    ScriptEntryRules();
     UnknownKeyWarning();
     MissingDependency();
     UnsatisfiedVersion();
@@ -920,6 +1001,7 @@ int main() {
     SetCache();
     Report();
     ReportModRam();
+    ReportScripts();
     FileLayers();
     fs::remove_all(g_base, ec);
 

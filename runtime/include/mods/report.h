@@ -20,12 +20,14 @@
 // the user mods with state, version and reason, the load order, the file overrides, the archive entries and pack edits
 // (phase 2) and the texture layers (a game run fills them; --mods-check starts neither the DVD layer nor aurora), the
 // table patches (phase 2 step 5: planned by every start, with the game's values once they apply), the hidden content
-// (phase 2 step 6), the options of the user mods that are on with their values at the start (phase 3 step 6), the mod
-// RAM arena's blocks and their use per owner (phase 3 step 1) with the thunks taken and their
-// count per owner (phase 3 step 2), the errors and warnings, and
-// the notes. It holds no time stamp, so the same mods and Config.toml give the same file.
+// (phase 2 step 6), the options of the user mods that are on with their values at the start (phase 3 step 6), the
+// script VMs with their modules, memory, subscriptions, errors and calls (phase 3 step 4, mods/script_host.h), the mod
+// RAM arena's blocks and their use per owner (phase 3 step 1) with the thunks taken and their count per owner (phase 3
+// step 2), the errors and warnings, and the notes. It holds no time stamp, so the same mods and Config.toml give the
+// same file, except for the call times of the Scripts section.
 
 #include "mods/loader.h"
+#include "mods/script_rows.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -151,11 +153,18 @@ struct BootResult {
     std::vector<ModRamBlock> modRam;             // phase 3 step 1: the runtime arena's blocks after the boot
     std::vector<ThunkRow> thunks;                // phase 3 step 2: the thunks taken (boot, then RecordModRam)
     std::vector<OptionRow> options;              // phase 3 step 6: the options of the user mods that are on (Boot)
+    std::vector<ScriptRow> scripts;              // phase 3 step 4: the script VMs (Boot, then RecordScripts)
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }
-    // Every mod of [mods] enabled is on (the exit code of --mods-check).
+    // Every mod of [mods] enabled is on (with ScriptsStopped() == 0, the exit code of --mods-check).
     bool AllEnabledLoaded() const { return plan.AllEnabledLoaded(); }
+    // The VMs whose scripts stopped (phase 3 step 4, F5: the mod stays on).
+    size_t ScriptsStopped() const {
+        size_t count = 0;
+        for (const ScriptRow& row : scripts) count += row.stopped ? 1 : 0;
+        return count;
+    }
 };
 
 BootResult PlanUserMods(const std::filesystem::path& modsRoot, const std::vector<std::string>& enabled,

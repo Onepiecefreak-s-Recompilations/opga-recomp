@@ -4,7 +4,8 @@
 // message on stderr and exit code 1: no crash, no popup, no crash artifacts (the run's UserData/Logs/run_* folder holds
 // only the process transcript console.log, and that has no crash report). --mods-check boots only the mod system,
 // prints the path of Logs/mods-report.md and exits 0 (no user mod enabled), with or without --disable-mod; with an
-// unknown option it is refused like any other run.
+// unknown option it is refused like any other run. With a user mod whose script fails at load (the scripts-error
+// fixture, mod system phase 3 step 4) it exits 1 and says the mod's scripts stopped.
 //
 //   node tools/cli-check.mjs [exe]      (default build/native/opga-recomp.exe)
 //
@@ -23,6 +24,10 @@ const EXE = path.resolve(process.argv[2] ?? path.join(ROOT, 'build', 'native', '
 const NATIVE_USER_DATA = path.join(path.dirname(EXE), 'UserData');
 const TEMP_USER_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'opga-cli-check-'));
 fs.writeFileSync(path.join(TEMP_USER_DATA, 'Config.toml'), '[mods]\ndisabled = []\n\n[paths]\nmods_root = "mods"\n');
+const SCRIPT_USER_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'opga-cli-check-scripts-'));
+fs.cpSync(path.join(ROOT, 'runtime', 'tests', 'mods', 'scripts-error'), path.join(SCRIPT_USER_DATA, 'mods'), { recursive: true });
+fs.writeFileSync(path.join(SCRIPT_USER_DATA, 'Config.toml'),
+  '[mods]\ndisabled = []\nenabled = ["script-error"]\n\n[paths]\nmods_root = "mods"\n');
 
 const REPORT = /^mods-check: report (.+mods-report\.md)\s*$/m;
 const CASES = [
@@ -35,6 +40,8 @@ const CASES = [
   { args: ['--disable-mod=credits-skip', '--mods-check'], temp: true, status: 0, expect: REPORT },
   { args: ['--mods-check', '--bogus'], temp: true, expect: /Unknown command-line option '--bogus'/, noReport: true },
   { args: ['--mods-check', '--disable-mod'], temp: true, expect: /--disable-mod needs the id of a bundled mod/, noReport: true },
+  { args: ['--mods-check'], scripts: true, status: 1, expect: REPORT,
+    also: /^mods-check: every enabled user mod loaded, but the scripts of 1 mod stopped$/m },
 ];
 const FORBID = [/Structured exception/, /crash artifacts written/, /DUMPING CPU STATE/, /terminate called/];
 
@@ -42,13 +49,13 @@ const runs = (logs) => (fs.existsSync(logs) ? fs.readdirSync(logs).filter((n) =>
 
 let failed = 0;
 for (const c of CASES) {
-  const userData = c.temp ? TEMP_USER_DATA : NATIVE_USER_DATA;
+  const userData = c.scripts ? SCRIPT_USER_DATA : c.temp ? TEMP_USER_DATA : NATIVE_USER_DATA;
   const logs = path.join(userData, 'Logs');
   const report = path.join(logs, 'mods-report.md');
-  if (c.temp) fs.rmSync(report, { force: true });
+  if (c.temp || c.scripts) fs.rmSync(report, { force: true });
   const before = new Set(runs(logs));
   const started = Date.now();
-  const env = c.temp ? { ...process.env, OPGA_TEST_USER_DATA_DIR: TEMP_USER_DATA } : process.env;
+  const env = c.temp || c.scripts ? { ...process.env, OPGA_TEST_USER_DATA_DIR: userData } : process.env;
   const r = spawnSync(EXE, c.args, { cwd: path.dirname(EXE), encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL', env });
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
   const output = `${r.stdout ?? ''}${r.stderr ?? ''}`;
@@ -81,7 +88,7 @@ for (const c of CASES) {
     console.log(output.split(/\r?\n/).slice(0, 12).map((l) => `      | ${l}`).join('\n'));
   }
 }
-if (failed) console.log(`cli-check: temp user data kept in ${TEMP_USER_DATA}`);
-else fs.rmSync(TEMP_USER_DATA, { recursive: true, force: true });
+if (failed) console.log(`cli-check: temp user data kept in ${TEMP_USER_DATA} and ${SCRIPT_USER_DATA}`);
+else for (const dir of [TEMP_USER_DATA, SCRIPT_USER_DATA]) fs.rmSync(dir, { recursive: true, force: true });
 console.log(`cli-check: ${CASES.length - failed}/${CASES.length} pass`);
 process.exit(failed ? 1 : 0);

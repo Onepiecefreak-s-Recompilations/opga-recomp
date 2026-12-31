@@ -274,6 +274,18 @@ public:
             if (manifest.game != kManifestDefaultGame) {
                 errors.push_back("mod.game '" + manifest.game + "' is not " + kManifestDefaultGame);
             }
+            // Phase 3 step 4 (F8): a mod runs code only when it says so, so the Mods page never runs code it did not
+            // show; and its entry is a module of its own scripts/ folder (mods/script_host.h).
+            if (!manifest.scriptEntry.empty()) {
+                if (!manifest.capabilities.scripts) {
+                    errors.push_back("scripts.entry needs capabilities.scripts = true");
+                }
+                if (!IsScriptEntryPath(manifest.scriptEntry)) {
+                    errors.push_back("scripts.entry '" + manifest.scriptEntry +
+                                     "' is not a .luau or .lua file inside scripts/ (a relative path with forward "
+                                     "slashes, no . or ..)");
+                }
+            }
             if (errors.empty()) {
                 if (LoaderContains(manifest.after, manifest.id)) {
                     Report(ReportLine::Level::Warning, mod.id, "order.after names the mod itself (ignored)");
@@ -393,6 +405,21 @@ bool IsValidModId(std::string_view id) {
     if (id.empty()) return false;
     for (const char c : id) {
         if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
+    }
+    return true;
+}
+
+bool IsScriptEntryPath(std::string_view path) {
+    const bool luau = path.size() > 5 && path.substr(path.size() - 5) == ".luau";
+    const bool lua = path.size() > 4 && path.substr(path.size() - 4) == ".lua";
+    if (path.rfind("scripts/", 0) != 0 || (!luau && !lua)) return false;
+    if (path.find('\\') != std::string_view::npos || path.find(':') != std::string_view::npos) return false;
+    size_t start = 0;
+    while (start <= path.size()) {
+        const size_t slash = std::min(path.find('/', start), path.size());
+        const std::string_view part = path.substr(start, slash - start);
+        if (part.empty() || part == "." || part == "..") return false;
+        start = slash + 1;
     }
     return true;
 }

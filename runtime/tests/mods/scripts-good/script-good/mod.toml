@@ -1,0 +1,12 @@
+[mod]
+id = "script-good"
+name = "Script: good"
+version = "1.0.0"
+api = "1"
+description = "A script that loads: require of a module, a relative require from a sub-folder, the sandbox's libraries."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

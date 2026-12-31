@@ -1,0 +1,9 @@
+[mod]
+id = "script-nocap"
+name = "Script: no capability"
+version = "1.0.0"
+api = "1"
+description = "Has [scripts] entry but not capabilities.scripts = true."
+
+[scripts]
+entry = "scripts/main.luau"

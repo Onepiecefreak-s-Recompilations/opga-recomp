@@ -153,8 +153,9 @@ function(mkw_configure_product target)
         SDL_MAIN_HANDLED _DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION TARGET_PC)
     target_compile_features(${target} PRIVATE cxx_std_20)
     mkw_apply_common_compile_options(${target})
+    # opga::luau: the runtime's objects call Luau (mods/script_host.cpp), and an object library passes no links on.
     target_link_libraries(${target} PRIVATE
-        opga_platform opga_base_shared opga::toml11)
+        opga_platform opga_base_shared opga::toml11 opga::luau)
 
     target_link_libraries(${target} PRIVATE
         ${MKW_AURORA_LINK_TARGETS})

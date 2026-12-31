@@ -1,0 +1,12 @@
+[mod]
+id = "script-io"
+name = "Script: io"
+version = "1.0.0"
+api = "1"
+description = "Tries io.open."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

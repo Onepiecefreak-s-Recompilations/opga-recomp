@@ -64,7 +64,7 @@ endfunction()
 function(mkw_runtime_link_dependencies target scope)
     target_link_libraries(${target} ${scope}
         ${MKW_AURORA_LINK_TARGETS})
-    target_link_libraries(${target} ${scope} opga_platform opga::toml11)
+    target_link_libraries(${target} ${scope} opga_platform opga::toml11 opga::luau)
     if(MKW_PLATFORM_WINDOWS)
         target_link_libraries(${target} ${scope} shell32 windowsapp advapi32)
     elseif(MKW_PLATFORM_LINUX OR MKW_PLATFORM_MACOS_X86_64)

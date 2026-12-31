@@ -205,7 +205,9 @@ std::string RenderReport(const BootResult& result) {
     if (plan.requested.empty()) {
         out << "no user mod is enabled\n";
     } else if (plan.AllEnabledLoaded()) {
-        out << "every enabled user mod loaded (" << loaded << " of " << plan.requested.size() << ")\n";
+        out << "every enabled user mod loaded (" << loaded << " of " << plan.requested.size() << ")";
+        if (result.ScriptsStopped() != 0) out << "; the scripts of " << result.ScriptsStopped() << " stopped";
+        out << "\n";
     } else {
         out << (plan.requested.size() - loaded) << " of " << plan.requested.size()
             << " enabled user mods did not load\n";
@@ -368,6 +370,53 @@ std::string RenderReport(const BootResult& result) {
             }
             out << "| " << ReportCode(row.key) << " | " << row.type << " | " << ReportCell(ReportCode(row.value)) << " | "
                 << row.source << " |\n";
+        }
+    }
+
+    out << "\n## Scripts\n\n";
+    if (result.scripts.empty()) {
+        out << "No user mod that is on has scripts.\n";
+    } else {
+        // Phase 3 step 4 (mods/script_host.h): one Luau VM per mod with [scripts] entry. A stopped VM's mod stays on;
+        // its handlers pass through (F5).
+        out << "| Mod | Entry | Modules | VM memory | Subscriptions | State |\n| --- | --- | --- | --- | --- | --- |\n";
+        for (const ScriptRow& row : result.scripts) {
+            std::string modules = std::to_string(row.modules.size());
+            for (size_t i = 0; i < row.modules.size(); ++i) {
+                modules += (i == 0 ? " (" : ", ") + ReportCode(row.modules[i]) + (i + 1 == row.modules.size() ? ")" : "");
+            }
+            std::string subscriptions = row.subscriptions.empty() ? "none" : std::to_string(row.subscriptions.size());
+            for (size_t i = 0; i < row.subscriptions.size(); ++i) {
+                subscriptions += (i == 0 ? " (" : ", ") + ReportCode(row.subscriptions[i]) +
+                                 (i + 1 == row.subscriptions.size() ? ")" : "");
+            }
+            out << "| " << ReportCode(row.mod) << " | " << ReportCode(row.entry) << " | " << ReportCell(modules) << " | "
+                << (row.memoryBytes + 512) / 1024 << " KiB | " << ReportCell(subscriptions) << " | "
+                << (row.stopped ? "stopped" : "running") << " |\n";
+        }
+        for (const ScriptRow& row : result.scripts) {
+            if (!row.stopped) continue;
+            out << "\n### " << ReportCode(row.mod) << ": scripts stopped\n\n- Error: " << ReportCode(ReportLineText(row.error))
+                << "\n";
+            if (!row.traceback.empty()) {
+                out << "- Traceback:\n";
+                for (const std::string& line : row.traceback) out << "  - " << ReportCode(ReportLineText(line)) << "\n";
+            }
+        }
+        bool calls = false;
+        for (const ScriptRow& row : result.scripts) calls |= !row.handlers.empty();
+        if (calls) {
+            out << "\n### Calls\n\nThe times differ from run to run.\n\n| Mod | Handler | Calls | Longest | Over the warning "
+                   "limit |\n| --- | --- | --- | --- | --- |\n";
+            for (const ScriptRow& row : result.scripts) {
+                for (const ScriptHandlerRow& handler : row.handlers) {
+                    char longest[32];
+                    std::snprintf(longest, sizeof longest, "%.1f ms", handler.maxMs);
+                    out << "| " << ReportCode(row.mod) << " | " << ReportCode(handler.name) << " | " << handler.calls
+                        << " | " << longest << " | " << (handler.name == "load" ? "-" : std::to_string(handler.slowCalls))
+                        << " |\n";
+                }
+            }
         }
     }
 

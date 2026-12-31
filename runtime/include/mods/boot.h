@@ -40,7 +40,7 @@ struct BootOptions {
 void Boot(const BootOptions& options);
 
 // The result of Boot (an empty result before it). Changed only by RecordFileOverrides, RecordArchiveEntries,
-// RecordTextureLayers and RecordModRam.
+// RecordTextureLayers, RecordModRam and RecordScripts.
 const BootResult& BootReport();
 
 // Phase 1 step 3, called once each by a game run: the files the mods' files/ folders serve (hle/storage/dvd.cpp
@@ -58,6 +58,9 @@ void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLin
 // the allocations that failed since the last time as errors, and rewrites Logs/mods-report.md. Boot does the same once;
 // an owner that allocates after the boot calls this when its allocations are done (one call for many quiet ones).
 void RecordModRam();
+// Phase 3 step 4: reads the script VMs' rows again (mods/script_host.h: memory, subscriptions, calls, stops) and
+// rewrites Logs/mods-report.md. A VM that stops after the boot calls it with an error line of its own.
+void RecordScripts();
 
 // Phase 2 step 5 (mods/tables.h): Boot loads the embedded schemas, parses every patches/*.patch.toml of the mods that
 // are on and merges them (the report's "Table patches"; key-column rows wait for guest RAM). SystemBridge::Initialize

@@ -4,6 +4,7 @@
 #include "mods/boot.h"
 #include "mods/bundled.h"
 #include "mods/options.h"
+#include "mods/script_host.h"
 #include "runtime_config.h"
 #include "settings_overlay.h"
 
@@ -318,6 +319,19 @@ std::string ModsPageAuthors(const mods::Manifest& manifest) {
     return text;
 }
 
+// The capabilities a manifest declares (design 5.3 and 16: shown to the user), "" for none.
+std::string ModsPageCapabilities(const mods::Manifest& manifest) {
+    const mods::ManifestCapabilities& c = manifest.capabilities;
+    std::string text;
+    const std::pair<bool, const char*> names[] = {{c.scripts, "scripts"},        {c.memoryRaw, "memory_raw"},
+                                                  {c.save, "save"},              {c.inputHost, "input_host"},
+                                                  {c.settingsWrite, "settings_write"}, {c.cardErrors, "card_errors"}};
+    for (const auto& [declared, name] : names) {
+        if (declared) text += (text.empty() ? "" : ", ") + std::string(name);
+    }
+    return text;
+}
+
 // One row of a user mod; `mod` is null for an id of [mods] enabled that names no mod of the folder.
 void DrawUserMod(ModsPageState& state, const std::string& id, const mods::PlannedMod* mod) {
     ImGui::PushID(id.c_str());
@@ -399,6 +413,21 @@ void DrawUserMod(ModsPageState& state, const std::string& id, const mods::Planne
         ImGui::TextWrapped("%s", mod->reason.c_str());
         ImGui::PopStyleColor();
         ImGui::PopTextWrapPos();
+    }
+    if (manifest != nullptr) {
+        const std::string capabilities = ModsPageCapabilities(*manifest);
+        if (!capabilities.empty()) ImGui::TextDisabled("capabilities: %s", capabilities.c_str());
+    }
+    // Phase 3 step 4 (F5): a mod whose scripts stopped stays on; its row says why.
+    if (mod != nullptr && mod->state == mods::ModState::On) {
+        const mods::scripts::Vm* vm = mods::scripts::Live().Find(id);
+        if (vm != nullptr && vm->Stopped()) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 640.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, kModsPageError);
+            ImGui::TextWrapped("scripts stopped: %s", vm->StopReason().c_str());
+            ImGui::PopStyleColor();
+            ImGui::PopTextWrapPos();
+        }
     }
     // The options of a mod that is on (the store holds those); a mod turned on here shows them after a restart.
     if (mod != nullptr && mod->state == mods::ModState::On) DrawUserModOptions(state, id, on);

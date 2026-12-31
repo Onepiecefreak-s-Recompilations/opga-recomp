@@ -1,0 +1,12 @@
+[mod]
+id = "script-capability"
+name = "Script: undeclared capability"
+version = "1.0.0"
+api = "1"
+description = "Calls opga.mem without capabilities.memory_raw."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

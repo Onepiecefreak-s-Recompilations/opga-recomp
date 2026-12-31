@@ -1,0 +1,12 @@
+[mod]
+id = "script-syntax"
+name = "Script: syntax error"
+version = "1.0.0"
+api = "1"
+description = "The entry chunk does not compile: line 3."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

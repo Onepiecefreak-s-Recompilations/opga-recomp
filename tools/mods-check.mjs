@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 6,
-// docs/mod-system-phase2.md; phase 3 steps 1, 2 and 6, docs/mod-system-phase3.md).
+// docs/mod-system-phase2.md; phase 3 steps 1, 2, 4 and 6, docs/mod-system-phase3.md).
 //
 //   node tools/mods-check.mjs [all | game | page | modram] [exe]      (default build/native/opga-recomp.exe)
 //
@@ -90,6 +90,18 @@
 //     (2.5 s after the first probe line, cursor on slot 0) differs from the run without the mod in the bottom slot
 //     (Options there without the mod, empty with it; mean difference >= 12) and not in the first two (<= 8).
 //     Screenshots: build/logs/mods-check/hidden_{on,off}_{2.5,14,27}.png (main menu, Grand Battle, main menu again).
+//
+//   - scripts-title (phase 3 step 4): runtime/tests/mods/scripts-good (script-good) on, logos and movie skipped,
+//     headless. Boot makes its Luau VM and runs its entry chunk (two modules); the log must have the script's print line
+//     "[mod:script-good] script-good loaded: Hello, Luffy, 42" and "[scripts] script-good: scripts/main.luau loaded (3
+//     modules, ...)", no VM may stop, the game must reach the title and the report must show the VM running.
+//
+// The headless script cases (phase 3 step 4) run the fixtures runtime/tests/mods/scripts-*: script-good loads (exit 0,
+// a Scripts row "running"); script-syntax, script-error, script-loop (the 2 s load limit), script-capability (opga.mem
+// without memory_raw) and the four of scripts-sandbox (io, os.execute, loadstring, require outside scripts/) stop with
+// their file:line message: exit 1, the mod still on, a report error "scripts stopped: ...", a "### `<id>`: scripts
+// stopped" block and the stderr line; script-nocap ([scripts] without capabilities.scripts) is a mod in error with no
+// VM; script-error beside script-good stops alone.
 //
 // `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
 // runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
@@ -456,6 +468,93 @@ test('options (phase 3 step 6): options.toml of every type, a bad one (rows drop
 });
 
 // ---- game cases (step 3) ----
+
+// ---- scripts (phase 3 step 4): the Luau script host on the fixtures runtime/tests/mods/scripts-* ----
+
+// The Scripts row of a mod: [mod, entry, modules, memory, subscriptions, state] or null.
+function scriptRow(report, mod) {
+  const section = report.split('\n## Scripts\n')[1]?.split('\n## ')[0] ?? '';
+  const row = section.split('\n').find((l) => l.startsWith(`| \`${mod}\` |`));
+  return row ? row.split(' | ').map((c) => c.replace(/^\| /, '').replace(/ \|$/, '')) : null;
+}
+
+test('scripts-good: exit 0, the VM runs its entry and two modules, the Scripts row', () => {
+  const p = [];
+  const { userData } = makeRoot('scripts-good', ['scripts-good'], ['script-good']);
+  const res = run(userData);
+  common(res, 0, p);
+  expectRow(res.report, 'script-good', 'on', p);
+  if (!res.report.includes('\n## Scripts\n')) p.push('report has no "## Scripts"');
+  const row = scriptRow(res.report, 'script-good');
+  if (!row) p.push('no Scripts row for script-good');
+  else {
+    if (row[1] !== '`scripts/main.luau`') p.push(`entry cell ${row[1]}`);
+    if (!/^3 \(`scripts\/main\.luau`, `scripts\/util\.luau`, `scripts\/lib\/helper\.luau`\)$/.test(row[2])) p.push(`modules cell ${row[2]}`);
+    if (!/^\d+ KiB$/.test(row[3])) p.push(`memory cell ${row[3]}`);
+    if (row[5] !== 'running') p.push(`state ${row[5]}`);
+  }
+  if (!/^\[mod:script-good\] script-good loaded: Hello, Luffy, 42$/m.test(res.output)) p.push('no print line of the script');
+  if (!/^\[scripts\] script-good: scripts\/main\.luau loaded \(3 modules, \d+ KiB\) in [\d.]+ ms$/m.test(res.output)) p.push('no load line');
+  if (!/- Result: every enabled user mod loaded \(1 of 1\)\n/.test(res.report)) p.push('the result line is not "every enabled user mod loaded"');
+  return [p, res];
+});
+
+for (const [fixture, ids, needles] of [
+  ['scripts-syntax', ['script-syntax'], ["scripts/main.luau:3: Expected identifier when parsing expression, got '='"]],
+  ['scripts-error', ['script-error'], ["scripts/main.luau:3: attempt to index nil with 'missing'"]],
+  ['scripts-loop', ['script-loop'], ['scripts/main.luau:3: the entry chunk ran longer than 2000 ms (the load limit)']],
+  ['scripts-capability', ['script-capability'], ['scripts/main.luau:2: capability memory_raw not declared']],
+  ['scripts-sandbox', ['script-io', 'script-os', 'script-loadstring', 'script-require-out'],
+    ["scripts/main.luau:2: attempt to index nil with 'open'", 'scripts/main.luau:2: attempt to call a nil value',
+      'scripts/main.luau:2: attempt to call a nil value',
+      "scripts/main.luau:2: require: '../mod' is outside the mod's scripts folder"]],
+]) {
+  test(`${fixture}: exit 1, ${ids.join(', ')} on with ${ids.length > 1 ? 'their' : 'its'} scripts stopped`, () => {
+    const p = [];
+    const { userData } = makeRoot(fixture, [fixture], ids);
+    const res = run(userData);
+    common(res, 1, p);
+    ids.forEach((id, i) => {
+      expectRow(res.report, id, 'on', p);
+      const row = scriptRow(res.report, id);
+      if (!row) p.push(`no Scripts row for ${id}`);
+      else if (row[5] !== 'stopped') p.push(`${id}: state ${row[5]}`);
+      const quoted = needles[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (!new RegExp(`^- \\*\\*error\\*\\* \`${id}\`: scripts stopped: ${quoted}`, 'm').test(res.report)) p.push(`${id}: no report error "scripts stopped: ${needles[i]}"`);
+      if (!new RegExp(`^### \`${id}\`: scripts stopped\\n\\n- Error: \`${quoted}`, 'm').test(res.report)) p.push(`${id}: no "### \`${id}\`: scripts stopped" block`);
+      if (!new RegExp(`^\\[scripts\\] ${id}: scripts stopped: ${quoted}`, 'm').test(res.output)) p.push(`${id}: no stderr line`);
+    });
+    if (!/^mods-check: every enabled user mod loaded, but the scripts of \d+ mods? stopped$/m.test(res.output)) p.push('no "but the scripts of ... stopped" line');
+    if (!/- Result: every enabled user mod loaded \(\d+ of \d+\); the scripts of \d+ stopped\n/.test(res.report)) p.push('the result line does not say the scripts stopped');
+    if (fixture === 'scripts-loop' && res.seconds > 15) p.push(`the load limit took ${res.seconds} s`);
+    return [p, res];
+  });
+}
+
+test('scripts-nocap: exit 1, [scripts] entry without capabilities.scripts is an error, no VM', () => {
+  const p = [];
+  const { userData } = makeRoot('scripts-nocap', ['scripts-nocap'], ['script-nocap']);
+  const res = run(userData);
+  common(res, 1, p);
+  expectRow(res.report, 'script-nocap', 'error', p, /scripts\.entry needs capabilities\.scripts = true/);
+  if (scriptRow(res.report, 'script-nocap')) p.push('a Scripts row for a mod in error');
+  if (/script-nocap ran/.test(res.output)) p.push('the script ran');
+  return [p, res];
+});
+
+test('scripts isolated: script-error stops, script-good in the same set runs', () => {
+  const p = [];
+  const { userData } = makeRoot('scripts-two', ['scripts-good', 'scripts-error'], ['script-error', 'script-good']);
+  const res = run(userData);
+  common(res, 1, p);
+  const good = scriptRow(res.report, 'script-good');
+  const bad = scriptRow(res.report, 'script-error');
+  if (!good || good[5] !== 'running') p.push('script-good is not running');
+  if (!bad || bad[5] !== 'stopped') p.push('script-error is not stopped');
+  if (!/^\[mod:script-good\] script-good loaded/m.test(res.output)) p.push('script-good did not run');
+  return [p, res];
+});
+
 
 const GAME_BASE = path.join(ROOT, 'build', 'mods-check-tmp');
 const SHOTS = path.join(ROOT, 'build', 'logs', 'mods-check');
@@ -1496,6 +1595,23 @@ gameTest('options: F10 > Mods toggles a user mod\'s bool and picks a choice; Con
 }, true);
 
 // ---- run ----
+
+// The game run (in `all` and `game`): the good fixture's VM is made at the boot and the game reaches the title.
+gameTest('scripts-title: script-good loads at the boot; the game reaches the title with the VM alive', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('scripts-title', 'scripts-good', ['script-good'], { skipLogos: true, skipMovie: true });
+  const res = await runGameTwice(userData, { headless: true, until: titleReached(false), afterMs: 2000 });
+  gameCommon(res, p);
+  if (!res.seen) p.push('the title was not reached');
+  if (!/^\[mod:script-good\] script-good loaded: Hello, Luffy, 42$/m.test(res.output)) p.push('no print line of the script');
+  const load = res.output.match(/^\[scripts\] script-good: scripts\/main\.luau loaded \(3 modules, \d+ KiB\) in [\d.]+ ms$/m);
+  if (!load) p.push('no load line');
+  if (/^\[scripts\] .*scripts stopped/m.test(res.output)) p.push('a VM stopped');
+  const row = scriptRow(res.report, 'script-good');
+  if (!row || row[5] !== 'running') p.push('the report has no running Scripts row');
+  console.log(`      ${load ? load[0] : 'no load line'}; title ${res.seen ? 'reached' : 'not reached'}`);
+  return [p, res];
+});
 
 let failed = 0;
 const report = (c, problems, res) => {

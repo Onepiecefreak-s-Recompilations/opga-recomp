@@ -64,6 +64,7 @@
 #include "gx_guest_write.h"
 #include "memory.h"
 #include "mods/boot.h"
+#include "mods/script_host.h"
 #include "mods/texture_layers.h"
 #include "system_bridge.h"
 #include "ppc_runtime.h"
@@ -1433,16 +1434,25 @@ int RuntimeMain(int argc, char** argv) {
             // Not a run of the game: exit code 1 leaves the runtime exit code unset, so AtExitHandler opens no popup
             // and writes no fatal log (as for a CommandLineError).
             const mods::BootResult& report = mods::BootReport();
-            const bool loaded = report.AllEnabledLoaded() && !report.reportPath.empty();
+            // Phase 3 step 4: a script that stopped (an error, the budget) fails the check, though its mod stays on.
+            const size_t scriptsStopped = report.ScriptsStopped();
+            const bool loaded = report.AllEnabledLoaded() && !report.reportPath.empty() && scriptsStopped == 0;
             if (report.reportPath.empty()) {
                 std::cout << "mods-check: the report could not be written under "
                           << RuntimeConfigFile::PathToUtf8(modOptions.userDataDirectory / "Logs") << std::endl;
             } else {
                 std::cout << "mods-check: report " << RuntimeConfigFile::PathToUtf8(report.reportPath) << std::endl;
             }
-            std::cout << "mods-check: "
-                      << (loaded ? "every enabled user mod loaded" : "not every enabled user mod loaded") << std::endl;
+            if (report.AllEnabledLoaded() && scriptsStopped != 0) {
+                std::cout << "mods-check: every enabled user mod loaded, but the scripts of " << scriptsStopped
+                          << (scriptsStopped == 1 ? " mod" : " mods") << " stopped" << std::endl;
+            } else {
+                std::cout << "mods-check: "
+                          << (loaded ? "every enabled user mod loaded" : "not every enabled user mod loaded")
+                          << std::endl;
+            }
             if (loaded) SetRuntimeExitCodeImpl(0);
+            mods::scripts::Live().Shutdown();
             ShutdownProcessTranscript();
             return loaded ? 0 : 1;
         }
@@ -1612,6 +1622,8 @@ int RuntimeMain(int argc, char** argv) {
         
         // Shutdown fiber system
         Fiber::GuestFiberManager::Shutdown();
+        // The script VMs (mods/script_host.h), once no guest thread can call one.
+        mods::scripts::Live().Shutdown();
         WindowPlacementPersistence::Flush(true);
         GxWorker::Stop();
         mods::ReleaseTextureLayers();

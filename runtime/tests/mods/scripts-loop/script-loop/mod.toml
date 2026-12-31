@@ -1,0 +1,12 @@
+[mod]
+id = "script-loop"
+name = "Script: endless loop"
+version = "1.0.0"
+api = "1"
+description = "The entry chunk never returns: the 2 s load limit stops it."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

@@ -67,6 +67,8 @@ set(MKW_SETUP_VERSION "" CACHE STRING "One Piece: Grand Recompilation version re
 
 option(MKW_PLATFORM_TESTS_ONLY "Build host-platform tests without graphics dependencies or game assets" OFF)
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/HostLibraries.cmake")
+# Luau, the script language of user mods (opga::luau; products and platform tests alike).
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/Luau.cmake")
 if(MKW_PLATFORM_TESTS_ONLY)
     if(MKW_BUILD_PRODUCTS)
         message(FATAL_ERROR "MKW_PLATFORM_TESTS_ONLY requires MKW_BUILD_PRODUCTS=OFF")
@@ -354,7 +356,7 @@ else()
         target_compile_definitions(opga_macos_native_compile PRIVATE SDL_MAIN_HANDLED TARGET_PC)
         target_link_libraries(opga_macos_native_compile PRIVATE
             ${MKW_AURORA_LINK_TARGETS}
-            opga::toml11)
+            opga::toml11 opga::luau)
         if(MKW_PLATFORM_MACOS_X86_64)
             target_link_libraries(opga_macos_native_compile PRIVATE opga::libco)
             target_compile_options(opga_macos_native_compile PRIVATE

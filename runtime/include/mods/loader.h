@@ -11,7 +11,8 @@
 // are on, in the user's order (D1). The rules:
 //   - error: the manifest does not parse; the id is not [a-z0-9-]; two folders declare one id; the folder name is not
 //     the id (D3); the id is a bundled mod's id or a reserved word (runtime, platform, bundled, vanilla, opga); the api
-//     major is not 1; the game is not GOQEAF; an archive (.opgamod).
+//     major is not 1; the game is not GOQEAF; an archive (.opgamod); [scripts] entry without capabilities.scripts =
+//     true, or an entry that is not a .luau / .lua file inside scripts/ (phase 3 step 4, F8).
 //   - ignored (a warning, no plan entry): an archive named like a folder of the root (the folder is the mod), or a
 //     second archive of one name. The plan holds at most one entry per id.
 //   - new: a good mod that `enabled` does not list (off).
@@ -105,5 +106,9 @@ std::string SetHash(const Plan& plan);
 
 // Whether `id` is [a-z0-9-] and not empty.
 bool IsValidModId(std::string_view id);
+
+// Whether a [scripts] entry is a .luau or .lua file inside scripts/: "scripts/<path>" with forward slashes and no
+// empty, "." or ".." part (phase 3 step 4, mods/script_host.h).
+bool IsScriptEntryPath(std::string_view path);
 
 }  // namespace mods
