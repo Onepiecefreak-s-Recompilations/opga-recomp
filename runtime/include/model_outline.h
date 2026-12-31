@@ -1,5 +1,5 @@
 // model_outline.h - the dark edge line the game draws around models ([video] model_outline, off by default; F10 >
-// Graphics). hle/opga/model_outline.cpp skips the game's outline pass while it is off.
+// Graphics). The bundled mod model-outline (mods/bundled/model-outline.cpp) denies gfx.outline while it is off.
 #pragma once
 
 namespace ModelOutline {

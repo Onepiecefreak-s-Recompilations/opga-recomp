@@ -39,7 +39,7 @@ constexpr uint64_t kClickLifeMs = 150;      // a click not taken by a menu withi
 constexpr uint32_t kMenuReads = 3;          // a menu that ran within this many PADReads still holds the left button
 constexpr int16_t kStickWake = 16000;       // a gamepad stick past this hides the arrow
 
-const bool g_enabled = [] {
+const bool g_configured = [] {
     const char* v = std::getenv("OPGA_HLE_MOUSE_MENUS");
     return RuntimeConfigFile::MouseMenus() && !(v && v[0] == '0');
 }();
@@ -121,7 +121,7 @@ bool MenuRecent() {
 
 // Shown, before the drawing thread's own conditions (the F10 bar, the texture).
 bool Wanted() {
-    if (!g_enabled || !g_moved.load(std::memory_order_relaxed) || g_otherInput.load(std::memory_order_relaxed)) {
+    if (!Enabled() || !g_moved.load(std::memory_order_relaxed) || g_otherInput.load(std::memory_order_relaxed)) {
         return false;
     }
     if (g_fighting.load(std::memory_order_relaxed) && !MenuRecent()) return false;
@@ -136,10 +136,14 @@ std::atomic<bool> g_shown{false};
 
 } // namespace
 
-bool Enabled() { return g_enabled; }
+std::atomic<bool> g_menusActive{false};
+
+bool Enabled() { return g_configured && g_menusActive.load(std::memory_order_relaxed); }
+
+void SetMenusActive(bool active) { g_menusActive.store(active, std::memory_order_relaxed); }
 
 void OnEvent(const SDL_Event& event) {
-    if (!g_enabled) return;
+    if (!Enabled()) return;
     switch (event.type) {
     case SDL_EVENT_MOUSE_MOTION:
         g_windowX.store(event.motion.x, std::memory_order_relaxed);
@@ -177,7 +181,7 @@ void OnEvent(const SDL_Event& event) {
 }
 
 void Draw(bool overlayOpen) {
-    if (!g_enabled) return;
+    if (!Enabled()) return;
     // Where the last frame's picture sits, in window coordinates (aurora gives surface pixels).
     AuroraPresentViewport viewport{};
     const AuroraWindowSize window = aurora_get_window_size();
@@ -231,7 +235,7 @@ void SetFighting(bool fighting) { g_fighting.store(fighting, std::memory_order_r
 
 void BeforePadRead() {
     g_padReads.fetch_add(1, std::memory_order_relaxed);
-    InputMapping::SetLeftButtonCaptured(g_enabled && Shown() && MenuRecent());
+    InputMapping::SetLeftButtonCaptured(Enabled() && Shown() && MenuRecent());
 }
 
 } // namespace MousePointer

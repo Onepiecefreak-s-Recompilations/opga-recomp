@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Cheats menu check (runtime/src/hle/opga/cheats_menu.cpp; vault entities/battle-pause-menu-and-cheats).
+// Cheats menu check (runtime/src/mods/bundled/cheats-menu.cpp; vault entities/battle-pause-menu-and-cheats).
 //
 //   node tools/cheats-check.mjs [--seconds N]      (about 4 minutes; opens the game window once)
 //

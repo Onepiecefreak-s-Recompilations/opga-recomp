@@ -1,12 +1,13 @@
 #pragma once
 
-// Auto Save during Grand Adventure ([game] adventure_auto_save, off by default; hle/opga/adventure_save.cpp,
-// opga-recomp issue 5). Not in the game.
+// Auto Save during Grand Adventure ([game] adventure_auto_save, off by default; the bundled mod adventure-autosave,
+// mods/bundled/adventure-autosave.cpp, opga-recomp issue 5). Not in the game.
 
 #include "cheats_menu.h"
 #include "guest_abi/guest_region.h"
 #include "runtime_config.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 
@@ -20,9 +21,17 @@ inline uint32_t BlockBase() {
     return ::GuestRegion::CurrentFacts().mem1ArenaLo + (CheatsMenu::Enabled() ? CheatsMenu::kBlockSize : 0u);
 }
 
-// Whether the option is on for this run ([game] adventure_auto_save; OPGA_HLE_ADVENTURE_SAVE=0 turns it off for one
-// run, =1 on). Inline, so system_bridge.cpp can decide the arena without linking adventure_save.cpp.
+// Set by the bundled mod's subscribe at boot (mods::Boot, before system_bridge.cpp lays out the arena): the mod is on
+// (not in [mods] disabled, no --disable-mod adventure-autosave).
+inline std::atomic<bool>& ModOn() {
+    static std::atomic<bool> on{false};
+    return on;
+}
+
+// Whether the option is on for this run: the bundled mod on and [game] adventure_auto_save (OPGA_HLE_ADVENTURE_SAVE=0
+// turns it off for one run, =1 on). Inline, so system_bridge.cpp can decide the arena without linking the mod.
 inline bool Enabled() {
+    if (!ModOn().load(std::memory_order_relaxed)) return false;
     static const bool enabled = [] {
         const char* v = std::getenv("OPGA_HLE_ADVENTURE_SAVE");
         if (v && v[0] == '0') return false;

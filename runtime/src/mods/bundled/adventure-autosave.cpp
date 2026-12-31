@@ -1,4 +1,5 @@
-// Auto Save during Grand Adventure ([game] adventure_auto_save, off by default; opga-recomp issue 5). Not in the game.
+// Bundled mod adventure-autosave: Auto Save during Grand Adventure ([game] adventure_auto_save, off by default;
+// opga-recomp issue 5). Not in the game.
 //
 // The game writes an adventure only from the map menu's Save/Quit, and its own Auto Save (Options > Auto Save, record
 // +0x728 bit 2) runs only on entering the main menu and the Grand Battle menu, never on the sea map, and not after the
@@ -14,9 +15,9 @@
 // 0x214 * captain, used word at +0x1658 + 0x214 * captain; captain = map work +0x3B02C), then, when the record differs
 // from its compare copy (800760D8), the card task 8007C488(3) writes it. On success map work +0x10 / +0x14 are set and
 // record 0 is copied to record 1 (8007607C), so leaving the map later does not roll the slot back (8019D378). The map
-// takes no input while the task runs (its idle state is skipped).
+// takes no input while the task runs (adventure.map.idle's Hold(): its idle state is skipped).
 //
-// The card window stays hidden, the way [game] auto_load_save hides the boot save (quick_start.cpp): 2 "Checking" and
+// The card window stays hidden, the way [game] auto_load_save hides the boot save (quick-start.cpp): 2 "Checking" and
 // 0x10 "Saving" need nothing, 0x14 "OK to save?" and 0x15 "Overwrite?" are answered YES, 0x11 "Saved game data." A.
 // Any other text (no card, no space, an error, a changed card) shows the window, and the player answers as usual.
 //
@@ -27,19 +28,25 @@
 // white letters with a black outline): columns 0-55, rows 4-21, as it sits in guest RAM. Nothing of the game is
 // shipped.
 //
-// Switch: [game] adventure_auto_save; OPGA_HLE_ADVENTURE_SAVE=0 / 1 overrides it for one run.
+// Hook points: adventure.map.idle (with its reason battle / area, and Hold()), adventure.map.exit, card.task.start,
+// card.task.update, card.window, menu.top.auto_save, menu.top.auto_save_test. The card points are shared with
+// quick-start; each mod handles only the tasks it adopted. The sea map's idle frame reaches mouse-menus (menu.update)
+// only when this mod does not hold the map.
+//
+// Switch: [game] adventure_auto_save; OPGA_HLE_ADVENTURE_SAVE=0 / 1 overrides it for one run; the mod turned off
+// ([mods] disabled, --disable-mod adventure-autosave) saves nothing and keeps no guest block.
 // Test:   OPGA_TEST_ADVENTURE_SAVE=1 also saves at the first idle frame of the map (a new adventure); 1 and 2 write the
 //         record to adventure_record.bin after each save of this module; 3 also opens every area of the adventure in
 //         memory (state +0x1B, 16 bits), so the World Map can change the area; 4 is 1 with the game's Auto Save turned off
 //         first (record +0x728 bit 2, the byte at +0x728: defaults 0x802F01D0 start with 0x04). OPGA_TRACE_ADVENTURE_SAVE=1 logs the card texts
 //         and the window draws.
-#include "abi_bridge.h"
 #include "adventure_save.h"
-#include "guest_function_imports.h"
-#include "hle/opga/adventure_save_hooks.h"
 #include "hle/opga/guest_call.h"
 #include "memory.h"
-#include "ppc_runtime.h"
+#include "mods/bundled.h"
+#include "mods/points/adventure.h"
+#include "mods/points/card.h"
+#include "mods/points/menu.h"
 #include "runtime_log.h"
 
 #include <cstdint>
@@ -47,7 +54,13 @@
 #include <cstdlib>
 #include <cstring>
 
+// Its own namespace: the runtime's unity build may put two bundled mods into one translation unit.
+namespace bundled_adventure_autosave {
 namespace {
+
+namespace adventure = mods::points::adventure;
+namespace card = mods::points::card;
+namespace menu = mods::points::menu;
 
 uint32_t R32(uint32_t a) { return Memory::Read32(a); }
 void W32(uint32_t a, uint32_t v) { Memory::Write32(a, v); }
@@ -72,10 +85,7 @@ constexpr uint32_t kMapTasks[] = {0x4C, 0x50, 0x54, 0x70, 0x74};  // dialog, car
 constexpr uint32_t kMapState = 0xD0, kStateIdle = 0x801A4AE4;
 constexpr uint32_t kMapStateBlock = 0x3AE15, kMapCaptain = 0x3B02C;
 constexpr uint32_t kIdleFramesBeforeSave = 20;
-// KSTopMenu work
-constexpr uint32_t kTopMode = 0x50E8, kTopFromCredits = 0x10, kTopFlags = 0x1AB8, kTopState = 0x5318;
-constexpr uint32_t kTopMainMenu = 6, kStateMenuOpen = 0x801CE634, kStateAutoSaveTest = 0x801CE744;
-// MemoryCard work / flow block / window (quick_start.cpp, vault entities/memory-card-dialogs)
+// MemoryCard work / flow block / window (quick-start.cpp, vault entities/memory-card-dialogs)
 constexpr uint32_t kCardWorkMode = 0x04, kCardWindow = 0x10, kCardFinished = 0xC0;
 constexpr uint32_t kTaskWork = 0x14;
 constexpr uint32_t kWindowGroup = 0x14, kWindowInputMode = 0x44, kWindowHidden = 0x74;
@@ -322,15 +332,30 @@ void DrawHint(CpuContext* ctx) {
                     {kHintRight, kHintBottom, kHintScale, kHintScale});
 }
 
-} // namespace
 
-namespace AdventureSaveHooks {
+// ---------------------------------------------------------------------------------------------------- the sea map
 
-bool SeaMapFrame(CpuContext* ctx, uint32_t work) {
-    if (!AdventureSave::Enabled() || work == 0) return false;
+// adventure.map.idle: KSAdventureMap::UpdateFreeSail 801A4AE4(work), before anything else of that frame. Holds the
+// map while a save of this module runs (the map takes no input meanwhile).
+void OnMapIdle(adventure::MapIdle& idle) {
+    if (!AdventureSave::Enabled()) return;
+    // What brought the map here: the map is back from a battle (KSAdventureMap::SetBattleResult 801A68F0 for scenes
+    // 0xF / 0x10), or the next area was loaded (801A2240: YES on 'Go to the next map?', or the World Map).
+    if (idle.reason == adventure::Reason::Battle) {
+        g_map.pending = true;
+        g_map.why = Why::Battle;
+        g_map.idleFrames = 0;
+    } else if (idle.reason == adventure::Reason::Area) {
+        if (!g_map.pending || g_map.why != Why::Battle) g_map.why = Why::Area;
+        g_map.pending = true;
+        g_map.idleFrames = 0;
+    }
+    CpuContext* ctx = idle.cpu;
+    const uint32_t work = idle.work;
+    if (work == 0) return;
     if (g_map.task != 0) {
         if (g_map.work == work && OpgaGuest::Call(*ctx, kCardDone, {g_map.task}) != 0) FinishMapSave(ctx);
-        return true;
+        return idle.Hold();
     }
     if ((TestMode() == 1 || TestMode() == 4) && !g_testDone) {
         g_testDone = true;
@@ -349,28 +374,39 @@ bool SeaMapFrame(CpuContext* ctx, uint32_t work) {
         Memory::Write8(work + kMapStateBlock + 0x1C, 0xFF);
         RT_LOG(RT_TAG_HLE) << "adventure save: test: every area opened" << std::endl;
     }
-    if (!g_map.pending) return false;
+    if (!g_map.pending) return;
     if (!MapIdle(work)) {
         g_map.idleFrames = 0;
-        return false;
+        return;
     }
-    if (++g_map.idleFrames < kIdleFramesBeforeSave) return false;
+    if (++g_map.idleFrames < kIdleFramesBeforeSave) return;
     StartMapSave(ctx, work);
-    return g_map.task != 0;
+    if (g_map.task != 0) idle.Hold();
 }
 
-void CardCreated(uint32_t mode, uint32_t task) {
-    if (g_creating && mode == kCardMode && task != 0) {
+// adventure.map.exit: KSAdventureMap::Exit 8019D378(work, exit): the adventure is left; nothing is pending any more.
+void OnMapExit(adventure::Map&) {
+    g_map.pending = false;
+    g_map.idleFrames = 0;
+}
+
+// ------------------------------------------------------------------------------------------------- the card task
+
+// card.task.start: MemoryCard::Create 8007C488(mode) returned `task`.
+void OnTaskStart(card::TaskStart& start) {
+    if (g_creating && start.mode == kCardMode && start.task != 0) {
         g_card = CardRun{};
         g_card.active = true;
-        g_card.task = task;
-    } else if (g_card.active && g_card.task != task) {
+        g_card.task = start.task;
+    } else if (g_card.active && g_card.task != start.task) {
         // another card task: ours has ended
         g_card.active = false;
     }
 }
 
-void CardUpdateBefore(uint32_t work) {
+// card.task.update, before MemoryCard::UpdateFlow 8007BB60(work): the answers.
+void BeforeTaskUpdate(card::TaskUpdate& update) {
+    const uint32_t work = update.work;
     if (!g_card.active || g_card.shown || g_card.finished || work == 0 || R32(g_card.task + kTaskWork) != work) return;
     if (R32(work + kCardWorkMode) != kCardMode || R32(kFlowKind) != kSaveKind) return;
     const uint32_t text = R32(kFlowText), step = R32(kFlowStep);
@@ -396,7 +432,9 @@ void CardUpdateBefore(uint32_t work) {
     }
 }
 
-void CardUpdateAfter(uint32_t work) {
+// card.task.update, after the step: the window stays hidden, or shows for good.
+void AfterTaskUpdate(card::TaskUpdate& update) {
+    const uint32_t work = update.work;
     if (Trace() && g_card.active) {
         static uint32_t last = ~0u;
         const uint32_t now = R32(kFlowText) | R32(kFlowStep) << 8 | (R32(g_card.task + kTaskWork) == work ? 1u : 0u) << 16;
@@ -431,81 +469,72 @@ void CardUpdateAfter(uint32_t work) {
     HideWindow(g_card.window);
 }
 
-} // namespace AdventureSaveHooks
+// card.window: ConfirmMessage::Draw 801D5D10. The card window of a save of ours stays hidden and draws "Saving" instead.
+bool g_drawOurs = false;  // before half -> after half
 
-// KSAdventureMap::Init for scenes 0xF / 0x10 801A68F0(task, state, won): the map is back from a battle.
-extern "C" void OpgaAdventureSave_MapFromBattle(CpuContext* ctx) {
-    GuestFunctions::NextTranslation(0x801A68F0)(ctx);
-    if (!AdventureSave::Enabled()) return;
-    g_map.pending = true;
-    g_map.why = Why::Battle;
-    g_map.idleFrames = 0;
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801A68F0, OpgaAdventureSave_MapFromBattle, "OpgaAdventureSave_MapFromBattle");
-
-// KSAdventureMap state 801A2240(work): loads the next area (YES on 'Go to the next map?', or the World Map).
-extern "C" void OpgaAdventureSave_AreaLoad(CpuContext* ctx) {
-    GuestFunctions::NextTranslation(0x801A2240)(ctx);
-    if (!AdventureSave::Enabled()) return;
-    if (!g_map.pending || g_map.why != Why::Battle) g_map.why = Why::Area;
-    g_map.pending = true;
-    g_map.idleFrames = 0;
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801A2240, OpgaAdventureSave_AreaLoad, "OpgaAdventureSave_AreaLoad");
-
-// Map exit 8019D378(work, exit): the adventure is left; nothing is pending any more.
-extern "C" void OpgaAdventureSave_MapExit(CpuContext* ctx) {
-    g_map.pending = false;
-    g_map.idleFrames = 0;
-    GuestFunctions::NextTranslation(0x8019D378)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x8019D378, OpgaAdventureSave_MapExit, "OpgaAdventureSave_MapExit");
-
-// KSTopMenu mode switch 801CEC28(work). Mode 6 (main menu) goes to the auto-save test 801CE744 unless the menu came
-// from the credits (+0x10, set by mode 4 at 801CEC98), which goes to 801CE634 at once (801CECA0-801CECD8). After a
-// cleared adventure this runs the test as for every other way into the menu, including its +0x1AB8 bit 0.
-extern "C" void OpgaAdventureSave_TopMenuMode(CpuContext* ctx) {
-    const uint32_t work = ctx->gpr[3];
-    GuestFunctions::NextTranslation(0x801CEC28)(ctx);
-    if (!AdventureSave::Enabled() || work == 0) return;
-    if (R32(work + kTopMode) == kTopMainMenu && R32(work + kTopFromCredits) != 0 && R32(work + kTopState) == kStateMenuOpen) {
-        W32(work + kTopFlags, R32(work + kTopFlags) | 1);
-        W32(work + kTopState, kStateAutoSaveTest);
-        g_creditsSave = true;
-        RT_LOG(RT_TAG_HLE) << "adventure save: the credits are over; the main menu runs the game's auto-save test" << std::endl;
+void BeforeWindowDraw(card::Window& draw) {
+    const uint32_t arg = draw.window;
+    g_drawOurs = AdventureSave::Enabled() && g_card.active && !g_card.shown && g_card.window != 0 &&
+                 (arg == g_card.window || arg == R32(g_card.window + kTaskWork));
+    if (Trace() && g_card.active) {
+        static uint32_t logged = 0;
+        if (logged++ < 40) {
+            RT_LOGF(RT_TAG_HLE, "adventure save: window draw r3=0x%08X window=0x%08X work=0x%08X shown=%d ours=%d hint=%d frames=%u\n",
+                    arg, g_card.window, g_card.window ? R32(g_card.window + kTaskWork) : 0, g_card.shown, g_drawOurs, g_hint,
+                    g_card.hintFrames);
+        }
     }
+    if (g_drawOurs) HideWindow(g_card.window);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x801CEC28, OpgaAdventureSave_TopMenuMode, "OpgaAdventureSave_TopMenuMode");
 
-// KSTopMenu state 801CE744(work): Auto Save on and the record changed -> 8007C488(3). After the credits that save is
-// ours (hidden window, hint).
-extern "C" void OpgaAdventureSave_TopMenuAutoSave(CpuContext* ctx) {
-    const bool ours = g_creditsSave;
-    g_creating = ours;
-    GuestFunctions::NextTranslation(0x801CE744)(ctx);
+void AfterWindowDraw(card::Window& draw) {
+    const bool ours = g_drawOurs;
+    g_drawOurs = false;
+    if (ours && MakeHint(R32(g_card.window + kTaskWork))) DrawHint(draw.cpu);
+}
+
+// ------------------------------------------------------------------------------------------------ the top menu
+
+// menu.top.auto_save: KSTopMenu::DispatchMode 801CEC28. After a cleared adventure the main menu runs the game's
+// auto-save test as for every other way into the menu, including its +0x1AB8 bit 0.
+bool AutoSaveAfterCredits(menu::TopMenu&, bool run) {
+    if (!AdventureSave::Enabled()) return run;
+    g_creditsSave = true;
+    RT_LOG(RT_TAG_HLE) << "adventure save: the credits are over; the main menu runs the game's auto-save test" << std::endl;
+    return true;
+}
+
+// menu.top.auto_save_test: KSTopMenu::StateAutoSave 801CE744(work): Auto Save on and the record changed ->
+// 8007C488(3). After the credits that save is ours (hidden window, hint).
+bool g_testOurs = false;  // before half -> after half
+
+void BeforeAutoSaveTest(menu::TopMenu&) {
+    g_testOurs = g_creditsSave;
+    g_creating = g_testOurs;
+}
+
+void AfterAutoSaveTest(menu::TopMenu&) {
+    const bool ours = g_testOurs;
+    g_testOurs = false;
     g_creating = false;
     if (ours && !g_card.active) {
         g_creditsSave = false;
         RT_LOG(RT_TAG_HLE) << "adventure save: nothing saved after the credits (Auto Save off or nothing new)" << std::endl;
     }
 }
-REGISTER_NATIVE_WRAPPER_AS(0x801CE744, OpgaAdventureSave_TopMenuAutoSave, "OpgaAdventureSave_TopMenuAutoSave");
 
-// ConfirmMessage::Draw 801D5D10: the card window of a save of ours stays hidden and draws "Saving" instead.
-extern "C" void OpgaAdventureSave_WindowDraw(CpuContext* ctx) {
-    const uint32_t arg = ctx->gpr[3];
-    const bool ours = AdventureSave::Enabled() && g_card.active && !g_card.shown && g_card.window != 0 &&
-                      (arg == g_card.window || arg == R32(g_card.window + kTaskWork));
-    if (Trace() && g_card.active) {
-        static uint32_t logged = 0;
-        if (logged++ < 40) {
-            RT_LOGF(RT_TAG_HLE, "adventure save: window draw r3=0x%08X window=0x%08X work=0x%08X shown=%d ours=%d hint=%d frames=%u\n",
-                    arg, g_card.window, g_card.window ? R32(g_card.window + kTaskWork) : 0, g_card.shown, ours, g_hint,
-                    g_card.hintFrames);
-        }
-    }
-    if (ours) HideWindow(g_card.window);
-    GuestFunctions::NextTranslation(0x801D5D10)(ctx);
-    if (ours && MakeHint(R32(g_card.window + kTaskWork))) DrawHint(ctx);
+void Subscribe(mods::OwnerId owner) {
+    AdventureSave::ModOn().store(true, std::memory_order_relaxed);
+    adventure::mapIdle.Subscribe(owner, &OnMapIdle);
+    adventure::mapExit.Subscribe(owner, &OnMapExit);
+    card::taskStart.Subscribe(owner, &OnTaskStart);
+    card::taskUpdate.Subscribe(owner, &BeforeTaskUpdate, &AfterTaskUpdate);
+    card::window.Subscribe(owner, &BeforeWindowDraw, &AfterWindowDraw);
+    menu::topAutoSave.Subscribe(owner, &AutoSaveAfterCredits);
+    menu::topAutoSaveTest.Subscribe(owner, &BeforeAutoSaveTest, &AfterAutoSaveTest);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x801D5D10, OpgaAdventureSave_WindowDraw, "OpgaAdventureSave_WindowDraw");
+
+}  // namespace
+}  // namespace bundled_adventure_autosave
+
+OPGA_BUNDLED_MOD("adventure-autosave", "Adventure auto save", bundled_adventure_autosave::Subscribe);

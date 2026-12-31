@@ -1,11 +1,13 @@
 #pragma once
 
-// The Cheats item in the battle pause menu ([game] cheats_menu, on by default; cheats_menu.cpp): the Dolphin patch
-// BP-001 (programs/CheatsMenu, opga-work catalog) done by the runtime instead of in main.dol.
+// The Cheats item in the battle pause menu ([game] cheats_menu, on by default): the bundled mod cheats-menu
+// (mods/bundled/cheats-menu.cpp), the Dolphin patch BP-001 (programs/CheatsMenu, opga-work catalog) done by the runtime
+// instead of in main.dol.
 
 #include "guest_abi/guest_region.h"
 #include "runtime_config.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 
@@ -17,14 +19,21 @@ namespace CheatsMenu {
 inline constexpr uint32_t kBlockSize = 0x10000;  // the tables and 11 label textures take about 0xC300
 inline uint32_t BlockBase() { return ::GuestRegion::CurrentFacts().mem1ArenaLo; }
 
-// Whether the menu is on for this run ([game] cheats_menu; OPGA_HLE_CHEATS=0 turns it off for one run). Inline, so
-// system_bridge.cpp (and its unit test) can decide the arena without linking cheats_menu.cpp.
+// Set by the bundled mod's subscribe at boot (mods::Boot, before system_bridge.cpp lays out the arena): the mod is on
+// (not in [mods] disabled, no --disable-mod cheats-menu).
+inline std::atomic<bool>& ModOn() {
+    static std::atomic<bool> on{false};
+    return on;
+}
+
+// Whether the menu is on for this run: the bundled mod on, [game] cheats_menu, and no OPGA_HLE_CHEATS=0. Inline, so
+// system_bridge.cpp (and its unit test) can decide the arena without linking the mod.
 inline bool Enabled() {
     static const bool enabled = [] {
         const char* v = std::getenv("OPGA_HLE_CHEATS");
         return RuntimeConfigFile::CheatsMenu() && !(v && v[0] == '0');
     }();
-    return enabled;
+    return enabled && ModOn().load(std::memory_order_relaxed);
 }
 
 } // namespace CheatsMenu

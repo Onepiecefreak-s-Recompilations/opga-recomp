@@ -1,13 +1,13 @@
 // mouse_pointer.h - the menu pointer (opga-recomp issue 4): an arrow drawn over the game that follows the mouse, so menu
-// items can be pointed at and clicked. The game's own menu cursors stay; hle/opga/mouse_menus.cpp moves them to the
-// item under the pointer.
+// items can be pointed at and clicked. The game's own menu cursors stay; the bundled mod mouse-menus
+// (mods/bundled/mouse-menus.cpp) moves them to the item under the pointer.
 //
 // Host side (the thread that pumps SDL events and draws the overlay): OnEvent sees every SDL event, Draw paints the arrow.
 // Game side (the game thread, inside the menu wrappers): where the pointer is in the game's picture, clicks, and the
 // state that decides whether the arrow shows and whether the left button belongs to it.
 //
 // Positions on the game side are fractions of the game's picture (the display copy aurora presents): 0, 0 top left,
-// 1, 1 bottom right. [game] mouse_menus = false turns the whole feature off.
+// 1, 1 bottom right. [game] mouse_menus = false, or the bundled mod turned off, turns the whole feature off.
 #pragma once
 
 #include <SDL3/SDL_events.h>
@@ -16,7 +16,11 @@
 
 namespace MousePointer {
 
-bool Enabled();  // [game] mouse_menus, read at startup
+// [game] mouse_menus (read at startup) and the bundled mod mouse-menus on (SetMenusActive at boot).
+bool Enabled();
+// The bundled mod mouse-menus is on (its subscribe, before the window opens): without it the arrow stays off and the
+// mouse buttons are the game's.
+void SetMenusActive(bool active);
 
 // ---- host side
 void OnEvent(const SDL_Event& event);

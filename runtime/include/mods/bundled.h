@@ -61,9 +61,10 @@ void ResetBundledModsForTesting();
 #define OPGA_DETAIL_BUNDLED_CAT(a, b) a##b
 #define OPGA_DETAIL_BUNDLED_UNIQUE(a, b) OPGA_DETAIL_BUNDLED_CAT(a, b)
 
-// One bundled mod: its id, its display name and its subscribe function. At namespace scope, once per mod.
-#define OPGA_BUNDLED_MOD(id, name, subscribe)                                                                         \
-    static const ::mods::BundledMod OPGA_DETAIL_BUNDLED_UNIQUE(opga_bundled_mod_, __LINE__){id, name, &subscribe};  \
-    static const ::mods::detail::BundledModRegistrar OPGA_DETAIL_BUNDLED_UNIQUE(opga_bundled_mod_registrar_,        \
-                                                                                __LINE__)(                           \
-        &OPGA_DETAIL_BUNDLED_UNIQUE(opga_bundled_mod_, __LINE__))
+// One bundled mod: its id, its display name and its subscribe function. At namespace scope, once per mod. The objects
+// are named by __COUNTER__, so two mods in one translation unit (the runtime's unity build) do not collide.
+#define OPGA_BUNDLED_MOD(id, name, subscribe) OPGA_DETAIL_BUNDLED_MOD(id, name, subscribe, __COUNTER__)
+#define OPGA_DETAIL_BUNDLED_MOD(id, name, subscribe, n)                                                               \
+    static const ::mods::BundledMod OPGA_DETAIL_BUNDLED_UNIQUE(opga_bundled_mod_, n){id, name, &subscribe};         \
+    static const ::mods::detail::BundledModRegistrar OPGA_DETAIL_BUNDLED_UNIQUE(opga_bundled_mod_registrar_, n)(   \
+        &OPGA_DETAIL_BUNDLED_UNIQUE(opga_bundled_mod_, n))

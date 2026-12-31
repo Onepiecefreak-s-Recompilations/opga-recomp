@@ -68,18 +68,18 @@ struct RuntimeUserConfig {
     std::optional<int32_t> keyboardPort;
     std::optional<std::string> keyboardCameraDrag;
     std::optional<bool> cheatsMenu;
-    // [game] mouse_menus: the menu pointer (mouse_pointer.h, hle/opga/mouse_menus.cpp). On by default.
+    // [game] mouse_menus: the menu pointer (mouse_pointer.h, mods/bundled/mouse-menus.cpp). On by default.
     std::optional<bool> mouseMenus;
-    // [game] auto_load_save / skip_logos / skip_opening_movie: the quicker start (hle/opga/quick_start.cpp).
+    // [game] auto_load_save / skip_logos / skip_opening_movie: the quicker start (mods/bundled/quick-start.cpp).
     std::optional<bool> autoLoadSave;
     std::optional<bool> skipLogos;
     std::optional<bool> skipOpeningMovie;
-    // [game] adventure_auto_save: saves during Grand Adventure (hle/opga/adventure_save.cpp). Off by default.
+    // [game] adventure_auto_save: saves during Grand Adventure (mods/bundled/adventure-autosave.cpp). Off by default.
     std::optional<bool> adventureAutoSave;
     // [mods] disabled: the bundled mods turned off, by id (mods/bundled.h). Read once, at startup.
     std::optional<std::vector<std::string>> modsDisabled;
     std::optional<bool> showFps;
-    // [video] model_outline: the dark line the game draws around models (hle/opga/model_outline.cpp). Off by default.
+    // [video] model_outline: the dark line the game draws around models (mods/bundled/model-outline.cpp). Off by default.
     std::optional<bool> modelOutline;
     std::optional<float> audioVolume;
     std::optional<float> audioMusicVolume;
@@ -951,7 +951,7 @@ inline bool ShowFps(bool fallback = true) {
     return Get().showFps.value_or(fallback);
 }
 
-// The outline around models (hle/opga/model_outline.cpp). Off by default (opga-recomp issue 4).
+// The outline around models (mods/bundled/model-outline.cpp). Off by default (opga-recomp issue 4).
 inline bool ModelOutline(bool fallback = false) {
     return Get().modelOutline.value_or(fallback);
 }
@@ -982,17 +982,17 @@ inline bool SetButtonPrompts(std::string value) {
     return WriteSetting("video", "button_prompts", FormatString(value));
 }
 
-// The Cheats item in the battle pause menu (hle/opga/cheats_menu.cpp). On by default.
+// The Cheats item in the battle pause menu (mods/bundled/cheats-menu.cpp). On by default.
 inline bool CheatsMenu(bool fallback = true) {
     return Get().cheatsMenu.value_or(fallback);
 }
 
-// Point and click in menus (mouse_pointer.h, hle/opga/mouse_menus.cpp). On by default (opga-recomp issue 4).
+// Point and click in menus (mouse_pointer.h, mods/bundled/mouse-menus.cpp). On by default (opga-recomp issue 4).
 inline bool MouseMenus(bool fallback = true) {
     return Get().mouseMenus.value_or(fallback);
 }
 
-// The quicker start (hle/opga/quick_start.cpp). All three on by default.
+// The quicker start (mods/bundled/quick-start.cpp). All three on by default.
 inline bool AutoLoadSave(bool fallback = true) {
     return Get().autoLoadSave.value_or(fallback);
 }
@@ -1011,7 +1011,7 @@ inline bool SetSkipLogos(bool value) {
     return WriteSetting("game", "skip_logos", value ? "true" : "false");
 }
 
-// Auto Save during Grand Adventure (hle/opga/adventure_save.cpp, opga-recomp issue 5). Off by default.
+// Auto Save during Grand Adventure (mods/bundled/adventure-autosave.cpp, opga-recomp issue 5). Off by default.
 inline bool AdventureAutoSave(bool fallback = false) {
     return Get().adventureAutoSave.value_or(fallback);
 }

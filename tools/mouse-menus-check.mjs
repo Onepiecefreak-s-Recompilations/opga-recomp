@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Menu pointer check (opga-recomp issue 4: runtime/src/mouse_pointer.cpp, runtime/src/hle/opga/mouse_menus.cpp).
+// Menu pointer check (opga-recomp issue 4: runtime/src/mouse_pointer.cpp, runtime/src/mods/bundled/mouse-menus.cpp).
 //
 //   node tools/mouse-menus-check.mjs <case> [...]       (cases below; "all" runs every case)
 //

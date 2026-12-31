@@ -1,10 +1,14 @@
-// mouse_menus.cpp - menus that follow the mouse (opga-recomp issue 4; the arrow itself is mouse_pointer.cpp).
+// Bundled mod mouse-menus: menus that follow the mouse (opga-recomp issue 4; the arrow itself is mouse_pointer.cpp).
 //
 // Pointing at a menu item selects it, the way the stick would (same sound, same cursor motion); a left click on an item
 // accepts it (A); a click beside the items does nothing. The game's own cursors stay as they are. [game] mouse_menus =
-// false or OPGA_HLE_MOUSE_MENUS=0 turns it off.
+// false, OPGA_HLE_MOUSE_MENUS=0 or the mod turned off ([mods] disabled, --disable-mod mouse-menus) turns it off, and
+// the arrow with it.
 //
-// How: a native wrapper on a per-frame function of each kind of menu reads the menu's items from guest memory, tests the
+// Hook points: menu.update (17 screens; on the sea map after adventure.map.idle, which adventure-autosave may hold),
+// input.pad_read (frame count, the fight state for the pointer).
+//
+// How: on menu.update, the per-frame function of each kind of menu, the mod reads the menu's items from guest memory, tests the
 // pointer against them and then
 //   - presses a direction on the keyboard-and-mouse controller port for three PADReads (InputMapping::InjectButtons), one
 //     step at a time along the shorter way round, until the menu's own selection is the item under the pointer, or
@@ -19,14 +23,12 @@
 // (coordinates: the 0-1 sprite plane is the 512 x 448 EFB, the same as the presented picture; both list types),
 // battle-pause-menu-and-cheats, references/command-charts, adventure-map, adventure-menus, name-and-password,
 // treasure-menu, card-collection, character-select, stage-select, arena-mode.
-#include "hle/opga/mouse_menus.h"
-
-#include "abi_bridge.h"
-#include "guest_function_imports.h"
-#include "hle/opga/adventure_save_hooks.h"
 #include "hle/opga/guest_call.h"
 #include "input_mapping.h"
 #include "memory.h"
+#include "mods/bundled.h"
+#include "mods/points/input.h"
+#include "mods/points/menu.h"
 #include "mouse_pointer.h"
 #include "runtime_log.h"
 
@@ -42,7 +44,12 @@
 #include <functional>
 #include <vector>
 
+// Its own namespace: the runtime's unity build may put two bundled mods into one translation unit.
+namespace bundled_mouse_menus {
 namespace {
+
+namespace input = mods::points::input;
+namespace menu = mods::points::menu;
 
 // ---------------------------------------------------------------------------------------------------------- guest memory
 
@@ -982,11 +989,12 @@ void ArenaOpponent(uint32_t task) {
     Drive(v);
 }
 
-} // namespace
 
-namespace MouseMenus {
+// ------------------------------------------------------------------------------------------------- hook points
 
-void BeforePadRead() {
+// input.pad_read: once per PADRead, before the keyboard and mouse are added. Tells the pointer whether a fight is
+// running and whether the left button is the pointer's this read.
+void OnPadRead(input::PadRead&) {
     ++g_frame;
     if (MousePointer::Enabled()) {
         // A fight runs when the battle scene exists (battle work *(0x803F8590)) and the pause menu is closed (battle
@@ -1008,115 +1016,43 @@ void BeforePadRead() {
     MousePointer::BeforePadRead();
 }
 
-} // namespace MouseMenus
-
-// ------------------------------------------------------------------------------------------------------- wrappers
-// Each runs the pointer for its menu, then the game's own function (the sea map skips its frame after a direct move:
-// the move changed its state, as L / R would).
-
-// KSMenuCursor::HandleInput clears the list's change bits, so the game runs first there.
-extern "C" void OpgaMouse_MenuCursor(CpuContext* ctx) {
-    const uint32_t work = ctx->gpr[3];
-    GuestFunctions::NextTranslation(0x801C19DC)(ctx);
-    if (MousePointer::Enabled()) MenuCursorView(work);
+// menu.update: the pointer for each screen, before the screen's own function (after it for KSMenuCursor::HandleInput,
+// which clears the list's change bits). The sea map replaces its idle frame after a direct move: the move changed its
+// state, as L / R would.
+void OnMenuUpdate(menu::Update& update) {
+    if (!MousePointer::Enabled()) return;
+    CpuContext* ctx = update.cpu;
+    const uint32_t work = update.work;
+    switch (update.screen) {
+    case menu::Screen::MenuCursor: MenuCursorView(work); break;
+    case menu::Screen::SecondList: SecondListView(work); break;
+    case menu::Screen::CharSelect: CharSelectCursor(work); break;
+    case menu::Screen::StageSelect: StageSelect(work); break;
+    case menu::Screen::PartySelFighter: PartySelFighter(work); break;
+    case menu::Screen::Pause: PauseMenu(work); break;
+    case menu::Screen::SeaMap:
+        if (SeaMap(ctx, work)) update.ReplaceFrame();
+        break;
+    case menu::Screen::WorldMap: WorldMap(ctx, work); break;
+    case menu::Screen::NameInput: NameInput(ctx, work); break;
+    case menu::Screen::TreasureMain: TreasureMain(ctx, work); break;
+    case menu::Screen::TreasureEntries: TreasureCharEntries(ctx, work); break;
+    case menu::Screen::TreasureWheel: TreasureWheel(work); break;
+    case menu::Screen::TreasureScroll: TreasureScroll(work); break;
+    case menu::Screen::TreasureGallery: TreasureGallery(ctx, work); break;
+    case menu::Screen::CardCollection: CardCollection(ctx, work); break;
+    case menu::Screen::ArenaOpponent: ArenaOpponent(work); break;
+    case menu::Screen::ConfirmMessage: ConfirmMessage(work); break;
+    }
 }
-REGISTER_NATIVE_WRAPPER_AS(0x801C19DC, OpgaMouse_MenuCursor, "OpgaMouse_MenuCursor");
 
-extern "C" void OpgaMouse_SeaMap(CpuContext* ctx) {
-    if (AdventureSaveHooks::SeaMapFrame(ctx, ctx->gpr[3])) return;  // an adventure auto save is running
-    if (MousePointer::Enabled() && SeaMap(ctx, ctx->gpr[3])) return;
-    GuestFunctions::NextTranslation(0x801A4AE4)(ctx);
+void Subscribe(mods::OwnerId owner) {
+    MousePointer::SetMenusActive(true);
+    input::padRead.Subscribe(owner, &OnPadRead);
+    menu::update.Subscribe(owner, &OnMenuUpdate);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x801A4AE4, OpgaMouse_SeaMap, "OpgaMouse_SeaMap");
 
-extern "C" void OpgaMouse_SecondList(CpuContext* ctx) {
-    if (MousePointer::Enabled()) SecondListView(ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x801C320C)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801C320C, OpgaMouse_SecondList, "OpgaMouse_SecondList");
+}  // namespace
+}  // namespace bundled_mouse_menus
 
-extern "C" void OpgaMouse_CharSelect(CpuContext* ctx) {
-    if (MousePointer::Enabled()) CharSelectCursor(ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x801B8FD4)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801B8FD4, OpgaMouse_CharSelect, "OpgaMouse_CharSelect");
-
-extern "C" void OpgaMouse_StageSelect(CpuContext* ctx) {
-    if (MousePointer::Enabled()) StageSelect(ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x801C9CCC)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801C9CCC, OpgaMouse_StageSelect, "OpgaMouse_StageSelect");
-
-extern "C" void OpgaMouse_PartySelFighter(CpuContext* ctx) {
-    if (MousePointer::Enabled()) PartySelFighter(ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x80180EC0)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x80180EC0, OpgaMouse_PartySelFighter, "OpgaMouse_PartySelFighter");
-
-extern "C" void OpgaMouse_Pause(CpuContext* ctx) {
-    if (MousePointer::Enabled()) PauseMenu(ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x8016046C)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x8016046C, OpgaMouse_Pause, "OpgaMouse_Pause");
-
-extern "C" void OpgaMouse_WorldMap(CpuContext* ctx) {
-    if (MousePointer::Enabled()) WorldMap(ctx, ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x80176F10)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x80176F10, OpgaMouse_WorldMap, "OpgaMouse_WorldMap");
-
-extern "C" void OpgaMouse_NameInput(CpuContext* ctx) {
-    if (MousePointer::Enabled()) NameInput(ctx, ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x8016F96C)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x8016F96C, OpgaMouse_NameInput, "OpgaMouse_NameInput");
-
-extern "C" void OpgaMouse_TreasureMain(CpuContext* ctx) {
-    if (MousePointer::Enabled()) TreasureMain(ctx, ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x801DB1F8)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801DB1F8, OpgaMouse_TreasureMain, "OpgaMouse_TreasureMain");
-
-extern "C" void OpgaMouse_TreasureEntries(CpuContext* ctx) {
-    if (MousePointer::Enabled()) TreasureCharEntries(ctx, ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x801ED520)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801ED520, OpgaMouse_TreasureEntries, "OpgaMouse_TreasureEntries");
-
-extern "C" void OpgaMouse_TreasureWheel(CpuContext* ctx) {
-    if (MousePointer::Enabled()) TreasureWheel(ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x801EF530)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801EF530, OpgaMouse_TreasureWheel, "OpgaMouse_TreasureWheel");
-
-extern "C" void OpgaMouse_TreasureScroll(CpuContext* ctx) {
-    if (MousePointer::Enabled()) TreasureScroll(ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x801DD12C)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801DD12C, OpgaMouse_TreasureScroll, "OpgaMouse_TreasureScroll");
-
-extern "C" void OpgaMouse_TreasureGallery(CpuContext* ctx) {
-    if (MousePointer::Enabled()) TreasureGallery(ctx, ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x801DF088)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801DF088, OpgaMouse_TreasureGallery, "OpgaMouse_TreasureGallery");
-
-extern "C" void OpgaMouse_CardCollection(CpuContext* ctx) {
-    if (MousePointer::Enabled()) CardCollection(ctx, ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x801EB908)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801EB908, OpgaMouse_CardCollection, "OpgaMouse_CardCollection");
-
-extern "C" void OpgaMouse_ArenaOpponent(CpuContext* ctx) {
-    if (MousePointer::Enabled()) ArenaOpponent(ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x801DA1EC)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801DA1EC, OpgaMouse_ArenaOpponent, "OpgaMouse_ArenaOpponent");
-
-
-
-extern "C" void OpgaMouse_ConfirmMessage(CpuContext* ctx) {
-    if (MousePointer::Enabled()) ConfirmMessage(ctx->gpr[3]);
-    GuestFunctions::NextTranslation(0x801D62C0)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x801D62C0, OpgaMouse_ConfirmMessage, "OpgaMouse_ConfirmMessage");
+OPGA_BUNDLED_MOD("mouse-menus", "Mouse menus", bundled_mouse_menus::Subscribe);

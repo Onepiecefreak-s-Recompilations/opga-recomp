@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Adventure auto-save check (opga-recomp issue 5: runtime/src/hle/opga/adventure_save.cpp).
+// Adventure auto-save check (opga-recomp issue 5: runtime/src/mods/bundled/adventure-autosave.cpp).
 //
 //   node tools/adventure-save-check.mjs <case> [...]      ("all" runs every case)
 //

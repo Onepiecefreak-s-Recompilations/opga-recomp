@@ -4,17 +4,44 @@
 // runtime/src/mods/points/<group>.cpp defines the group's points (mods/hook_hub.h) and the adapters of the wrap sites
 // they are built on, and <group>.h declares the points and their contexts for subscribers (bundled mods, later the
 // script host). A group's Bind function names each of its sites with HookHub::BindSite(site::<identifier>, ...);
-// mods::Boot calls BindAll before the bundled mods subscribe.
+// mods::Boot calls BindAll before the bundled mods subscribe. One adapter per site fires every point on that site and
+// runs the game's code once (Sites::Base); a site shared by two groups (the sea map's idle state: adventure.map.idle
+// and menu.update) has its adapter in one of them.
 //
-// Groups so far:
-//   heap     A.17 heap.alloc_failed (802BC2C4, 802BBEE4)
+// Groups so far (phase 0: the points the bundled mods and the integrated fixes use; contexts still carry the call's
+// CpuContext for the actions that call the game, design correction B3):
+//   scene      A.1   scene.result, scene.change (8006D934)
+//   input      A.2   input.pad_read (the PADRead HLE, no site)
+//   menu       A.3   menu.top.mode, menu.top.auto_save, menu.top.auto_save_test, menu.texture, menu.pause,
+//                    menu.pause.input, menu.pause.selector, menu.update (17 screens)
+//   card       A.5   card.task.start, card.task.update, card.window, the action card.follow_up
+//   battle     A.8   battle.tick, battle.damage, battle.hit_result, battle.clock
+//   fighter    A.9   fighter.hit_reaction
+//   adventure  A.14  adventure.map.idle, adventure.map.area_entered, adventure.map.exit, adventure.credits.scroll,
+//                    adventure.credits.scroll_end, adventure.credits.end
+//   gfx        A.16  gfx.outline, the action gfx.clear_color
+//   heap       A.17  heap.alloc_failed (802BC2C4, 802BBEE4)
 
 namespace mods::points {
 
+void BindScene();
+void BindMenu();
+void BindCard();
+void BindBattle();
+void BindFighter();
+void BindAdventure();
+void BindGfx();
 void BindHeap();
 
-// Every group's Bind, in catalogue order.
+// Every group's Bind, in catalogue order (input has no site to bind).
 inline void BindAll() {
+    BindScene();
+    BindMenu();
+    BindCard();
+    BindBattle();
+    BindFighter();
+    BindAdventure();
+    BindGfx();
     BindHeap();
 }
 

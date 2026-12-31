@@ -43,7 +43,7 @@
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_video.h>
 #include <dolphin/pad.h>
-#include "hle/opga/mouse_menus.h"
+#include "mods/points/input.h"
 
 #include <algorithm>
 #include <atomic>
@@ -393,7 +393,7 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusArray)
             }
         }
         PadMapping::NoteLeftClickButton(status, !InputBindings::InputBlocked());
-        MouseMenus::BeforePadRead();  // the menu pointer: fight state and whether it holds the left button
+        mods::points::input::FirePadRead();  // input.pad_read: the menu pointer's fight state and left button
         if (const int port = InputMapping::Port(); port >= 0) {
             if (InputMapping::Apply(status[port])) ButtonPrompts::NoteUse(port, ButtonPrompts::Device::Keyboard);
             status[port].err = PAD_ERR_NONE;

@@ -1,4 +1,5 @@
-// The staff roll, and skipping it with the left mouse button or the gamepad button that does the same.
+// Bundled mod credits-skip: the staff roll, and skipping it with the left mouse button or the gamepad button that does
+// the same.
 //
 // The credits are mode 4 of the top menu (KSTopMenu, scene starter 801CF608(2, mode), BUFF/staff_roll.pac). They run as
 // a chain of state functions in menu +0x5318: 801CE5CC load, 801CE520 set up (music 0x18), 801CE460 fade in, 801CE2D4
@@ -6,30 +7,34 @@
 // counts frames in +0x30, starts the music fade past 0x2A30 (three minutes) and moves on. The game has no way to skip it.
 //
 // A left click, or a press of the gamepad button mapped to the same GameCube control as the left mouse button (A unless
-// remapped, on any port), during the scroll sets that counter to its last frame and runs the game's own scroll function, so the
-// music fade, the unlock notices and the way back to the menu are the ones of a full run. Presses before the scroll
-// starts do not count, nor do presses while the F10 menu holds the input.
+// remapped, on any port), during the scroll sets that counter to its last frame (adventure.credits.skip) before the
+// game's own scroll step runs, so the music fade, the unlock notices and the way back to the menu are the ones of a full
+// run. Presses before the scroll starts do not count, nor do presses while the F10 menu holds the input.
 //
+// Hook points: adventure.credits.scroll, adventure.credits.scroll_end, adventure.credits.end, menu.top.mode (test only).
 // Switch: OPGA_HLE_CREDITS_SKIP=0 leaves the credits as they are.
 // Test:   OPGA_TEST_CREDITS=1 opens the credits instead of the first top menu; =2 also leaves an unlock notice for them.
 //         With either, the save record is written to credits_record.bin when the main menu is back.
-#include "abi_bridge.h"
-#include "guest_function_imports.h"
 #include "hle/opga/opga_hle_switch.h"
 #include "input_mapping.h"
 #include "memory.h"
+#include "mods/bundled.h"
+#include "mods/points/adventure.h"
+#include "mods/points/menu.h"
 #include "pad_mapping.h"
-#include "ppc_runtime.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 
+// Its own namespace: the runtime's unity build may put two bundled mods into one translation unit.
+namespace bundled_credits_skip {
 namespace {
 
-constexpr uint32_t kState = 0x5318;
-constexpr uint32_t kFrame = 0x30;
-constexpr uint32_t kLastScrollFrame = 0x2A30;
+namespace adventure = mods::points::adventure;
+namespace menu = mods::points::menu;
+
+constexpr uint32_t kLastScrollFrame = adventure::CreditsScroll::kLastFrame;
 constexpr uint32_t kCreditsMode = 4;
 constexpr uint32_t kRecordPointer = 0x803FFDA0 - 0x77B0;  // the current save record and its copy, 0x2218 bytes each
 constexpr uint32_t kRecordSize = 0x2218;
@@ -43,33 +48,26 @@ int TestMode() {
     return mode;
 }
 
-} // namespace
-
-// 801CE2D4(menu): one frame of the scroll.
-extern "C" void OpgaCredits_Scroll(CpuContext* ctx) {
+// 801CE2D4(menu): one frame of the scroll, before the game's step.
+void OnScroll(adventure::CreditsScroll& scroll) {
     static const bool enabled = OpgaHleEnabled("OPGA_HLE_CREDITS_SKIP");
-    const uint32_t menu = ctx->gpr[3];
-    const uint32_t frame = Memory::Read32(menu + kFrame);
     const uint32_t clicks = InputMapping::LeftClicks() + PadMapping::LeftClickPresses();
-    if (frame == 0) {
+    if (scroll.frame == 0) {
         g_clicksBefore = clicks;
         g_creditsRan = true;
         std::fprintf(stderr, "[opga] credits: started\n");
-    } else if (enabled && clicks != g_clicksBefore && frame < kLastScrollFrame) {
-        Memory::Write32(menu + kFrame, kLastScrollFrame);
+    } else if (enabled && clicks != g_clicksBefore && scroll.frame < kLastScrollFrame) {
+        const uint32_t frame = scroll.frame;
+        scroll.Skip();
         std::fprintf(stderr, "[opga] credits: skipped at frame %u of %u\n", frame, kLastScrollFrame);
     }
-    const uint32_t state = Memory::Read32(menu + kState);
-    GuestFunctions::NextTranslation(0x801CE2D4)(ctx);
-    if (Memory::Read32(menu + kState) != state) std::fprintf(stderr, "[opga] credits: ended\n");
 }
 
-// 801CE634(menu): the main menu opens after the credits (a few frames, until it sets the next state).
-extern "C" void OpgaCredits_MenuBack(CpuContext* ctx) {
-    const uint32_t menu = ctx->gpr[3];
-    const uint32_t state = Memory::Read32(menu + kState);
-    GuestFunctions::NextTranslation(0x801CE634)(ctx);
-    if (!g_creditsRan || Memory::Read32(menu + kState) == state) return;
+void OnScrollEnd(adventure::Credits&) { std::fprintf(stderr, "[opga] credits: ended\n"); }
+
+// 801CE634(menu): the main menu opens after the credits.
+void OnEnd(adventure::Credits&) {
+    if (!g_creditsRan) return;
     g_creditsRan = false;
     std::fprintf(stderr, "[opga] credits: main menu\n");
     if (TestMode() == 0) return;
@@ -80,11 +78,11 @@ extern "C" void OpgaCredits_MenuBack(CpuContext* ctx) {
     }
 }
 
-// 801CF608(2, mode): create the top menu. Hooked for the test only.
-extern "C" void OpgaCredits_TopMenu(CpuContext* ctx) {
+// 801CF608(2, mode): the first top menu opens the credits in the test.
+uint32_t TopMenuMode(menu::TopMenuCreate&, uint32_t mode) {
     static bool first = true;
     if (TestMode() != 0 && first) {
-        ctx->gpr[4] = kCreditsMode;
+        mode = kCreditsMode;
         if (TestMode() == 2) {
             const uint32_t record = Memory::Read32(kRecordPointer);
             Memory::Write32(record + kNoticeId, 0);
@@ -92,9 +90,17 @@ extern "C" void OpgaCredits_TopMenu(CpuContext* ctx) {
         }
     }
     first = false;
-    GuestFunctions::NextTranslation(0x801CF608)(ctx);
+    return mode;
 }
 
-REGISTER_NATIVE_WRAPPER_AS(0x801CE2D4, OpgaCredits_Scroll, "OpgaCredits_Scroll");
-REGISTER_NATIVE_WRAPPER_AS(0x801CE634, OpgaCredits_MenuBack, "OpgaCredits_MenuBack");
-REGISTER_NATIVE_WRAPPER_AS(0x801CF608, OpgaCredits_TopMenu, "OpgaCredits_TopMenu");
+void Subscribe(mods::OwnerId owner) {
+    adventure::creditsScroll.Subscribe(owner, &OnScroll);
+    adventure::creditsScrollEnd.Subscribe(owner, &OnScrollEnd);
+    adventure::creditsEnd.Subscribe(owner, &OnEnd);
+    menu::topMode.Subscribe(owner, &TopMenuMode);
+}
+
+}  // namespace
+}  // namespace bundled_credits_skip
+
+OPGA_BUNDLED_MOD("credits-skip", "Credits skip", bundled_credits_skip::Subscribe);

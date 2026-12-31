@@ -1,6 +1,6 @@
-// The quicker start ([game] auto_load_save, skip_logos and skip_opening_movie in Config.toml, all on by default;
-// opga-recomp issue #3). None of it is in the game. With all three off the start is the game's own: autoload, logos,
-// opening movie, title.
+// Bundled mod quick-start: the quicker start ([game] auto_load_save, skip_logos and skip_opening_movie in Config.toml,
+// all on by default; opga-recomp issue #3). None of it is in the game. With all three off, or the mod turned off
+// ([mods] disabled, --disable-mod quick-start), the start is the game's own: autoload, logos, opening movie, title.
 //
 // auto_load_save: the boot load without its window, and a new save when there is none.
 //   The autoload scene (KSAutoLoad) starts the card task in mode 2: MemoryCard::Create 8007C488, called only at
@@ -24,14 +24,14 @@
 //   delete, "other error") and kHiddenFrameLimit frames without an end latch the window visible for the rest of the
 //   task, and the player answers as usual.
 //
-//   When the boot load ended without data after 0xF or 0x2C, KSAutoLoad::StateFinish 8016E938 starts a second card
-//   task in mode 3, the game's own auto save (flow kind 6), one frame after the first task was killed, and points the
-//   autoload back at KSAutoLoad::StateWaitCardTask 8016E984 so it waits for that task too; then StateFinish runs as
-//   usual (PrjRecord::RefreshCompareCopy 800761E8, result 0). Mode 3 saves the current record, record 0, which holds
-//   the defaults that PrjRoot::Create 80072B38 (cold boot) or PrjRoot::StartManager 800728B4 (soft reset) wrote: the
-//   same game a player gets by answering "start without data" and saving from the menu. Its texts handled without
-//   the window: 2 "Checking", 0x14 "OK to save?" YES, 0x10 "Saving", 0x11 "Saved game data." A. Any other text
-//   (0x28 card changed, 0x27 no space, 0x13 failed, ...) latches the window visible.
+//   When the boot load ended without data after 0xF or 0x2C, the mod asks for card.follow_up in mode 3, the game's own
+//   auto save (flow kind 6): KSAutoLoad::StateFinish 8016E938 starts that task one frame after the first task was
+//   killed and points the autoload back at KSAutoLoad::StateWaitCardTask 8016E984 so it waits for that task too; then
+//   StateFinish runs as usual (PrjRecord::RefreshCompareCopy 800761E8, result 0). Mode 3 saves the current record,
+//   record 0, which holds the defaults that PrjRoot::Create 80072B38 (cold boot) or PrjRoot::StartManager 800728B4
+//   (soft reset) wrote: the same game a player gets by answering "start without data" and saving from the menu. Its
+//   texts handled without the window: 2 "Checking", 0x14 "OK to save?" YES, 0x10 "Saving", 0x11 "Saved game data." A.
+//   Any other text (0x28 card changed, 0x27 no space, 0x13 failed, ...) latches the window visible.
 //
 // skip_logos / skip_opening_movie: PrjRoot::UpdateSceneManager 8006D934(rootWork, child, result, data) queues the next
 //   scene when a child ends. In the menu branch (child +0xA == 0x40, jump table 0x8033B9D4) result 0 (sent only by
@@ -41,25 +41,31 @@
 //   player. So the autoload's result 0 is passed on as 1 (logos skipped) or 3 (both skipped), and the logos' result
 //   1 as 3 (movie skipped). The title's own replay of the movie after 30 s (result 2) is left alone.
 //   The logo scene ends with the clear colour (0, 0, 0, 0) (KSLogo::StateHoldSofdecLogo 8017A5D8 and its per-frame
-//   VideoSys::SetClearColor 8025A0E8); when the logos are skipped this sets the same.
+//   VideoSys::SetClearColor 8025A0E8); when the logos are skipped this sets the same (gfx.clear_color).
 //
-// The card wrappers also run the adventure auto save's part (adventure_save_hooks.h): one native per address.
+// Hook points: scene.result, card.task.start, card.task.update, the action card.follow_up, gfx.clear_color. The card
+// points are shared with adventure-autosave; each mod handles only the tasks it adopted.
 //
 // Addresses: projects/opga/MAP.txt; work offsets read in Ghidra project opga (vault entities/memory-card-dialogs.md
 // and entities/boot-and-title.md). OPGA_TRACE_QUICK_START=1 logs every text, step and card state the flows pass.
-#include "abi_bridge.h"
-#include "guest_function_imports.h"
-#include "hle/opga/adventure_save_hooks.h"
-#include "hle/opga/guest_call.h"
 #include "memory.h"
-#include "ppc_runtime.h"
+#include "mods/bundled.h"
+#include "mods/points/card.h"
+#include "mods/points/gfx.h"
+#include "mods/points/scene.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 
 #include <cstdint>
 #include <cstdlib>
 
+// Its own namespace: the runtime's unity build may put two bundled mods into one translation unit.
+namespace bundled_quick_start {
 namespace {
+
+namespace card = mods::points::card;
+namespace gfx = mods::points::gfx;
+namespace scene = mods::points::scene;
 
 // MemoryCard work (MemoryCard::Create)
 constexpr uint32_t kCardMode = 0x04;     // 2 boot load, 3 auto save
@@ -83,14 +89,6 @@ constexpr uint32_t kSuccessTimeoutMs = 0x5DD;     // StepBootLoad 802E4DF8 ends 
 constexpr uint32_t kSlotABusy = 0x803EDA40;
 constexpr uint32_t kSlotAResult = 0x803EDA50;
 constexpr int32_t kCardNoFile = -4;
-// KSAutoLoad work
-constexpr uint32_t kAutoCounter = 0x04;
-constexpr uint32_t kAutoCardTask = 0x08;
-constexpr uint32_t kAutoState = 0x0C;
-constexpr uint32_t kStateWaitCardTask = 0x8016E984;
-// PrjRecord
-constexpr uint32_t kCurrentRecord = 0x803F85F0;
-constexpr uint32_t kRecordSize = 0x2218;  // first word of a valid record
 
 constexpr uint32_t kBootKind = 3, kSaveKind = 6;
 constexpr uint32_t kBootMode = 2, kSaveMode = 3;
@@ -139,8 +137,7 @@ struct CardRun {
     uint32_t lastLogged = ~0u;
 };
 CardRun g_run;
-bool g_needSave = false;   // the boot load ended without data: create a save
-bool g_saveStarting = false;  // StateFinish is creating the save task
+bool g_ours = false;  // this frame's card.task.update is for our task (before half -> after half)
 
 CardState SlotAState() {
     if (Memory::Read32(kSlotABusy) != 0) return CardState::Busy;
@@ -163,7 +160,7 @@ const char* KindName(uint32_t kind) { return kind == kBootKind ? "boot load" : "
 void ShowWindow(const char* why, uint32_t text) {
     if (!g_run.active) return;
     g_run.active = false;
-    g_needSave = false;
+    card::CancelFollowUp();
     RT_LOGF(RT_TAG_HLE, "quick start: %s: memory-card window shown (%s, text 0x%X)\n", KindName(g_run.kind), why, text);
 }
 
@@ -175,63 +172,58 @@ void HideWindow(uint32_t work) {
     Memory::Write32(window + kWindowInputMode, 2);
 }
 
-} // namespace
-
-extern "C" void OpgaQuickStart_CardCreate(CpuContext* ctx) {
-    constexpr uint32_t kAddress = 0x8007C488;
-    const uint32_t mode = ctx->gpr[3];
-    GuestFunctions::NextTranslation(kAddress)(ctx);
-    if (mode == kBootMode && AutoLoadEnabled()) {
+// card.task.start: MemoryCard::Create 8007C488(mode) returned.
+void OnTaskStart(card::TaskStart& start) {
+    if (start.mode == kBootMode && AutoLoadEnabled()) {
         g_run = CardRun{true, kBootKind};
-        g_needSave = false;
+        card::CancelFollowUp();
         RT_LOG(RT_TAG_HLE) << "quick start: boot load without the memory-card window" << std::endl;
-    } else if (mode == kSaveMode && g_saveStarting) {
+    } else if (start.mode == kSaveMode && start.followUp) {
         g_run = CardRun{true, kSaveKind};
         RT_LOG(RT_TAG_HLE) << "quick start: creating a new save without the memory-card window" << std::endl;
     } else {
         // Any other card task (the game's own auto saves are mode 3 too): not ours.
         g_run.active = false;
     }
-    AdventureSaveHooks::CardCreated(mode, ctx->gpr[3]);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x8007C488, OpgaQuickStart_CardCreate, "OpgaQuickStart_CardCreate");
 
-extern "C" void OpgaQuickStart_CardUpdate(CpuContext* ctx) {
-    constexpr uint32_t kAddress = 0x8007BB60;
-    const uint32_t work = ctx->gpr[3];
+// card.task.update, before MemoryCard::UpdateFlow 8007BB60(work): the answers.
+void BeforeTaskUpdate(card::TaskUpdate& update) {
+    const uint32_t work = update.work;
     const uint32_t mode = work != 0 ? Memory::Read32(work + kCardMode) : 0;
-    AdventureSaveHooks::CardUpdateBefore(work);
-    const bool ours = g_run.active && work != 0 && Memory::Read32(kFlowKind) == g_run.kind &&
-                      (g_run.kind == kBootKind ? mode == kBootMode && Memory::Read32(work + kCardSlot) == 0
-                                               : mode == kSaveMode);
-    if (ours) {
-        const uint32_t text = Memory::Read32(kFlowText), step = Memory::Read32(kFlowStep);
-        const CardState state = SlotAState();
-        if (Trace() && (text | step << 8 | static_cast<uint32_t>(state) << 16) != g_run.lastLogged) {
-            g_run.lastLogged = text | step << 8 | static_cast<uint32_t>(state) << 16;
-            RT_LOGF(RT_TAG_HLE, "quick start: %s text 0x%X step 0x%X last 0x%X card %d result %d\n", KindName(g_run.kind),
-                    text, step, Memory::Read32(kFlowLastText), static_cast<int>(state),
-                    static_cast<int32_t>(Memory::Read32(kSlotAResult)));
-        }
-        const AutoText* entry = FindText(g_run.kind, text);
-        if (entry && entry->answer == Answer::Yes && (entry->step == 0 || entry->step == step) &&
-            Memory::Read32(kFlowLastText) == text &&
-            (state == CardState::Ready || (state == CardState::NoFile && entry->noFileOk))) {
-            Memory::Write32(kFlowAnswer, 1);
-            Memory::Write32(kFlowAnswered, 1);
-            if (g_run.kind == kBootKind && (text == 5 || text == 0x2C)) g_run.startedWithout = true;
-        }
-        if (g_run.kind == kBootKind && text == 4 && step == 0xB && Memory::Read32(kFlowTextMs) < kSuccessTimeoutMs) {
-            Memory::Write32(kFlowTextMs, kSuccessTimeoutMs);  // "Loaded game data." ends this frame, as by its timeout
-        }
+    g_ours = g_run.active && work != 0 && Memory::Read32(kFlowKind) == g_run.kind &&
+             (g_run.kind == kBootKind ? mode == kBootMode && Memory::Read32(work + kCardSlot) == 0 : mode == kSaveMode);
+    if (!g_ours) return;
+    const uint32_t text = Memory::Read32(kFlowText), step = Memory::Read32(kFlowStep);
+    const CardState state = SlotAState();
+    if (Trace() && (text | step << 8 | static_cast<uint32_t>(state) << 16) != g_run.lastLogged) {
+        g_run.lastLogged = text | step << 8 | static_cast<uint32_t>(state) << 16;
+        RT_LOGF(RT_TAG_HLE, "quick start: %s text 0x%X step 0x%X last 0x%X card %d result %d\n", KindName(g_run.kind),
+                text, step, Memory::Read32(kFlowLastText), static_cast<int>(state),
+                static_cast<int32_t>(Memory::Read32(kSlotAResult)));
     }
-    GuestFunctions::NextTranslation(kAddress)(ctx);
-    AdventureSaveHooks::CardUpdateAfter(work);
+    const AutoText* entry = FindText(g_run.kind, text);
+    if (entry && entry->answer == Answer::Yes && (entry->step == 0 || entry->step == step) &&
+        Memory::Read32(kFlowLastText) == text &&
+        (state == CardState::Ready || (state == CardState::NoFile && entry->noFileOk))) {
+        Memory::Write32(kFlowAnswer, 1);
+        Memory::Write32(kFlowAnswered, 1);
+        if (g_run.kind == kBootKind && (text == 5 || text == 0x2C)) g_run.startedWithout = true;
+    }
+    if (g_run.kind == kBootKind && text == 4 && step == 0xB && Memory::Read32(kFlowTextMs) < kSuccessTimeoutMs) {
+        Memory::Write32(kFlowTextMs, kSuccessTimeoutMs);  // "Loaded game data." ends this frame, as by its timeout
+    }
+}
+
+// card.task.update, after the step: the window stays hidden, or shows for good.
+void AfterTaskUpdate(card::TaskUpdate& update) {
+    const bool ours = g_ours;
+    g_ours = false;
     if (!ours || Memory::Read32(kFlowKind) != g_run.kind) return;
     const uint32_t text = Memory::Read32(kFlowText);
     if (text <= 1) {  // finished: 0 without data, 1 with
-        if (g_run.kind == kBootKind && text == 0 && g_run.startedWithout && !g_needSave) {
-            g_needSave = true;
+        if (g_run.kind == kBootKind && text == 0 && g_run.startedWithout && !card::FollowUpPending()) {
+            card::FollowUp(kSaveMode, "quick start");
             RT_LOG(RT_TAG_HLE) << "quick start: boot load ended without a save; a new one follows" << std::endl;
         }
         if (g_run.kind == kSaveKind && text == 1 && g_run.hiddenFrames != ~0u) {
@@ -243,58 +235,31 @@ extern "C" void OpgaQuickStart_CardUpdate(CpuContext* ctx) {
     } else if (++g_run.hiddenFrames > kHiddenFrameLimit) {
         return ShowWindow("the card takes too long", text);
     }
-    HideWindow(work);
+    HideWindow(update.work);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x8007BB60, OpgaQuickStart_CardUpdate, "OpgaQuickStart_CardUpdate");
 
-// KSAutoLoad::StateFinish 8016E938(work): six frames after the card task was killed, refresh the compare copy and end.
-extern "C" void OpgaQuickStart_AutoloadFinish(CpuContext* ctx) {
-    constexpr uint32_t kAddress = 0x8016E938;
-    const uint32_t work = ctx->gpr[3];
-    // The first frame of this state runs as usual, so the killed boot-load task is gone before the next one starts.
-    static uint32_t framesWaited = 0;
-    if (!g_needSave) framesWaited = 0;
-    if (g_needSave && work != 0 && ++framesWaited >= 2 && Memory::Read32(work + kAutoCardTask) == 0) {
-        g_needSave = false;
-        framesWaited = 0;
-        const uint32_t record = Memory::Read32(kCurrentRecord);
-        if (record != 0 && Memory::Read32(record) == kRecordSize) {
-            g_saveStarting = true;
-            const uint32_t task = OpgaGuest::Call(*ctx, 0x8007C488, {kSaveMode});
-            g_saveStarting = false;
-            if (task != 0) {
-                Memory::Write32(work + kAutoCardTask, task);
-                Memory::Write32(work + kAutoCounter, 0);
-                Memory::Write32(work + kAutoState, kStateWaitCardTask);
-                return;
-            }
-            RT_LOG(RT_TAG_HLE) << "quick start: the save task could not be created" << std::endl;
-        } else {
-            RT_LOGF(RT_TAG_HLE, "quick start: no save created, the current record 0x%08X is not valid\n", record);
-        }
-    }
-    GuestFunctions::NextTranslation(kAddress)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x8016E938, OpgaQuickStart_AutoloadFinish, "OpgaQuickStart_AutoloadFinish");
-
-extern "C" void OpgaQuickStart_SceneEnd(CpuContext* ctx) {
-    constexpr uint32_t kAddress = 0x8006D934;
+// scene.result: the autoload's and the logos' results passed on past the scenes that are skipped.
+void BeforeSceneResult(scene::Result& end) {
     static const bool skipLogos = RuntimeConfigFile::SkipLogos();
     static const bool skipMovie = RuntimeConfigFile::SkipOpeningMovie();
-    const uint32_t child = ctx->gpr[4];
-    const uint32_t result = ctx->gpr[5];
-    if (child != 0 && Memory::Read8(child + 0xA) == kMenuBranch) {
-        if (result == kAutoloadDone && skipLogos) {
-            const uint32_t color = OpgaGuest::ScratchBelow(*ctx, 4);
-            Memory::Write32(color, 0);  // GXColor (0, 0, 0, 0), the logo scene's last clear colour
-            OpgaGuest::Call(*ctx, 0x8025A0E8, {color});
-            ctx->gpr[5] = skipMovie ? kMovieDone : kLogosDone;
-            RT_LOG(RT_TAG_HLE) << "quick start: logos skipped" << (skipMovie ? ", opening movie skipped" : "") << std::endl;
-        } else if (result == kLogosDone && skipMovie) {
-            ctx->gpr[5] = kMovieDone;
-            RT_LOG(RT_TAG_HLE) << "quick start: opening movie skipped" << std::endl;
-        }
+    if (end.child == 0 || end.branch != kMenuBranch) return;
+    if (end.result == kAutoloadDone && skipLogos) {
+        gfx::SetClearColor(*end.cpu, 0);  // GXColor (0, 0, 0, 0), the logo scene's last clear colour
+        end.result = skipMovie ? kMovieDone : kLogosDone;
+        RT_LOG(RT_TAG_HLE) << "quick start: logos skipped" << (skipMovie ? ", opening movie skipped" : "") << std::endl;
+    } else if (end.result == kLogosDone && skipMovie) {
+        end.result = kMovieDone;
+        RT_LOG(RT_TAG_HLE) << "quick start: opening movie skipped" << std::endl;
     }
-    GuestFunctions::NextTranslation(kAddress)(ctx);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x8006D934, OpgaQuickStart_SceneEnd, "OpgaQuickStart_SceneEnd");
+
+void Subscribe(mods::OwnerId owner) {
+    card::taskStart.Subscribe(owner, &OnTaskStart);
+    card::taskUpdate.Subscribe(owner, &BeforeTaskUpdate, &AfterTaskUpdate);
+    scene::result.Subscribe(owner, &BeforeSceneResult, nullptr);
+}
+
+}  // namespace
+}  // namespace bundled_quick_start
+
+OPGA_BUNDLED_MOD("quick-start", "Quick start", bundled_quick_start::Subscribe);

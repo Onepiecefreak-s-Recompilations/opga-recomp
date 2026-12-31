@@ -126,6 +126,34 @@ endif()
 add_test(NAME opga_memory_access_tests COMMAND opga_memory_access_tests)
 set_tests_properties(opga_memory_access_tests PROPERTIES TIMEOUT 60)
 
+# The hook point groups of the bundled mods (runtime/src/mods/points/*.cpp) and the bundled mod model-outline turned on
+# and off, against a fake registry and guest call on real guest memory (docs/mod-system-phase0.md step 9).
+set(MKW_MOD_POINT_SOURCES)
+foreach(group IN ITEMS scene menu card battle fighter adventure gfx input heap)
+    list(APPEND MKW_MOD_POINT_SOURCES "${MKW_TEST_RUNTIME_DIR}/src/mods/points/${group}.cpp")
+endforeach()
+add_executable(opga_mod_points_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/mod_points_tests.cpp"
+    ${MKW_MOD_POINT_SOURCES}
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/bundled/model-outline.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/bundled/registry.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/hook_hub.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
+    "${MKW_MEMORY_TEST_MAPPING_SOURCE}")
+target_include_directories(opga_mod_points_tests PRIVATE
+    "${MKW_TEST_RUNTIME_DIR}/include"
+    "${MKW_TEST_RUNTIME_DIR}/src"
+    "${MKW_TEST_RUNTIME_DIR}/tests"
+    "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_mod_points_tests PRIVATE cxx_std_20)
+if(WIN32)
+    target_link_libraries(opga_mod_points_tests PRIVATE shell32 ole32 dbghelp)
+endif()
+add_test(NAME opga_mod_points_tests COMMAND opga_mod_points_tests)
+target_link_libraries(opga_mod_points_tests PRIVATE Threads::Threads)
+
 # Memory card bridge on aurora::card (GCI folder in a temporary directory). aurora's CARD sources are compiled in with
 # the two core units they use (logging, io) instead of linking aurora_core, which carries the renderer.
 if(TARGET aurora_card)
