@@ -1149,7 +1149,7 @@ Every subscriber belongs to a tier. Tiers order chains and decide what may be at
 
 Bundled mods use the C++ form of the same API that Luau mods use (section 10.3): they subscribe to `menu.pause`,
 `battle.damage`, `battle.clock`, `menu.texture` ... instead of owning addresses. They replace the hand-made chaining
-between modules (`runtime/src/hle/opga/adventure_save_hooks.h:1-23`) with ordinary chains, and they are the first
+between modules (`runtime/src/hle/opga/adventure_save_hooks.h`, deleted in phase 0 step 9) with ordinary chains, and they are the first
 test that the API is enough: if the cheats menu cannot be written as a mod, a hook point is missing.
 
 The bundled mods' switches move from `[game]` keys and `OPGA_HLE_<X>` variables to the Mods page and `[mods] disabled = [...]`
@@ -3155,6 +3155,40 @@ mod-facing ones:
 | status and item side blocks (12.8) | `status.route`, `item_effect.route`, `status.effect_banks`, `item.types`, `item.find_hit_type`; the runtime HUD layer through `status.icon` / `item_effect.icon` |
 | sound service (11.2, 12.4) | `sound.resident_bank`, `treasure.voice_group`, `sound.play` (queued one-shot mod sounds); the integrated fix `sound.pop_group` (9.6.1) |
 | mod heap (11.3) | `heap.alloc_failed`, `heap.mod_heap_reset` |
+
+### A.19 Phase 0: the points the bundled mods use, as built
+
+Correction B7 of `docs/mod-system-phase0.md`: the hook points of the six bundled mods are built on the sites the
+modules used before (40 `wrap` rows, now `provider = "hub"`); contexts still carry the call's `CpuContext` for the
+actions that call the game (correction B3), and a few catalogue entries are not built yet or are built differently.
+Groups in `runtime/src/mods/points/<group>.{h,cpp}`; each header states its points.
+
+| Point (kind) | Site | Differs from A.1-A.17 | Used by |
+|---|---|---|---|
+| `scene.result` (phased filter), `scene.change` (event) | `8006D934` | as A.1; context `branch` = child +0xA | quick-start |
+| `input.pad_read` (event) | none: the PADRead HLE, once per read before the keyboard and mouse are added | new; the phase-0 stand-in for `input.pad` / `input.capture` | mouse-menus |
+| `menu.top.mode` (filter, u32) | `801CF608` | new: the mode `KSTopMenu::Create` opens in (part of `menu.top`) | credits-skip (test only) |
+| `menu.top.auto_save` (filter, bool) | `801CEC28` | applied only when the main menu opens after the credits (vanilla false) | adventure-autosave |
+| `menu.top.auto_save_test` (phased filter) | `801CE744` | new: around the test state | adventure-autosave |
+| `menu.texture` (provider, key group << 16 \| index) | `802CC200` | as A.3 | cheats-menu |
+| `menu.pause` (list of item types) | `8015F70C` | as A.3 on `BuildItemList` instead of `PAUSE_MENU_Init` `80160CC0`; the adapter lays the rows out again | cheats-menu |
+| `menu.pause.input` (event), `menu.pause.selector` (phased filter) | `8015FBA8`, `8015EA5C` | new: the item's A and its selector, until the mod screens of 12.1 exist | cheats-menu |
+| `menu.update` (event, key: screen in the context) | 17 screen functions of A.3 (`801C19DC` after its base) | as A.3; action `ReplaceFrame()` on the sea map stands for `menu.pick`'s glide | mouse-menus |
+| `card.task.start` (event) | `8007C488` | as A.5 without `.text` / `.end`; context `followUp` | quick-start, adventure-autosave |
+| `card.task.update` (phased filter) | `8007BB60` | new: the phase-0 form of `card.task.text` / `card.dialog`; the claims of texts stay in the mods | quick-start, adventure-autosave |
+| `card.window` (phased filter) | `801D5D10` | new: around the card window's draw (the "Saving" word, for `ui.sprite`) | adventure-autosave |
+| `card.follow_up` (action) | `8016E938` | as A.5 for the boot load only; called from `card.task.update`'s after half | quick-start |
+| `battle.tick` (event), `battle.damage`, `battle.hit_result`, `battle.clock` (phased filters) | `800A2EBC`, `80092F88`, `800543A0`, `800A2C38` | as A.8 | cheats-menu |
+| `fighter.hit_reaction` (phased filter) | `8003EA30` | as A.9 | cheats-menu |
+| `adventure.map.idle` (event) | `801A4AE4`; reason from `801A68F0` (battle) and `801A2240` (area) | fires on every idle frame with `reason`; action `Hold()` stands for `adventure.map.save`'s wait state | adventure-autosave |
+| `adventure.map.area_entered`, `adventure.map.exit` (events) | `801A2240`, `8019D378` | as A.14 | adventure-autosave (exit) |
+| `adventure.credits.scroll` (event, action `Skip()`), `adventure.credits.end` (event) | `801CE2D4`, `801CE634` | as A.14 (`end` only after a staff roll) | credits-skip |
+| `adventure.credits.scroll_end` (event) | `801CE2D4` | new: the scroll step moved the menu on | credits-skip |
+| `gfx.outline` (veto), `gfx.clear_color` (action) | `802E13F8`, `8025A0E8` | as A.16 | model-outline, quick-start |
+
+Not built yet for these mods: `settings.get` (the mods call `IsAutoSave` `80073CE0`), `record.changed` (`800760D8`),
+`card.save` (the mods call `8007C488`), `ui.sprite` (`80154A1C`), `input.button` / `input.bindings` (the credits skip
+reads the host input directly), `menu.targets` / `menu.pick` (the per-screen adapters are still in the mod).
 
 ## Appendix B. Example: a new fighter
 

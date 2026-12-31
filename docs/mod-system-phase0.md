@@ -161,6 +161,28 @@ the macros' rows to another file. Exit 0 when the rows agree.
 9. **Port the six modules (XL).** 9a shared points (card, `adventure.map.idle`, `scene.*`; delete
    `adventure_save_hooks.h`); 9b one mod per agent: model-outline, credits-skip, quick-start, adventure-autosave,
    cheats-menu, mouse-menus; each with its check verdict equal to the baseline.
+   As built (one change: `adventure_save_hooks.h` tied quick-start, adventure-autosave and mouse-menus together, so
+   9a and 9b went in as one commit): eight point groups beside step 7's `heap` in `runtime/src/mods/points/`,
+   `scene`, `input`, `menu`, `card`, `battle`, `fighter`, `adventure` and `gfx` (27 points, of which 24 have a
+   subscriber, and the actions `card.follow_up`, `gfx.clear_color`, `adventure.credits.skip`, the map's `Hold()` and
+   the sea map's `ReplaceFrame()`), each header stating its points; design Appendix A.19 lists where they differ
+   from the catalogue. The 40 `wrap` rows the modules held are `provider = "hub"` with the group file as `source`;
+   one adapter per site, the sea map's idle state `801A4AE4` fires `adventure.map.idle` (autosave may hold the map)
+   and then `menu.update`, the card task `8007C488` / `8007BB60` serves both card mods through `card.task.start` /
+   `card.task.update`, and the boot load's finish state `8016E938` carries out `card.follow_up` (quick-start's new
+   save). Guest calls of adapters and actions go through `points/guest.h`. The six modules are
+   `runtime/src/mods/bundled/<id>.cpp` (`git mv` from `hle/opga/`), each in its own namespace (the runtime's unity
+   build may join two; `OPGA_BUNDLED_MOD` names its objects with `__COUNTER__` for the same reason), subscribing only
+   to points; their logic, log lines, `OPGA_HLE_<X>` switches and `[game]` / `[video]` keys are unchanged.
+   `adventure_save_hooks.h`, `hle/opga/mouse_menus.h` and the 40 `REGISTER_NATIVE_WRAPPER_AS` lines are gone. A
+   turned-off mod is off entirely: cheats-menu and adventure-autosave keep no guest block (`CheatsMenu::ModOn`,
+   `AdventureSave::ModOn`), mouse-menus takes the arrow with it (`MousePointer::SetMenusActive`), the PADRead HLE
+   fires `input.pad_read` instead of calling the mod. `tools/run.ps1` passes `OPGA_RUN_EXTRA_ARGS` (for check runs
+   with `--disable-mod`). Run log: `[mods] bundled mods: 6 on (...)`, `[hub] frozen: 27 hook points (24 with
+   subscribers), 6 owners; hub sites: 13 with a runtime handler, 40 with a hook point adapter, 0 on the game's code`,
+   `[sites] frozen: 279 sites (...), 226 OPGA_PLATFORM providers, 53 hub sites attached, 0 on their body, 58 bases`.
+   ctest `opga_mod_points_tests` (every group's adapter and actions on a fake registry and real MEM1, and
+   model-outline on and off). `generated/` differs from step 0 only in `shards.cmake` and `sites/sites_table.cpp`.
 10. **Config migration (M).** Old keys to `[mods.<id>]`; F10 and launcher; remove the bundled mods' `OPGA_HLE_<X>`.
 11. **Delete the old system (M-L).** Macros, trampolines' registration, priorities, `NextTranslation` /
     `BaseTranslation`, native index in translator / launcher / tools, `native_entries.tsv`, `check-bindings.mjs`.
