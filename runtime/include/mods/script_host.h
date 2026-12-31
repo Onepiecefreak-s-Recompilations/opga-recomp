@@ -16,8 +16,8 @@
 //     ".luau", ".lua", "/init.luau" and "/init.lua" are tried in that order. A name that leaves scripts/, an absolute
 //     path, a backslash, a drive or an "@alias" is refused. Each module runs once, in its own sandboxed environment,
 //     and its first result (true when it returns nothing) is cached; a require cycle is an error;
-//   - the `opga` table: the API modules registered with RegisterApi (step 4 registers only `opga.mem`, whose functions
-//     check memory_raw and the load phase; the API core is step 5);
+//   - the `opga` table: the API modules registered with RegisterApi (the host alone has a stub `opga.mem`, whose functions
+//     check memory_raw and the load phase; mods::Boot registers the API core of step 5, mods/script_api.h);
 //   - luaL_sandbox: every library table, `opga` and its sub-tables and the string metatable are read-only, and each
 //     module (the entry included) gets its own global table over them (luaL_sandboxthread).
 //
@@ -43,8 +43,8 @@
 // Capabilities (F8): RequireCapability raises "capability <name> not declared" when the mod's manifest does not
 // declare it; the APIs check at call time, so an undeclared capability is refused when it is used.
 //
-// Threads: a VM is used by one thread at a time (the game fiber at run time, design 9.7); step 5 adds the fiber check
-// to its bindings. Rows() may be read from any thread.
+// Threads: a VM is used by one thread at a time (the game fiber at run time, design 9.7); the script API checks the fiber
+// before each call (mods/script_api.h). Rows() may be read from any thread.
 
 #include "mods/loader.h"
 #include "mods/manifest.h"

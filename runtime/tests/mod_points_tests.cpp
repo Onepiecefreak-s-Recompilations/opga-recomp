@@ -3,283 +3,9 @@
 // group's adapter fires its points around the game's code as its header says, the actions (card.follow_up,
 // gfx.clear_color, adventure.credits.skip, Hold, ReplaceFrame) do what they promise, and a ported bundled mod
 // (model-outline) turned off by --disable-mod leaves its site to the game's code.
-#include "model_outline.h"
-#include "mods/bundled.h"
-#include "mods/hook_hub.h"
-#include "mods/points/adventure.h"
-#include "mods/points/battle.h"
-#include "mods/points/card.h"
-#include "mods/points/fighter.h"
-#include "mods/points/gfx.h"
-#include "mods/points/guest.h"
-#include "mods/points/input.h"
-#include "mods/points/menu.h"
-#include "mods/points/points.h"
-#include "mods/points/scene.h"
-#include "mods/site_adapter.h"
-#include "mods/sites.h"
-#include "mods/sites_backend.h"
-
-#include "memory.h"
-#include "system_bridge.h"
-
-#include <array>
-#include <cmath>
-#include <cstdlib>
-#include <cstdio>
-#include <cstring>
-#include <functional>
-#include <iterator>
-#include <map>
-#include <stdexcept>
-#include <string>
-#include <utility>
-#include <vector>
-
-extern "C" bool g_opgaTraceNative = false;
-extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
-
-// --- the site table: the bundled mods' 40 wrap rows and the heap watch's 2, in address order, then the 7 of the menu
-// lists (phase 2 step 6) ----------------------
-
-#define TEST_SITES(X)                                                                          \
-    X(0, 0x8003EA30u, "game.CharaDamage::DamageMain", game_CharaDamage__DamageMain)                \
-    X(1, 0x800543A0u, "game.HitContMan::ResolveHitResult", game_HitContMan__ResolveHitResult)      \
-    X(2, 0x8006D934u, "game.PrjRoot::UpdateSceneManager", game_PrjRoot__UpdateSceneManager)        \
-    X(3, 0x8007BB60u, "game.MemoryCard::UpdateFlow", game_MemoryCard__UpdateFlow)                  \
-    X(4, 0x8007C488u, "game.MemoryCard::Create", game_MemoryCard__Create)                          \
-    X(5, 0x80092F88u, "game.CharaParam::ChangeHp", game_CharaParam__ChangeHp)                      \
-    X(6, 0x800A2C38u, "game.BattleMain::UpdateTimer", game_BattleMain__UpdateTimer)                \
-    X(7, 0x800A2EBCu, "game.BattleMain::Update", game_BattleMain__Update)                          \
-    X(8, 0x8015EA5Cu, "game.PauseMenuSelect::Update", game_PauseMenuSelect__Update)                \
-    X(9, 0x8015F70Cu, "game.PauseMenu::BuildItemList", game_PauseMenu__BuildItemList)              \
-    X(10, 0x8015FBA8u, "game.PauseMenu::Update", game_PauseMenu__Update)                           \
-    X(11, 0x8016046Cu, "game.PauseMenu::UpdateItemLayout", game_PauseMenu__UpdateItemLayout)       \
-    X(12, 0x8016E938u, "game.KSAutoLoad::StateFinish", game_KSAutoLoad__StateFinish)               \
-    X(13, 0x8016F96Cu, "game.KSNameInput::Update", game_KSNameInput__Update)                       \
-    X(14, 0x80176F10u, "game.KSAdvWorldMap::StateSelectPoint", game_KSAdvWorldMap__StateSelectPoint) \
-    X(15, 0x80180EC0u, "game.KSAdvPartySel::StateSelectFighter", game_KSAdvPartySel__StateSelectFighter) \
-    X(16, 0x8019D378u, "game.KSAdventureMap::Exit", game_KSAdventureMap__Exit)                     \
-    X(17, 0x801A2240u, "game.KSAdventureMap::UpdateLoadNextArea", game_KSAdventureMap__UpdateLoadNextArea) \
-    X(18, 0x801A4AE4u, "game.KSAdventureMap::UpdateFreeSail", game_KSAdventureMap__UpdateFreeSail) \
-    X(19, 0x801A68F0u, "game.KSAdventureMap::SetBattleResult", game_KSAdventureMap__SetBattleResult) \
-    X(20, 0x801B8FD4u, "game.KSCharSelectCursor::Update", game_KSCharSelectCursor__Update)         \
-    X(21, 0x801C19DCu, "game.KSMenuCursor::HandleInput", game_KSMenuCursor__HandleInput)           \
-    X(22, 0x801C320Cu, "game.KSMenuCursor::ListHandleInput", game_KSMenuCursor__ListHandleInput)   \
-    X(23, 0x801C9CCCu, "game.KSStageSelect::StateInput", game_KSStageSelect__StateInput)           \
-    X(24, 0x801CE2D4u, "game.KSTopMenu::StateCreditsScroll", game_KSTopMenu__StateCreditsScroll)   \
-    X(25, 0x801CE634u, "game.KSTopMenu::StateOpenMainMenu", game_KSTopMenu__StateOpenMainMenu)     \
-    X(26, 0x801CE744u, "game.KSTopMenu::StateAutoSave", game_KSTopMenu__StateAutoSave)             \
-    X(27, 0x801CEC28u, "game.KSTopMenu::DispatchMode", game_KSTopMenu__DispatchMode)               \
-    X(28, 0x801CF608u, "game.KSTopMenu::Create", game_KSTopMenu__Create)                           \
-    X(29, 0x801D5D10u, "game.ConfirmMessage::Draw", game_ConfirmMessage__Draw)                     \
-    X(30, 0x801D62C0u, "game.ConfirmMessage::Update", game_ConfirmMessage__Update)                 \
-    X(31, 0x801DA1ECu, "game.ArenaWindow::Update", game_ArenaWindow__Update)                       \
-    X(32, 0x801DB1F8u, "game.Treasure::Update", game_Treasure__Update)                             \
-    X(33, 0x801DD12Cu, "game.TreasureScrollMenu::Update", game_TreasureScrollMenu__Update)         \
-    X(34, 0x801DF088u, "game.TreasureGallery::Update", game_TreasureGallery__Update)               \
-    X(35, 0x801EB908u, "game.Card::Update", game_Card__Update)                                     \
-    X(36, 0x801ED520u, "game.TreasureCharData::Update", game_TreasureCharData__Update)             \
-    X(37, 0x801EF530u, "game.TreasureCharMenu::Update", game_TreasureCharMenu__Update)             \
-    X(38, 0x802BBEE4u, "game.Mem::AllocHandleFromHeap", game_Mem__AllocHandleFromHeap)             \
-    X(39, 0x802BC2C4u, "game.Mem::AllocFromHeap", game_Mem__AllocFromHeap)                         \
-    X(40, 0x802CC200u, "game.TexMan::Get", game_TexMan__Get)                                       \
-    X(41, 0x802E13F8u, "game.GcOutline::Draw", game_GcOutline__Draw) \
-    X(42, 0x801B0234u, "game.KSBattleMenu::RefreshGameStates", game_KSBattleMenu__RefreshGameStates) \
-    X(43, 0x801B03BCu, "game.KSBattleMenu::Resume", game_KSBattleMenu__Resume) \
-    X(44, 0x801B04B4u, "game.KSBattleMenu::Init", game_KSBattleMenu__Init) \
-    X(45, 0x801B171Cu, "game.KSBattleMenu::ShowHelpText", game_KSBattleMenu__ShowHelpText) \
-    X(46, 0x801CCD48u, "game.KSTopMenu::SetupMainMenuItems", game_KSTopMenu__SetupMainMenuItems) \
-    X(47, 0x801D37B4u, "game.KSTopMenu::StateBuildMainMenu", game_KSTopMenu__StateBuildMainMenu) \
-    X(48, 0x801D38F8u, "game.KSTopMenu::StateSlideInMainMenu", game_KSTopMenu__StateSlideInMainMenu)
-
-constexpr size_t kSiteCount = 49;
-
-namespace mods::detail {
-SiteEntry opga_site_slots[kSiteCount] = {};
-}
-
-namespace mods::site {
-#define TEST_SITE_OBJECT(index, address, name, identifier)                                                         \
-    extern const ::mods::Site identifier{address, index, name, #identifier, ::mods::SiteKind::Wrap,                 \
-                                         ::mods::SiteThread::Game, false, true, "hub", "mods/points/test.cpp", "raw", \
-                                         nullptr, &::mods::detail::WrapEntry<index>};
-TEST_SITES(TEST_SITE_OBJECT)
-#undef TEST_SITE_OBJECT
-}  // namespace mods::site
+#include "mod_points_harness.h"
 
 namespace {
-
-#define TEST_SITE_POINTER(index, address, name, identifier) &::mods::site::identifier,
-const mods::Site* const kSites[kSiteCount] = {TEST_SITES(TEST_SITE_POINTER)};
-#undef TEST_SITE_POINTER
-const mods::SiteTable kTable{1, kSites, kSiteCount, mods::detail::opga_site_slots, "0123456789abcdef"};
-
-int g_failures = 0;
-void Check(bool condition, const char* what) {
-    if (!condition) {
-        std::fprintf(stderr, "FAIL: %s\n", what);
-        ++g_failures;
-    }
-}
-
-std::vector<std::string> g_log;
-std::string Joined() {
-    std::string text;
-    for (const auto& line : g_log) text += (text.empty() ? "" : " | ") + line;
-    return text;
-}
-bool Logged(const std::string& line) {
-    for (const auto& entry : g_log) {
-        if (entry == line) return true;
-    }
-    return false;
-}
-std::string Hex(uint32_t value) {
-    char text[16];
-    std::snprintf(text, sizeof(text), "%08X", value);
-    return text;
-}
-
-// --- the game's code: each body logs its address and runs the hook the test set for it ----------------------------
-
-std::map<uint32_t, std::function<void(CpuContext*)>> g_bodyHooks;
-
-void OnBody(uint32_t address, CpuContext* cpu) {
-    g_log.push_back("body " + Hex(address));
-    const auto hook = g_bodyHooks.find(address);
-    if (hook != g_bodyHooks.end()) hook->second(cpu);
-}
-template <size_t I>
-void BodyAt(CpuContext* cpu) {
-    OnBody(kSites[I]->address, cpu);
-}
-template <size_t... I>
-constexpr std::array<mods::SiteEntry, sizeof...(I)> MakeBodies(std::index_sequence<I...>) {
-    return {&BodyAt<I>...};
-}
-const std::array<mods::SiteEntry, kSiteCount> kBodies = MakeBodies(std::make_index_sequence<kSiteCount>{});
-
-// --- the function registry -----------------------------------------------------------------------------------------
-
-struct Registration {
-    uint32_t address;
-    mods::SiteEntry invoker;
-};
-std::vector<Registration> g_registered;
-
-// Runs the entry the site layer registered for an address, as the function registry would.
-bool Call(uint32_t address, CpuContext& cpu) {
-    for (const auto& registration : g_registered) {
-        if (registration.address == address) {
-            registration.invoker(&cpu);
-            return true;
-        }
-    }
-    return false;
-}
-
-// --- guest memory (big-endian bytes) and guest calls -----------------------------------------------------------------
-
-// Guest memory: MEM1 (cached), 24 MiB, zeroed by every Boot.
-constexpr uint32_t kMem1 = 0x80000000u, kMem1Size = 0x01800000u;
-void InitMemory() {
-    Memory::Config config;
-    config.regions.push_back({"mem1", kMem1, kMem1Size});
-    Memory::Init(config);
-}
-void ClearMemory() {
-    for (uint32_t a = kMem1; a < kMem1 + kMem1Size; a += 4) Memory::Write32(a, 0);
-}
-std::map<uint32_t, uint32_t> g_guestResults;  // what a guest call to an address without a site returns
-
-void SetFloat(uint32_t address, float value) {
-    uint32_t bits;
-    std::memcpy(&bits, &value, 4);
-    Memory::Write32(address, bits);
-}
-float GetFloat(uint32_t address) {
-    const uint32_t bits = Memory::Read32(address);
-    float value;
-    std::memcpy(&value, &bits, 4);
-    return value;
-}
-
-CpuContext NewCpu() {
-    CpuContext cpu{};
-    cpu.gpr[1] = 0x80F00000u;
-    return cpu;
-}
-
-}  // namespace
-
-// What memory.cpp needs besides guest memory (as runtime/tests/memory_access_tests.cpp).
-void SystemBridge::DumpCpuState(const CpuContext*) {}
-void ShowRuntimeFatalPopup(std::string_view, std::string_view) noexcept { std::abort(); }
-extern "C" void GX_HLE_FIFO_WriteFloat(float) { std::abort(); }
-extern "C" void GX_HLE_FIFO_Write32(uint32_t) { std::abort(); }
-extern "C" void GX_HLE_FIFO_Write16(uint16_t) { std::abort(); }
-extern "C" void GX_HLE_FIFO_Write8(uint8_t) { std::abort(); }
-
-uint32_t mods::points::detail::CallGuest(const CpuContext& caller, uint32_t address, std::initializer_list<uint32_t> args) {
-    std::string line = "guest " + Hex(address) + "(";
-    for (const uint32_t arg : args) line += (line.back() == '(' ? "" : ",") + Hex(arg);
-    g_log.push_back(line + ")");
-    CpuContext cpu = caller;
-    cpu.gpr[1] = caller.gpr[1] - 0x400u;
-    uint32_t r = 3;
-    for (const uint32_t arg : args) cpu.gpr[r++] = arg;
-    if (Call(address, cpu)) return cpu.gpr[3];
-    const auto result = g_guestResults.find(address);
-    return result == g_guestResults.end() ? 0 : result->second;
-}
-
-const mods::detail::SiteRegistryBackend& mods::detail::DefaultRegistryBackend() {
-    static const SiteRegistryBackend backend{
-        [](uint32_t address, const char*, void*, SiteEntry invoker, bool) { g_registered.push_back({address, invoker}); },
-        [] {
-            std::vector<uint32_t> addresses;
-            for (const auto& registration : g_registered) addresses.push_back(registration.address);
-            return addresses;
-        },
-        [](uint32_t address) -> SiteEntry {
-            for (size_t i = 0; i < kSiteCount; ++i) {
-                if (kSites[i]->address == address) return kBodies[i];
-            }
-            return nullptr;
-        },
-        [] { return false; },
-        [](const std::string& message) { throw std::runtime_error(message); },
-    };
-    return backend;
-}
-
-namespace {
-
-namespace points = mods::points;
-namespace HookHub = mods::HookHub;
-using mods::OwnerId;
-
-// A fresh hub and site layer, every group bound, `subscribe` as the owner "test" of the bundled tier, the bundled mods
-// of this executable (model-outline) unless `disabled`, then both freezes.
-void Boot(const std::function<void(OwnerId)>& subscribe, const std::vector<std::string>& disabled = {"model-outline"}) {
-    mods::detail::ResetSitesForTesting();
-    mods::detail::ResetHookHubForTesting();
-    mods::detail::ResetBundledModsForTesting();
-    for (auto& slot : mods::detail::opga_site_slots) slot = nullptr;
-    g_registered.clear();
-    g_log.clear();
-    ClearMemory();
-    g_bodyHooks.clear();
-    g_guestResults.clear();
-    mods::Sites::RegisterTable(&kTable);
-    points::BindAll();
-    const OwnerId owner = HookHub::RegisterOwner("test", mods::Tier::Bundled);
-    if (subscribe) subscribe(owner);
-    mods::bundled::Subscribe(disabled);
-    HookHub::Freeze();
-    mods::Sites::Freeze();
-}
 
 // ------------------------------------------------------------------------------------------------------------ scene
 
@@ -306,6 +32,65 @@ void Scene() {
     g_log.clear();
     Call(0x8006D934u, cpu);
     Check(Logged("router r5=0"), "scene.result: no child, no branch, the result stays");
+}
+
+// scene.change's from / to (the ring entry at the read index after the router) and the frame point (phase 3 step 5).
+void SceneRingAndFrame() {
+    std::vector<std::string> seen;
+    Boot([&](OwnerId owner) {
+        points::scene::change.Subscribe(owner, [&](points::scene::Result& end) {
+            seen.push_back("change from " + (end.hasFrom ? std::to_string(end.from.type) + ":" + std::to_string(end.from.sub)
+                                                         : std::string("?")) +
+                           " to " + std::to_string(end.to.type) + ":" + std::to_string(end.to.sub) + ":" +
+                           std::to_string(end.to.arg));
+        });
+        points::scene::frame.Subscribe(owner, [&](points::scene::Frame& frame) {
+            g_log.push_back("frame " + std::to_string(frame.number));
+        });
+    });
+    const uint32_t root = 0x80400000u;
+    // The router queues (3, 7, 9) at ring slot 2, the read index.
+    g_bodyHooks[0x8006D934u] = [root](CpuContext*) {
+        Memory::Write32(root + 4, 2);
+        Memory::Write32(root + 0xC + 24, 3);
+        Memory::Write32(root + 0xC + 28, 7);
+        Memory::Write32(root + 0xC + 32, 9);
+    };
+    CpuContext cpu = NewCpu();
+    cpu.gpr[3] = root;
+    Call(0x8006D934u, cpu);
+    // Then nothing is queued: an empty slot is (3, 0, 0).
+    g_bodyHooks[0x8006D934u] = [root](CpuContext*) { Memory::Write32(root + 4, 3); };
+    Call(0x8006D934u, cpu);
+    Check(seen.size() == 2 && seen[0] == "change from ? to 3:7:9" && seen[1] == "change from 3:7 to 3:0:0",
+          "scene.change: to is the next ring message, from the change before");
+    // The menu branch starts the next scene itself: StartNextScene takes (3, 5, 1) from slot 3 and clears it.
+    g_bodyHooks[0x80071DCCu] = [root](CpuContext*) {
+        Memory::Write32(root, 0x81230000u);
+        for (uint32_t i = 0; i < 3; ++i) Memory::Write32(root + 0xC + 36 + i * 4, 0);
+    };
+    g_bodyHooks[0x8006D934u] = [root](CpuContext* router) {
+        Memory::Write32(root + 0xC + 36, 3);
+        Memory::Write32(root + 0xC + 40, 5);
+        Memory::Write32(root + 0xC + 44, 1);
+        CpuContext start = *router;
+        start.gpr[4] = root;
+        Call(0x80071DCCu, start);
+    };
+    Memory::Write32(root, 0);
+    Call(0x8006D934u, cpu);
+    Check(seen.size() == 3 && seen[2] == "change from 3:0 to 3:5:1", "scene.change: to is the scene the router started");
+    // StartNextScene outside the router (OnSceneEnd's call) changes nothing.
+    Memory::Write32(root, 0);
+    CpuContext start = NewCpu();
+    start.gpr[4] = root;
+    Call(0x80071DCCu, start);
+    Check(seen.size() == 3, "StartNextScene fires no point");
+    g_log.clear();
+    Check(Call(0x8007F4BCu, cpu), "frame: 8007F4BC registered");
+    Call(0x8007F4BCu, cpu);
+    Check(Joined() == "frame 1 | body 8007F4BC | frame 2 | body 8007F4BC", "frame fires before the game's code, counted");
+    Check(points::scene::FrameCount() == 2, "frame: the count");
 }
 
 // ------------------------------------------------------------------------------------------------------------- card
@@ -865,6 +650,7 @@ int main() {
     try {
         InitMemory();
         Scene();
+        SceneRingAndFrame();
         Card();
         Menu();
         MenuLists();

@@ -16,14 +16,18 @@
 #include "mods/mod_ram.h"
 #include "mods/options.h"
 #include "mods/points/points.h"
+#include "mods/script_api.h"
 #include "mods/script_host.h"
 #include "mods/sites.h"
+#include "mods/sites_backend.h"
 #include "mods/tables.h"
 #include "mods/thunks.h"
+#include "fiber_manager.h"
 #include "memory.h"
 #include "runtime_config.h"
 
 #include <algorithm>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -132,7 +136,30 @@ void LoadScripts(BootResult& result) {
     }
     scripts::Host& host = scripts::Live();
     host.SetStopListener(&RecordScriptStop);
+    // Phase 3 step 5 (mods/script_api.h): the API modules, the game fiber check and its fatal report.
+    scripts::api::Install();
+    scripts::api::SetFatalHandler([](const std::string& message) { detail::DefaultRegistryBackend().fatal(message); });
+    scripts::api::SetFiberCheck([boot = std::this_thread::get_id()](std::string* where) {
+        // The game fiber is the default guest thread (the scheduler's own context, which runs Main::RunGameLoop) on the
+        // host thread that booted the mods; before the first thread switch no guest thread is registered (0).
+        if (std::this_thread::get_id() != boot) {
+            if (where) *where = "another host thread";
+            return false;
+        }
+        if (!Fiber::GuestFiberManager::IsInitialized()) return true;
+        const uint32_t thread = Fiber::GuestFiberManager::GetCurrentGuestThread();
+        if (thread == 0) return true;
+        const Fiber::GuestFiber* fiber = Fiber::GuestFiberManager::GetFiber(thread);
+        if (fiber == nullptr || fiber->isSchedulerFiber) return true;
+        if (where) {
+            char text[64];
+            std::snprintf(text, sizeof text, "guest thread 0x%08X", thread);
+            *where = text;
+        }
+        return false;
+    });
     if (!specs.empty()) host.Load(specs, result.plan.report);
+    scripts::api::Arm(host);
     result.scripts = host.Rows();
 }
 
@@ -176,6 +203,8 @@ void Boot(const BootOptions& options) {
 
     // Each user mod that is on gets its owner (Tier::User, load order); its scripts subscribe through it (phase 3).
     for (const PlannedMod* mod : result.Ordered()) HookHub::RegisterOwner(mod->id, Tier::User);
+    // The options before the scripts, so an entry chunk can read them (opga.options.get at top level, phase 3 step 5).
+    LoadOptions(result, options.configFile);
     LoadScripts(result);
     // Phase 2 step 6: content/remove.toml of the mods that are on, given to the menu lists before the freeze.
     std::vector<content::RemoveRequest> removes;
@@ -195,8 +224,6 @@ void Boot(const BootOptions& options) {
     ReadModRam(result);
 
     PlanTablePatches(result);
-
-    LoadOptions(result, options.configFile);
 
     if (!options.userDataDirectory.empty()) {
         const SetCacheResult cache = UpdateSetCache(options.userDataDirectory / "Cache" / "mods", result.plan,

@@ -1,0 +1,12 @@
+[mod]
+id = "script-hook-unknown"
+name = "Script: unknown hook point"
+version = "1.0.0"
+api = "1"
+description = "The script API core (phase 3 step 5): subscribes to a point that is not bound for scripts."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

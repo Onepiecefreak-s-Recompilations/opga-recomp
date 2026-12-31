@@ -10,7 +10,7 @@
 //
 // Groups so far (phase 0: the points the bundled mods and the integrated fixes use; contexts still carry the call's
 // CpuContext for the actions that call the game, design correction B3):
-//   scene      A.1   scene.result, scene.change (8006D934)
+//   scene      A.1   scene.result, scene.change (8006D934, 80071DCC), frame (8007F4BC; phase 3 step 5)
 //   input      A.2   input.pad_read (the PADRead HLE, no site)
 //   menu       A.3   menu.top, menu.grand_battle (phase 2 step 6), menu.top.mode, menu.top.auto_save,
 //                    menu.top.auto_save_test, menu.texture, menu.pause, menu.pause.input, menu.pause.selector,

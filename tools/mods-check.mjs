@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 6,
-// docs/mod-system-phase2.md; phase 3 steps 1, 2, 4 and 6, docs/mod-system-phase3.md).
+// docs/mod-system-phase2.md; phase 3 steps 1, 2, 4, 5 and 6, docs/mod-system-phase3.md).
 //
 //   node tools/mods-check.mjs [all | game | page | modram] [exe]      (default build/native/opga-recomp.exe)
 //
@@ -95,6 +95,16 @@
 //     headless. Boot makes its Luau VM and runs its entry chunk (two modules); the log must have the script's print line
 //     "[mod:script-good] script-good loaded: Hello, Luffy, 42" and "[scripts] script-good: scripts/main.luau loaded (3
 //     modules, ...)", no VM may stop, the game must reach the title and the report must show the VM running.
+//   - scripts-api (phase 3 step 5): runtime/tests/mods/scripts-api (script-scenes, script-broken, script-slow,
+//     script-options) on, logos and movie skipped, headless, a fresh card; OPGA_INPUT_SCRIPT opens F10 > Mods at 3 s and
+//     turns script-options' "fast" on. The run ends 1.5 s after the title, the input script and script-scenes' 1200th
+//     frame. script-scenes: its load line, the action queued at load run at frame 1, scene.change lines numbered in order
+//     with from = the last to (the first one "?"), no count mismatch with the point's number, and its frame count against
+//     the status lines' GXCopyDisp count (ratio 0.85-1.15: once per loop pass). script-broken: three frame calls, the
+//     stop at its third with a traceback, no fourth, the report error and a stopped row, script-scenes logging after it.
+//     script-slow: stopped at the 100 ms per-call limit through its own pcall. script-options: the values at load, the
+//     page write, "options changed at frame N: fast=true ..." and a scene.change line. The first frame point must be on
+//     the game fiber; its host stack headroom and each first call's are printed.
 //
 // The headless script cases (phase 3 step 4) run the fixtures runtime/tests/mods/scripts-*: script-good loads (exit 0,
 // a Scripts row "running"); script-syntax, script-error, script-loop (the 2 s load limit), script-capability (opga.mem
@@ -102,6 +112,10 @@
 // their file:line message: exit 1, the mod still on, a report error "scripts stopped: ...", a "### `<id>`: scripts
 // stopped" block and the stderr line; script-nocap ([scripts] without capabilities.scripts) is a mod in error with no
 // VM; script-error beside script-good stops alone.
+// Phase 3 step 5 adds script-hook-unknown (a subscription to battle.damage, not bound for scripts: it stops) and the
+// headless scripts-api case: the four fixtures of runtime/tests/mods/scripts-api load and run with their subscriptions
+// in the report, script-scenes logs its load line (api 1.0, has scene.change / frame, not battle.damage) and
+// script-options reads its options at top level.
 //
 // `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
 // runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
@@ -504,6 +518,7 @@ for (const [fixture, ids, needles] of [
   ['scripts-error', ['script-error'], ["scripts/main.luau:3: attempt to index nil with 'missing'"]],
   ['scripts-loop', ['script-loop'], ['scripts/main.luau:3: the entry chunk ran longer than 2000 ms (the load limit)']],
   ['scripts-capability', ['script-capability'], ['scripts/main.luau:2: capability memory_raw not declared']],
+  ['scripts-hook', ['script-hook-unknown'], ["scripts/main.luau:3: opga.hook.filter: there is no hook point 'battle.damage' for scripts"]],
   ['scripts-sandbox', ['script-io', 'script-os', 'script-loadstring', 'script-require-out'],
     ["scripts/main.luau:2: attempt to index nil with 'open'", 'scripts/main.luau:2: attempt to call a nil value',
       'scripts/main.luau:2: attempt to call a nil value',
@@ -552,6 +567,31 @@ test('scripts isolated: script-error stops, script-good in the same set runs', (
   if (!good || good[5] !== 'running') p.push('script-good is not running');
   if (!bad || bad[5] !== 'stopped') p.push('script-error is not stopped');
   if (!/^\[mod:script-good\] script-good loaded/m.test(res.output)) p.push('script-good did not run');
+  return [p, res];
+});
+
+// Phase 3 step 5: the script API core at load (no game: no hook fires).
+test('scripts-api: exit 0, the four API fixtures load with their subscriptions; opga.log and opga.options.get at top level', () => {
+  const p = [];
+  const ids = ['script-scenes', 'script-broken', 'script-slow', 'script-options'];
+  const { userData } = makeRoot('scripts-api', ['scripts-api'], ids);
+  const res = run(userData);
+  common(res, 0, p);
+  const want = {
+    'script-scenes': '2 (`scene.change (event)`, `frame (event)`)',
+    'script-broken': '2 (`frame (event)`, `scene.change (event)`)',
+    'script-slow': '1 (`frame (event)`)',
+    'script-options': '2 (`scene.change (event)`, `frame (event)`)',
+  };
+  for (const id of ids) {
+    expectRow(res.report, id, 'on', p);
+    const row = scriptRow(res.report, id);
+    if (!row) { p.push(`no Scripts row for ${id}`); continue; }
+    if (row[5] !== 'running') p.push(`${id}: state ${row[5]}`);
+    if (row[4] !== want[id]) p.push(`${id}: subscriptions ${row[4]}, expected ${want[id]}`);
+  }
+  if (!/^\[mod:script-scenes\] loaded: api 1\.0, scene\.change true, frame true, battle\.damage false$/m.test(res.output)) p.push('no load line of script-scenes');
+  if (!/^\[mod:script-options\] options at load: fast=false level=3 mode=easy missing=nil$/m.test(res.output)) p.push('no options line of script-options');
   return [p, res];
 });
 
@@ -1610,6 +1650,102 @@ gameTest('scripts-title: script-good loads at the boot; the game reaches the tit
   const row = scriptRow(res.report, 'script-good');
   if (!row || row[5] !== 'running') p.push('the report has no running Scripts row');
   console.log(`      ${load ? load[0] : 'no load line'}; title ${res.seen ? 'reached' : 'not reached'}`);
+  return [p, res];
+});
+
+// Phase 3 step 5: the script API core in the game. The four fixtures of runtime/tests/mods/scripts-api on a fresh card,
+// logos and movie skipped, headless, to the title and on for a few seconds; F10 > Mods turns script-options' "fast" on
+// during the run (OPGA_INPUT_SCRIPT, as the options case).
+function scriptsApiInput() {
+  const steps = [];
+  let now = 3;
+  const add = (what, seconds, gap) => { steps.push(`${now}:${what}:${seconds}`); now = Math.round((now + seconds + gap) * 100) / 100; };
+  add('KEY_F10', 0.08, 0.3);
+  add('CLICK_menu.mods', 0.3, 0.15);
+  add('CLICK_mods.user.script-options.option.fast', 0.3, 0.15);
+  add('KEY_F10', 0.08, 0.2);
+  return steps.join(';');
+}
+
+gameTest('scripts-api: opga.log, scene.change, frame and opga.options in the game; a broken and a slow handler stop only their mod', async () => {
+  const p = [];
+  const ids = ['script-scenes', 'script-broken', 'script-slow', 'script-options'];
+  const { userData } = makeGameRoot('scripts-api', 'scripts-api', ids, { skipLogos: true, skipMovie: true });
+  const title = titleReached(false);
+  const until = (out) => title(out) && /PAD: input script finished/.test(out) && /^\[mod:script-scenes\] frame 1200$/m.test(out);
+  until.description = 'the title, the input script and 1200 frames of script-scenes';
+  const res = await runGameTwice(userData, { headless: true, until, afterMs: 1500, input: scriptsApiInput(), killMs: 60000 });
+  gameCommon(res, p);
+  if (!res.seen) p.push(`did not reach ${until.description}`);
+  for (const missing of res.output.match(/PAD: input script: no item .*$/gm) ?? []) p.push(missing.replace(/^PAD: /, ''));
+  const lines = res.output.split(/\r?\n/);
+  const at = (re) => lines.findIndex((l) => re.test(l));
+
+  // script-scenes: its load line, the action queued at load, then scene changes and frames in order.
+  const loadAt = at(/^\[mod:script-scenes\] loaded: api 1\.0, scene\.change true, frame true, battle\.damage false$/);
+  if (loadAt < 0) p.push('no load line of script-scenes');
+  if (at(/^\[mod:script-scenes\] action ping 'load' queued in frame 0, ran in frame 1$/) < 0) p.push('the ping queued at load did not run at frame 1');
+  const changes = lines.map((l) => l.match(/^\[mod:script-scenes\] scene\.change (\d+): from (\S+|\(\d+, \d+, \d+\)) to (\(\d+, \d+, \d+\)), branch 0x([0-9A-F]{2}), result (\d+)$/)).filter(Boolean);
+  if (changes.length < 1) p.push('no scene.change line');
+  changes.forEach((m, i) => {
+    if (Number(m[1]) !== i + 1) p.push(`scene.change line ${i + 1} is numbered ${m[1]}`);
+    if (i === 0 && m[2] !== '?') p.push(`the first scene.change has from ${m[2]}`);
+    if (i > 0 && m[2] !== changes[i - 1][3]) p.push(`scene.change ${i + 1} from ${m[2]} is not the last to ${changes[i - 1][3]}`);
+  });
+  if (changes.length && loadAt > lines.indexOf(changes[0].input)) p.push('a scene.change line before the load line');
+  if (at(/^\[mod:script-scenes\] error: frame count/) >= 0) p.push('script-scenes counted another number of frames than the point');
+  // Once per frame: script-scenes' count against the GXCopyDisp count of the status lines (one copy per loop pass).
+  let lastFrame = null;
+  const samples = [];
+  for (const l of lines) {
+    const f = l.match(/^\[mod:script-scenes\] frame (\d+)$/);
+    if (f) lastFrame = Number(f[1]);
+    const s = l.match(/^\[opga\] status t=\d+s copies=(\d+) /);
+    if (s && lastFrame !== null) samples.push([lastFrame, Number(s[1])]);
+  }
+  let ratio = null;
+  if (samples.length >= 2) {
+    const [f0, c0] = samples[0], [f1, c1] = samples[samples.length - 1];
+    ratio = (f1 - f0) / Math.max(1, c1 - c0);
+    if (f1 - f0 < 600 || ratio < 0.85 || ratio > 1.15) p.push(`frames ${f0}..${f1} against copies ${c0}..${c1}: ratio ${ratio.toFixed(3)}`);
+  } else p.push('too few status lines with a frame count');
+
+  // script-broken: three calls, the error with its traceback, then silence; the report says so.
+  const brokenStop = at(/^\[scripts\] script-broken: scripts stopped: scripts\/main\.luau:9: attempt to index nil with 'field'$/);
+  if (brokenStop < 0) p.push('script-broken did not stop at its third frame call');
+  if (at(/^\[mod:script-broken\] frame call 3$/) < 0) p.push('no third frame call of script-broken');
+  if (at(/^\[mod:script-broken\] frame call 4$/) >= 0) p.push('script-broken ran after its error');
+  if (brokenStop >= 0 && !/^\[scripts\]     /.test(lines[brokenStop + 1] ?? '')) p.push('no traceback after the stop of script-broken');
+  if (!/^- \*\*error\*\* `script-broken`: scripts stopped: scripts\/main\.luau:9: attempt to index nil with 'field'/m.test(res.report)) p.push('no report error for script-broken');
+  const brokenRow = scriptRow(res.report, 'script-broken');
+  if (!brokenRow || brokenRow[5] !== 'stopped') p.push('the Scripts row of script-broken is not stopped');
+  const laterFrame = lines.findIndex((l, i) => i > brokenStop && /^\[mod:script-scenes\] frame \d+$/.test(l));
+  if (brokenStop >= 0 && laterFrame < 0) p.push('script-scenes stopped logging after script-broken stopped');
+
+  // script-slow: frame 30 busy-loops and is stopped at the per-call limit, through its own pcall.
+  if (at(/^\[mod:script-slow\] frame 30: busy$/) < 0) p.push('script-slow did not start its loop');
+  if (at(/^\[scripts\] script-slow: scripts stopped: scripts\/main\.luau:\d+: frame ran longer than 100 ms \(the per-call limit\)$/) < 0) p.push('script-slow was not stopped at the per-call limit');
+  if (at(/^\[mod:script-slow\] error: still running/) >= 0) p.push('script-slow ran on after the limit');
+  const slowRow = scriptRow(res.report, 'script-slow');
+  if (!slowRow || slowRow[5] !== 'stopped') p.push('the Scripts row of script-slow is not stopped');
+
+  // script-options: the value at load, the page's write, the change seen at the next frame and at a scene.change.
+  const optLoad = at(/^\[mod:script-options\] options at load: fast=false level=3 mode=easy missing=nil$/);
+  const pageWrite = at(/^\[mods\] Mods page: \[mods\.script-options\] fast = true$/);
+  const optChanged = at(/^\[mod:script-options\] options changed at frame \d+: fast=true level=3 mode=easy missing=nil$/);
+  if (optLoad < 0) p.push('no options line at load');
+  if (pageWrite < 0) p.push('the page did not write fast = true');
+  if (optChanged < 0) p.push('script-options did not see the change');
+  if (at(/^\[mod:script-options\] options at scene\.change: fast=(true|false) level=3 mode=easy missing=nil$/) < 0) p.push('no options line at a scene.change');
+  for (const id of ['script-scenes', 'script-options']) {
+    const row = scriptRow(res.report, id);
+    if (!row || row[5] !== 'running') p.push(`the Scripts row of ${id} is not running`);
+  }
+  const fiber = res.output.match(/^\[scripts\] first frame point: (.*), (\d+) KiB of host stack left \(a call keeps 256 KiB in reserve\)$/m);
+  if (!fiber || fiber[1] !== 'on the game fiber') p.push(`the first frame point: ${fiber ? fiber[1] : 'no line'}`);
+  const stacks = [...res.output.matchAll(/^\[scripts\] (\S+): first (\S+) call: (\d+) KiB of host stack left$/gm)].map((m) => `${m[1]} ${m[2]} ${m[3]} KiB`);
+  console.log(`      ${changes.length} scene changes (${changes.map((m) => `${m[2]}->${m[3]}`).join(', ')}); frames/copies ${ratio?.toFixed(3) ?? '-'}; ` +
+    `first frame point ${fiber ? `${fiber[2]} KiB of host stack` : '-'}; first calls: ${stacks.join(', ') || 'none'}`);
   return [p, res];
 });
 

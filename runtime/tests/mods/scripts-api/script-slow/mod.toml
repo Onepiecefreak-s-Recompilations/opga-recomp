@@ -1,0 +1,12 @@
+[mod]
+id = "script-slow"
+name = "Script: slow"
+version = "1.0.0"
+api = "1"
+description = "The script API core (phase 3 step 5): one frame call busy-loops past the 100 ms per-call limit."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

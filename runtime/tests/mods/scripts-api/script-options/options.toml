@@ -1,0 +1,23 @@
+# script-options (docs/mod-system-phase3.md step 5): read through opga.options.get.
+
+[[option]]
+key = "fast"
+type = "bool"
+label = "Fast"
+description = "A bool the check turns on through F10 > Mods."
+default = false
+
+[[option]]
+key = "level"
+type = "int"
+label = "Level"
+min = 1
+max = 9
+default = 3
+
+[[option]]
+key = "mode"
+type = "choice"
+label = "Mode"
+choices = [{ value = "easy", label = "Easy" }, { value = "hard", label = "Hard" }]
+default = "easy"

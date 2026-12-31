@@ -4,10 +4,11 @@
 // docs/mod-system-phase1.md step 2). main.cpp calls mods::Boot once, after the configuration is loaded and before
 // SystemBridge::Initialize and TranslatedFunctionRegistry::Finalize: the integrated fixes take their sites (the Hook
 // Hub's runtime tier), the hook point groups bind theirs, the user mods are discovered and resolved (mods/loader.h),
-// the bundled mods that are on subscribe, every user mod that is on gets a Tier::User owner (its id) in load order,
-// the hub freezes, then the site layer. The options.toml of the user mods that are on go into the live option store with
-// their Config.toml values (mods/options.h, phase 3 step 6). Then the set cache and Logs/mods-report.md are written
-// (mods/report.h) and a short summary goes to stderr.
+// the bundled mods that are on subscribe, every user mod that is on gets a Tier::User owner (its id) in load order, the
+// options.toml of the user mods that are on go into the live option store with their Config.toml values (mods/options.h,
+// phase 3 step 6; before the scripts since step 5, so an entry chunk can read them), the script VMs load and the script
+// API arms the frame point (mods/script_api.h), the hub freezes, then the site layer. Then the set cache and
+// Logs/mods-report.md are written (mods/report.h) and a short summary goes to stderr.
 //
 // mods::BootReport() keeps the result for the Mods page and phase 1 steps 3 and 4: the user mods that are on in load
 // order with their folders (Ordered()), every discovered mod with its state and reason (plan.mods), the set hash and

@@ -315,6 +315,7 @@ add_executable(opga_mod_points_tests
     "${MKW_TEST_RUNTIME_DIR}/src/mods/bundled/registry.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/hook_hub.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/script_bindings.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
     "${MKW_MEMORY_TEST_MAPPING_SOURCE}")
@@ -329,6 +330,43 @@ if(WIN32)
 endif()
 add_test(NAME opga_mod_points_tests COMMAND opga_mod_points_tests)
 target_link_libraries(opga_mod_points_tests PRIVATE Threads::Threads)
+
+# The script API core (runtime/src/mods/script_api.cpp, mods/script_bindings.h; docs/mod-system-phase3.md step 5) on the
+# test hub of opga_mod_points_tests (tests/mod_points_harness.h) and temporary mods: every hook kind from Luau with a
+# C++ subscriber in tier order, provider vanilla() and overrides, list edits, writable and read-only fields, the scene
+# bindings, opga.api, the pass-through after an error, the per-frame budget, opga.mem, opga.options, the action queue,
+# the game fiber check and the host stack reserve.
+add_executable(opga_script_api_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/script_api_tests.cpp"
+    ${MKW_MOD_POINT_SOURCES}
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/bundled/model-outline.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/bundled/registry.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/hook_hub.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/script_bindings.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/script_api.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/script_host.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/options.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/loader.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/report.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/file_layers.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/manifest.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/version.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
+    "${MKW_MEMORY_TEST_MAPPING_SOURCE}")
+target_include_directories(opga_script_api_tests PRIVATE
+    "${MKW_TEST_RUNTIME_DIR}/include"
+    "${MKW_TEST_RUNTIME_DIR}/src"
+    "${MKW_TEST_RUNTIME_DIR}/tests")
+target_include_directories(opga_script_api_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_script_api_tests PRIVATE cxx_std_20)
+target_link_libraries(opga_script_api_tests PRIVATE opga::luau Threads::Threads)
+if(WIN32)
+    target_link_libraries(opga_script_api_tests PRIVATE shell32 ole32 dbghelp advapi32)
+endif()
+add_test(NAME opga_script_api_tests COMMAND opga_script_api_tests)
+set_tests_properties(opga_script_api_tests PROPERTIES TIMEOUT 60)
 
 # Memory card bridge on aurora::card (GCI folder in a temporary directory). aurora's CARD sources are compiled in with
 # the two core units they use (logging, io) instead of linking aurora_core, which carries the renderer.

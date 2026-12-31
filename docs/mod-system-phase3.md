@@ -546,6 +546,188 @@ As built (`runtime/third_party/luau/`, `runtime/cmake/Luau.cmake`, `runtime/incl
     report say "scripts stopped", and the game reaches the title;
   - `script-slow` busy-loops in one `frame` call and is stopped at the 100 ms limit, with the same outcome.
 
+As built (`runtime/include/mods/script_bindings.h`, `src/mods/script_bindings.cpp`, `include/mods/script_api.h`,
+`src/mods/script_api.cpp`, `src/mods/points/scene.{h,cpp}`, `src/mods/boot.cpp`; sites `0x80071DCC` and `0x8007F4BC` in
+`projects/opga/sites.toml`; tests `runtime/tests/script_api_tests.cpp`, `mod_points_tests.cpp` and their shared
+`tests/mod_points_harness.h`; fixtures `runtime/tests/mods/scripts-api`, `scripts-hook`; checks `tools/mods-check.mjs`):
+
+- **The binding layer** (F6), `mods::scripts::bindings`, has no Luau in it, so a group stays testable without the VM.
+  A group registers a `Binding` from its `Bind` function with one helper per kind:
+  - `Register(Event(point, fields))`, `Filter(point, fields)`, `Phased(point, fields)`, `Veto(point, fields)`,
+    `Provider(point, fields)`, `List(point, fields, adder, refusal)`.
+  - The value, result and key types come from the point's C++ types (`TypeFor<T>`: bool, integral or enum, floating,
+    string, `Record`).
+  - Fields: `ReadOnly("name", &Ctx::member)`, `Writable("name", &Ctx::member)` (type- and range-checked writes), and
+    `Computed<Ctx>("name", type, getter)` (read-only; `std::monostate` is nil).
+  - `Record` is a read-only table of named integers (`{ type = 3, sub = 5, arg = 0 }`).
+  - A list's `adder` turns a script value into an entry; without one, `refusal` says why adds are refused (F14).
+  - `Register(binding, thread)` refuses a point of the job or interrupt thread (HookError). A second registration under
+    the same name replaces the first (the groups bind again at every test boot).
+  - `Find(name)` and `All()` are the lookups.
+  - The C++ side of a subscription is `Subscriber` (Event, Filter, Before, After, Veto, Provide with a `vanilla`
+    function, List with a `ListAccess`), which `script_api.cpp` implements.
+
+  Steps 7-10 bind their points the same way: menu lists with `List(...)` and an adder only for `menu.pause` (F14),
+  `battle.damage` with `Phased(...)` and a `Writable("amount", ...)`, `ai.level` and `stage.music` with `Filter(...)`.
+  Actions use `api::QueueAction(vm, name, run)`, which runs at the next frame point; `run` returns false with a reason
+  when the game's state refuses it.
+- **The API** (`mods/script_api.h`; `api::Install` registers it with `Host::RegisterApi` and replaces the step-4 stub
+  of `opga.mem`; `mods::Boot` calls it before the VMs load):
+  - **`opga.log`.** `info` / `warn` / `error` / `debug` write `[mod:<id>] ...`, `[mod:<id>] warning: ...` and
+    `[mod:<id>] error: ...`. `debug` lines are written only with `OPGA_SCRIPTS_DEBUG=1`.
+    - At most 60 lines a second per mod. The rest of that second is dropped and counted in one line
+      (`(N log lines dropped by the limit of 60 a second)`).
+  - **`opga.api.has(name)`** is true for:
+    - every bound point;
+    - the services `log`, `api`, `hook`, `options`, `actions`, `actions.ping` (with or without `opga.`);
+    - `mem` only with `memory_raw`.
+
+    `save`, `input_host` and the other later APIs are false. `opga.api.version` is `"1.0"`, with `.major` 1 and
+    `.minor` 0 (`bindings::kApiMinor`).
+  - **`opga.hook.event / filter / veto / provide / list`** check the point is bound, the kind fits (`filter` also takes
+    a phased point), the entry chunk is running and the hub is not frozen (F7). The subscriber is the mod's
+    `Tier::User` owner.
+    - A phased filter takes a function (its before half) or `{ before = f, after = g }`.
+    - `filter` takes `{ priority = n }`; `provide(point, key, fn, { override = true })`.
+    - Each subscription is a report row: `scene.change (event)`, `test.provider (provider, key 1, override)`.
+    - A bad subscription is the script's error at load, so the VM stops (F5). Examples: an unbound point ("there is no
+      hook point 'battle.damage' for scripts"), another kind ("'x' is a filter point; use opga.hook.filter"), a second
+      provider without override (the hub's HookError), a key of the wrong type, a subscription made later.
+  - **Calls.** The context is a userdata proxy.
+    - A field reads its value.
+    - A write to a writable field is type-checked and stored in the C++ context.
+    - A write to a read-only field, an unknown field, or any use after the call is the script's error.
+    - A filter or after half returning nil keeps the value; another type is an error.
+    - A veto: `false` denies, `true` or nil allows.
+    - A provider gets `vanilla` (callable during its call only).
+      - With a result type, returning nil uses vanilla's result, or is an error if vanilla was not called.
+      - On a stop, the result of a vanilla call that already ran stands; otherwise vanilla runs once.
+    - A list gets `list:ids()`, `contains`, `remove`, `move(id, "start" | "end" | { before = id } | { after = id })` and
+      `add(id, entry, anchor)`.
+      - A refused add returns false with a `[scripts] <id>: <point>: adding '<id>' refused: <why>` line. It is not an
+        error.
+      - The hub reports a missing id or anchor, as for C++.
+  - **`opga.options.get(key)`** is the binding F10 and step 6 asked for: bool to boolean, int to number, choice and
+    string to string, an unknown key or a mod without options to nil. `LoadOptions` now runs before `LoadScripts` in
+    `boot.cpp`, so a top-level read works. As a side effect, the options' report lines come before the scripts' lines
+    in the report.
+  - **`opga.mem.read8/16/32`, `write8/16/32`** check, in order:
+    - `memory_raw` (F8);
+    - the load phase;
+    - a 32-bit integer address;
+    - `Memory::Contains(address, size)`: MEM1, mod RAM, their physical and uncached aliases, and the locked cache.
+
+    An unmapped range is an error (`0x82000000+4 is not mapped guest memory`). Reads are unsigned. Writes take
+    -2^(n-1) to 2^n - 1 (`write8(a, -1)` writes 0xFF).
+  - **`opga.actions.ping(tag)`** is the minimal action. It is queued and logs
+    `[mod:<id>] action ping '<tag>' queued in frame M, ran in frame N` at the next frame point.
+- **The frame point** (A.1). Deviation: the plan named `8025A544`. It is built on `Main::UpdateSoundListener`
+  `8007F4BC`, per the RQ:
+  - it has one caller (`8007F368` in `Main::RunGameLoop` `8007F1C0`);
+  - it runs once per loop pass, also on passes that skip the draws;
+  - it never runs in the disc-error loop `80081188`, whose own frames call `BeginFrame` `8025A544` at `80081200`.
+
+  Further details:
+  - The adapter counts the frame points (`scene::FrameCount()`, from 1), fires `frame` and then runs the game's code
+    (`Sites::Base`).
+  - When any VM runs, `api::Arm` subscribes the runtime owner `runtime:scripts`. That subscriber runs before every
+    script, being the runtime tier. It calls `Host::BeginFrame` (the per-frame budget) and runs the actions queued
+    since the last frame point, in order. A stopped mod's actions are dropped.
+  - Without scripts, nothing subscribes and the site stays on the game's code.
+- **Beyond the plan: a second new site for `scene.change`'s `to`.** In the menu branch, the router `8006D934` starts the
+  next scene itself: its cases call `PrjRoot::StartNextScene` `80071DCC` before they return.
+  - `StartNextScene` takes the message at the ring's read index and clears it (Ghidra `opga`, read-only:
+    `PrjRoot::StartNextScene` and `PrjRoot::OnSceneEnd` `80072730`).
+  - So the first build, which read the ring after the router, saw an empty slot: `(3, 0, 0)` instead of the title
+    `(3, 5, 0)`.
+  - The `80071DCC` adapter records the message taken while the router runs (rootWork +0 still 0). `to` is that
+    message, or else the one at the read index, which `OnSceneEnd`'s own call will take.
+  - `from` is the previous change's `to`, and nil for the first change of a run.
+  - Bound fields:
+    - `scene.change` (event): `from`, `to` (records), `branch`, `result`, `data`;
+    - `scene.result` (phased filter, no result value): `from`, `branch`, `result` (writable), `data`;
+    - `frame` (event): `number`.
+- **The game fiber check** (design 9.7). Every call into a VM first asks the check that `mods::Boot` sets: the host
+  thread that booted the mods, and on it the default guest thread (the scheduler's own context, or no guest thread
+  registered yet).
+  - A call off it is fatal, through the site backend's fatal report: a runtime bug, not the script's.
+  - `opga_script_api_tests` covers this with a failing check and a throwing fatal handler.
+  - The game check logs the first frame point "on the game fiber".
+- **The host stack guard.** Luau allows 200 nested C calls per VM (`LUAI_MAXCCALLS`, hard limit 225). A handler can run
+  guest code through `vanilla()` that reaches another VM, so `api::StackHeadroom` is checked before every call into a
+  VM.
+  - It measures the stack pointer against the stack's lowest address:
+    - Windows: `VirtualQuery`'s `AllocationBase`, which also holds for fiber stacks;
+    - Linux: `pthread_getattr_np`;
+    - macOS: `pthread_get_stackaddr_np` / `pthread_get_stacksize_np`.
+
+    Off Windows, a libco fiber's stack is not the thread's, so the bounds do not match and only Luau's own limit
+    applies.
+  - A call with less than `kStackReserve` = 256 KiB left stops the mod's scripts. The reason reads "... was called with
+    N KiB of host stack left, under the 256 KiB a call into Luau keeps in reserve".
+  - Measured by `opga_script_api_tests` (Release, clang, x86-64 Windows): 688 bytes per nested Luau C call (`pcall` ->
+    `luaD_call` -> `luau_execute`). 225 of them take 151 KiB, under the 192 KiB the test allows (the reserve less
+    64 KiB for the API's C++ frames). A nesting of 400 stops at Luau's "C stack overflow".
+  - In the game, the default guest thread runs on the process's main thread. The first frame point and every first
+    `frame` / `scene.change` call had 1019-1021 KiB of host stack left.
+- **Generated code.** Deviation: the plan expected only the site tables to change. The translate stage was rerun for
+  the two new wrap rows, and as with every wrap row of phase 0, the calls to them now dispatch:
+  - the call at `8007F368` and 42 calls to `80071DCC` became `InvokeDirectCpu`;
+  - both functions left the static dispatch table, and their registrations are marked dispatchable;
+  - three `base_common` shards got new names, and `registration_02` / `_14` / `_15`, `indirect_dispatch`,
+    `shards.cmake` and `sites/*` changed.
+
+  Nothing under `generated/` is committed. check-sites: 288/288, 62 wrap rows, `"thunks":4096`.
+- **Tests.**
+  - `opga_script_api_tests` (new) runs on the test hub, which moved from `mod_points_tests.cpp` into
+    `tests/mod_points_harness.h` so both executables use it. Its site table gained `8007F4BC` and `80071DCC`. It runs
+    on the shipped memory map, with test points of the four kinds scene has not (filter, phased filter with a result,
+    veto, provider, list). It covers:
+    - every kind from Luau together with a C++ subscriber of the bundled tier, in tier, then priority, then load order;
+    - provider `vanilla()`, the override and its report line, a second provider refused, a missing key;
+    - list remove / move / refused add and the hub's line for a missing id;
+    - writable and read-only fields, unknown fields, a kept context, wrong types;
+    - the scene bindings through their adapters;
+    - `opga.api`;
+    - the pass-through of every kind after an error;
+    - the per-frame budget reset by the frame point, and the per-call limit;
+    - `opga.mem` in MEM1 and mod RAM through two windows, its bounds and the capability;
+    - `opga.options.get` at load and after a live `Set`;
+    - the action queue (order, refusal, a stopped mod's action dropped, one queued from a handler waits a frame);
+    - the off-fiber fatal report;
+    - the stack reserve and the per-level measurement.
+  - `opga_mod_points_tests` gains `SceneRingAndFrame`: `to` from the ring and from an in-router start, `from`
+    chained, and `frame` firing before the body, counted.
+- **Fixtures.**
+  - `scripts-api`:
+    - `script-scenes` logs at load, at each `scene.change` and every 120 frames, and queues a ping;
+    - `script-broken` raises in its third `frame` call. Deviation: the plan said its third `scene.change`, but the
+      boot to the title with logos and movie skipped has only one;
+    - `script-slow` busy-loops in frame 30 inside its own `pcall`;
+    - `script-options` has `options.toml` with `fast`, `level` and `mode`.
+  - `scripts-hook`: `script-hook-unknown` subscribes to `battle.damage`.
+- **Checks** (`tools/mods-check.mjs`): headless `scripts-hook` (stopped) and `scripts-api` (all four running, their
+  subscription rows, the top-level log and options lines), and the game case `scripts-api` (in `all` and `game`).
+  - The game case: a fresh card, logos and movie skipped, headless. `OPGA_INPUT_SCRIPT` turns `fast` on through
+    F10 > Mods at 3 s. The run ends at script-scenes' 1200th frame after the title. Results:
+    - the ping queued at load ran in frame 1;
+    - one `scene.change` from `?` to `(3, 5, 0)`, the title, branch 0x40;
+    - script-scenes' frame count against GXCopyDisp 0.947 (logged every 120 frames, so the ends are only 2 s exact);
+    - script-broken stopped at `scripts/main.luau:9: attempt to index nil with 'field'` with its traceback and no fourth
+      call, and its report error and stopped row;
+    - script-slow stopped at `frame ran longer than 100 ms (the per-call limit)`, and its "still running" line never
+      came;
+    - script-scenes and script-options went on logging;
+    - script-options logged `options at load: fast=false level=3 mode=easy missing=nil`, then the page's
+      `[mods.script-options] fast = true`, then `options changed at frame N: fast=true ...`.
+- **Regressions** (P138):
+  - build ok; ctest through `build/all.ps1` 310 passed (309 + `opga_script_api_tests`) plus the 14 aurora `NOT_BUILT`;
+  - check-sites 288/288; m1-gate FINISHED;
+  - mods-check all 44/44 (27 headless with `scripts-hook` and `scripts-api`, 16 game cases with `scripts-api`, the dev
+    UserData untouched);
+  - credits-check 25/25; cli-check 9/9; controls-check 3837/3885 (the 48 failures are all prompt lines);
+  - m3-gate and m10-gate FINISHED.
+
 ### Step 6: options
 
 - `mods/options.h` / `.cpp`: parse `options.toml` (F10), the live store, and `opga.options.get(key)`.

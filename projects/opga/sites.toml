@@ -53,6 +53,18 @@ users     = ["bundled:quick-start"]
 vault     = "entities/boot-and-title"
 
 [[site]]
+address   = 0x80071DCC
+name      = "game.PrjRoot::StartNextScene"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/scene.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "entities/menu-index"
+
+[[site]]
 address   = 0x8007BB60
 name      = "game.MemoryCard::UpdateFlow"
 kind      = "wrap"
@@ -75,6 +87,18 @@ effects   = "full"
 thread    = "game"
 users     = ["bundled:adventure-autosave", "bundled:quick-start"]
 vault     = "entities/main-dol-layout"
+
+[[site]]
+address   = 0x8007F4BC
+name      = "game.Main::UpdateSoundListener"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/scene.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "entities/menu-framework"
 
 [[site]]
 address   = 0x80092F88
