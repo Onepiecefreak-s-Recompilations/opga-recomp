@@ -365,7 +365,7 @@ schemas in `runtime/src/mods/schemas/`; header `runtime/include/mods/tables.h`; 
     `Battle::StartStageBgm` reads it with `FlatRead16` from guest RAM, so a patched cell is what the game plays.
   - `arena.ladder` (`arena.toml`; entities/arena-mode "The opponent", "The ladder", entities/card-collection):
     0x802EFCC0, 10 x 100, row 0 = rank 1. GetArenaEntry 800735EC forms 0x802EF140 at 800735F4, compares the index with
-    100 at 80073618 (`cmpwi r3,0x64`), `mulli r0,r3,10` at 80073620, `addi r3,r4,0xB80` at 80073624. Row 0 is
+    100 at 80073614 (`cmpwi r3,0x64`), `mulli r0,r3,10` at 8007361C, `addi r3,r4,0xB80` at 80073620. Row 0 is
     `88 23 3C 0A 0A 0A 0A 0A 0A 26` (Trace, costume 0, support 35, level 60, stats 10, class 1, special 6). The card
     class table 0x802F00A8 follows row 99. Twelve columns: `character` (bits 3-7, id `character`, 0-23), `costume`
     (bits 0-2, 0-4), `support`, `level` (1-100), `hp` ... `itm` (0-20), `card_class` (bits 5-7, 0-5), `special`

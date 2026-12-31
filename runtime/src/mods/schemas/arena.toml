@@ -1,8 +1,8 @@
 # Arena tables (mod system phase 2 step 5; format: runtime/include/mods/tables.h).
 
 # The 100 places of the Arena ladder, row 0 = rank 1. GetArenaEntry 800735EC returns the entry of a rank index.
-# Checked in main.dol: lis r4,0x802F / addi r4,r4,-0xEC0 (0x802EF140) at 800735F4, cmpwi r3,0x64 at 80073618,
-# mulli r0,r3,10 at 80073620, addi r3,r4,0xB80 (0x802EFCC0) at 80073624; row 0 is 88 23 3C 0A 0A 0A 0A 0A 0A 26
+# Checked in main.dol: lis r4,0x802F / addi r4,r4,-0xEC0 (0x802EF140) at 800735F4, cmpwi r3,0x64 at 80073614,
+# mulli r0,r3,10 at 8007361C, addi r3,r4,0xB80 (0x802EFCC0) at 80073620; row 0 is 88 23 3C 0A 0A 0A 0A 0A 0A 26
 # (Trace, costume 0, support 35, level 60, stats 10 x 6, card class 1, The Villainous), and the card class table
 # 0x802F00A8 follows row 99.
 [[schema]]
