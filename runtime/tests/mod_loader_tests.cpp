@@ -734,6 +734,7 @@ void FileLayers() {
     WriteFile(root / "a" / "files" / "oga2.apf" / "chara" / "x.bin", "entry");
     WriteFile(root / "a" / "files" / "sys" / "main.dol", "dol");
     WriteFile(root / "a" / "files" / "opening.bnr" / "y.bin", "y");
+    WriteFile(root / "a" / "files" / "oga_bgm.afs" / "0001.adx", "adx");
     // Mod b: over mod a's file, a file where mod a made a folder, a whole archive, an archive folder of no disc file.
     WriteFile(root / "b" / "files" / "movie" / "oga2op.sfd", "b-movie");
     WriteFile(root / "b" / "files" / "new", "b-file");
@@ -759,8 +760,11 @@ void FileLayers() {
     Check(!plan.files.empty() && plan.files.front().layer == 0 && plan.files.back().layer == 1 &&
               plan.files.front().size == 7,
           "file layers: registered in load order with sizes");
-    Check(LayerReportHas(plan, mods::ReportLine::Level::Note, "a", "files/oga2.apf/: archive entry edits come in phase 2"),
-          "file layers: an archive folder is phase 2");
+    Check(plan.archiveFolders.size() == 1 && plan.archiveFolders[0].dvdPath == "/oga2.apf" &&
+              plan.archiveFolders[0].layer == 0 && plan.archiveFolders[0].directory == root / "a" / "files" / "oga2.apf",
+          "file layers: files/oga2.apf/ is an archive folder for the composer (phase 2 step 1)");
+    Check(LayerReportHas(plan, mods::ReportLine::Level::Note, "a", "files/oga_bgm.afs/: AFS entry edits come in phase 2 step 2"),
+          "file layers: an AFS folder is phase 2 step 2");
     Check(LayerReportHas(plan, mods::ReportLine::Level::Error, "a", "files/sys/: /sys/ holds the disc's system files") &&
               LayerReportHas(plan, mods::ReportLine::Level::Error, "b", "files/Sys: /sys/"),
           "file layers: sys/ is refused, folder or file, any case");

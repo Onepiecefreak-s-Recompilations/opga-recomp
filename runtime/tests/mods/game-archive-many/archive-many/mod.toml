@@ -1,0 +1,6 @@
+[mod]
+id = "archive-many"
+name = "Archive many"
+version = "1.0.0"
+api = "1"
+description = "Game check: 2,000 small files under files/oga2.apf/zz_mods_check/, which tools/mods-check.mjs writes, are added to oga2.apf (the boot headroom of design 6.2)."

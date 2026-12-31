@@ -1,0 +1,94 @@
+#pragma once
+
+// The composed oga2.apf (mod system phase 2 step 1, docs/mod-system-phase2.md E1-E5; vault references/fsm "Writing a
+// node table", "Boot headroom"). ComposeApf takes the archive the DVD layer would serve (the disc's oga2.apf, or the
+// whole-file replacement of a mod), and the files/oga2.apf/ folders of the mods that are on, in load order, and returns
+// a range map (mods/composed_file.h):
+//
+//   [0, data)                         header + stored node table, from Cache/mods/<set-hash>/oga2.apf.head
+//   [data, data + vanilla data)       the archive's data area as it is (so every vanilla block number stays valid)
+//   [data + block * align, + size)    each replaced or added entry, from the mod's file, in blocks after the vanilla data
+//
+// Mod paths (E2): files/oga2.apf/<path inside the archive>, matched without case like the game's lookup 80252DD4. An
+// existing path replaces that entry (its node's block and size are rewritten); a new path adds a file node, with its
+// directories created as needed (new names are written upper case, as on the disc). Later mods win (E3): every mod
+// file gets one ArchiveEntry row (over the disc's entry, an earlier mod's, or new), so a path two mods serve has two.
+// Skipped with a warning: a file where the archive has a folder, a folder where it has a file (a .nxd folder gets a
+// note: slot edits are step 4).
+//
+// Limits (E5) refuse the whole composition with an error, and the archive is served as it is: a path longer than 63
+// characters or with a character outside printable ASCII, two files of one mod that name one entry, a file of 4 GiB or
+// more, a composed archive of 2 GiB or more (the lookup returns offsets as an int), more than 3,762 files in all (the
+// 1,362 of the disc plus 2,400: each file costs 0x4C bytes of heap 1 for the life of the game, and the replay of the
+// boot fails at 2,481 added), and a walk deeper than 300 levels (each level is a 0x90-byte frame on the 64 KiB boot
+// stack). Every composed table is read back with the ports of the walk 802520C0 and the lookup 80252DD4 before it is
+// served.
+//
+// The cache (E4): the head is written once per set to <cacheDirectory>/oga2.apf.head with oga2.apf.stamp beside it (the
+// writer version, the base archive's size and time, the head's size and FNV-1a 64). A start that finds both matching
+// the head it built reuses the file; anything else (a missing part, another writer version, another disc, other mod
+// files) writes them again. Without a cache folder, or when it cannot be written, the head is served from memory.
+
+#include "mods/composed_file.h"
+#include "mods/fsm_writer.h"
+#include "mods/report.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace mods {
+
+inline constexpr const char* kApfName = "oga2.apf";
+inline constexpr const char* kApfHeadFile = "oga2.apf.head";
+inline constexpr const char* kApfStampFile = "oga2.apf.stamp";
+inline constexpr uint32_t kApfWriterVersion = 1;
+
+struct ApfLimits {
+    size_t maxPathLength = 63;
+    size_t maxFiles = 1362 + 2400;
+    int maxWalkDepth = 300;
+    uint64_t maxSize = 0x7FFFFFFFull;
+};
+
+struct ApfSource {
+    std::string id;                   // the mod's id
+    std::filesystem::path directory;  // <mod>/files/oga2.apf
+};
+
+struct ApfComposeInput {
+    std::string name = kApfName;            // the archive's file name, for the log and the report
+    std::filesystem::path base;             // the host file of the archive the DVD layer serves
+    std::string baseOwner = "vanilla";      // "vanilla", or the id of the mod whose whole file `base` is
+    std::vector<ApfSource> sources;         // load order
+    std::filesystem::path cacheDirectory;   // Cache/mods/<set-hash>; empty: the head stays in memory
+    ApfLimits limits;
+};
+
+struct ApfComposeResult {
+    enum class Head { None, Written, Reused, Memory };
+    std::shared_ptr<ComposedFile> file;  // null: no mod file to serve, or refused
+    std::vector<ArchiveEntry> entries;   // one per mod file served, by path, then load order
+    std::vector<ReportLine> report;
+    bool refused = false;
+    Head head = Head::None;
+    uint32_t replaced = 0;     // entries whose final data comes from a mod
+    uint32_t added = 0;
+    uint32_t files = 0;        // in the composed table
+    uint32_t directories = 0;
+    uint64_t baseDataStart = 0;
+    uint64_t dataStart = 0;    // the composed data area
+    int walkDepth = 0;
+};
+
+ApfComposeResult ComposeApf(const ApfComposeInput& input);
+
+// The E5 problems of a written table read back with the walk port: list size against the header's file count, path
+// length and characters, duplicates, walk depth, file count. Empty when the table is good.
+std::vector<std::string> ApfTableProblems(const fsm::WalkResult& walk, uint32_t headerFiles, const ApfLimits& limits);
+
+const char* ApfHeadName(ApfComposeResult::Head head);
+
+}  // namespace mods

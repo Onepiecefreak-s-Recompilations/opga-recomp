@@ -98,6 +98,13 @@ void RecordFileOverrides(std::vector<FileOverride> overrides, std::vector<Report
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
 
+void RecordArchiveEntries(std::vector<ArchiveEntry> entries, std::vector<ReportLine> lines) {
+    BootResult& result = BootState();
+    result.archiveEntries = std::move(entries);
+    AddBootLines(result, std::move(lines));
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
 void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLine> lines) {
     BootResult& result = BootState();
     result.textureLayers = std::move(layers);

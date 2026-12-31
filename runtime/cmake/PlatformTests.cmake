@@ -122,6 +122,21 @@ target_include_directories(opga_mod_loader_tests SYSTEM PRIVATE "${MKW_TEST_RUNT
 target_compile_features(opga_mod_loader_tests PRIVATE cxx_std_20)
 add_test(NAME opga_mod_loader_tests COMMAND opga_mod_loader_tests)
 
+# The FSM node table writer, the range map and the composed oga2.apf (runtime/src/mods/{fsm_writer,composed_file,
+# archive_compose}.cpp, docs/mod-system-phase2.md step 1). The disc checks read the workspace's extracted disc
+# (data/extract/files/oga2.apf, or OPGA_TEST_DISC_APF) and are skipped without it.
+get_filename_component(MKW_TEST_DISC_APF "${MKW_TEST_RUNTIME_DIR}/../../../data/extract/files/oga2.apf" ABSOLUTE)
+add_executable(opga_fsm_writer_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/fsm_writer_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/fsm_writer.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/composed_file.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/archive_compose.cpp")
+target_include_directories(opga_fsm_writer_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+target_compile_definitions(opga_fsm_writer_tests PRIVATE "OPGA_TEST_DISC_APF=\"${MKW_TEST_DISC_APF}\"")
+target_compile_features(opga_fsm_writer_tests PRIVATE cxx_std_20)
+add_test(NAME opga_fsm_writer_tests COMMAND opga_fsm_writer_tests)
+set_tests_properties(opga_fsm_writer_tests PROPERTIES TIMEOUT 120)
+
 if(MKW_PLATFORM_MACOS)
     set(MKW_MEMORY_TEST_MAPPING_SOURCE "${MKW_TEST_RUNTIME_DIR}/src/guest_flat_memory_macos.cpp")
 else()

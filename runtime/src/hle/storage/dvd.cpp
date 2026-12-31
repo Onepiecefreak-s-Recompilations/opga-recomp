@@ -6,7 +6,9 @@
 #include "hle/dvd_contract.h"
 #include "hle/runtime_parse_helpers.h"
 #include "memory.h"
+#include "mods/archive_compose.h"
 #include "mods/boot.h"
+#include "mods/composed_file.h"
 #include "mods/file_layers.h"
 
 // Defined in hle/gx/gx_objects.cpp. DVD reads are DMA-class writes to guest
@@ -81,6 +83,9 @@ struct DVDFileEntry {
     bool isDirectory = false;
     bool hasDiscOffset = false;  // Set while the FST is built; every published file has one
     int32_t modLayer = -1;       // the user mod (index into g_modLayerIds) whose files/ serves it; -1 the disc
+    // A composed archive (mod system phase 2, mods/composed_file.h): the reads come from its range map, not hostPath
+    // (which stays the archive it was composed from, for messages). Null for every plain file.
+    std::shared_ptr<const mods::ComposedFile> composed;
 };
 
 // Global State
@@ -405,8 +410,27 @@ static bool ReadDisc(uint64_t offset, uint32_t length, std::vector<uint8_t>& out
             const DVDFileEntry& entry = g_fileEntries[static_cast<size_t>(segment.entryIndex)];
             // The file the read starts in is the one the game reads; a tail rounded past its end is not a read of the next.
             if (!g_entryModLayer.empty() && cursor == 0) NoteModFileRead(static_cast<size_t>(segment.entryIndex));
-            std::vector<uint8_t> piece;
             const OpgaHitch::Scope hitch{OpgaHitch::Cost::DiscRead};
+            if (entry.composed) {
+                if (cursor == 0) {
+                    if (const mods::ComposedRange* range = entry.composed->TakeFirstModRead(segment.fileOffset)) {
+                        std::fprintf(stderr, "[mods] %s:%s from %s\n", entry.composed->name.c_str(), range->label.c_str(),
+                                     entry.composed->mods[static_cast<size_t>(range->mod)].c_str());
+                    }
+                }
+                mods::ComposedReadError composedError;
+                if (!entry.composed->Read(segment.fileOffset, segment.length, staged.data() + cursor, composedError)) {
+                    error = {composedError.source + " (a range of the composed " + entry.composed->name + ": " +
+                                 composedError.reason + ")",
+                             composedError.offset, static_cast<uint32_t>(composedError.length),
+                             "a composed range could not be read"};
+                    return false;
+                }
+                OpgaTraceDvdRead(entry.dvdPath.c_str(), segment.fileOffset, segment.length);
+                cursor += segment.length;
+                continue;
+            }
+            std::vector<uint8_t> piece;
             DvdReadContract::HostReadFailure failure;
             if (!DvdReadContract::ReadExact(entry.hostPath, segment.fileOffset, segment.length, piece, failure)) {
                 error = {HostPathText(entry.hostPath), segment.fileOffset, segment.length,
@@ -516,9 +540,69 @@ static void ScanDirectory(const fs::path& root, const std::string& virtualPrefix
     WalkDirectory(root, registerEntry);
 }
 
+// The composed archives (mod system phase 2 step 1, mods/archive_compose.h): every files/oga2.apf/ folder of the mods
+// that are on is composed over the archive the disc layer serves now (the disc's, or a mod's whole file), and that
+// entry becomes a range map with the composed size. A folder of a mod earlier in the load order than a mod that
+// replaces the whole archive is not applied (warning). The entries and the composer's lines go to the report
+// (mods::RecordArchiveEntries). Nothing runs without such a folder.
+static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
+                               const std::vector<mods::FileLayerSource>& sources) {
+    if (folders.empty()) {
+        return;
+    }
+    std::map<std::string, std::vector<const mods::ArchiveFolder*>> byArchive;
+    for (const mods::ArchiveFolder& folder : folders) byArchive[NormalizePath(folder.dvdPath)].push_back(&folder);
+    std::vector<mods::ArchiveEntry> entries;
+    std::vector<mods::ReportLine> lines;
+    for (const auto& [key, list] : byArchive) {
+        const auto mapped = g_pathToEntry.find(key);
+        if (mapped == g_pathToEntry.end() || mapped->second < 0 ||
+            mapped->second >= static_cast<int32_t>(g_fileEntries.size())) {
+            continue;
+        }
+        DVDFileEntry& entry = g_fileEntries[static_cast<size_t>(mapped->second)];
+        mods::ApfComposeInput input;
+        input.name = fs::path(entry.dvdPath).filename().string();
+        input.base = entry.hostPath;
+        input.baseOwner = entry.modLayer < 0 ? std::string("vanilla") : sources[static_cast<size_t>(entry.modLayer)].id;
+        input.cacheDirectory = mods::BootReport().setDirectory;
+        for (const mods::ArchiveFolder* folder : list) {
+            if (static_cast<int32_t>(folder->layer) < entry.modLayer) {
+                lines.push_back({mods::ReportLine::Level::Warning, sources[folder->layer].id,
+                                 "files/" + input.name + "/ is not applied: mod '" + input.baseOwner +
+                                     "', later in the load order, replaces the whole " + input.name});
+                continue;
+            }
+            input.sources.push_back({sources[folder->layer].id, folder->directory});
+        }
+        if (input.sources.empty()) {
+            continue;
+        }
+        mods::ApfComposeResult result = mods::ComposeApf(input);
+        for (mods::ReportLine& line : result.report) lines.push_back(std::move(line));
+        for (mods::ArchiveEntry& archiveEntry : result.entries) entries.push_back(std::move(archiveEntry));
+        if (!result.file) {
+            RT_LOG(RT_TAG_DVD) << input.name << ": " << (result.refused ? "not composed (see the mods report)"
+                                                                         : "no mod file to compose")
+                               << "; served as it is" << std::endl;
+            continue;
+        }
+        entry.size = static_cast<uint32_t>(result.file->size);
+        entry.composed = result.file;
+        RT_LOG(RT_TAG_DVD) << input.name << " composed from the files/" << input.name << "/ of " << input.sources.size()
+                           << " mod(s): " << result.replaced << " replaced, " << result.added << " added, "
+                           << result.files << " files, " << result.directories << " directories, data area 0x"
+                           << std::hex << std::uppercase << result.dataStart << " (was 0x" << result.baseDataStart
+                           << ")" << std::dec << std::nouppercase << ", " << result.file->size << " bytes, walk depth "
+                           << result.walkDepth << ", head " << mods::ApfHeadName(result.head) << std::endl;
+    }
+    mods::RecordArchiveEntries(std::move(entries), std::move(lines));
+}
+
 // The user mods' files/ layers (mod system phase 1 step 3, mods/file_layers.h), registered after the disc's files/
 // and sys/ scans in load order, so a later mod's file replaces an earlier one's and the disc's. The overrides and the
 // walk's report lines go to Logs/mods-report.md (mods::RecordFileOverrides). Nothing runs without an enabled user mod.
+// Then the composed archives (ComposeModArchives).
 static void ScanModFileLayers() {
     const std::vector<const mods::PlannedMod*> ordered = mods::BootReport().Ordered();
     if (ordered.empty()) {
@@ -544,6 +628,7 @@ static void ScanModFileLayers() {
     RT_LOG(RT_TAG_DVD) << "user mods: " << plan.files.size() << " file(s) from the files/ of " << sources.size()
                        << " enabled mod(s)" << std::endl;
     mods::RecordFileOverrides(std::move(plan.overrides), std::move(plan.report));
+    ComposeModArchives(plan.archiveFolders, sources);
 }
 
 [[noreturn]] static void FailRuntimeFst(const std::string& reason) {
@@ -641,6 +726,15 @@ static void BuildAndPublishRuntimeFst() {
         registrations.push_back({entry.hostPath, entry.dvdPath, entry.size, entry.discOffset});
     }
 
+    // The composed archives (phase 2), carried over to the published entries by path.
+    std::map<std::string, std::shared_ptr<const mods::ComposedFile>> composedByPath;
+    for (const auto& [key, index] : g_pathToEntry) {
+        if (index >= 0 && index < static_cast<int32_t>(g_fileEntries.size()) &&
+            g_fileEntries[static_cast<size_t>(index)].composed) {
+            composedByPath[key] = g_fileEntries[static_cast<size_t>(index)].composed;
+        }
+    }
+
     // The user mod layer of each disc path's last registration, carried over to the published entries.
     std::map<std::string, int32_t> modLayerByPath;
     if (!g_modLayerIds.empty()) {
@@ -667,6 +761,13 @@ static void BuildAndPublishRuntimeFst() {
     }
     g_fileEntries = std::move(indexedEntries);
     g_pathToEntry = std::move(image.pathToEntry);
+    for (const auto& [key, composed] : composedByPath) {
+        const auto published = g_pathToEntry.find(key);
+        if (published != g_pathToEntry.end() && published->second >= 0 &&
+            published->second < static_cast<int32_t>(g_fileEntries.size())) {
+            g_fileEntries[static_cast<size_t>(published->second)].composed = composed;
+        }
+    }
     if (!modLayerByPath.empty()) {
         g_entryModLogged = std::make_unique<std::atomic<bool>[]>(g_fileEntries.size());
         std::vector<int32_t> entryLayers(g_fileEntries.size(), -1);

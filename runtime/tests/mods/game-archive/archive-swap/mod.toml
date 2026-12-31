@@ -1,0 +1,6 @@
+[mod]
+id = "archive-swap"
+name = "Archive swap"
+version = "1.0.0"
+api = "1"
+description = "Game check: files/oga2.apf/MEMORYCARD/Memorycard_Eng.pac, which tools/mods-check.mjs writes as the disc's memorycard/memorycard_eng.pac with 0x800 marker bytes after it, replaces that archive entry."

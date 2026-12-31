@@ -24,6 +24,8 @@ their manifests. The check adds the payload to its temporary copy, so no large o
 | --- | --- | --- | --- |
 | `game-files` | `movie-swap` | `files/movie/oga2op.sfd`, a hard link to the disc's `movie/e3demo.sfd` | `[mods] /movie/oga2op.sfd from movie-swap` in the log, the file over the disc's in the report |
 | `game-textures` | `logo-paint` | `textures/tex1_256x128_3bfcee483ef6be60_5.png`, solid magenta 256x128 | the title screen logo drawn magenta |
+| `game-archive` | `archive-swap` | `files/oga2.apf/MEMORYCARD/Memorycard_Eng.pac`: the disc's `memorycard/memorycard_eng.pac` (6,417 bytes at 0xD0BF000 of `oga2.apf`) and 0x800 bytes of 0xA5 | `[mods] oga2.apf:/memorycard/memorycard_eng.pac from archive-swap`, the entry read from block 0x31741 of the composed archive, the title (phase 2 step 1) |
+| `game-archive-many` | `archive-many` | 2,000 files of 16 bytes, `files/oga2.apf/zz_mods_check/f0000.bin` to `f1999.bin` | `oga2.apf` composed with 3,362 files, and the title still reached |
 
 One case is for the Mods page run of `node tools/mods-check.mjs page` (phase 1 step 4), together with
 `bad-manifest` for a row in error:

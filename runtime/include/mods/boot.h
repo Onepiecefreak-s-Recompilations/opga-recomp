@@ -35,7 +35,8 @@ struct BootOptions {
 
 void Boot(const BootOptions& options);
 
-// The result of Boot (an empty result before it). Changed only by RecordFileOverrides and RecordTextureLayers.
+// The result of Boot (an empty result before it). Changed only by RecordFileOverrides, RecordArchiveEntries and
+// RecordTextureLayers.
 const BootResult& BootReport();
 
 // Phase 1 step 3, called once each by a game run: the files the mods' files/ folders serve (hle/storage/dvd.cpp
@@ -43,6 +44,9 @@ const BootResult& BootReport();
 // the report lines of their walk. Each rewrites Logs/mods-report.md and prints the lines that are not notes to stderr
 // as the boot summary does.
 void RecordFileOverrides(std::vector<FileOverride> overrides, std::vector<ReportLine> lines = {});
+// Phase 2: the entries the composed archives serve from mod files (hle/storage/dvd.cpp DVDInit,
+// mods/archive_compose.h), with the composer's report lines; rewrites Logs/mods-report.md like the two above.
+void RecordArchiveEntries(std::vector<ArchiveEntry> entries, std::vector<ReportLine> lines = {});
 void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLine> lines = {});
 
 }  // namespace mods

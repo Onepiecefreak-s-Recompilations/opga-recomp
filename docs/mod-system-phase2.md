@@ -93,6 +93,36 @@ one commit. Each step is a ledger point verified by opga-verifier. Game runs use
     +2,000 booted);
   - with the mods off, the vanilla file is served (no range map).
 
+As built (`runtime/src/mods/fsm_writer.cpp`, `composed_file.cpp`, `archive_compose.cpp`, `file_layers.cpp`,
+`hle/storage/dvd.cpp`; headers in `runtime/include/mods/`):
+- `fsm_writer` reads the header and the node table (methods 0 and 3), builds the tree from the table order (a
+  directory owns the nodes up to its next sibling), and writes a table and a stored head in the header's byte order,
+  with u16 or u32 name offsets and key words, so step 3's packs can use it. `GameWalk` / `GameFind` port `802520C0` /
+  `80252DD4`; node starts are computed in table order, since the walk visits later siblings first.
+- `ComposedFile` ranges come from the vanilla file, a mod file, a cache file, or memory (when the cache cannot be
+  written). `dvd.cpp` keeps a `composed` pointer per entry (carried through `BuildAndPublishRuntimeFst` by path); a
+  read segment of such an entry is served by the range map, and its first read in a mod range logs
+  `[mods] oga2.apf:/<path> from <id>` (the lower-case path the game looks up). The composed `oga2.apf` no longer fits
+  its disc slot and moves past the disc end. Without a `files/oga2.apf/` folder nothing is composed and the read path
+  tests one null pointer per segment.
+- `PlanFileLayers` lists `files/<name>.apf/` folders over an archive file in `archiveFolders` (no note); AFS folders keep
+  a note (step 2). `ComposeModArchives` (`DVDInit`) composes over the archive the layer serves: the disc's, or a mod's
+  whole `oga2.apf`; a folder of a mod earlier than that whole file is not applied (warning).
+- Structural conflicts are skipped with a warning (a file where the archive has a folder, a folder where it has a
+  file); a folder over a `.nxd` gets a note (step 4). E5 refuses the whole composition with an error and serves the
+  archive as it is: a path over 63 characters or outside printable ASCII, two files of one mod naming one entry, a
+  file of 4 GiB, a composed archive of 2 GiB, more than 3,762 files (1,362 + 2,400, a margin of 81 below the replay's
+  2,481), a walk deeper than 300. The written table is read back with the walk and the lookup before it is served.
+- The cache is `Cache/mods/<set-hash>/oga2.apf.head` and `oga2.apf.stamp` (writer version, base size and time, head size
+  and FNV-1a 64); the head is rebuilt in memory at every start and the file is rewritten only when the stamp or the
+  bytes differ. The report has an "Archive entries" section (archive, path, mod, what it replaces).
+- `--mods-check` starts no DVD layer, so it does not compose `oga2.apf` and does not see E5 errors.
+- Game check: `archive-swap` replaces `memorycard/memorycard_eng.pac` (read by `Memorycard_Init` `8007C488` at every boot,
+  its banner and icon only copied into the save buffer) with the vanilla pack plus 0x800 marker bytes, since no pack
+  the boot reads has a twin of the same type. The trace shows the stored table read (`off=0x800 len=0xB000`) and the
+  entry at block 0x31741 (`off=0x18BAC000 len=0x2111`); the title is the read of `buff/top_main.pac` at its moved
+  offset. `archive-many` adds 2,000 files (3,362 in all, data area 0x19000) and reaches the title.
+
 ### Step 2: composed AFS
 
 - `runtime/src/mods/afs_writer.*`: read the AFS header and name table, and write a new header with back-to-back

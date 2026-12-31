@@ -263,6 +263,20 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    out << "\n## Archive entries\n\n";
+    if (result.archiveEntries.empty()) {
+        out << "None.\n";
+    } else {
+        out << "| Archive | Path | Mod | Replaces |\n| --- | --- | --- | --- |\n";
+        for (const ArchiveEntry& entry : result.archiveEntries) {
+            const std::string over = entry.over.empty()          ? "nothing (a new entry)"
+                                     : entry.over == "vanilla"   ? "the archive's entry"
+                                                                 : ReportCode(entry.over);
+            out << "| " << ReportCode(entry.archive) << " | " << ReportCode(entry.path) << " | " << ReportCode(entry.mod)
+                << " | " << over << " |\n";
+        }
+    }
+
     out << "\n## Texture layers\n\n";
     if (result.textureLayers.empty()) {
         out << "None.\n";

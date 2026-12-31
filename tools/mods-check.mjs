@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md).
+// Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 step 1,
+// docs/mod-system-phase2.md).
 //
 //   node tools/mods-check.mjs [all | game | page] [exe]      (default build/native/opga-recomp.exe)
 //
@@ -28,6 +29,20 @@
 //     window (not headless) is captured with tools/capture-window.ps1 at 3, 5, 7 and 9 s after the title starts; with
 //     the mod on, a good share of the logo area (upper centre) must be magenta, with it off almost none. The pixel
 //     counts are printed. Screenshots: build/logs/mods-check/<case>_<second>.png.
+//   - archive (phase 2 step 1): runtime/tests/mods/game-archive (archive-swap) gets
+//     files/oga2.apf/MEMORYCARD/Memorycard_Eng.pac: the disc's memorycard/memorycard_eng.pac (its bytes at 0xD0BF000 of
+//     oga2.apf, 6,417; Memorycard_Init 8007C488 reads it at every boot and only copies its banner and icon into the save
+//     buffer, and nothing is saved here) with 0x800 bytes of 0xA5 after it, in other case than the archive's. With the
+//     mod on, oga2.apf must be composed ("[dvd] oga2.apf composed ... 1 replaced, 0 added"), the game must read the stored
+//     table (/oga2.apf off=0x800 len=0xB000) and the entry from the mod's range at block 0x31741 (off=0x18BAC000
+//     len=0x2111), log "[mods] oga2.apf:/memorycard/memorycard_eng.pac from archive-swap" once, list the entry in the
+//     report, write Cache/mods/<hash>/oga2.apf.head and .stamp, and reach the title: the read of buff/top_main.pac
+//     (KSTopMenu, vault entities/top-menu) at its vanilla offset 0x34A1800 moved by the new data area. A second start
+//     reuses the cached head. With the mod off there is no range map: no composed line, the method 3 table read
+//     (off=0x800 len=0x5000), the entry at 0xD0BF000 and the title pack at 0x34A1800.
+//   - archive-many: runtime/tests/mods/game-archive-many (archive-many) gets 2,000 files of 16 bytes under
+//     files/oga2.apf/zz_mods_check/; oga2.apf must be composed with 3,362 files and the game must reach the title
+//     (the boot headroom of design 6.2: each file costs 0x4C bytes of heap 1).
 //
 // `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
 // runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
@@ -325,7 +340,8 @@ function snapshot(dir) {
 let liveGame = null;
 process.on('exit', () => { if (liveGame && liveGame.exitCode === null) liveGame.kill(); });
 
-// One game run: ends `afterMs` after `until` shows in the output (and after the captures, if any), or at GAME_KILL_MS.
+// One game run: ends `afterMs` after `until` (a RegExp, or a function of the output so far) shows in the output (and
+// after the captures, if any), or at GAME_KILL_MS.
 function runGame(userData, { headless, until, afterMs = 1500, shots = null, input = null }) {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -341,7 +357,7 @@ function runGame(userData, { headless, until, afterMs = 1500, shots = null, inpu
     const timer = setTimeout(stop, GAME_KILL_MS);
     const read = (b) => {
       out += b;
-      if (seen || !until.test(out)) return;
+      if (seen || !(typeof until === 'function' ? until(out) : until.test(out))) return;
       seen = true;
       if (!shots) { setTimeout(stop, afterMs); return; }
       fs.mkdirSync(SHOTS, { recursive: true });
@@ -371,7 +387,8 @@ function runGame(userData, { headless, until, afterMs = 1500, shots = null, inpu
 async function runGameTwice(userData, options) {
   const first = await runGame(userData, options);
   if (first.seen) return first;
-  console.log(`      did not reach ${options.until} in ${first.seconds.toFixed(1)} s; once more`);
+  const point = typeof options.until === 'function' ? options.until.description ?? 'its point' : options.until;
+  console.log(`      did not reach ${point} in ${first.seconds.toFixed(1)} s; once more`);
   return runGame(userData, options);
 }
 
@@ -521,6 +538,108 @@ gameTest('textures: logo-paint paints the title logo magenta; off: not', async (
   if (!offCounts.length) p.push('mod off: no screenshot');
   for (const c of offCounts) if (c.area > 0.002 * c.areaSize) p.push(`mod off: ${c.area} magenta pixels in the logo area of ${c.file}`);
   return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+
+// ---- composed oga2.apf (phase 2 step 1) ----
+
+const APF = path.join(DISC, 'files', 'oga2.apf');
+const VANILLA_DATA = 0x5800;          // the data area of the disc's oga2.apf
+const TITLE_PACK = 0x34A1800;         // buff/top_main.pac, the title's pack (KSTopMenu 801CF608)
+const MEMORYCARD_PACK = 0xD0BF000;    // memorycard/memorycard_eng.pac, 6,417 bytes, read by Memorycard_Init 8007C488
+const MEMORYCARD_SIZE = 6417;
+const hex = (n) => `0x${n.toString(16).toUpperCase()}`;
+const composedData = (out) => {
+  const m = out.match(/^\[dvd\] oga2\.apf composed .* data area 0x([0-9A-F]+) /m);
+  return m ? parseInt(m[1], 16) : null;
+};
+const archiveRead = (offset, length = null) =>
+  new RegExp(`^\\[opga\\] dvd read #\\d+ /oga2\\.apf off=${hex(offset)} len=${length === null ? '0x[0-9A-F]+' : hex(length)}$`, 'm');
+// The title is reached when the game reads buff/top_main.pac: at its vanilla offset, moved by the composed data area.
+function titleReached(composed) {
+  const until = (out) => {
+    const data = composed ? composedData(out) : VANILLA_DATA;
+    return data !== null && archiveRead(TITLE_PACK - VANILLA_DATA + data).test(out);
+  };
+  until.description = 'the title (the read of buff/top_main.pac)';
+  return until;
+}
+
+gameTest('archive: archive-swap replaces memorycard/memorycard_eng.pac inside oga2.apf; again: the cached head; off: no range map', async () => {
+  const p = [];
+  const { userData, mods } = makeGameRoot('archive', 'game-archive', ['archive-swap'], { skipLogos: true, skipMovie: true });
+  const fd = fs.openSync(APF, 'r');
+  const entry = Buffer.alloc(MEMORYCARD_SIZE);
+  fs.readSync(fd, entry, 0, MEMORYCARD_SIZE, MEMORYCARD_PACK);
+  fs.closeSync(fd);
+  if (entry.toString('latin1', 8, 16) !== 'FSM_v1.2') p.push(`no FSM pack at ${hex(MEMORYCARD_PACK)} of ${APF}`);
+  const marked = Buffer.concat([entry, Buffer.alloc(0x800, 0xA5)]);
+  const target = path.join(mods, 'archive-swap', 'files', 'oga2.apf', 'MEMORYCARD', 'Memorycard_Eng.pac');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, marked);
+  const modLine = /^\[mods\] oga2\.apf:\/memorycard\/memorycard_eng\.pac from archive-swap$/m;
+  const modRead = archiveRead(0xB800 + 0x31741 * 0x800, marked.length);
+
+  const on = await runGameTwice(userData, { headless: true, until: titleReached(true), afterMs: 2000 });
+  gameCommon(on, p);
+  if (!on.seen) p.push('mod on: the title was not reached');
+  const composedLine = on.output.match(/^\[dvd\] oga2\.apf composed .*$/m);
+  if (!composedLine) p.push('mod on: no "[dvd] oga2.apf composed" line');
+  else {
+    if (!/: 1 replaced, 0 added, 1362 files, 56 directories, data area 0xB800 \(was 0x5800\)/.test(composedLine[0])) p.push(`mod on: ${composedLine[0]}`);
+    if (!/head written to the set's cache$/.test(composedLine[0])) p.push('mod on: the head was not written to the cache');
+  }
+  if (!modLine.test(on.output)) p.push('mod on: no "[mods] oga2.apf:/memorycard/memorycard_eng.pac from archive-swap" line');
+  if ((on.output.match(/^\[mods\] oga2\.apf:/gm) ?? []).length !== 1) p.push('mod on: not exactly one [mods] oga2.apf line');
+  if (!archiveRead(0x800, 0xB000).test(on.output)) p.push('mod on: the stored node table (off=0x800 len=0xB000) was not read');
+  if (!modRead.test(on.output)) p.push(`mod on: the entry was not read from the mod's range (off=${hex(0xB800 + 0x31741 * 0x800)} len=${hex(marked.length)})`);
+  if (archiveRead(MEMORYCARD_PACK).test(on.output)) p.push('mod on: the vanilla entry offset was read');
+  if (!/\| `oga2\.apf` \| `\/memorycard\/memorycard_eng\.pac` \| `archive-swap` \| the archive's entry \|/.test(on.report)) p.push('mod on: the report has no archive entry row');
+  const hash = setHashOf(on.report);
+  const setDir = hash ? path.join(userData, 'Cache', 'mods', hash) : null;
+  if (!setDir || !fs.existsSync(path.join(setDir, 'oga2.apf.head')) || !fs.existsSync(path.join(setDir, 'oga2.apf.stamp'))) p.push('mod on: no oga2.apf.head and .stamp in the set folder');
+  else if (fs.statSync(path.join(setDir, 'oga2.apf.head')).size !== 0xB800) p.push('mod on: the cached head is not 0xB800 bytes');
+  const lines = (res) => [res.output.match(/^\[dvd\] oga2\.apf composed .*$/m)?.[0], res.output.match(modLine)?.[0],
+    res.output.match(modRead)?.[0]].filter(Boolean).join(' | ');
+  console.log(`      mod on: ${lines(on) || 'no composed lines'}`);
+
+  const again = await runGameTwice(userData, { headless: true, until: modLine, afterMs: 500 });
+  gameCommon(again, p);
+  if (!again.seen) p.push('again: the entry was not read from the mod');
+  if (!/^\[dvd\] oga2\.apf composed .*head reused from the set's cache$/m.test(again.output)) p.push('again: the cached head was not reused');
+
+  writeGameConfig(userData, [], { skipLogos: true, skipMovie: true });
+  const off = await runGameTwice(userData, { headless: true, until: titleReached(false), afterMs: 1000 });
+  gameCommon(off, p);
+  if (!off.seen) p.push('mod off: the title was not reached');
+  if (/^\[dvd\] oga2\.apf composed/m.test(off.output)) p.push('mod off: oga2.apf was composed');
+  if (/^\[mods\] oga2\.apf:/m.test(off.output)) p.push('mod off: a [mods] oga2.apf line');
+  if (!archiveRead(0x800, 0x5000).test(off.output)) p.push('mod off: the disc\'s node table (off=0x800 len=0x5000) was not read');
+  if (!archiveRead(MEMORYCARD_PACK).test(off.output)) p.push(`mod off: the entry was not read at ${hex(MEMORYCARD_PACK)}`);
+  if (!off.report.includes('## Archive entries\n\nNone.\n')) p.push('mod off: the report lists archive entries');
+  console.log(`      mod off: ${off.output.match(archiveRead(MEMORYCARD_PACK))?.[0] ?? 'no vanilla entry read'}`);
+  return [p, { ...on, seconds: on.seconds + again.seconds + off.seconds }];
+});
+
+gameTest('archive-many: archive-many adds 2,000 files to oga2.apf; the game still reaches the title', async () => {
+  const p = [];
+  const { userData, mods } = makeGameRoot('archive-many', 'game-archive-many', ['archive-many'], { skipLogos: true, skipMovie: true });
+  const folder = path.join(mods, 'archive-many', 'files', 'oga2.apf', 'zz_mods_check');
+  fs.mkdirSync(folder, { recursive: true });
+  for (let i = 0; i < 2000; i++) {
+    const n = String(i).padStart(4, '0');
+    fs.writeFileSync(path.join(folder, `f${n}.bin`), `mods-check ${n}\n`);
+  }
+  const res = await runGameTwice(userData, { headless: true, until: titleReached(true), afterMs: 3000 });
+  gameCommon(res, p);
+  if (!res.seen) p.push('the title was not reached');
+  const composedLine = res.output.match(/^\[dvd\] oga2\.apf composed .*$/m);
+  if (!composedLine) p.push('no "[dvd] oga2.apf composed" line');
+  else if (!/: 0 replaced, 2000 added, 3362 files, 57 directories, /.test(composedLine[0])) p.push(`composed: ${composedLine[0]}`);
+  if (/oga2\.apf is not composed/.test(res.output)) p.push('the composition was refused');
+  const rows = (res.report.match(/^\| `oga2\.apf` \| `\/zz_mods_check\/f\d{4}\.bin` \| `archive-many` \| nothing \(a new entry\) \|$/gm) ?? []).length;
+  if (rows !== 2000) p.push(`the report lists ${rows} added entries, expected 2000`);
+  console.log(`      ${composedLine ? composedLine[0] : 'not composed'}; title ${res.seen ? 'reached' : 'not reached'}`);
+  return [p, res];
 });
 
 // ---- the Mods page (step 4) ----
