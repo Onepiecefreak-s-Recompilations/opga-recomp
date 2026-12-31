@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 6,
-// docs/mod-system-phase2.md; phase 3 step 1, docs/mod-system-phase3.md).
+// docs/mod-system-phase2.md; phase 3 steps 1, 2 and 6, docs/mod-system-phase3.md).
 //
 //   node tools/mods-check.mjs [all | game | page | modram] [exe]      (default build/native/opga-recomp.exe)
 //
@@ -100,6 +100,15 @@
 // script finished. Config.toml must then hold enabled = ["page-second", "page-first"], disabled =
 // ["no-such-bundled-mod", "credits-skip"], skip_logos = false, and every other line as written. A second run,
 // --mods-check on the same root, must report page-second before page-first in the load order and credits-skip off.
+//
+// `options` (phase 3 step 6; a page case, so in `page` and `all`): runtime/tests/mods/options (opts-mod: one option of
+// each type) on a root whose Config.toml enables opts-mod and sets its level = 5 by hand. OPGA_INPUT_SCRIPT opens
+// F10 > Mods and clicks opts-mod's "Fast menus" checkbox (mods.user.opts-mod.option.fast), its "Mode" combo and the
+// "Hard" entry (mods.user.opts-mod.option.mode.hard). The page must log exactly those two writes, [mods.opts-mod] must
+// then hold level = 5, fast = true, mode = "hard", Config.toml must keep every line and gain only those two, and a
+// --mods-check run on the root must report the four options with their values and sources (title still the default).
+// The headless case `options` runs both fixture mods (bad-opts: every row but one dropped with a warning, the mod on)
+// with stored values out of range and not a choice (warnings, the defaults).
 //
 // `modram` (in `all` and `game` too) runs the mod RAM cases (phase 3 steps 1 and 2):
 //   - modram: a root without mods, logos and movie skipped, run to the title twice and captured 6 and 9 s after it
@@ -396,6 +405,53 @@ test('hidden content (phase 2 step 6): content/remove.toml, the union, an unknow
   common(res, 0, p);
   if (!/- \*\*error\*\*: menu\.top: the mods that are on \(hide-a, hide-rest\) hide every entry; the list needs one, so none of its entries is hidden/.test(res.report)) p.push('no error for the main menu without entries');
   if ((res.report.match(/^\| `menu\.(top|grand_battle)` \|/gm) ?? []).length !== 1 || !res.report.includes('\n| `menu.grand_battle` | `grand_battle.training` | `hide-a` |\n')) p.push('with hide-rest: not exactly the Grand Battle row');
+  return [p, res];
+});
+
+// The rows of one mod's table in the report's "Options" section: { key: [type, value, source] }.
+function optionRows(report, mod) {
+  const section = report.split('\n## Options\n')[1]?.split('\n## ')[0] ?? '';
+  const body = section.split(`### \`${mod}\`\n`)[1]?.split('\n### ')[0] ?? '';
+  const rows = {};
+  for (const m of body.matchAll(/^\| `([^`]+)` \| (\w+) \| `(.*)` \| (\w+) \|$/gm)) rows[m[1]] = [m[2], m[3], m[4]];
+  return rows;
+}
+
+const expectOptions = (report, mod, want, problems) => {
+  const rows = optionRows(report, mod);
+  if (JSON.stringify(rows) !== JSON.stringify(want)) problems.push(`${mod}'s options are ${JSON.stringify(rows)}, expected ${JSON.stringify(want)}`);
+};
+
+test('options (phase 3 step 6): options.toml of every type, a bad one (rows dropped, the mod on), stored values checked', () => {
+  const p = [];
+  const { userData } = makeRoot('options', ['options'], ['opts-mod', 'bad-opts'],
+    '\n[mods.opts-mod]\nlevel = 11\nmode = "nope"\ntitle = "Nami"\n');
+  const res = run(userData);
+  common(res, 0, p);
+  expectRow(res.report, 'opts-mod', 'on', p);
+  expectRow(res.report, 'bad-opts', 'on', p);
+  expectOptions(res.report, 'opts-mod', {
+    fast: ['bool', 'false', 'default'], level: ['int', '3', 'default'], mode: ['choice', '"easy"', 'default'],
+    title: ['string', '"Nami"', 'config'],
+  }, p);
+  expectOptions(res.report, 'bad-opts', { kept: ['bool', 'true', 'default'] }, p);
+  const warnings = [
+    "`opts-mod`: Config.toml [mods.opts-mod] level = 11: out of the range 1 to 9; the default 3 is used",
+    '`opts-mod`: Config.toml [mods.opts-mod] mode = "nope": not one of the choices (easy, hard, custom); the default "easy" is used',
+    "`bad-opts`: options.toml:2: unknown key 'colour' (ignored; options are [[option]] rows)",
+    '`bad-opts`: options.toml:4: an option needs a key (row dropped)',
+    "`bad-opts`: options.toml:9: option 'shape': type must be bool, int, choice or string (row dropped)",
+    "`bad-opts`: options.toml:15: option 'range': min 10 is above max 1 (row dropped)",
+    '`bad-opts`: options.toml:21: option \'pick\': default "c": not one of the choices (a, b) (row dropped)',
+    '`bad-opts`: options.toml:27: option \'name\': default "too long": 8 characters, more than max_length 4 (row dropped)',
+    "`bad-opts`: options.toml:33: option 'kept': 'min' is not a field of a bool option (ignored)",
+    "`bad-opts`: options.toml:34: option 'kept': unknown field 'colour' (ignored)",
+    "`bad-opts`: options.toml:37: option 'kept': a second option with this key (row dropped)",
+  ];
+  for (const w of warnings) if (!res.report.includes(`\n- **warning** ${w}\n`)) p.push(`report has no warning ${w}`);
+  const count = (res.report.match(/^- \*\*warning\*\* `(opts-mod|bad-opts)`/gm) ?? []).length;
+  if (count !== warnings.length) p.push(`${count} option warnings in the report, expected ${warnings.length}`);
+  if (/^- \*\*error\*\*/m.test(res.report)) p.push('the report has an error');
   return [p, res];
 });
 
@@ -1359,6 +1415,83 @@ gameTest('page: F10 > Mods enables a new mod, moves it up, turns a bundled mod a
   if (!/\| `credits-skip` \| [^|]+ \| off \|/.test(next.report)) p.push('the next start does not list credits-skip off');
   expectRow(next.report, 'broken-mod', 'error', p);
   console.log(`      next start: load order ${order.join(', ') || 'empty'}`);
+  return [p, { ...res, seconds: res.seconds + next.seconds }];
+}, true);
+
+// ---- user mod options on the Mods page (phase 3 step 6) ----
+
+// The options case's Config.toml: opts-mod on, one of its options set by hand, comments and other sections.
+function optionsConfig() {
+  return '# Written by tools/mods-check.mjs (options)\n' +
+    `[paths]\ndvd_root = "${DISC.replaceAll('\\', '/')}"\nmods_root = "../mods"\n\n` +
+    '[mods]\ndisabled = []\nenabled = ["opts-mod"]\n\n' +
+    '[mods.quick-start]\nauto_load_save = false\nskip_logos = true\nskip_opening_movie = true\n\n' +
+    '[mods.opts-mod]\n# Set by hand\nlevel = 5\n\n' +
+    '[video]\nwindow_width = 1280\nwindow_height = 960\n';
+}
+
+// The clicks: F10, Mods, opts-mod's "Fast menus" checkbox (false to true), its "Mode" combo and the "Hard" entry, F10.
+function optionsScript() {
+  const steps = [];
+  let now = 3;
+  const add = (what, seconds, gap) => { steps.push(`${now}:${what}:${seconds}`); now = Math.round((now + seconds + gap) * 100) / 100; };
+  const click = (item) => add(`CLICK_${item}`, 0.3, 0.15);
+  add('KEY_F10', 0.08, 0.3);
+  click('menu.mods');
+  click('mods.user.opts-mod.option.fast');
+  click('mods.user.opts-mod.option.mode');
+  click('mods.user.opts-mod.option.mode.hard');
+  add('KEY_F10', 0.08, 0.2);
+  return steps.join(';');
+}
+
+gameTest('options: F10 > Mods toggles a user mod\'s bool and picks a choice; Config.toml [mods.opts-mod] holds them and nothing else changed; the next start reports them', async () => {
+  const p = [];
+  const { root, userData } = makeGameRoot('options', 'options', ['opts-mod'], { skipLogos: true, skipMovie: true });
+  const configPath = path.join(userData, 'Config.toml');
+  const before = optionsConfig();
+  let res = null;
+  for (let attempt = 0; attempt < 2 && !(res && res.seen && /^\[mods\] Mods page: \[mods\.opts-mod\] mode/m.test(res.output)); ++attempt) {
+    if (attempt) console.log(`      the script did not run through in ${res.seconds.toFixed(1)} s; once more`);
+    fs.writeFileSync(configPath, before);
+    res = await runGame(userData, { headless: true, until: /PAD: input script finished/, afterMs: 2000, input: optionsScript() });
+  }
+  gameCommon(res, p);
+  if (!res.seen) p.push('the input script did not finish');
+  for (const missing of res.output.match(/PAD: input script: no item .*$/gm) ?? []) p.push(missing.replace(/^PAD: /, ''));
+  const writes = res.output.match(/^\[mods\] Mods page: .*$/gm) ?? [];
+  console.log(`      ${writes.length} page writes: ${writes.map((l) => l.replace('[mods] Mods page: ', '')).join('; ') || 'none'}`);
+  const wantWrites = ['[mods] Mods page: [mods.opts-mod] fast = true', '[mods] Mods page: [mods.opts-mod] mode = "hard"'];
+  if (JSON.stringify(writes) !== JSON.stringify(wantWrites)) p.push(`the page wrote ${JSON.stringify(writes)}, expected ${JSON.stringify(wantWrites)}`);
+  // The options of the start, in the report the game run wrote: level from Config.toml, the rest defaults.
+  expectOptions(res.report, 'opts-mod', {
+    fast: ['bool', 'false', 'default'], level: ['int', '5', 'config'], mode: ['choice', '"easy"', 'default'],
+    title: ['string', '"Straw Hat"', 'default'],
+  }, p);
+
+  const after = fs.readFileSync(configPath, 'utf8').replace(/\r\n/g, '\n');
+  fs.writeFileSync(path.join(root, 'Config.after.toml'), after);
+  const body = tomlSection(after, 'mods.opts-mod').split('\n').filter((l) => l.trim() && !l.startsWith('#'));
+  if (JSON.stringify(body) !== JSON.stringify(['level = 5', 'fast = true', 'mode = "hard"'])) {
+    p.push(`[mods.opts-mod] holds ${JSON.stringify(body)}, expected level = 5, fast = true, mode = "hard"`);
+  }
+  const beforeLines = before.split('\n').filter((l) => l.trim());
+  const afterLines = after.split('\n').filter((l) => l.trim());
+  for (const line of beforeLines) if (!afterLines.includes(line)) p.push(`Config.toml lost the line "${line}"`);
+  const added = afterLines.filter((l) => !beforeLines.includes(l));
+  if (JSON.stringify(added) !== JSON.stringify(['fast = true', 'mode = "hard"'])) p.push(`Config.toml gained ${JSON.stringify(added)}, expected fast = true and mode = "hard" only`);
+  console.log(`      [mods.opts-mod]: ${body.join(', ')}`);
+
+  const next = run(userData);
+  common(next, 0, p);
+  expectRow(next.report, 'opts-mod', 'on', p);
+  expectOptions(next.report, 'opts-mod', {
+    fast: ['bool', 'true', 'config'], level: ['int', '5', 'config'], mode: ['choice', '"hard"', 'config'],
+    title: ['string', '"Straw Hat"', 'default'],
+  }, p);
+  if (/^- \*\*(warning|error)\*\* `opts-mod`/m.test(next.report)) p.push('the next start reports a warning or an error for opts-mod');
+  const rows = optionRows(next.report, 'opts-mod');
+  console.log(`      next start: ${Object.entries(rows).map(([k, [, v, s]]) => `${k} = ${v} (${s})`).join(', ')}`);
   return [p, { ...res, seconds: res.seconds + next.seconds }];
 }, true);
 

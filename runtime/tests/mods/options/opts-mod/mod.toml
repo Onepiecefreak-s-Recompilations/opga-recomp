@@ -1,0 +1,7 @@
+[mod]
+id = "opts-mod"
+name = "Options mod"
+version = "1.0.0"
+authors = ["Mods check"]
+api = "1"
+description = "Options check (phase 3 step 6): one option of each type in options.toml."

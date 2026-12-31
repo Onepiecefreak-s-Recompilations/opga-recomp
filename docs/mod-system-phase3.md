@@ -424,6 +424,9 @@ Dropped (F15): no mod heap, no slot-15 retry, no soft-reset rebuild.
 - `opga.hook.event / filter / veto / provide / list` over the bindings of F6. `provide` passes `vanilla` and takes
   `{ override = true }`; `filter` takes `{ priority = n }`.
 - `opga.mem` behind `memory_raw` (F8).
+- `opga.options.get(key)`, moved here from step 6 (its As built note): a thin binding over
+  `mods::options::Live().Get(<the calling mod's id>, key)`, and the game run that logs it at each `scene.change` and
+  sees a value changed through the Mods page during the run.
 - A new `frame` event (A.1) and its action queue (design 10.4: actions queued to the next frame run there).
   - RQ: the function `8007F1C0` calls exactly once per loop pass on the game fiber. Begin frame `8025A544` is the
     candidate; the update pass `80258F6C` can run twice when VBlanks were missed (vault entities/menu-framework).
@@ -460,6 +463,57 @@ Dropped (F15): no mod heap, no slot-15 retry, no soft-reset rebuild.
   - a game run of the same fixture logs `opga.options.get` at each `scene.change`, and shows the value changed
     through the page during the run;
   - `--mods-check` reports a bad option row as a warning.
+
+As built (C++ part, 2026-12-31): the options service without its script binding. This step was built while step 4
+was still open (Luau was vendored in parallel, `6b2396e`, and the script host is step 4's), so **`opga.options.get`
+moves to step 5**: it is a thin binding over
+`mods::options::Live().Get(<the calling mod's id>, key)` (bool to boolean, int to integer, choice and string to string,
+an unknown key to nil), and the game run that logs it at each `scene.change` moves with it. Everything else is built:
+
+- `runtime/include/mods/options.h`, `runtime/src/mods/options.cpp`:
+  - `ParseOptions` / `CollectOptions` read `options.toml` `[[option]]` rows: `key` (`[A-Za-z0-9_-]`, at most 64),
+    `type`, `label` (default: the key), `description` (`help` is accepted as another name; F10's `description` is the
+    key, the Mods page shows it as the tooltip), `default`. Per type: int `min` and `max` (both required, 32-bit) and
+    `step` (default 1); choice `choices` (a table `{ value, label }` or a plain string, at least one, values unique);
+    string `max_length` in code points (default 256, at most 4096). Type defaults: false, min, the first choice, "".
+  - A file that is not TOML, or `option` that is not a list, is a report error and gives no options; a bad row is
+    dropped with a warning (the list is in the header); an unknown field, a field of another type and an unknown
+    top-level key are warnings. The mod stays on in every case.
+  - `Check(option, value)` is the one rule for defaults, stored values and sets: type, range (not the step grid),
+    choice by value (not label), length.
+  - `Store`: `Load(mods, configText, report)` takes each value from Config.toml `[mods.<id>]`; a stored value of the
+    wrong type, out of range, not a choice or too long is a warning and the default is used (Config.toml is not
+    rewritten). `Get(mod, key)`, `Set(mod, key, value, persist)`, `Mod(id)`, `All()`, one mutex. `Set` refuses what
+    `Check` refuses; with `persist` it writes the TOML literal through the store's writer outside the lock.
+    `Live()` is the runtime's store.
+- `mods::Boot` loads the store with the `options.toml` of each user mod that is on (folders only), from
+  `BootOptions::configFile` (main.cpp passes `RuntimeConfigFile::ResolveConfigPath()`). It sets the writer to
+  `RuntimeConfigFile::WriteSetting("mods.<id>", key, literal)`, which already wrote int and quoted string literals under
+  dotted sections, so `RuntimeConfigFile` needed no change. `BootResult::options` (`OptionRow`: mod, key, type, value
+  literal, source `config` / `default`) feeds the report's new "Options" section, one table per mod. It shows the values
+  of the start: live changes are in Config.toml and in the next start's report, and the report is not rewritten per
+  change.
+- The Mods page draws the options under the row of a mod that is on at the start (only those are in the store; a mod
+  turned on in the page shows its options after a restart), disabled while its checkbox is off. The controls are a
+  checkbox (bool), a slider with `AlwaysClamp` snapped to the step grid from `min` (int; min and max are required, so
+  always a slider, not `InputInt`), a combo of the labels (choice) and `InputText` (string; a value that is too long is
+  not taken and shows why). Each has the description as its tooltip. Bool and choice write at once; the slider and the
+  text field update the live store on every change and write Config.toml when the edit ends
+  (`IsItemDeactivatedAfterEdit`), so a drag does not queue one write per frame. Writes log
+  `[mods] Mods page: [mods.<id>] <key> = <literal>`. Option changes do not set "Restart to apply changes"; the page's
+  first line now says a user mod's options apply at once. Test items: `mods.user.<id>.option.<key>`, and the entries of
+  an open combo `mods.user.<id>.option.<key>.<value>`.
+- Fixtures `runtime/tests/mods/options/`: `opts-mod` (one option of each type) and `bad-opts` (every row but one
+  dropped, nine warnings).
+- `opga_mod_options_tests`: every type and the type defaults, 17 refusals and the file errors, the checks, the
+  stored-value fallback (wrong type, out of range, a Config.toml that does not parse, `[mods] <id>` not a table), the
+  store across writes to a temporary Config.toml through `RuntimeConfigFile::WriteSettingFile` (refused sets change
+  nothing, a live set does not write, a new store reads what the first wrote, the comments and other keys stay), gets
+  on another thread during sets, and the report section.
+- `tools/mods-check.mjs`: a headless `options` case (both fixtures, stored values out of range and not a choice), and an
+  `options` page case (in `page` and `all`). The scripted F10 > Mods run turns on `fast` and picks `hard`; then
+  `[mods.opts-mod]` holds `level = 5, fast = true, mode = "hard"`, Config.toml kept every line and gained only those
+  two, and the next `--mods-check` reports both with source `config`.
 
 ### Step 7: menu lists for scripts
 

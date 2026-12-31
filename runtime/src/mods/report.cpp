@@ -353,6 +353,24 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    out << "\n## Options\n\n";
+    if (result.options.empty()) {
+        out << "None.\n";
+    } else {
+        // Phase 3 step 6 (mods/options.h): each user mod's options with the value of the start. The Mods page changes
+        // them live (Config.toml [mods.<id>]); the next start's report shows that.
+        std::string mod;
+        for (const OptionRow& row : result.options) {
+            if (row.mod != mod) {
+                out << (mod.empty() ? "" : "\n") << "### " << ReportCode(row.mod)
+                    << "\n\n| Key | Type | Value | Source |\n| --- | --- | --- | --- |\n";
+                mod = row.mod;
+            }
+            out << "| " << ReportCode(row.key) << " | " << row.type << " | " << ReportCell(ReportCode(row.value)) << " | "
+                << row.source << " |\n";
+        }
+    }
+
     out << "\n## Mod RAM\n\n";
     auto hex = [](uint32_t value, bool padded) {
         char text[16];

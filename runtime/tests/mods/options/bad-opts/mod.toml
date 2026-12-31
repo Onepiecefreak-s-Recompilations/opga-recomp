@@ -1,0 +1,7 @@
+[mod]
+id = "bad-opts"
+name = "Bad options"
+version = "1.0.0"
+authors = ["Mods check"]
+api = "1"
+description = "Options check (phase 3 step 6): an options.toml whose rows are wrong but one; the mod stays on."

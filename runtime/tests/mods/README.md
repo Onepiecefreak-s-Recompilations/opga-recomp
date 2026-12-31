@@ -18,6 +18,7 @@ one or more cases into a temporary mods root, writes a temporary `Config.toml` (
 | `archive` | `packed-mod.opgamod` (not a real zip) | error: archives are not supported yet |
 | `tables` | `table-a`, `table-b` (loads after `table-a`), each with `patches/*.patch.toml` | both on; the report's "Table patches" lists `stage.music` row 0 from `table-a` and again from `table-b` over it, and `arena.ladder` row 37; errors for the unknown schema `stage.sounds` (row skipped) and the track 0x7000 (cell skipped) (phase 2 step 5) |
 | `hidden` | `hide-a`, `hide-b`, `hide-rest`, each with `content/remove.toml` | `hide-a` and `hide-b` on: "Hidden content" lists `top.card_collection` (both mods) and `grand_battle.training`; an error for `top.nope`, a warning for `stages`. Then `hide-a` and `hide-rest` on: all five main menu entries would be hidden, so an error and only the Grand Battle row (phase 2 step 6) |
+| `options` | `opts-mod` (`options.toml`: `fast` bool, `level` int 1-9 step 2, `mode` choice easy / hard / custom, `title` string of at most 12), `bad-opts` (an `options.toml` whose rows are wrong but `kept`) | both on, with `[mods.opts-mod] level = 11, mode = "nope", title = "Nami"`: the report's "Options" lists the four options of `opts-mod` (level and mode their defaults, with a warning each; title from Config.toml) and `kept` of `bad-opts`; nine warnings for `bad-opts` (an unknown key, six dropped rows, two ignored fields), no error (phase 3 step 6) |
 
 Two cases are for the game runs of `node tools/mods-check.mjs all` (phase 1 step 3); the headless cases only see
 their manifests. The check adds the payload to its temporary copy, so no large or binary file is committed:
@@ -46,3 +47,4 @@ One case is for the Mods page run of `node tools/mods-check.mjs page` (phase 1 s
 | Case | Mods | Config.toml the check writes | What the scripted F10 > Mods run does |
 | --- | --- | --- | --- |
 | `page` | `page-first`, `page-second` | `enabled = ["page-first"]` | enables `page-second` (appended), moves it up, clicks `broken-mod`'s disabled checkbox |
+| `options` | `opts-mod` | `enabled = ["opts-mod"]`, `[mods.opts-mod] level = 5` | turns on "Fast menus" and picks "Hard" in the "Mode" combo: `[mods.opts-mod]` gains `fast = true` and `mode = "hard"`, nothing else changes, and the next `--mods-check` reports both from Config.toml (phase 3 step 6) |

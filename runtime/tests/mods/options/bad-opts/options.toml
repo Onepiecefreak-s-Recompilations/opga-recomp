@@ -1,0 +1,40 @@
+# Every row but "kept" is dropped with a warning; the mod stays on (runtime/include/mods/options.h).
+colour = "red"
+
+[[option]]
+type = "bool"
+
+[[option]]
+key = "shape"
+type = "colour"
+
+[[option]]
+key = "range"
+type = "int"
+min = 10
+max = 1
+
+[[option]]
+key = "pick"
+type = "choice"
+choices = ["a", "b"]
+default = "c"
+
+[[option]]
+key = "name"
+type = "string"
+max_length = 4
+default = "too long"
+
+[[option]]
+key = "kept"
+type = "bool"
+default = true
+min = 3
+colour = "blue"
+
+[[option]]
+key = "kept"
+type = "int"
+min = 0
+max = 1

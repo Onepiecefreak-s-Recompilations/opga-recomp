@@ -1427,6 +1427,7 @@ int RuntimeMain(int argc, char** argv) {
         modOptions.enabledMods = RuntimeConfigFile::EnabledMods();
         modOptions.modsRoot = RuntimeConfigFile::ModsRoot();
         modOptions.userDataDirectory = RuntimeConfigFile::ApplicationDataDirectory();
+        modOptions.configFile = RuntimeConfigFile::ResolveConfigPath();
         mods::Boot(modOptions);
         if (modsCheck) {
             // Not a run of the game: exit code 1 leaves the runtime exit code unset, so AtExitHandler opens no popup

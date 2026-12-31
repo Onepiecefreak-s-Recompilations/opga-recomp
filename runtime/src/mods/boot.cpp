@@ -12,17 +12,21 @@
 #include "mods/hook_hub.h"
 #include "mods/integrated.h"
 #include "mods/mod_ram.h"
+#include "mods/options.h"
 #include "mods/points/points.h"
 #include "mods/sites.h"
 #include "mods/tables.h"
 #include "mods/thunks.h"
 #include "memory.h"
+#include "runtime_config.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <mutex>
 #include <set>
+#include <sstream>
 
 namespace mods {
 namespace {
@@ -84,6 +88,35 @@ void PlanTablePatches(BootResult& result) {
     result.tablePatches = tables::Merge(rows, nullptr).patches;
 }
 
+// Phase 3 step 6 (mods/options.h): the options.toml of each user mod that is on, with the values of Config.toml
+// [mods.<id>], into the live store; the Mods page's changes go to Config.toml through RuntimeConfigFile::WriteSetting.
+void LoadOptions(BootResult& result, const std::filesystem::path& configFile) {
+    std::vector<options::ModOptions> mods;
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind != FoundMod::Kind::Folder) continue;
+        mods.push_back(options::CollectOptions(mod->path, mod->id, result.plan.report));
+    }
+    std::string configText;
+    if (!configFile.empty()) {
+        std::ifstream file(configFile, std::ios::binary);
+        std::ostringstream text;
+        if (file) text << file.rdbuf();
+        configText = text.str();
+    }
+    options::Store& store = options::Live();
+    store.Load(std::move(mods), configText, result.plan.report);
+    store.SetWriter([](const std::string& section, const std::string& key, const std::string& literal) {
+        return RuntimeConfigFile::WriteSetting(section, key, literal);
+    });
+    result.options.clear();
+    for (const options::CurrentMod& mod : store.All()) {
+        for (const options::CurrentOption& option : mod.options) {
+            result.options.push_back({mod.mod, option.option.key, options::OptionTypeName(option.option.type),
+                                      options::FormatValue(option.value), options::SourceName(option.source)});
+        }
+    }
+}
+
 // Guest RAM through the runtime's memory layer.
 class RuntimeGuestMemory final : public tables::GuestMemory {
 public:
@@ -142,6 +175,8 @@ void Boot(const BootOptions& options) {
     ReadModRam(result);
 
     PlanTablePatches(result);
+
+    LoadOptions(result, options.configFile);
 
     if (!options.userDataDirectory.empty()) {
         const SetCacheResult cache = UpdateSetCache(options.userDataDirectory / "Cache" / "mods", result.plan,

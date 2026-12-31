@@ -216,6 +216,26 @@ target_include_directories(opga_content_remove_tests SYSTEM PRIVATE "${MKW_TEST_
 target_compile_features(opga_content_remove_tests PRIVATE cxx_std_20)
 add_test(NAME opga_content_remove_tests COMMAND opga_content_remove_tests)
 
+# User mod options (runtime/src/mods/options.cpp, docs/mod-system-phase3.md step 6): options.toml of every type and its
+# refusals, the checks of a value, the stored-value fallback, the live store across a write to a temporary Config.toml
+# (RuntimeConfigFile::WriteSettingFile) and the report's "Options" section.
+add_executable(opga_mod_options_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/mod_options_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/options.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/loader.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/report.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/file_layers.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/manifest.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/version.cpp")
+target_include_directories(opga_mod_options_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+target_include_directories(opga_mod_options_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_mod_options_tests PRIVATE cxx_std_20)
+target_link_libraries(opga_mod_options_tests PRIVATE Threads::Threads)
+if(MKW_PLATFORM_WINDOWS)
+    target_link_libraries(opga_mod_options_tests PRIVATE advapi32)
+endif()
+add_test(NAME opga_mod_options_tests COMMAND opga_mod_options_tests)
+
 if(MKW_PLATFORM_MACOS)
     set(MKW_MEMORY_TEST_MAPPING_SOURCE "${MKW_TEST_RUNTIME_DIR}/src/guest_flat_memory_macos.cpp")
 else()

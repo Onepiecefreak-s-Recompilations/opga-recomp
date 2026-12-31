@@ -5,8 +5,9 @@
 // SystemBridge::Initialize and TranslatedFunctionRegistry::Finalize: the integrated fixes take their sites (the Hook
 // Hub's runtime tier), the hook point groups bind theirs, the user mods are discovered and resolved (mods/loader.h),
 // the bundled mods that are on subscribe, every user mod that is on gets a Tier::User owner (its id) in load order,
-// the hub freezes, then the site layer. Then the set cache and Logs/mods-report.md are written (mods/report.h) and a
-// short summary goes to stderr.
+// the hub freezes, then the site layer. The options.toml of the user mods that are on go into the live option store with
+// their Config.toml values (mods/options.h, phase 3 step 6). Then the set cache and Logs/mods-report.md are written
+// (mods/report.h) and a short summary goes to stderr.
 //
 // mods::BootReport() keeps the result for the Mods page and phase 1 steps 3 and 4: the user mods that are on in load
 // order with their folders (Ordered()), every discovered mod with its state and reason (plan.mods), the set hash and
@@ -31,6 +32,9 @@ struct BootOptions {
     std::filesystem::path modsRoot;
     // The user data folder: Logs/mods-report.md and Cache/mods/<set-hash> go under it. Empty: neither is written.
     std::filesystem::path userDataDirectory;
+    // Config.toml, read for the user mods' option values [mods.<id>] (phase 3 step 6, mods/options.h). Empty, or a
+    // file that does not exist: every option has its default.
+    std::filesystem::path configFile;
 };
 
 void Boot(const BootOptions& options);

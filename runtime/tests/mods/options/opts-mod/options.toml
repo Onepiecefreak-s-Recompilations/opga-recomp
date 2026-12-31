@@ -1,0 +1,34 @@
+# One option of each type (docs/mod-system-phase3.md step 6, runtime/include/mods/options.h).
+
+[[option]]
+key = "fast"
+type = "bool"
+label = "Fast menus"
+description = "Skips the menu fades."
+default = false
+
+[[option]]
+key = "level"
+type = "int"
+label = "Level"
+description = "1 to 9, in steps of 2."
+min = 1
+max = 9
+step = 2
+default = 3
+
+[[option]]
+key = "mode"
+type = "choice"
+label = "Mode"
+help = "How hard the mod plays."
+choices = [{ value = "easy", label = "Easy" }, { value = "hard", label = "Hard" }, "custom"]
+default = "easy"
+
+[[option]]
+key = "title"
+type = "string"
+label = "Title"
+description = "Shown nowhere yet; at most 12 characters."
+max_length = 12
+default = "Straw Hat"

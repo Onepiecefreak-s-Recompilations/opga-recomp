@@ -20,7 +20,8 @@
 // the user mods with state, version and reason, the load order, the file overrides, the archive entries and pack edits
 // (phase 2) and the texture layers (a game run fills them; --mods-check starts neither the DVD layer nor aurora), the
 // table patches (phase 2 step 5: planned by every start, with the game's values once they apply), the hidden content
-// (phase 2 step 6), the mod RAM arena's blocks and their use per owner (phase 3 step 1) with the thunks taken and their
+// (phase 2 step 6), the options of the user mods that are on with their values at the start (phase 3 step 6), the mod
+// RAM arena's blocks and their use per owner (phase 3 step 1) with the thunks taken and their
 // count per owner (phase 3 step 2), the errors and warnings, and
 // the notes. It holds no time stamp, so the same mods and Config.toml give the same file.
 
@@ -118,6 +119,15 @@ struct ThunkRow {
     std::string thread;    // "game", "job", "interrupt" (design 9.7)
 };
 
+// An option of a user mod that is on, with its value at the start (phase 3 step 6, mods/options.h).
+struct OptionRow {
+    std::string mod;
+    std::string key;
+    std::string type;    // "bool", "int", "choice", "string"
+    std::string value;   // the TOML literal: true, 3, "hard"
+    std::string source;  // "config" (Config.toml [mods.<id>]) or "default"
+};
+
 struct BundledModState {
     std::string id;
     std::string name;
@@ -140,6 +150,7 @@ struct BootResult {
     std::vector<HiddenEntry> hiddenEntries;      // phase 2 step 6: content/remove.toml of the mods that are on
     std::vector<ModRamBlock> modRam;             // phase 3 step 1: the runtime arena's blocks after the boot
     std::vector<ThunkRow> thunks;                // phase 3 step 2: the thunks taken (boot, then RecordModRam)
+    std::vector<OptionRow> options;              // phase 3 step 6: the options of the user mods that are on (Boot)
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }

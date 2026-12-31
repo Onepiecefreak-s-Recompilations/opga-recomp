@@ -3,6 +3,7 @@
 
 #include "mods/boot.h"
 #include "mods/bundled.h"
+#include "mods/options.h"
 #include "runtime_config.h"
 #include "settings_overlay.h"
 
@@ -33,6 +34,8 @@ struct ModsPageState {
     std::vector<std::string> disabled;          // [mods] disabled, as written (unknown ids and user ids included)
     std::map<std::string, bool> options;        // "<id>/<key>" of the options without `current`
     std::string status;                         // the last "Open folder" / "Open report" failure
+    std::map<std::string, std::vector<char>> texts;  // "<id>/<key>": the text fields of the user mods' string options
+    std::vector<std::string> editing;                // "<id>/<key>" of a text field being edited
 };
 
 ModsPageState& PageState() {
@@ -199,6 +202,116 @@ void DrawBundledMods(ModsPageState& state) {
     }
 }
 
+// A user mod's option into the live store and Config.toml [mods.<id>] (mods/options.h).
+void ModsPageWriteOption(const std::string& id, const mods::options::Option& option, const mods::options::Value& value) {
+    std::string why;
+    if (mods::options::Live().Set(id, option.key, value, true, &why)) {
+        std::cerr << "[mods] Mods page: [mods." << id << "] " << option.key << " = " << mods::options::FormatValue(value)
+                  << std::endl;
+    } else {
+        std::cerr << "[mods] Mods page: [mods." << id << "] " << option.key << " not set: " << why << std::endl;
+    }
+}
+
+// The options of a user mod that is on (phase 3 step 6): disabled while its checkbox is off. Bool and choice write at
+// once; an int slider and a text field update the store while they are edited and write when the edit ends.
+void DrawUserModOptions(ModsPageState& state, const std::string& id, bool on) {
+    namespace opt = mods::options;
+    const std::optional<opt::CurrentMod> current = opt::Live().Mod(id);
+    if (!current || current->options.empty()) return;
+    ImGui::BeginDisabled(!on);
+    for (const opt::CurrentOption& entry : current->options) {
+        const opt::Option& option = entry.option;
+        const std::string item = "mods.user." + id + ".option." + option.key;
+        ImGui::PushID(option.key.c_str());
+        switch (option.type) {
+        case opt::OptionType::Bool: {
+            bool value = std::get<bool>(entry.value);
+            if (ImGui::Checkbox(option.label.c_str(), &value)) ModsPageWriteOption(id, option, value);
+            settings_overlay::MarkTestItem(item);
+            ModsPageTooltip(option.description);
+            break;
+        }
+        case opt::OptionType::Int: {
+            int64_t value = std::get<int64_t>(entry.value);
+            ImGui::SetNextItemWidth(260.0f);
+            const bool changed = ImGui::SliderScalar(option.label.c_str(), ImGuiDataType_S64, &value, &option.min,
+                                                     &option.max, "%lld", ImGuiSliderFlags_AlwaysClamp);
+            settings_overlay::MarkTestItem(item);
+            ModsPageTooltip(option.description);
+            if (changed) {
+                // On the step grid from min, inside the range.
+                value = option.min + (value - option.min + option.step / 2) / option.step * option.step;
+                value = std::clamp(value, option.min, option.max);
+                opt::Live().Set(id, option.key, value, false);
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                if (const auto now = opt::Live().Get(id, option.key)) ModsPageWriteOption(id, option, *now);
+            }
+            break;
+        }
+        case opt::OptionType::Choice: {
+            const int index = option.ChoiceIndex(std::get<std::string>(entry.value));
+            ImGui::SetNextItemWidth(260.0f);
+            const char* shown = index >= 0 ? option.choices[static_cast<size_t>(index)].label.c_str() : "";
+            if (ImGui::BeginCombo(option.label.c_str(), shown)) {
+                for (size_t i = 0; i < option.choices.size(); ++i) {
+                    const opt::OptionChoice& choice = option.choices[i];
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::Selectable(choice.label.c_str(), static_cast<int>(i) == index) &&
+                        static_cast<int>(i) != index) {
+                        ModsPageWriteOption(id, option, choice.value);
+                    }
+                    settings_overlay::MarkTestItem(item + "." + choice.value);
+                    if (static_cast<int>(i) == index) ImGui::SetItemDefaultFocus();
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            } else {
+                settings_overlay::MarkTestItem(item);
+                ModsPageTooltip(option.description);
+            }
+            break;
+        }
+        case opt::OptionType::String: {
+            const std::string bufferKey = ModsPageOptionKey(id.c_str(), option.key.c_str());
+            std::vector<char>& buffer = state.texts[bufferKey];
+            const bool editing = ModsPageContains(state.editing, bufferKey);
+            if (!editing) {
+                // Up to max_length code points of up to 4 bytes each, and the terminator.
+                const std::string& text = std::get<std::string>(entry.value);
+                buffer.assign(option.maxLength * 4 + 1, '\0');
+                std::copy(text.begin(), text.end(), buffer.begin());
+            }
+            ImGui::SetNextItemWidth(260.0f);
+            ImGui::InputText(option.label.c_str(), buffer.data(), buffer.size());
+            const bool active = ImGui::IsItemActive();
+            settings_overlay::MarkTestItem(item);
+            ModsPageTooltip(option.description);
+            const std::string text(buffer.data());
+            std::string why;
+            const bool fits = opt::Check(option, opt::Value(text), &why);
+            if (ImGui::IsItemEdited() && fits) opt::Live().Set(id, option.key, text, false);
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                if (const auto now = opt::Live().Get(id, option.key)) ModsPageWriteOption(id, option, *now);
+            }
+            if (active && !fits) {
+                ImGui::SameLine();
+                ImGui::TextColored(kModsPageError, "%s", why.c_str());
+            }
+            if (active && !editing) state.editing.push_back(bufferKey);
+            if (!active && editing) {
+                state.editing.erase(std::remove(state.editing.begin(), state.editing.end(), bufferKey),
+                                    state.editing.end());
+            }
+            break;
+        }
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndDisabled();
+}
+
 std::string ModsPageAuthors(const mods::Manifest& manifest) {
     std::string text;
     for (const auto& author : manifest.authors) text += (text.empty() ? "" : ", ") + author;
@@ -287,6 +400,8 @@ void DrawUserMod(ModsPageState& state, const std::string& id, const mods::Planne
         ImGui::PopStyleColor();
         ImGui::PopTextWrapPos();
     }
+    // The options of a mod that is on (the store holds those); a mod turned on here shows them after a restart.
+    if (mod != nullptr && mod->state == mods::ModState::On) DrawUserModOptions(state, id, on);
     ImGui::Unindent();
     ImGui::PopID();
 }
@@ -343,7 +458,7 @@ void Draw() {
     if (state.changed) {
         ImGui::TextColored(kModsPageNotice, "Restart to apply changes");
     } else {
-        ImGui::TextDisabled("Changes apply at the next start.");
+        ImGui::TextDisabled("Changes apply at the next start (a user mod's options at once).");
     }
     DrawBundledMods(state);
     DrawUserMods(state);
