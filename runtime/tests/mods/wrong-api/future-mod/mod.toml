@@ -1,0 +1,5 @@
+[mod]
+id = "future-mod"
+name = "Future mod"
+version = "1.0.0"
+api = "2"

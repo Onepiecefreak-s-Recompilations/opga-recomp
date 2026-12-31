@@ -1,0 +1,6 @@
+[mod]
+id = "good-mod"
+name = "Good mod"
+version = "1.0.0"
+api = "1"
+description = "The smallest mod that loads: a manifest and nothing else."

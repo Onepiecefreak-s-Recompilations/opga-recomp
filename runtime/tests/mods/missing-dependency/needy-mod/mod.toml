@@ -1,0 +1,8 @@
+[mod]
+id = "needy-mod"
+name = "Needy mod"
+version = "1.0.0"
+api = "1"
+
+[dependencies]
+"absent-mod" = ">=1.0"

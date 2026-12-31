@@ -1,0 +1,5 @@
+[mod]
+id = "other-id"
+name = "Id mismatch"
+version = "1.0.0"
+api = "1"

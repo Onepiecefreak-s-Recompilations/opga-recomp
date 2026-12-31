@@ -306,8 +306,33 @@ public:
             }
             plan_.requested.push_back(id);
         }
+        // One entry per name: a folder wins over an archive of the same name (mods/<id>/ next to mods/<id>.opgamod,
+        // say an archive left beside the folder it was unpacked into), and of two archives of one name (only
+        // possible on a case-sensitive file system: x.opgamod, x.OPGAMOD) the first is kept. The ignored archive is a
+        // warning; the plan never holds two entries with one id.
+        std::set<std::string> folderNames;
+        for (const FoundMod& mod : found.mods) {
+            if (mod.kind == FoundMod::Kind::Folder) folderNames.insert(mod.folderName);
+        }
+        std::set<std::string> archiveNames;
         std::vector<const FoundMod*> entries;
-        for (const FoundMod& mod : found.mods) entries.push_back(&mod);
+        for (const FoundMod& mod : found.mods) {
+            if (mod.kind == FoundMod::Kind::Archive) {
+                const std::string file = LoaderPathText(mod.path.filename());
+                if (folderNames.count(mod.folderName)) {
+                    Report(ReportLine::Level::Warning, mod.folderName,
+                           file + " is ignored: the folder " + mod.folderName + "/ has the same name (a folder wins "
+                                  "over an archive)");
+                    continue;
+                }
+                if (!archiveNames.insert(mod.folderName).second) {
+                    Report(ReportLine::Level::Warning, mod.folderName,
+                           file + " is ignored: another archive has the same name");
+                    continue;
+                }
+            }
+            entries.push_back(&mod);
+        }
         std::stable_sort(entries.begin(), entries.end(), [](const FoundMod* a, const FoundMod* b) {
             return a->folderName < b->folderName;
         });
@@ -476,10 +501,13 @@ std::string SetHash(const Plan& plan) {
             manifestBytes.assign(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
         }
         hash.Text(manifestBytes);
+        // A file whose size or time cannot be read still counts, by its path and a flag for the part that failed (bit 0
+        // the size, bit 1 the time), with 0 for that part: its fingerprint then changes once it can be read again.
         struct FileEntry {
             std::string path;
             uint64_t size;
             int64_t time;
+            uint8_t unreadable;
         };
         std::vector<FileEntry> files;
         std::error_code ec;
@@ -491,10 +519,12 @@ std::string SetHash(const Plan& plan) {
             if (!it->is_regular_file(entryError)) continue;
             const std::string relative = LoaderPathText(it->path().lexically_relative(mod->path));
             if (relative == kManifestFileName) continue;
-            const uint64_t size = it->file_size(entryError);
-            const auto time = it->last_write_time(entryError);
-            files.push_back({relative, entryError ? 0 : size,
-                             static_cast<int64_t>(time.time_since_epoch().count())});
+            std::error_code sizeError, timeError;
+            const uint64_t size = it->file_size(sizeError);
+            const auto time = it->last_write_time(timeError);
+            files.push_back({relative, sizeError ? 0 : size,
+                             timeError ? 0 : static_cast<int64_t>(time.time_since_epoch().count()),
+                             static_cast<uint8_t>((sizeError ? 1 : 0) | (timeError ? 2 : 0))});
         }
         std::sort(files.begin(), files.end(), [](const FileEntry& a, const FileEntry& b) { return a.path < b.path; });
         hash.Number(files.size());
@@ -502,6 +532,7 @@ std::string SetHash(const Plan& plan) {
             hash.Text(file.path);
             hash.Number(file.size);
             hash.Number(static_cast<uint64_t>(file.time));
+            hash.Bytes(&file.unreadable, 1);
         }
     }
     char text[17];

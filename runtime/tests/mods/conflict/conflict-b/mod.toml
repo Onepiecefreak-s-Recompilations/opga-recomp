@@ -1,0 +1,5 @@
+[mod]
+id = "conflict-b"
+name = "Conflict B"
+version = "1.0.0"
+api = "1"

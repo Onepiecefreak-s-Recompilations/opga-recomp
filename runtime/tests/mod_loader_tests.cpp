@@ -3,6 +3,7 @@
 // (D4), on mods folders the test writes under the temp directory.
 #include "mods/loader.h"
 #include "mods/manifest.h"
+#include "mods/report.h"
 #include "mods/version.h"
 
 #include <chrono>
@@ -500,6 +501,26 @@ void ArchiveListed() {
           "a missing mods root is an empty plan with a note");
 }
 
+// A folder and an archive of one name: the folder is the mod, the archive is ignored with a warning, and the plan has
+// one entry for the id (phase 1 step 2, from the step 1 review).
+void FolderBeatsArchive() {
+    const fs::path root = NewRoot("folder-archive");
+    AddMod(root, "twin", Manifest("twin"));
+    WriteFile(root / "twin.opgamod", "PK\x03\x04");
+    const mods::Discovery found = mods::Discover(root);
+    Check(found.mods.size() == 2, "folder and archive: discovery lists both");
+    const mods::Plan plan = mods::Resolve(found, {"twin"}, {});
+    size_t entries = 0;
+    for (const auto& mod : plan.mods) entries += mod.id == "twin" ? 1 : 0;
+    Check(entries == 1, "folder and archive: one plan entry for the id");
+    const mods::PlannedMod* twin = plan.Find("twin");
+    Check(twin != nullptr && twin->kind == mods::FoundMod::Kind::Folder && twin->state == mods::ModState::On,
+          "folder and archive: the folder is the mod, and it is on");
+    Check(ReportHas(plan, mods::ReportLine::Level::Warning, "twin", "twin.opgamod is ignored"),
+          "folder and archive: the archive is a warning");
+    Check(plan.AllEnabledLoaded() && plan.order == std::vector<std::string>{"twin"}, "folder and archive: it loads");
+}
+
 void NewMod() {
     const fs::path root = NewRoot("new");
     AddMod(root, "old", Manifest("old"));
@@ -554,6 +575,137 @@ void SetHash() {
     Check(mods::SetHash(Load(root, {"a", "b", "absent"})) == first, "set hash: only mods that are on count");
 }
 
+// ---- step 2: the boot plan, the set cache and the report ----
+
+void BootPlanDisabledList() {
+    const fs::path root = NewRoot("boot-plan");
+    AddMod(root, "user-mod", Manifest("user-mod"));
+    const mods::BootResult result =
+        mods::PlanUserMods(root, {"user-mod"}, {"cheats-menu", "user-mod", "user-mod", "nobody"}, {"cheats-menu"});
+    Check(result.bundledDisabled == std::vector<std::string>{"cheats-menu", "nobody"},
+          "boot plan: a user mod id leaves the bundled disabled list");
+    size_t warnings = 0;
+    for (const auto& line : result.plan.report) {
+        warnings += line.level == mods::ReportLine::Level::Warning && line.mod == "user-mod" &&
+                            Has(line.text, "names the user mod")
+                        ? 1
+                        : 0;
+    }
+    Check(warnings == 1, "boot plan: one warning for a user mod in the disabled list");
+    Check(result.Ordered().size() == 1 && result.AllEnabledLoaded(), "boot plan: the user mod still loads");
+    Check(result.setHash == mods::SetHash(result.plan) && result.setHash.size() == 16, "boot plan: the set hash");
+    Check(result.modsRoot == root, "boot plan: the mods root");
+}
+
+fs::path SetFolder(const fs::path& cache, const std::string& name, int ageSeconds) {
+    const fs::path file = cache / name / mods::kSetFileName;
+    WriteFile(file, "hash = \"" + name + "\"\n");
+    fs::last_write_time(file, fs::file_time_type::clock::now() - std::chrono::seconds(ageSeconds));
+    return cache / name;
+}
+
+void SetCache() {
+    const fs::path root = NewRoot("set-cache-mods");
+    AddMod(root, "a", Manifest("a", "1.2.0"));
+    AddMod(root, "b", Manifest("b", "0.1.0-beta"));
+    const fs::path cache = g_base / "set-cache" / "Cache" / "mods";
+    fs::remove_all(cache.parent_path());
+
+    const mods::Plan none = Load(root, {});
+    const mods::SetCacheResult empty = mods::UpdateSetCache(cache, none, mods::SetHash(none));
+    Check(empty.directory.empty() && !fs::exists(cache), "set cache: no mod on, no folder");
+
+    const mods::Plan plan = Load(root, {"b", "a"});
+    const std::string hash = mods::SetHash(plan);
+    const fs::path old1 = SetFolder(cache, "1111111111111111", 100);
+    const fs::path old2 = SetFolder(cache, "2222222222222222", 200);
+    const fs::path old3 = SetFolder(cache, "3333333333333333", 300);
+    const fs::path bare = cache / "4444444444444444";
+    fs::create_directories(bare);  // no set.toml: the oldest
+    const fs::path other = cache / "not-a-set";
+    fs::create_directories(other);
+    const mods::SetCacheResult first = mods::UpdateSetCache(cache, plan, hash);
+    Check(first.directory == cache / hash && fs::is_regular_file(cache / hash / mods::kSetFileName),
+          "set cache: the current set has its folder and set.toml");
+    Check(fs::exists(old1) && fs::exists(old2) && !fs::exists(old3) && !fs::exists(bare),
+          "set cache: the two most recently used other sets stay, the rest go");
+    Check(first.removed.size() == 2 && first.errors.empty(), "set cache: two folders deleted, no error");
+    Check(fs::exists(other), "set cache: a folder not named like a set hash is left alone");
+    std::string text;
+    if (std::ifstream stream(cache / hash / mods::kSetFileName, std::ios::binary); stream) {
+        text.assign(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+    }
+    Check(Has(text, "hash = \"" + hash + "\"") && text.find("id = \"b\"") < text.find("id = \"a\"") &&
+              Has(text, "version = \"0.1.0-beta\"") && Has(text, "version = \"1.2.0\""),
+          "set cache: set.toml holds the ordered ids and versions");
+
+    // The current set is touched at every boot: after the next boot with another set it is the newest of the others.
+    fs::last_write_time(cache / hash / mods::kSetFileName, fs::file_time_type::clock::now() - std::chrono::hours(1));
+    mods::UpdateSetCache(cache, plan, hash);
+    Check(fs::last_write_time(cache / hash / mods::kSetFileName) >
+              fs::file_time_type::clock::now() - std::chrono::minutes(1),
+          "set cache: the current set.toml is touched");
+    const mods::Plan onlyA = Load(root, {"a"});
+    const std::string hashA = mods::SetHash(onlyA);
+    mods::UpdateSetCache(cache, onlyA, hashA);
+    Check(fs::exists(cache / hashA) && fs::exists(cache / hash) && fs::exists(old1) && !fs::exists(old2),
+          "set cache: a new set keeps the previous one and the most recent other");
+    fs::remove_all(cache.parent_path());
+}
+
+void Report() {
+    const fs::path root = NewRoot("report");
+    AddMod(root, "good-mod", Manifest("good-mod", "1.0.0"));
+    AddMod(root, "needs", Manifest("needs", "2.0.0", "\n[dependencies]\n\"absent\" = \">=1\"\n"));
+    AddMod(root, "fresh", Manifest("fresh"));
+    WriteFile(root / "pack.opgamod", "PK");
+    mods::BootResult result = mods::PlanUserMods(root, {"good-mod", "needs", "gone"}, {}, {"cheats-menu"});
+    result.bundled = {{"cheats-menu", "Cheats | menu", true}, {"credits-skip", "Credits skip", false}};
+    result.setDirectory = g_base / "Cache" / "mods" / result.setHash;
+    const std::string text = mods::RenderReport(result);
+    Check(Has(text, "# Mod report") && Has(text, "- Set hash: `" + result.setHash + "`"),
+          "report: title and set hash");
+    Check(Has(text, "- Mods root: `"), "report: mods root");
+    Check(Has(text, "| `cheats-menu` | Cheats \\| menu | on |") && Has(text, "| `credits-skip` | Credits skip | off |"),
+          "report: bundled mods on and off, a | escaped");
+    Check(Has(text, "| `good-mod` | good-mod | 1.0.0 | on |") && Has(text, "| `fresh` | fresh | 1.0.0 | new |") &&
+              Has(text, "| `needs` | needs | 2.0.0 | off | missing dependency"),
+          "report: user mods with state, version and reason");
+    Check(Has(text, "| `pack` | pack.opgamod |  | error | archive mods are not supported yet"),
+          "report: the archive is listed");
+    Check(Has(text, "Enabled, but not in the mods folder: `gone`."), "report: an enabled id with no folder");
+    Check(Has(text, "## Load order\n\n1. `good-mod` 1.0.0 - `"), "report: the load order");
+    Check(Has(text, "## File overrides\n\nNone.\n"), "report: no file overrides yet");
+    Check(Has(text, "- **error** `gone`: [mods] enabled names") && Has(text, "- **warning** `pack`: pack.opgamod"),
+          "report: errors and warnings");
+    Check(Has(text, "## Notes\n\n") && Has(text, "- `fresh`: new mod"), "report: notes");
+    Check(Has(text, "- Result: 2 of 3 enabled user mods did not load"), "report: the result line");
+    Check(mods::RenderReport(result) == text, "report: the same input renders the same text");
+
+    result.fileOverrides = {{"/opening.bnr", "good-mod", "vanilla"}, {"/new.bin", "good-mod", ""}};
+    const std::string withFiles = mods::RenderReport(result);
+    Check(Has(withFiles, "| `/opening.bnr` | `good-mod` | the disc's file |") &&
+              Has(withFiles, "| `/new.bin` | `good-mod` | nothing (a new file) |"),
+          "report: file overrides");
+
+    const fs::path logs = g_base / "report-logs" / "Logs";
+    fs::remove_all(logs.parent_path());
+    Check(mods::WriteReport(result, logs) && result.reportPath == logs / mods::kReportFileName &&
+              fs::is_regular_file(result.reportPath),
+          "report: written to Logs/mods-report.md");
+    const auto summary = mods::SummaryLines(result);
+    Check(!summary.empty() && Has(summary.front(), "1 on (good-mod), 1 new, 1 off, 1 error") &&
+              Has(summary.back(), "[mods] report "),
+          "report: the stderr summary");
+
+    const mods::BootResult nothing = mods::PlanUserMods(root / "absent", {}, {}, {});
+    const std::string empty = mods::RenderReport(nothing);
+    Check(Has(empty, "- Set hash: none (no user mod is on)") && Has(empty, "No mod in the mods folder.") &&
+              Has(empty, "- Result: no user mod is enabled") && Has(empty, "No user mod is on.") && nothing.AllEnabledLoaded(),
+          "report: nothing enabled");
+    fs::remove_all(logs.parent_path());
+}
+
 }  // namespace
 
 int main() {
@@ -588,8 +740,12 @@ int main() {
     UserOrderTieBreak();
     Cycle();
     ArchiveListed();
+    FolderBeatsArchive();
     NewMod();
     SetHash();
+    BootPlanDisabledList();
+    SetCache();
+    Report();
     fs::remove_all(g_base, ec);
 
     if (g_failures != 0) {

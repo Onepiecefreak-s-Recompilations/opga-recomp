@@ -1,0 +1,88 @@
+#pragma once
+
+// The user-mod side of the mod system's start-up (mod system phase 1 step 2 in docs/mod-system-phase1.md): the boot
+// plan of the user mods, the load report Logs/mods-report.md and the set cache Cache/mods/<set-hash>/set.toml. Pure
+// C++ on the file system, like mods/loader.h; mods::Boot (mods/boot.h) runs it and keeps the result for the Mods page
+// and phase 1 steps 3 and 4 (mods::BootReport()).
+//
+// PlanUserMods: Discover(modsRoot) and Resolve(found, enabled, bundledIds), then the set hash (D4). An id of the
+// disabled list ([mods] disabled, --disable-mod) that names a discovered user mod gets a report warning and is
+// ignored: user mods are turned on and off with [mods] enabled. The rest of the list goes to the bundled mods
+// (BootResult::bundledDisabled).
+//
+// UpdateSetCache(cacheRoot, ...) with cacheRoot = <user data>/Cache/mods: with a set hash it writes
+// <cacheRoot>/<hash>/set.toml (the ordered ids and versions), which also marks the set as the most recently used; then
+// it deletes every other set folder but the two most recently used (by their set.toml's last-write time; a folder
+// without one counts as the oldest). Only folders named like a set hash (16 lowercase hex digits) are sets; anything
+// else in cacheRoot is left alone. With no hash (no user mod on) nothing is created.
+//
+// RenderReport is the Markdown of Logs/mods-report.md: the mods root and the set hash, the bundled mods on and off,
+// the user mods with state, version and reason, the load order, the file overrides (phase 1 step 3), the errors and
+// warnings, and the notes. It holds no time stamp, so the same mods and Config.toml give the same file.
+
+#include "mods/loader.h"
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace mods {
+
+inline constexpr const char* kReportFileName = "mods-report.md";
+inline constexpr const char* kSetFileName = "set.toml";
+// Set folders kept besides the current one.
+inline constexpr size_t kKeptRecentSets = 2;
+
+// A file of a mod's files/ that the DVD layer serves (phase 1 step 3 fills these).
+struct FileOverride {
+    std::string path;  // the disc path, "/opening.bnr"
+    std::string mod;   // the id of the mod that serves it
+    std::string over;  // what it replaces: "vanilla", the id of an earlier mod, or "" for a file the disc lacks
+};
+
+struct BundledModState {
+    std::string id;
+    std::string name;
+    bool on = false;
+};
+
+struct BootResult {
+    std::filesystem::path modsRoot;
+    std::filesystem::path reportPath;    // <user data>/Logs/mods-report.md once written; empty when not written
+    std::filesystem::path setDirectory;  // <user data>/Cache/mods/<setHash>; empty when there is no set
+    std::string setHash;                 // SetHash(plan); "" when no user mod is on
+    Plan plan;                           // every discovered user mod, the load order, the report lines
+    std::vector<BundledModState> bundled;        // by id
+    std::vector<std::string> bundledDisabled;    // the disabled list without the user mods' ids
+    std::vector<FileOverride> fileOverrides;     // phase 1 step 3
+
+    // The user mods that are on, in load order.
+    std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }
+    // Every mod of [mods] enabled is on (the exit code of --mods-check).
+    bool AllEnabledLoaded() const { return plan.AllEnabledLoaded(); }
+};
+
+BootResult PlanUserMods(const std::filesystem::path& modsRoot, const std::vector<std::string>& enabled,
+                        const std::vector<std::string>& disabled, const std::vector<std::string>& bundledIds);
+
+struct SetCacheResult {
+    std::filesystem::path directory;              // the current set's folder; empty without a set
+    std::vector<std::filesystem::path> removed;   // the set folders deleted
+    std::vector<std::string> errors;              // what could not be written or deleted
+};
+
+SetCacheResult UpdateSetCache(const std::filesystem::path& cacheRoot, const Plan& plan, const std::string& setHash);
+
+// The text of set.toml for the plan's mods that are on.
+std::string SetFileText(const Plan& plan, const std::string& setHash);
+
+std::string RenderReport(const BootResult& result);
+
+// Writes RenderReport to <logsDirectory>/mods-report.md (creating the folder) and sets result.reportPath; false (and
+// reportPath empty) when it cannot.
+bool WriteReport(BootResult& result, const std::filesystem::path& logsDirectory);
+
+// The short stderr summary, one "[mods] ..." line each.
+std::vector<std::string> SummaryLines(const BootResult& result);
+
+}  // namespace mods

@@ -12,6 +12,8 @@
 //   - error: the manifest does not parse; the id is not [a-z0-9-]; two folders declare one id; the folder name is not
 //     the id (D3); the id is a bundled mod's id or a reserved word (runtime, platform, bundled, vanilla, opga); the api
 //     major is not 1; the game is not GOQEAF; an archive (.opgamod).
+//   - ignored (a warning, no plan entry): an archive named like a folder of the root (the folder is the mod), or a
+//     second archive of one name. The plan holds at most one entry per id.
 //   - new: a good mod that `enabled` does not list (off).
 //   - off: an enabled mod that a rule turns off: a missing dependency, a dependency whose version does not satisfy
 //     the requirement, a dependency that is not on (transitively); a declared [conflicts] pair that are both enabled

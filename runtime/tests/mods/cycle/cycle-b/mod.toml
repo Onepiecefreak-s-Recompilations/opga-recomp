@@ -1,0 +1,8 @@
+[mod]
+id = "cycle-b"
+name = "Cycle B"
+version = "1.0.0"
+api = "1"
+
+[dependencies]
+"cycle-a" = "*"

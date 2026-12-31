@@ -78,6 +78,11 @@ struct RuntimeUserConfig {
     std::optional<bool> adventureAutoSave;
     // [mods] disabled: the bundled mods turned off, by id (mods/bundled.h). Read once, at startup.
     std::optional<std::vector<std::string>> modsDisabled;
+    // [mods] enabled: the user mods that are on, by id, in the user's load order (mods/loader.h, mod system phase 1
+    // D1). A mod in the mods folder that is not listed is off. Read once, at startup.
+    std::optional<std::vector<std::string>> modsEnabled;
+    // [paths] mods_root: the folder of the user mods; relative to Config.toml (ModsRoot).
+    std::optional<std::string> modsRoot;
     std::optional<bool> showFps;
     // [mods.model-outline] model_outline: the dark line the game draws around models (mods/bundled/model-outline.cpp).
     // Off by default.
@@ -278,7 +283,28 @@ inline std::filesystem::path PerUserDataDirectory(const char* directoryName) {
     return std::filesystem::current_path() / directoryName;
 }
 
+// Test runs only: OPGA_TEST_USER_DATA_DIR, when set and not empty, is the user data folder in place of the portable
+// UserData or the per-user folder, so a check (tools/mods-check.mjs, tools/cli-check.mjs) can boot the runtime on a
+// temporary Config.toml, Logs and Cache without touching build/native/UserData. Read once, like the portable root.
+inline constexpr const char* kTestUserDataEnvironmentVariable = "OPGA_TEST_USER_DATA_DIR";
+
+inline const std::optional<std::filesystem::path>& TestUserDataDirectory() {
+    static const std::optional<std::filesystem::path> directory = []() -> std::optional<std::filesystem::path> {
+#ifdef _WIN32
+        const wchar_t* value = _wgetenv(L"OPGA_TEST_USER_DATA_DIR");
+#else
+        const char* value = std::getenv(kTestUserDataEnvironmentVariable);
+#endif
+        if (value == nullptr || *value == 0) return std::nullopt;
+        return std::filesystem::path(value).lexically_normal();
+    }();
+    return directory;
+}
+
 inline std::filesystem::path ApplicationDataDirectory() {
+    if (const auto& testDirectory = TestUserDataDirectory()) {
+        return *testDirectory;
+    }
     if (const auto& portableRoot = PortableRootDirectory()) {
         return *portableRoot / kPortableUserDataDirectoryName;
     }
@@ -360,7 +386,11 @@ inline void EnsureConfigFile() {
               "#   quick-start         the quicker start, [mods.quick-start] below\n"
               "#   adventure-autosave  Auto Save during Grand Adventure, [mods.adventure-autosave] below\n"
               "#   model-outline       the switch for the line around models, [mods.model-outline] below\n"
-              "disabled = []\n\n"
+              "disabled = []\n"
+              "# User mods: the folders of the mods folder ([paths] mods_root) that are on, by id, in load\n"
+              "# order. A mod that is not listed stays off (it shows as new in Logs/mods-report.md). Read once,\n"
+              "# at startup.\n"
+              "# enabled = [\"my-mod\", \"other-mod\"]\n\n"
               "[mods.quick-start]\n"
               "# auto_load_save loads the save at power-on without the memory-card\n"
               "# windows; with no save, or a corrupt one, it deletes the corrupt file and\n"
@@ -388,7 +418,10 @@ inline void EnsureConfigFile() {
               "enabled = true\n"
               "# client_id = \"123456789012345678\"\n\n"
               "[paths]\n"
-              "# dvd_root = \"D:\\\\OPGA\\\\DATA\"\n";
+              "# dvd_root = \"D:\\\\OPGA\\\\DATA\"\n"
+              "# The user mods folder; default: mods beside the executable. A relative path is relative to\n"
+              "# this file.\n"
+              "# mods_root = \"mods\"\n";
     RuntimeHostFile::WriteAtomically(path, output.str(), false);
 }
 
@@ -611,6 +644,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.skipOpeningMovie = FindModOption<bool>(document, "quick-start", "skip_opening_movie");
     config.adventureAutoSave = FindModOption<bool>(document, "adventure-autosave", "adventure_auto_save");
     config.modsDisabled = FindConfigValue<std::vector<std::string>>(document, "mods", "disabled");
+    config.modsEnabled = FindConfigValue<std::vector<std::string>>(document, "mods", "enabled");
 
     config.keyboardPort = FindConfigInt(document, "keyboard", "port");
     config.keyboardCameraDrag = FindConfigValue<std::string>(document, "keyboard", "camera_drag");
@@ -636,6 +670,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.discordClientId = FindConfigValue<std::string>(document, "discord", "client_id");
 
     config.dvdRoot = FindConfigValue<std::string>(document, "paths", "dvd_root");
+    config.modsRoot = FindConfigValue<std::string>(document, "paths", "mods_root");
 
     return config;
 }
@@ -1189,6 +1224,25 @@ inline std::filesystem::path ResolvedDvdRoot() {
 // [mods] disabled (mods/bundled.h); empty when the key is missing or not a list of strings.
 inline std::vector<std::string> DisabledMods() {
     return Get().modsDisabled.value_or(std::vector<std::string>{});
+}
+
+// [mods] enabled (mods/loader.h, mod system phase 1 D1): the user mods that are on, in load order; empty when the key
+// is missing or not a list of strings.
+inline std::vector<std::string> EnabledMods() {
+    return Get().modsEnabled.value_or(std::vector<std::string>{});
+}
+
+// The user mods folder: [paths] mods_root when it is set (relative to Config.toml, like dvd_root), otherwise mods
+// beside the executable (game/mods in the Windows setup). The folder need not exist.
+inline std::filesystem::path ModsRoot() {
+    const std::string configured = Get().modsRoot.value_or("");
+    if (!configured.empty()) {
+        return ResolveRelativeToConfig(configured);
+    }
+    if (const auto executableDirectory = ExecutableDirectory()) {
+        return (*executableDirectory / "mods").lexically_normal();
+    }
+    return ApplicationDataDirectory() / "mods";
 }
 
 inline bool DiscordPresenceEnabled(bool fallback = true) {

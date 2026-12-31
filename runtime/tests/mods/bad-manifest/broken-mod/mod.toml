@@ -1,0 +1,6 @@
+[mod]
+id = "broken-mod"
+name = "Broken mod"
+version = "1.0.0"
+api = "1"
+description = "the string is never closed

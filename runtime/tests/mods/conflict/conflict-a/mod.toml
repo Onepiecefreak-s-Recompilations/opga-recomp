@@ -1,0 +1,8 @@
+[mod]
+id = "conflict-a"
+name = "Conflict A"
+version = "1.0.0"
+api = "1"
+
+[conflicts]
+"conflict-b" = "both replace the same title screen"

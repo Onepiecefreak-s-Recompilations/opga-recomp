@@ -1,0 +1,8 @@
+[mod]
+id = "addon-mod"
+name = "Add-on"
+version = "0.3.0"
+api = "1"
+
+[dependencies]
+"base-lib" = "^1.1"

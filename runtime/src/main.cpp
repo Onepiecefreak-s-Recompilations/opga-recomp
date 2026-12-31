@@ -1365,6 +1365,13 @@ int RuntimeMain(int argc, char** argv) {
     g_headless = std::any_of(argv + 1, argv + argc,
                              [](const char* arg) { return std::string_view(arg) == "--headless"; });
 
+    // `--mods-check`: boot the mod system, write Logs/mods-report.md, print its path and exit: 0 when every user mod
+    // of [mods] enabled loaded, 1 otherwise (mods/boot.h; docs/mod-system-phase1.md step 2). Nothing after mods::Boot
+    // starts: no system bridge, aurora, window, sound, Discord or game. It implies --headless, so no dialog can open.
+    const bool modsCheck = std::any_of(argv + 1, argv + argc,
+                                       [](const char* arg) { return std::string_view(arg) == "--mods-check"; });
+    if (modsCheck) g_headless = true;
+
     // `--disable-mod <id>` (or `--disable-mod=<id>`, repeatable): turns a bundled mod off for this run, on top of
     // Config.toml [mods] disabled (mods/bundled.h; test runs).
     std::vector<std::string> disabledModArguments;
@@ -1384,7 +1391,7 @@ int RuntimeMain(int argc, char** argv) {
     try {
         for (int i = 1; i < argc; ++i) {
             const std::string_view argument(argv[i]);
-            if (argument == "--headless") continue;
+            if (argument == "--headless" || argument == "--mods-check") continue;
             if (argument == "--disable-mod") {
                 if (i + 1 >= argc) throw CommandLineError("--disable-mod needs the id of a bundled mod");
                 disabledModArguments.emplace_back(argv[++i]);
@@ -1395,11 +1402,11 @@ int RuntimeMain(int argc, char** argv) {
                 continue;
             }
             throw CommandLineError(std::string("Unknown command-line option '") + argv[i] +
-                                        "'; the game runtime only accepts --headless and --disable-mod <id>, everything "
-                                        "else goes through Config.toml.");
+                                   "'; the game runtime only accepts --headless, --mods-check and --disable-mod "
+                                   "<id>, everything else goes through Config.toml.");
         }
         // OPUA: --headless runs without window, sound or dialogs on its own (upstream required an MKWii boot race).
-        if (g_headless) {
+        if (g_headless && !modsCheck) {
             AudioBackend::Instance().SetSilenced(true);
         }
         RuntimeConfigFile::LogLoadedConfig();
@@ -1413,7 +1420,27 @@ int RuntimeMain(int argc, char** argv) {
         modOptions.disabledMods = RuntimeConfigFile::DisabledMods();
         modOptions.disabledMods.insert(modOptions.disabledMods.end(), disabledModArguments.begin(),
                                        disabledModArguments.end());
+        modOptions.enabledMods = RuntimeConfigFile::EnabledMods();
+        modOptions.modsRoot = RuntimeConfigFile::ModsRoot();
+        modOptions.userDataDirectory = RuntimeConfigFile::ApplicationDataDirectory();
         mods::Boot(modOptions);
+        if (modsCheck) {
+            // Not a run of the game: exit code 1 leaves the runtime exit code unset, so AtExitHandler opens no popup
+            // and writes no fatal log (as for a CommandLineError).
+            const mods::BootResult& report = mods::BootReport();
+            const bool loaded = report.AllEnabledLoaded() && !report.reportPath.empty();
+            if (report.reportPath.empty()) {
+                std::cout << "mods-check: the report could not be written under "
+                          << RuntimeConfigFile::PathToUtf8(modOptions.userDataDirectory / "Logs") << std::endl;
+            } else {
+                std::cout << "mods-check: report " << RuntimeConfigFile::PathToUtf8(report.reportPath) << std::endl;
+            }
+            std::cout << "mods-check: "
+                      << (loaded ? "every enabled user mod loaded" : "not every enabled user mod loaded") << std::endl;
+            if (loaded) SetRuntimeExitCodeImpl(0);
+            ShutdownProcessTranscript();
+            return loaded ? 0 : 1;
+        }
         SystemBridge::Initialize();
         TranslatedFunctionRegistry::Finalize();
 

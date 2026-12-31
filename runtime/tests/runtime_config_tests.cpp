@@ -83,6 +83,20 @@ int main() {
         if (!Require(!config.modsDisabled, "a [mods] disabled that is not a list was accepted")) return 1;
     }
     {
+        // The user mods (mod system phase 1 D1): [mods] enabled in load order and [paths] mods_root.
+        std::istringstream input("[mods]\nenabled = [\"b-mod\", \"a-mod\"]\n\n[paths]\nmods_root = \"../mods\"\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "mods-enabled.toml");
+        if (!Require(config.modsEnabled == std::optional<std::vector<std::string>>{{"b-mod", "a-mod"}} &&
+                         config.modsRoot == std::optional<std::string>{"../mods"},
+                     "[mods] enabled or [paths] mods_root was not loaded")) return 1;
+    }
+    {
+        std::istringstream input("[mods]\nenabled = \"a-mod\"\n\n[paths]\nmods_root = 3\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "mods-enabled.toml");
+        if (!Require(!config.modsEnabled && !config.modsRoot,
+                     "a [mods] enabled that is not a list or a mods_root that is not a string was accepted")) return 1;
+    }
+    {
         // The bundled mods' settings as the mod system writes them: [mods] disabled and [mods.<id>].
         std::istringstream input(
             "[mods]\ndisabled = [\"mouse-menus\"]\n\n"

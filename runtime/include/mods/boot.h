@@ -1,10 +1,21 @@
 #pragma once
 
-// Start-up of the mod system (runtime/src/mods/boot.cpp; docs/mod-system-phase0.md steps 5, 7 and 8). main.cpp calls
-// mods::Boot once, after the configuration is loaded and before SystemBridge::Initialize and
-// TranslatedFunctionRegistry::Finalize: the integrated fixes take their sites (the Hook Hub's runtime tier), the hook
-// point groups bind theirs, the bundled mods that are on subscribe, the hub freezes, then the site layer.
+// Start-up of the mod system (runtime/src/mods/boot.cpp; docs/mod-system-phase0.md steps 5, 7 and 8,
+// docs/mod-system-phase1.md step 2). main.cpp calls mods::Boot once, after the configuration is loaded and before
+// SystemBridge::Initialize and TranslatedFunctionRegistry::Finalize: the integrated fixes take their sites (the Hook
+// Hub's runtime tier), the hook point groups bind theirs, the user mods are discovered and resolved (mods/loader.h),
+// the bundled mods that are on subscribe, every user mod that is on gets a Tier::User owner (its id) in load order,
+// the hub freezes, then the site layer. Then the set cache and Logs/mods-report.md are written (mods/report.h) and a
+// short summary goes to stderr.
+//
+// mods::BootReport() keeps the result for the Mods page and phase 1 steps 3 and 4: the user mods that are on in load
+// order with their folders (Ordered()), every discovered mod with its state and reason (plan.mods), the set hash and
+// its cache folder, the mods root, the bundled mods on and off, and the report's path. `--mods-check` (main.cpp) runs
+// Boot, prints reportPath and exits with AllEnabledLoaded().
 
+#include "mods/report.h"
+
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -12,10 +23,22 @@ namespace mods {
 
 struct BootOptions {
     // Bundled mods turned off (mods/bundled.h): Config.toml [mods] disabled, then every --disable-mod <id> of the
-    // command line.
+    // command line. A user mod's id here is a report warning and ignored.
     std::vector<std::string> disabledMods;
+    // The user mods that are on, in the user's order: Config.toml [mods] enabled (phase 1 D1).
+    std::vector<std::string> enabledMods;
+    // The user mods folder: [paths] mods_root, default <executable dir>/mods.
+    std::filesystem::path modsRoot;
+    // The user data folder: Logs/mods-report.md and Cache/mods/<set-hash> go under it. Empty: neither is written.
+    std::filesystem::path userDataDirectory;
 };
 
 void Boot(const BootOptions& options);
+
+// The result of Boot (an empty result before it). Read-only for everything but the DVD layer's RecordFileOverrides.
+const BootResult& BootReport();
+
+// Phase 1 step 3: the files the mods' files/ folders serve; rewrites Logs/mods-report.md with them.
+void RecordFileOverrides(std::vector<FileOverride> overrides);
 
 }  // namespace mods

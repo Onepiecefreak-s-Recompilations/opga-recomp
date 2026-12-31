@@ -1,0 +1,319 @@
+// The user-mod side of the mod system's start-up (runtime/include/mods/report.h; docs/mod-system-phase1.md step 2):
+// the boot plan, the load report Logs/mods-report.md and the set cache Cache/mods/<set-hash>/set.toml.
+#include "mods/report.h"
+
+#include <algorithm>
+#include <fstream>
+#include <set>
+#include <sstream>
+
+namespace mods {
+namespace {
+
+namespace fs = std::filesystem;
+
+std::string ReportPathText(const fs::path& path) {
+    const std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+
+bool ReportContains(const std::vector<std::string>& items, const std::string& item) {
+    return std::find(items.begin(), items.end(), item) != items.end();
+}
+
+// `text` as inline code (a backtick inside would end it early, so it becomes ').
+std::string ReportCode(std::string text) {
+    std::replace(text.begin(), text.end(), '`', '\'');
+    return "`" + text + "`";
+}
+
+// One table cell: no line breaks, a | escaped.
+std::string ReportCell(const std::string& text) {
+    std::string cell;
+    for (const char c : text) {
+        if (c == '|') {
+            cell += "\\|";
+        } else if (c == '\n' || c == '\r') {
+            cell += ' ';
+        } else {
+            cell += c;
+        }
+    }
+    return cell;
+}
+
+// One list item: no line breaks.
+std::string ReportLineText(const std::string& text) {
+    std::string line = text;
+    std::replace(line.begin(), line.end(), '\n', ' ');
+    std::replace(line.begin(), line.end(), '\r', ' ');
+    return line;
+}
+
+std::string ReportTomlString(const std::string& text) {
+    std::string quoted = "\"";
+    for (const char c : text) {
+        if (c == '"' || c == '\\') quoted += '\\';
+        quoted += c;
+    }
+    return quoted + "\"";
+}
+
+std::string ReportVersionOf(const PlannedMod& mod) { return mod.manifest ? mod.manifest->versionText : ""; }
+
+bool ReportIsSetHashName(const std::string& name) {
+    return name.size() == 16 && name.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+std::string ReportIdList(const std::vector<std::string>& ids) {
+    std::string text;
+    for (const std::string& id : ids) text += (text.empty() ? "" : ", ") + ReportCode(id);
+    return text;
+}
+
+size_t ReportEnabledOnCount(const Plan& plan) {
+    size_t count = 0;
+    for (const std::string& id : plan.requested) {
+        const PlannedMod* mod = plan.Find(id);
+        count += mod != nullptr && mod->state == ModState::On ? 1 : 0;
+    }
+    return count;
+}
+
+void ReportWriteLines(std::ostringstream& out, const Plan& plan, bool notes) {
+    bool any = false;
+    for (const ReportLine& line : plan.report) {
+        if ((line.level == ReportLine::Level::Note) != notes) continue;
+        any = true;
+        out << "- ";
+        if (!notes) out << "**" << ReportLevelName(line.level) << "**";
+        if (!line.mod.empty()) out << (notes ? "" : " ") << ReportCode(line.mod);
+        out << (notes && line.mod.empty() ? "" : ": ") << ReportLineText(line.text) << "\n";
+    }
+    if (!any) out << "None.\n";
+}
+
+}  // namespace
+
+BootResult PlanUserMods(const fs::path& modsRoot, const std::vector<std::string>& enabled,
+                        const std::vector<std::string>& disabled, const std::vector<std::string>& bundledIds) {
+    BootResult result;
+    result.modsRoot = modsRoot;
+    result.plan = Resolve(Discover(modsRoot), enabled, bundledIds);
+    std::set<std::string> warned;
+    for (const std::string& id : disabled) {
+        if (!ReportContains(bundledIds, id) && result.plan.Find(id) != nullptr) {
+            if (warned.insert(id).second) {
+                result.plan.report.push_back(
+                    {ReportLine::Level::Warning, id,
+                     "[mods] disabled / --disable-mod names the user mod '" + id +
+                         "' (ignored): that list turns off bundled mods; a user mod is off when [mods] enabled does "
+                         "not list it"});
+            }
+            continue;
+        }
+        result.bundledDisabled.push_back(id);
+    }
+    result.setHash = SetHash(result.plan);
+    return result;
+}
+
+std::string SetFileText(const Plan& plan, const std::string& setHash) {
+    std::ostringstream out;
+    out << "# The user mod set of this cache folder, in load order. The runtime rewrites it at every start with this\n"
+           "# set; the two most recently used sets besides the current one are kept, the others deleted.\n";
+    out << "hash = " << ReportTomlString(setHash) << "\n";
+    for (const PlannedMod* mod : plan.Ordered()) {
+        out << "\n[[mods]]\nid = " << ReportTomlString(mod->id) << "\nversion = " << ReportTomlString(ReportVersionOf(*mod)) << "\n";
+    }
+    return out.str();
+}
+
+SetCacheResult UpdateSetCache(const fs::path& cacheRoot, const Plan& plan, const std::string& setHash) {
+    SetCacheResult result;
+    std::error_code ec;
+    if (!setHash.empty()) {
+        const fs::path directory = cacheRoot / setHash;
+        fs::create_directories(directory, ec);
+        if (ec) {
+            result.errors.push_back("cannot create " + ReportPathText(directory) + ": " + ec.message());
+        } else {
+            const fs::path file = directory / kSetFileName;
+            std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+            stream << SetFileText(plan, setHash);
+            stream.close();
+            if (!stream) {
+                result.errors.push_back("cannot write " + ReportPathText(file));
+            } else {
+                // Written anew, but the time is what marks the most recently used set: set it explicitly.
+                fs::last_write_time(file, fs::file_time_type::clock::now(), ec);
+                result.directory = directory;
+            }
+        }
+    }
+    ec.clear();
+    if (!fs::is_directory(cacheRoot, ec)) return result;
+
+    struct SetFolder {
+        fs::path path;
+        std::string name;
+        fs::file_time_type time;
+    };
+    std::vector<SetFolder> others;
+    for (fs::directory_iterator it(cacheRoot, fs::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        std::error_code entryError;
+        if (!it->is_directory(entryError)) continue;
+        const std::string name = ReportPathText(it->path().filename());
+        if (!ReportIsSetHashName(name) || name == setHash) continue;
+        fs::file_time_type time = fs::last_write_time(it->path() / kSetFileName, entryError);
+        if (entryError) time = fs::file_time_type::min();
+        others.push_back({it->path(), name, time});
+    }
+    if (ec) result.errors.push_back("cannot list " + ReportPathText(cacheRoot) + ": " + ec.message());
+    std::sort(others.begin(), others.end(), [](const SetFolder& a, const SetFolder& b) {
+        if (a.time != b.time) return a.time > b.time;
+        return a.name < b.name;
+    });
+    for (size_t i = kKeptRecentSets; i < others.size(); ++i) {
+        std::error_code removeError;
+        fs::remove_all(others[i].path, removeError);
+        if (removeError) {
+            result.errors.push_back("cannot delete " + ReportPathText(others[i].path) + ": " + removeError.message());
+        } else {
+            result.removed.push_back(others[i].path);
+        }
+    }
+    return result;
+}
+
+std::string RenderReport(const BootResult& result) {
+    const Plan& plan = result.plan;
+    std::ostringstream out;
+    out << "# Mod report\n\n"
+           "The runtime writes this file at every start (and with `--mods-check`) from the mods folder and the\n"
+           "`[mods]` keys of Config.toml.\n\n";
+    out << "- Mods root: " << ReportCode(ReportPathText(result.modsRoot)) << "\n";
+    out << "- Mod API: " << kModApiMajor << "\n";
+    out << "- Set hash: " << (result.setHash.empty() ? "none (no user mod is on)" : ReportCode(result.setHash)) << "\n";
+    out << "- Set cache: " << (result.setDirectory.empty() ? "none" : ReportCode(ReportPathText(result.setDirectory)))
+        << "\n";
+    out << "- `[mods] enabled`: " << (plan.requested.empty() ? "empty" : ReportIdList(plan.requested)) << "\n";
+    const size_t loaded = ReportEnabledOnCount(plan);
+    out << "- Result: ";
+    if (plan.requested.empty()) {
+        out << "no user mod is enabled\n";
+    } else if (plan.AllEnabledLoaded()) {
+        out << "every enabled user mod loaded (" << loaded << " of " << plan.requested.size() << ")\n";
+    } else {
+        out << (plan.requested.size() - loaded) << " of " << plan.requested.size()
+            << " enabled user mods did not load\n";
+    }
+
+    out << "\n## Bundled mods\n\n";
+    if (result.bundled.empty()) {
+        out << "None.\n";
+    } else {
+        out << "| Mod | Name | State |\n| --- | --- | --- |\n";
+        for (const BundledModState& mod : result.bundled) {
+            out << "| " << ReportCode(mod.id) << " | " << ReportCell(mod.name) << " | " << (mod.on ? "on" : "off") << " |\n";
+        }
+    }
+
+    out << "\n## User mods\n\n";
+    if (plan.mods.empty()) {
+        out << "No mod in the mods folder.\n";
+    } else {
+        out << "| Mod | Name | Version | State | Reason |\n| --- | --- | --- | --- | --- |\n";
+        for (const PlannedMod& mod : plan.mods) {
+            const std::string name = mod.kind == FoundMod::Kind::Archive ? mod.id + kModArchiveExtension
+                                     : mod.manifest                       ? mod.manifest->name
+                                                                          : "";
+            out << "| " << ReportCode(mod.id) << " | " << ReportCell(name) << " | " << ReportCell(ReportVersionOf(mod)) << " | "
+                << ModStateName(mod.state) << " | " << ReportCell(mod.reason) << " |\n";
+        }
+    }
+    std::vector<std::string> missing;
+    for (const std::string& id : plan.requested) {
+        if (plan.Find(id) == nullptr) missing.push_back(id);
+    }
+    if (!missing.empty()) out << "\nEnabled, but not in the mods folder: " << ReportIdList(missing) << ".\n";
+
+    out << "\n## Load order\n\n";
+    if (plan.order.empty()) {
+        out << "No user mod is on.\n";
+    } else {
+        size_t position = 0;
+        for (const PlannedMod* mod : plan.Ordered()) {
+            out << ++position << ". " << ReportCode(mod->id) << " " << ReportVersionOf(*mod) << " - "
+                << ReportCode(ReportPathText(mod->path)) << "\n";
+        }
+    }
+
+    out << "\n## File overrides\n\n";
+    if (result.fileOverrides.empty()) {
+        out << "None.\n";
+    } else {
+        out << "| Disc path | Mod | Replaces |\n| --- | --- | --- |\n";
+        for (const FileOverride& file : result.fileOverrides) {
+            const std::string over = file.over.empty()          ? "nothing (a new file)"
+                                     : file.over == "vanilla"   ? "the disc's file"
+                                                                : ReportCode(file.over);
+            out << "| " << ReportCode(file.path) << " | " << ReportCode(file.mod) << " | " << over << " |\n";
+        }
+    }
+
+    out << "\n## Errors and warnings\n\n";
+    ReportWriteLines(out, plan, false);
+    out << "\n## Notes\n\n";
+    ReportWriteLines(out, plan, true);
+    return out.str();
+}
+
+bool WriteReport(BootResult& result, const fs::path& logsDirectory) {
+    result.reportPath.clear();
+    std::error_code ec;
+    fs::create_directories(logsDirectory, ec);
+    if (ec) return false;
+    const fs::path file = logsDirectory / kReportFileName;
+    std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+    stream << RenderReport(result);
+    stream.close();
+    if (!stream) return false;
+    result.reportPath = file;
+    return true;
+}
+
+std::vector<std::string> SummaryLines(const BootResult& result) {
+    const Plan& plan = result.plan;
+    size_t counts[4] = {0, 0, 0, 0};
+    for (const PlannedMod& mod : plan.mods) ++counts[static_cast<int>(mod.state)];
+    std::string onList;
+    for (const std::string& id : plan.order) onList += (onList.empty() ? "" : ", ") + id;
+    std::vector<std::string> lines;
+    lines.push_back("[mods] user mods in " + ReportPathText(result.modsRoot) + ": " +
+                    std::to_string(counts[static_cast<int>(ModState::On)]) + " on" +
+                    (onList.empty() ? "" : " (" + onList + ")") + ", " +
+                    std::to_string(counts[static_cast<int>(ModState::New)]) + " new, " +
+                    std::to_string(counts[static_cast<int>(ModState::Off)]) + " off, " +
+                    std::to_string(counts[static_cast<int>(ModState::Error)]) + " error; set " +
+                    (result.setHash.empty() ? "none" : result.setHash));
+    constexpr size_t kMaxLines = 10;
+    size_t shown = 0, more = 0;
+    for (const ReportLine& line : plan.report) {
+        if (line.level == ReportLine::Level::Note) continue;
+        if (shown == kMaxLines) {
+            ++more;
+            continue;
+        }
+        ++shown;
+        lines.push_back(std::string("[mods] ") + ReportLevelName(line.level) +
+                        (line.mod.empty() ? "" : " '" + line.mod + "'") + ": " + ReportLineText(line.text));
+    }
+    if (more != 0) lines.push_back("[mods] ... " + std::to_string(more) + " more in the report");
+    lines.push_back(result.reportPath.empty() ? std::string("[mods] the report could not be written")
+                                              : "[mods] report " + ReportPathText(result.reportPath));
+    return lines;
+}
+
+}  // namespace mods
