@@ -806,6 +806,76 @@ an unknown key to nil), and the game run that logs it at each `scene.change` mov
   - a screenshot shows the order, the cursor skips nothing that is visible, and record +0x15D8 is unchanged;
   - with the mod off, the vanilla list shows.
 
+As built (`runtime/src/mods/points/menu.{h,cpp}`, `runtime/include/mods/menu_entries.h`, `runtime/include/mods/boot.h`,
+`runtime/src/mods/boot.cpp`, `runtime/src/mods/script_api.cpp`; tests `runtime/tests/script_api_tests.cpp` `MenuLists`;
+fixtures `runtime/tests/mods/scripts-menu`; checks `tools/mods-check.mjs`):
+
+- **Bindings** (`menu::BindScripts`, from `BindMenu`):
+  - `menu.top` and `menu.grand_battle`: `List(point, {}, {}, refusal)`, no context fields. A script gets `list:ids()`
+    (the ids as the subscribers before it left them), `contains`, `remove` and `move` (`"start"`, `"end"`,
+    `{ before = id }`, `{ after = id }`) on the phase 2 ids (`top.grand_adventure` ... `grand_battle.special_game`).
+  - `list:add` is refused (F14) with "adding entries comes with mod screens; scripts may remove and move the game's
+    entries": it returns false and logs `[scripts] <mod>: menu.top: adding '<id>' refused: <text>`. The script is not
+    stopped.
+  - `menu.top.mode` ("read-only use"): the C++ point stays a filter (credits-skip turns the credits' mode 4 into 6), but
+    the script binding is an **event** with the read-only field `mode`. Its subscriber is a filter of the user tier that
+    calls the script and returns the mode unchanged, so a script sees the mode the menu opens in, after every bundled
+    filter. `opga.hook.filter("menu.top.mode", ...)` is the script's error ("'menu.top.mode' is an event point; use
+    opga.hook.event"; `script_api.cpp` said "a event" until now), as is a write to `ctx.mode` ("the field 'mode' is
+    read-only").
+  - No site row changed: the seven list rows of phase 2 and `801CF608` already carry the points. A script subscription
+    links their adapters the way `runtime:hidden-content` does; with no subscriber the game's code runs as before.
+- **The order of the edits** is the hub's chain order (design 9.3): `content/remove.toml`'s `runtime:hidden-content`
+  (runtime tier) first, then the bundled mods' C++ subscribers, then the scripts in load order. A script sees the list
+  with the remove.toml entries already gone; removing or moving one of them returns false and the hub notes
+  "list menu.top: <mod> removes 'top.card_collection', which is not in the list". A script cannot bring back an entry
+  remove.toml hid (it cannot add).
+- **The rules after all subscribers** stay those of `menu_entries::Arrange` (phase 2): the ids left are shown in the
+  list's order, the rest hidden at the end with state 0, every id once. When nothing is left to show, the game's list
+  is kept: all of it, including what remove.toml hid (the rule restores the game's slots, not the runtime tier's
+  result). New: `Arrangement::keptGame`, and that case is a **report warning**, `<point>: its subscribers (<owners in
+  chain order>) left no entry to show; the list needs one, so the game's list is kept`, given once per list and run.
+  - The adapters pass it to `menu::SetWarningSink`, which `mods::Boot` points at the new `mods::RecordRuntimeLine`
+    (a `ReportLine` added once, printed as `[mods] warning: ...`, `Logs/mods-report.md` rewritten), since the hub's
+    notes never reached the report file. Without a sink (tests) it goes to stderr.
+- **Tests** (`opga_script_api_tests` `MenuLists`, which now also builds `hidden_content.cpp`):
+  - the three bindings, their kinds and the refusal text;
+  - a script moving `top.options` before `top.treasure` and removing `top.card_collection` through the
+    `SetupMainMenuItems` adapter on MEM1: slots 0 1 4 2 3, states 1 1 1 1 0, only the last label flagged;
+  - the refused add (false, the list unchanged) and the same mod's later `menu.grand_battle` call;
+  - `menu.top.mode` after a bundled filter (4 to 6: the script reads 6), a filter subscription refused, a write
+    stopping the script with the mode unchanged;
+  - with `SubscribeHiddenEntries` (Card Collection, Training): the bundled C++ subscriber sees the list after the
+    runtime tier, the script after both, its removal of the hidden id false with the hub's line, the same slots;
+  - a script removing every Grand Battle entry: the game's six slots and states, one warning naming
+    `runtime:hidden-content, order, adder, hider`, not repeated, the script still running.
+- **Fixtures** (`runtime/tests/mods/scripts-menu`, on in this order): `script-menu-order` (the move and the removal, its
+  load line), `script-menu-add` (the refused add, `menu.top.mode`, a `menu.grand_battle` call that logs "still
+  running"), `script-menu-hide-all` (removes every Grand Battle entry).
+- **Checks** (`tools/mods-check.mjs`): the headless `scripts-menu` case (exit 0, the three Scripts rows running with
+  their subscriptions) and the game case `scripts-menu` (in `all` and `game`) on the route and probe of the phase 2
+  `hidden` case. Results:
+  - mods on: the main menu cursor went 0 grand_adventure, 1 grand_battle, 2 options, 3 treasure, 0, 1 and after B
+    1 grand_battle again; never Card Collection or a state 0 slot. The screenshot 2.5 s after the menu took input shows
+    Grand Adventure, Grand Battle, Options, Treasure in the slots' stair-step places and the bottom slot empty
+    (`build/logs/mods-check/scripts_menu_on_2.5.png`). Against the run without mods, slots 2-3 differ by a mean 17.1
+    per channel, the bottom slot by 31.8, the first two slots by 0.9;
+  - every help word was the slot's id + 1, and every probe line's record held the fresh card's pairs (`+0x15D8` ids 0-4
+    with Card Collection locked, `+0x1600` ids 0-5 with Special Game locked), as with the mods off;
+  - script-menu-add's add was refused and logged, the list it saw was the order script's, and its later
+    `menu.grand_battle` call logged "still running" with the six ids; `menu.top.mode` was 5 (the title: the
+    fresh-card route creates the top menu once, and START moves the same task on to the main menu);
+  - script-menu-hide-all removed six entries; the Grand Battle cursor went 0-5 over the game's six entries (no
+    `[mods] menu.grand_battle:` line), and the warning named `script-menu-add, script-menu-hide-all` on stderr and in
+    the report; the three Scripts rows ran with their subscriptions;
+  - mods off: five and six entries, the same record, no script line, no warning.
+  - Deviation: the plan's check moved Options above Grand Battle; the task moved it above Treasure, which keeps Grand
+    Battle in slot 1, so the phase 2 route's A on slot 1 and the way back (+0x20) are the same as in the `hidden` case.
+- **Regressions** (P140, after P138's verdict): build ok; ctest through `build/all.ps1` 310 passed plus the 14 aurora
+  `NOT_BUILT`; check-sites 288/288; mods-check all 46/46 (the headless and game `scripts-menu` cases new, the dev
+  UserData untouched); credits-check 25/25; cli-check 9/9; controls-check 3837/3885 (the 48 failures are all prompt
+  lines); m3-gate and m10-gate FINISHED.
+
 ### Step 8: a battle route and the battle, AI and stage-music points
 
 - **Route first.** Port the Versus route of `tools/cheats-check.mjs` (`ROUTE`) into `tools/mods-check.mjs` on a test

@@ -4,9 +4,12 @@
 // reporting; list edits and their report lines; writable and read-only fields; the scene points' bindings through
 // their adapters; opga.api.has / version; the pass-through after an error; the per-frame budget through the frame
 // point; opga.mem bounds and capability; opga.options mapping and a live change; the action queue; the game fiber
-// check; the host stack reserve and the measured cost of one nested Luau C call.
+// check; the host stack reserve and the measured cost of one nested Luau C call; the menu lists for scripts (phase 3
+// step 7: menu.top / menu.grand_battle edits after content/remove.toml's runtime owner, the refused add, the read-only
+// menu.top.mode, a list left empty kept as the game's with a warning).
 #include "mod_points_harness.h"
 
+#include "mods/content_remove.h"
 #include "mods/options.h"
 #include "mods/script_api.h"
 #include "mods/script_bindings.h"
@@ -332,6 +335,163 @@ void PassThrough() {
            "provider: an error after vanilla() keeps its result, the game's code ran once");
 }
 
+// --- menu lists for scripts (phase 3 step 7) --------------------------------------------------------------------
+
+// The game's fill of a menu's work items: id k with its state in slot k, plain label models.
+void FillMenu(uint32_t items, uint32_t labels, const std::vector<uint32_t>& states) {
+    for (uint32_t k = 0; k < states.size(); ++k) {
+        Memory::Write32(items + 0x2C * k, k);
+        Memory::Write32(items + 0x2C * k + 8, states[k]);
+        Memory::Write32(labels + 0xB4 * k, 9);
+    }
+}
+std::vector<uint32_t> MenuWords(uint32_t base, uint32_t stride, uint32_t count) {
+    std::vector<uint32_t> words;
+    for (uint32_t k = 0; k < count; ++k) words.push_back(Memory::Read32(base + stride * k));
+    return words;
+}
+bool HubSaid(const std::string& line) {
+    for (const std::string& note : HookHub::Report()) {
+        if (note == line) return true;
+    }
+    return false;
+}
+
+void MenuLists() {
+    constexpr uint32_t kTop = 0x80900000u, kItems = kTop + 0x4940, kLabels = kTop + 0x1C20;
+    constexpr uint32_t kTask = 0x80B00000u, kWork = 0x80B10000u, kBItems = kWork + 0xEA4, kBLabels = kWork + 0x28FC;
+    std::vector<std::string> warnings;
+    std::vector<std::string> cppSaw;
+    const auto boot = [&](const std::vector<scripts::ModSpec>& specs, bool hidden) {
+        BootScripts(specs, [&](OwnerId owner) {
+            // content/remove.toml's runtime-tier owner (a merged remove.toml that hides Card Collection and Training).
+            if (hidden) {
+                mods::content::SubscribeHiddenEntries({{"menu.top", "top.card_collection", {"hide-mod"}},
+                                                       {"menu.grand_battle", "grand_battle.training", {"hide-mod"}}});
+            }
+            // A bundled C++ subscriber: sees the list after the runtime tier, before every script.
+            points::menu::top.Subscribe(owner, [&](points::menu::TopMenu&, points::menu::TopList::Edit& edit) {
+                std::string ids;
+                for (const auto& item : edit.Items()) ids += (ids.empty() ? "" : ",") + item.id;
+                cppSaw.push_back(ids);
+            });
+            // credits-skip's way: the credits' mode 4 becomes the main menu's 6.
+            points::menu::topMode.Subscribe(owner, [](points::menu::TopMenuCreate&, uint32_t mode) { return mode == 4 ? 6u : mode; });
+        });
+        points::menu::SetWarningSink([&](const std::string& text) { warnings.push_back(text); });
+        g_bodyHooks[0x801CCD48u] = [&](CpuContext*) { FillMenu(kItems, kLabels, {1, 1, 1, 2, 1}); };
+        g_bodyHooks[0x801B04B4u] = [&](CpuContext* c) {
+            Memory::Write32(kTask + 0x14, kWork);
+            FillMenu(kBItems, kBLabels, {1, 1, 1, 1, 1, 2});
+            c->gpr[3] = kTask;
+        };
+    };
+    const auto openTop = [&] {
+        CpuContext cpu = NewCpu();
+        cpu.gpr[3] = kTop;
+        Call(0x801CCD48u, cpu);
+    };
+    const auto openBattle = [&] {
+        CpuContext cpu = NewCpu();
+        Call(0x801B04B4u, cpu);
+    };
+    const std::string order = R"(
+        opga.hook.list("menu.top", function(ctx, list)
+            opga.test.note("order sees", table.concat(list:ids(), ","))
+            local moved = list:move("top.options", { before = "top.treasure" })
+            local removed = list:remove("top.card_collection")
+            opga.test.note("order", moved, removed, table.concat(list:ids(), ","))
+        end)
+        opga.hook.list("menu.grand_battle", function(ctx, list) list:move("grand_battle.records", "start") end)
+    )";
+    const std::string adder = R"(
+        opga.hook.list("menu.top", function(ctx, list)
+            opga.test.note("add", list:add("adder:gallery", "gallery", { after = "top.treasure" }), table.concat(list:ids(), ","))
+        end)
+        opga.hook.event("menu.top.mode", function(ctx) opga.test.note("mode", ctx.mode) end)
+        opga.hook.list("menu.grand_battle", function(ctx, list) opga.test.note("adder runs", #list:ids()) end)
+    )";
+    const std::string hider = R"(
+        opga.hook.list("menu.grand_battle", function(ctx, list)
+            for _, id in ipairs(list:ids()) do list:remove(id) end
+            opga.test.note("hider left", #list:ids())
+        end)
+    )";
+
+    // Scripts alone: the move and the removal arrive in the slots; the refused add changes nothing and the mod runs on.
+    boot({Mod("order", order), Mod("adder", adder)}, false);
+    CheckS(!VmOf("order").Stopped() && !VmOf("adder").Stopped(), "menu scripts load: " + StopOf("order") + StopOf("adder"));
+    const b::Binding* topBinding = b::Find("menu.top");
+    CheckS(topBinding != nullptr && topBinding->kind == mods::HookKind::List && !topBinding->listAdds &&
+               Has(topBinding->addRefusal, "adding entries comes with mod screens"),
+           "menu.top is bound as a list without adds");
+    Check(b::Find("menu.grand_battle") != nullptr && b::Find("menu.top.mode") != nullptr &&
+              b::Find("menu.top.mode")->kind == mods::HookKind::Event,
+          "menu.grand_battle (list) and menu.top.mode (event) are bound");
+    openTop();
+    CheckS(Notes() == "order: order sees top.grand_adventure,top.grand_battle,top.treasure,top.card_collection,top.options | "
+                      "order: order true true top.grand_adventure,top.grand_battle,top.options,top.treasure | "
+                      "adder: add false top.grand_adventure,top.grand_battle,top.options,top.treasure",
+           "menu.top script order: " + Notes());
+    CheckS(MenuWords(kItems, 0x2C, 5) == std::vector<uint32_t>{0, 1, 4, 2, 3} &&
+               MenuWords(kItems + 8, 0x2C, 5) == std::vector<uint32_t>{1, 1, 1, 1, 0},
+           "menu.top: slots grand_adventure, grand_battle, options, treasure, then Card Collection hidden (state 0)");
+    Check((Memory::Read32(kLabels + 0xB4 * 4) & 0x2000000u) != 0 && (Memory::Read32(kLabels + 0xB4 * 3) & 0x2000000u) == 0,
+          "menu.top: only the hidden slot's label is not drawn");
+    g_notes.clear();
+    CpuContext mode = NewCpu();
+    mode.gpr[4] = 4;
+    Call(0x801CF608u, mode);
+    CheckS(mode.gpr[4] == 6 && Notes() == "adder: mode 6", "menu.top.mode: the script reads the mode the C++ filter made: " + Notes());
+    g_notes.clear();
+    openBattle();
+    CheckS(Notes() == "adder: adder runs 6", "the adder goes on running after its refused add: " + Notes());
+    CheckS(MenuWords(kBItems, 0x2C, 6) == std::vector<uint32_t>{4, 0, 1, 2, 3, 5}, "menu.grand_battle: Records moved to the start");
+    Check(warnings.empty(), "no warning while an entry is shown");
+    // The mode is read-only: a filter subscription and a write are the script's errors.
+    BootScripts({Mod("writer", R"(opga.hook.filter("menu.top.mode", function(ctx, v) return 4 end))"),
+                 Mod("setter", R"(opga.hook.event("menu.top.mode", function(ctx) ctx.mode = 4 end))")});
+    CheckS(Has(StopOf("writer"), "'menu.top.mode' is an event point; use opga.hook.event"),
+           "menu.top.mode refuses a filter: " + StopOf("writer"));
+    CpuContext setMode = NewCpu();
+    setMode.gpr[4] = 6;
+    Call(0x801CF608u, setMode);
+    CheckS(setMode.gpr[4] == 6 && VmOf("setter").Stopped(), "menu.top.mode: a write stops the script, the mode stays: " + StopOf("setter"));
+
+    // With content/remove.toml: its runtime owner first, then the bundled C++ subscriber, then the scripts in load
+    // order. The script's removal of the entry remove.toml hid already is reported by the hub and changes nothing.
+    cppSaw.clear();
+    boot({Mod("order", order), Mod("adder", adder), Mod("hider", hider)}, true);
+    openTop();
+    CheckS(cppSaw.size() == 1 && cppSaw[0] == "top.grand_adventure,top.grand_battle,top.treasure,top.options",
+           "the bundled subscriber sees the list after remove.toml: " + (cppSaw.empty() ? std::string("none") : cppSaw[0]));
+    CheckS(Has(Notes(), "order: order sees top.grand_adventure,top.grand_battle,top.treasure,top.options | "
+                        "order: order true false top.grand_adventure,top.grand_battle,top.options,top.treasure"),
+           "the script sees remove.toml's edit: " + Notes());
+    Check(HubSaid("list menu.top: order removes 'top.card_collection', which is not in the list"),
+          "the hub reports the script's removal of an entry remove.toml hid");
+    CheckS(MenuWords(kItems, 0x2C, 5) == std::vector<uint32_t>{0, 1, 4, 2, 3} &&
+               MenuWords(kItems + 8, 0x2C, 5) == std::vector<uint32_t>{1, 1, 1, 1, 0},
+           "menu.top with remove.toml: the same slots");
+
+    // A script that removes every entry: after all subscribers nothing is shown, so the game's list stays (Training,
+    // which remove.toml hides, too: the rule keeps the game's list, not the runtime tier's) and the report gets a warning.
+    g_notes.clear();
+    openBattle();
+    CheckS(Notes() == "adder: adder runs 5 | hider: hider left 0", "Grand Battle subscribers in load order: " + Notes());
+    CheckS(MenuWords(kBItems, 0x2C, 6) == std::vector<uint32_t>{0, 1, 2, 3, 4, 5} &&
+               MenuWords(kBItems + 8, 0x2C, 6) == std::vector<uint32_t>{1, 1, 1, 1, 1, 2},
+           "menu.grand_battle: every entry removed keeps the game's list");
+    CheckS(warnings.size() == 1 &&
+               warnings[0] == "menu.grand_battle: its subscribers (runtime:hidden-content, order, adder, hider) left no "
+                              "entry to show; the list needs one, so the game's list is kept",
+           "the warning names the subscribers: " + (warnings.empty() ? std::string("none") : warnings[0]));
+    openBattle();
+    Check(warnings.size() == 1, "the warning is given once");
+    Check(!VmOf("hider").Stopped(), "hiding every entry is not the script's error");
+    points::menu::SetWarningSink({});
+}
+
 void ApiHasAndVersion() {
     BootScripts({Mod("has", R"(
         opga.test.note(opga.api.version, opga.api.major, opga.api.minor)
@@ -520,6 +680,7 @@ int main() {
         SceneBindings();
         Kinds();
         PassThrough();
+        MenuLists();
         ApiHasAndVersion();
         FrameBudget();
         Mem();

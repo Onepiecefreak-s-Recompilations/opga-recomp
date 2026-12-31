@@ -1,19 +1,24 @@
 // Group menu (mods/points/menu.h): the entry lists of the main menu and the Grand Battle menu (menu.top,
 // menu.grand_battle), the top menu's mode and auto-save test, the texture lookup, the battle pause menu's item list,
 // input and selectors, and menu.update on the per-frame process of each screen (the sea map's is in group adventure,
-// which fires adventure.map.idle first).
+// which fires adventure.map.idle first). The script bindings of menu.top, menu.grand_battle and menu.top.mode (phase 3
+// step 7).
 #include "mods/points/menu.h"
 
 #include "memory.h"
 #include "mods/menu_entries.h"
 #include "mods/points/guest.h"
 #include "mods/points/points.h"
+#include "mods/script_bindings.h"
 #include "mods/sites.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 OPGA_SITE(game_KSTopMenu__SetupMainMenuItems)     // 801CCD48
@@ -128,6 +133,23 @@ constexpr uint32_t kBattleLabels = 0x28FC, kBattleLabelGroup = 2, kBattleLabelBa
 constexpr uint32_t kListRefreshItemTextures = 0x801C3178, kHelpSetText = 0x801C4C90, kSetNodeTexture = 0x801C515C;
 constexpr uint32_t kScrollTelopSetText = 0x8019A670;
 
+std::function<void(const std::string&)>& WarningSink() {
+    static std::function<void(const std::string&)> sink;
+    return sink;
+}
+// The warnings given to the sink (once each; SetWarningSink starts again).
+std::vector<std::string>& Warned() {
+    static std::vector<std::string> warned;
+    return warned;
+}
+
+// The owners subscribed to a list point, in chain order ("runtime:hidden-content, script-a").
+std::string SubscriberNames(const HookPoint& point) {
+    std::string names;
+    for (const OwnerId owner : point.Subscribers()) names += (names.empty() ? "" : ", ") + HookHub::Owner(owner).id;
+    return names.empty() ? std::string("none") : names;
+}
+
 std::vector<uint32_t> SlotIds(uint32_t items, size_t count) {
     std::vector<uint32_t> ids;
     for (size_t k = 0; k < count; ++k) ids.push_back(Memory::Read32(items + kItemSize * static_cast<uint32_t>(k)));
@@ -162,6 +184,17 @@ bool ArrangeSlots(const ListPoint<Ctx, uint32_t>& point, Ctx& ctx, const entries
     for (const auto& item : listItems) edited.push_back(item.id);
     const entries::Arrangement arranged = entries::Arrange(list, ids, edited);
     for (const std::string& note : arranged.notes) HookHub::Note(note);
+    if (arranged.keptGame) {
+        // The hub notes each text once; the sink (the report) is told once per list.
+        const std::string warning = std::string(list.point) + ": its subscribers (" + SubscriberNames(point) +
+                                    ") left no entry to show; the list needs one, so the game's list is kept";
+        std::vector<std::string>& warned = Warned();
+        if (std::find(warned.begin(), warned.end(), warning) == warned.end()) {
+            warned.push_back(warning);
+            if (WarningSink()) WarningSink()(warning);
+            else std::fprintf(stderr, "[mods] warning: %s\n", warning.c_str());
+        }
+    }
     if (!arranged.changed) return false;
     std::vector<uint32_t> states(list.Count(), 1);
     for (uint32_t k = 0; k < list.Count(); ++k) states[ids[k]] = Memory::Read32(items + kItemSize * k + kItemState);
@@ -408,7 +441,49 @@ void ConfirmMessageAdapter(CpuContext* c) {
     FireUpdate(c, site::game_ConfirmMessage__Update, Screen::ConfirmMessage, false);
 }
 
+// ----------------------------------------------------------------------------------------------------- script bindings
+
+namespace bindings = ::mods::scripts::bindings;
+
+// What an add to menu.top or menu.grand_battle is refused with (docs/mod-system-phase3.md F14).
+constexpr const char* kAddRefusal =
+    "adding entries comes with mod screens; scripts may remove and move the game's entries";
+
+// The view a script gets of menu.top.mode: the mode, read-only.
+struct TopModeView {
+    uint32_t mode;
+};
+
+// menu.top.mode is a filter for C++ (credits-skip changes the mode); for scripts it is read-only (the step's "read-only
+// use"), so it is bound as an event whose subscriber sees the mode the chain has reached and passes it on unchanged.
+// A user owner runs after every bundled one, so a script sees the mode the menu opens in.
+bindings::Binding TopModeBinding() {
+    bindings::Binding binding{topMode.Name(), HookKind::Event, {bindings::ReadOnly("mode", &TopModeView::mode)}};
+    binding.subscribe = [](const bindings::SubscribeRequest& request, std::string*) {
+        std::shared_ptr<bindings::Subscriber> sub = request.subscriber;
+        topMode.Subscribe(request.owner, [sub](TopMenuCreate&, uint32_t mode) {
+            TopModeView view{mode};
+            sub->Event(&view);
+            return mode;
+        });
+        return true;
+    };
+    return binding;
+}
+
+void BindScripts() {
+    bindings::Register(bindings::List(top, {}, {}, kAddRefusal));
+    bindings::Register(bindings::List(grandBattle, {}, {}, kAddRefusal));
+    bindings::Register(TopModeBinding());
+}
+
 }  // namespace
+
+void SetWarningSink(std::function<void(const std::string&)> sink) {
+    WarningSink() = std::move(sink);
+    Warned().clear();
+}
+
 }  // namespace mods::points::menu
 
 void mods::points::BindMenu() {
@@ -453,4 +528,5 @@ void mods::points::BindMenu() {
     HookHub::BindSite(site::game_Card__Update, &menu::CardCollectionAdapter, "menu.update@801EB908", {&menu::update});
     HookHub::BindSite(site::game_ArenaWindow__Update, &menu::ArenaOpponentAdapter, "menu.update@801DA1EC", {&menu::update});
     HookHub::BindSite(site::game_ConfirmMessage__Update, &menu::ConfirmMessageAdapter, "menu.update@801D62C0", {&menu::update});
+    menu::BindScripts();
 }

@@ -15,6 +15,7 @@
 #include "mods/integrated.h"
 #include "mods/mod_ram.h"
 #include "mods/options.h"
+#include "mods/points/menu.h"
 #include "mods/points/points.h"
 #include "mods/script_api.h"
 #include "mods/script_host.h"
@@ -214,6 +215,8 @@ void Boot(const BootOptions& options) {
     result.hiddenEntries = content::MergeRemoves(removes, result.plan.report);
     content::SubscribeHiddenEntries(result.hiddenEntries);
     content::SubscribeMenuProbe();
+    // Phase 3 step 7: a menu list whose subscribers (scripts) leave no entry to show is a report warning.
+    points::menu::SetWarningSink([](const std::string& text) { RecordRuntimeLine({ReportLine::Level::Warning, "", text}); });
     thunks::test::Arm();
     HookHub::Freeze();
     Sites::Freeze();
@@ -292,6 +295,15 @@ void RecordModRam() {
 void RecordScripts() {
     BootResult& result = BootState();
     result.scripts = scripts::Live().Rows();
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
+void RecordRuntimeLine(ReportLine line) {
+    BootResult& result = BootState();
+    for (const ReportLine& known : result.plan.report) {
+        if (known.level == line.level && known.mod == line.mod && known.text == line.text) return;
+    }
+    AddBootLines(result, {std::move(line)});
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
 

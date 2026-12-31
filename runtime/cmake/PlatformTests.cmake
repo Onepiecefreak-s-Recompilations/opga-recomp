@@ -335,7 +335,8 @@ target_link_libraries(opga_mod_points_tests PRIVATE Threads::Threads)
 # test hub of opga_mod_points_tests (tests/mod_points_harness.h) and temporary mods: every hook kind from Luau with a
 # C++ subscriber in tier order, provider vanilla() and overrides, list edits, writable and read-only fields, the scene
 # bindings, opga.api, the pass-through after an error, the per-frame budget, opga.mem, opga.options, the action queue,
-# the game fiber check and the host stack reserve.
+# the game fiber check and the host stack reserve; the menu lists for scripts with content/remove.toml's runtime owner
+# (hidden_content.cpp; phase 3 step 7).
 add_executable(opga_script_api_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/script_api_tests.cpp"
     ${MKW_MOD_POINT_SOURCES}
@@ -345,6 +346,7 @@ add_executable(opga_script_api_tests
     "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/script_bindings.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/script_api.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/hidden_content.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/script_host.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/options.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/loader.cpp"

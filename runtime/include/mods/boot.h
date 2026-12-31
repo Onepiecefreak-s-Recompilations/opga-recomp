@@ -62,6 +62,10 @@ void RecordModRam();
 // Phase 3 step 4: reads the script VMs' rows again (mods/script_host.h: memory, subscriptions, calls, stops) and
 // rewrites Logs/mods-report.md. A VM that stops after the boot calls it with an error line of its own.
 void RecordScripts();
+// Phase 3 step 7: a report line found while the game runs (a menu list whose subscribers left no entry to show:
+// mods/points/menu.h SetWarningSink, which Boot points here). Added once (the same level, mod and text again is
+// dropped), printed to stderr like the boot summary, and Logs/mods-report.md rewritten.
+void RecordRuntimeLine(ReportLine line);
 
 // Phase 2 step 5 (mods/tables.h): Boot loads the embedded schemas, parses every patches/*.patch.toml of the mods that
 // are on and merges them (the report's "Table patches"; key-column rows wait for guest RAM). SystemBridge::Initialize

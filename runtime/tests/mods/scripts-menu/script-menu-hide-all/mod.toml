@@ -1,0 +1,12 @@
+[mod]
+id = "script-menu-hide-all"
+name = "Script: hide every Grand Battle entry"
+version = "1.0.0"
+api = "1"
+description = "Menu lists for scripts (phase 3 step 7): removes every Grand Battle entry; the game's list is kept."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

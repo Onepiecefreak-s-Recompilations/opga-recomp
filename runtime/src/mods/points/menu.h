@@ -58,11 +58,23 @@
 //                                            clears the list's change bits). On the sea map the action ReplaceFrame()
 //                                            (menu.pick's cursor glide 801A3B88 has replaced the idle state) skips
 //                                            the idle state's base for this frame. Bundled mod mouse-menus.
+//
+// Script bindings (docs/mod-system-phase3.md step 7, F6, F14; mods/script_bindings.h):
+//   menu.top, menu.grand_battle   list, no context fields: a script gets list:ids() (the ids as the subscribers before it
+//                                 left them), contains, remove and move. Adds are refused ("adding entries comes with mod
+//                                 screens"): the refused call returns false and is logged, the script goes on. The
+//                                 subscribers run in tier order: content/remove.toml's runtime:hidden-content first, the
+//                                 bundled mods, then the scripts in load order; Arrange's rules (mods/menu_entries.h:
+//                                 one entry shown at least, every id once) apply to what the last one left.
+//   menu.top.mode                 bound as an event (read-only use): `mode`, the mode KSTopMenu::Create opens in after
+//                                 the C++ subscribers' filters (credits-skip). Scripts read it; they cannot change it.
 
 #include "guest_abi/cpu_context.h"
 #include "mods/hook_hub.h"
 
 #include <cstdint>
+#include <functional>
+#include <string>
 
 namespace mods::points::menu {
 
@@ -144,5 +156,10 @@ extern PauseList pause;                                  // "menu.pause"
 extern EventPoint<PauseTask> pauseInput;                 // "menu.pause.input"
 extern PhasedFilterPoint<PauseTask> pauseSelector;       // "menu.pause.selector"
 extern EventPoint<Update> update;                        // "menu.update"
+
+// A warning a list adapter finds while the game runs (the subscribers of menu.top or menu.grand_battle left no entry to
+// show, so the game's list is kept): it goes to the hub's notes and to this sink. mods::Boot points the sink at the
+// report (mods::RecordRuntimeLine); a test at its own capture; empty, the notes only (phase 3 step 7).
+void SetWarningSink(std::function<void(const std::string&)> sink);
 
 }  // namespace mods::points::menu

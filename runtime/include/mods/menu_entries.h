@@ -15,8 +15,13 @@
 // list are shown, in the list's order; the entries a subscriber removed are hidden and go to the end in the game's
 // order, so every id stays in the work exactly once and the count stays 5 / 6 (the red label is texture base + count
 // + id). An entry the game's list does not have (a subscriber's Add) is ignored with a note: new entries need the mod
-// screens of a later phase. A list with nothing left to show keeps the game's order, with a note: the cursor's step
-// over hidden items (ListMoveVertical 801C35F8) has no step limit.
+// screens of a later phase. A list with nothing left to show keeps the game's order, with a note (keptGame; the menu
+// adapters also give the report a warning): the cursor's step over hidden items (ListMoveVertical 801C35F8) has no step
+// limit.
+//
+// These rules hold after every subscriber of the point has edited the list, whatever its tier: the runtime-tier owner
+// of content/remove.toml first, then the bundled mods, then the user mods' scripts in load order (phase 3 step 7, where
+// scripts may remove and move entries but not add them: docs/mod-system-phase3.md F14).
 
 #include <algorithm>
 #include <cstddef>
@@ -95,6 +100,7 @@ struct Arrangement {
     std::vector<uint32_t> ids;       // the game's id of each slot: the shown entries first, then the hidden ones
     size_t visible = 0;              // slots 0 .. visible - 1 are shown
     bool changed = false;            // differs from the game's slots
+    bool keptGame = false;           // nothing was left to show, so the game's slots were kept
     std::vector<std::string> notes;  // what was ignored
 };
 
@@ -120,6 +126,7 @@ inline Arrangement Arrange(const MenuList& list, const std::vector<uint32_t>& sl
                             ": every entry would be hidden; the game's list is kept");
         out.ids = slotIds;
         out.visible = slotIds.size();
+        out.keptGame = true;
         return out;
     }
     for (const uint32_t id : slotIds) {

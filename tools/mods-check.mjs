@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 6,
-// docs/mod-system-phase2.md; phase 3 steps 1, 2, 4, 5 and 6, docs/mod-system-phase3.md).
+// docs/mod-system-phase2.md; phase 3 steps 1, 2, 4, 5, 6 and 7, docs/mod-system-phase3.md).
 //
 //   node tools/mods-check.mjs [all | game | page | modram] [exe]      (default build/native/opga-recomp.exe)
 //
@@ -105,6 +105,18 @@
 //     script-slow: stopped at the 100 ms per-call limit through its own pcall. script-options: the values at load, the
 //     page write, "options changed at frame N: fast=true ..." and a scene.change line. The first frame point must be on
 //     the game fiber; its host stack headroom and each first call's are printed.
+//   - scripts-menu (phase 3 step 7): runtime/tests/mods/scripts-menu (script-menu-order, script-menu-add,
+//     script-menu-hide-all) on in that order, the route and probe of the hidden case. script-menu-order moves
+//     top.options before top.treasure and removes top.card_collection; script-menu-add adds an entry to menu.top
+//     (refused: false and a "[scripts] ... adding '...' refused: adding entries comes with mod screens ..." line), logs
+//     menu.top.mode and its later menu.grand_battle call (still running); script-menu-hide-all removes every Grand
+//     Battle entry. With the mods on the main menu cursor goes grand_adventure, grand_battle, options, treasure and wraps
+//     (never Card Collection or state 0), the Grand Battle list is the game's (six entries, no "[mods]
+//     menu.grand_battle:" line) with the warning "menu.grand_battle: its subscribers (...) left no entry to show ..." on
+//     stderr and in the report, every help word is id + 1, the record's entry lists are the fresh card's in every line
+//     and the three Scripts rows run with their subscriptions. With them off: the vanilla lists and no script line. The
+//     main menu screenshots (cursor on slot 0) differ in slots 2-3 and the bottom slot, not in the first two.
+//     Screenshots: build/logs/mods-check/scripts_menu_{on,off}_{2.5,14,27}.png.
 //
 // The headless script cases (phase 3 step 4) run the fixtures runtime/tests/mods/scripts-*: script-good loads (exit 0,
 // a Scripts row "running"); script-syntax, script-error, script-loop (the 2 s load limit), script-capability (opga.mem
@@ -116,6 +128,8 @@
 // headless scripts-api case: the four fixtures of runtime/tests/mods/scripts-api load and run with their subscriptions
 // in the report, script-scenes logs its load line (api 1.0, has scene.change / frame, not battle.damage) and
 // script-options reads its options at top level.
+// Phase 3 step 7 adds the headless scripts-menu case: the three fixtures of runtime/tests/mods/scripts-menu load and run
+// with their list subscriptions (menu.top, menu.grand_battle) and script-menu-add's menu.top.mode (event).
 //
 // `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
 // runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
@@ -592,6 +606,32 @@ test('scripts-api: exit 0, the four API fixtures load with their subscriptions; 
   }
   if (!/^\[mod:script-scenes\] loaded: api 1\.0, scene\.change true, frame true, battle\.damage false$/m.test(res.output)) p.push('no load line of script-scenes');
   if (!/^\[mod:script-options\] options at load: fast=false level=3 mode=easy missing=nil$/m.test(res.output)) p.push('no options line of script-options');
+  return [p, res];
+});
+
+// Phase 3 step 7: the menu lists for scripts at load (no menu opens headless).
+const SCRIPTS_MENU_IDS = ['script-menu-order', 'script-menu-add', 'script-menu-hide-all'];
+const SCRIPTS_MENU_SUBSCRIPTIONS = {
+  'script-menu-order': '1 (`menu.top (list)`)',
+  'script-menu-add': '3 (`menu.top (list)`, `menu.top.mode (event)`, `menu.grand_battle (list)`)',
+  'script-menu-hide-all': '1 (`menu.grand_battle (list)`)',
+};
+function expectMenuScriptRows(report, p, label = '') {
+  for (const id of SCRIPTS_MENU_IDS) {
+    expectRow(report, id, 'on', p);
+    const row = scriptRow(report, id);
+    if (!row) { p.push(`${label}no Scripts row for ${id}`); continue; }
+    if (row[5] !== 'running') p.push(`${label}${id}: state ${row[5]}`);
+    if (row[4] !== SCRIPTS_MENU_SUBSCRIPTIONS[id]) p.push(`${label}${id}: subscriptions ${row[4]}, expected ${SCRIPTS_MENU_SUBSCRIPTIONS[id]}`);
+  }
+}
+test('scripts-menu: exit 0, the three menu list fixtures load with their list subscriptions and menu.top.mode', () => {
+  const p = [];
+  const { userData } = makeRoot('scripts-menu', ['scripts-menu'], SCRIPTS_MENU_IDS);
+  const res = run(userData);
+  common(res, 0, p);
+  expectMenuScriptRows(res.report, p);
+  if (!/^\[mod:script-menu-order\] loaded: menu\.top true, menu\.grand_battle true, menu\.top\.mode true$/m.test(res.output)) p.push('no load line of script-menu-order');
   return [p, res];
 });
 
@@ -1748,6 +1788,92 @@ gameTest('scripts-api: opga.log, scene.change, frame and opga.options in the gam
     `first frame point ${fiber ? `${fiber[2]} KiB of host stack` : '-'}; first calls: ${stacks.join(', ') || 'none'}`);
   return [p, res];
 });
+
+// ---- menu lists for scripts (phase 3 step 7) ----
+
+// The route of the hidden case (hiddenRoute): DOWNs on the main menu, A on slot 1 (Grand Battle), DOWNs in its list,
+// B back. With the scripts the main menu has four entries (five DOWNs end on slot 1), without them five (six DOWNs).
+gameTest('scripts-menu: a script moves Options above Treasure and removes Card Collection, an add is refused, a list left empty stays the game\'s; off: vanilla', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('scripts-menu', 'scripts-menu', SCRIPTS_MENU_IDS, { skipLogos: true, skipMovie: true });
+  const menuUp = /^\[mods\] menu probe menu\.top slot 0 /m;
+  const shots = (prefix) => ({ prefix, times: [2.5, 14, 27] });
+  const env = { OPGA_TEST_MENU_PROBE: '1' };
+  const want = `+0x15D8 ${RECORD_TOP} +0x1600 ${RECORD_BATTLE}`;
+  const TOP_IDS = ['grand_adventure', 'grand_battle', 'treasure', 'card_collection', 'options'];
+  const BATTLE_IDS = ['versus', 'arena', 'tournament', 'training', 'records', 'special_game'];
+  const name = (r) => r.id.replace(/^(top|grand_battle)\./, '');
+  const walk = (rows) => rows.map((r) => `${r.slot}:${name(r)}`).join(' ');
+  const expectRows = (rows, list, label) => {
+    const badRecord = rows.filter((r) => r.record !== want);
+    if (!rows.length || badRecord.length) p.push(`${label}: record +0x15D8 / +0x1600 is not the fresh card's (${badRecord[0]?.record ?? 'no probe line'})`);
+    const badHelp = rows.filter((r) => r.help !== list.indexOf(name(r)) + 1);
+    if (badHelp.length) p.push(`${label}: slot ${badHelp[0].slot} (${badHelp[0].id}) has help word ${badHelp[0].help}`);
+  };
+  const BATTLE_WALK = '0:versus 1:arena 2:tournament 3:training 4:records 5:special_game';
+
+  const on = await runGameTwice(userData, { headless: false, until: menuUp, shots: shots('scripts_menu_on_'), pad: hiddenRoute(5, 5), killMs: 75000, extraEnv: env });
+  gameCommon(on, p);
+  if (!on.seen) p.push('mods on: the main menu never took input');
+  const onTop = probeRows(on.output, 'menu.top'), onBattle = probeRows(on.output, 'menu.grand_battle');
+  console.log(`      mods on: main menu ${walk(onTop)} | Grand Battle ${walk(onBattle)}`);
+  if (walk(onTop) !== '0:grand_adventure 1:grand_battle 2:options 3:treasure 0:grand_adventure 1:grand_battle 1:grand_battle') p.push(`mods on: the main menu cursor went ${walk(onTop)}`);
+  if (onTop.some((r) => r.id === 'top.card_collection' || r.state === 0)) p.push('mods on: the cursor stood on the removed entry');
+  if (walk(onBattle) !== BATTLE_WALK) p.push(`mods on: the Grand Battle cursor went ${walk(onBattle)} (the game's list was expected)`);
+  expectRows(onTop, TOP_IDS, 'mods on, main menu');
+  expectRows(onBattle, BATTLE_IDS, 'mods on, Grand Battle');
+  const lines = on.output.split(/\r?\n/);
+  const refusal = "adding entries comes with mod screens; scripts may remove and move the game's entries";
+  const gbIds = BATTLE_IDS.map((id) => `grand_battle.${id}`).join(',');
+  const warning = "menu.grand_battle: its subscribers (script-menu-add, script-menu-hide-all) left no entry to show; the list needs one, so the game's list is kept";
+  for (const line of ['[mods] menu.top: 4 of 5 entries shown (hidden: top.card_collection)',
+    '[mod:script-menu-order] menu.top: top.grand_adventure,top.grand_battle,top.treasure,top.card_collection,top.options -> top.grand_adventure,top.grand_battle,top.options,top.treasure (moved true, removed true)',
+    `[scripts] script-menu-add: menu.top: adding 'script-menu-add:gallery' refused: ${refusal}`,
+    '[mod:script-menu-add] menu.top: add returned false, the list is top.grand_adventure,top.grand_battle,top.options,top.treasure',
+    `[mod:script-menu-add] still running: menu.grand_battle is ${gbIds}`,
+    '[mod:script-menu-hide-all] menu.grand_battle: removed 6 entries, 0 left',
+    `[mods] warning: ${warning}`]) {
+    if (!lines.includes(line)) p.push(`mods on: no "${line}"`);
+  }
+  const modes = [...on.output.matchAll(/^\[mod:script-menu-add\] menu\.top\.mode: the top menu opens in mode (\d+)$/gm)].map((m) => Number(m[1]));
+  if (!modes.length) p.push('mods on: script-menu-add never saw menu.top.mode');
+  if (/^\[mods\] menu\.grand_battle: /m.test(on.output)) p.push('mods on: the Grand Battle list was arranged');
+  if (!on.report.includes(`\n- **warning**: ${warning}\n`)) p.push('mods on: the report has no warning for the Grand Battle list');
+  expectMenuScriptRows(on.report, p, 'mods on: ');
+  if (/scripts stopped/.test(on.report)) p.push('mods on: a script stopped');
+
+  writeGameConfig(userData, [], { skipLogos: true, skipMovie: true });
+  const off = await runGameTwice(userData, { headless: false, until: menuUp, shots: shots('scripts_menu_off_'), pad: hiddenRoute(6, 5), killMs: 75000, extraEnv: env });
+  gameCommon(off, p);
+  if (!off.seen) p.push('mods off: the main menu never took input');
+  const offTop = probeRows(off.output, 'menu.top'), offBattle = probeRows(off.output, 'menu.grand_battle');
+  console.log(`      mods off: main menu ${walk(offTop)} | Grand Battle ${walk(offBattle)}`);
+  if (walk(offTop) !== '0:grand_adventure 1:grand_battle 2:treasure 3:card_collection 4:options 0:grand_adventure 1:grand_battle 1:grand_battle') p.push(`mods off: the main menu cursor went ${walk(offTop)}`);
+  if (walk(offBattle) !== BATTLE_WALK) p.push(`mods off: the Grand Battle cursor went ${walk(offBattle)}`);
+  expectRows(offTop, TOP_IDS, 'mods off, main menu');
+  expectRows(offBattle, BATTLE_IDS, 'mods off, Grand Battle');
+  if (/^\[mods\] menu\.(top|grand_battle): /m.test(off.output)) p.push('mods off: a list was arranged');
+  if (/^\[mod:script-menu-/m.test(off.output) || /\[mods\] warning: menu\./.test(off.output)) p.push('mods off: a menu script ran or warned');
+
+  // The main menu with the cursor on slot 0: slots 2 and 3 (Options and Treasure with the scripts, Treasure and Card
+  // Collection without) and the bottom slot (empty, Options) differ, the first two slots do not.
+  const pair = (t) => [on.captured.find((f) => f.endsWith(`scripts_menu_on_${t}.png`)), off.captured.find((f) => f.endsWith(`scripts_menu_off_${t}.png`))];
+  const [mainOn, mainOff] = pair(2.5);
+  if (!mainOn || !mainOff) p.push('no pair of main menu screenshots');
+  else {
+    const middle = boxDifference(mainOn, mainOff, SCRIPTS_MENU_MIDDLE_SLOTS), bottom = boxDifference(mainOn, mainOff, HIDDEN_BOTTOM_SLOT);
+    const top = boxDifference(mainOn, mainOff, HIDDEN_TOP_SLOTS);
+    console.log(`      main menu: slots 2-3 ${middle?.toFixed(1)}, bottom slot ${bottom?.toFixed(1)}, first slots ${top?.toFixed(1)} (mean difference per channel)`);
+    if (middle === null || middle < 12) p.push(`main menu: slots 2-3 differ by only ${middle?.toFixed(1)} from the run without the mods`);
+    if (bottom === null || bottom < 12) p.push(`main menu: the bottom slot differs by only ${bottom?.toFixed(1)}`);
+    if (top === null || top > 8) p.push(`main menu: the first slots differ by ${top?.toFixed(1)}`);
+  }
+  console.log(`      menu.top.mode seen by script-menu-add: ${modes.join(', ') || 'none'}`);
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+// The labels of slots 2 and 3 on the main menu screenshot (fractions of the window), between HIDDEN_TOP_SLOTS and
+// HIDDEN_BOTTOM_SLOT.
+const SCRIPTS_MENU_MIDDLE_SLOTS = [0.02, 0.42, 0.45, 0.7];
 
 let failed = 0;
 const report = (c, problems, res) => {

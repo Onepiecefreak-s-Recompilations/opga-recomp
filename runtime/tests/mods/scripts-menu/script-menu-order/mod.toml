@@ -1,0 +1,12 @@
+[mod]
+id = "script-menu-order"
+name = "Script: main menu order"
+version = "1.0.0"
+api = "1"
+description = "Menu lists for scripts (phase 3 step 7): moves Options above Treasure and removes Card Collection."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

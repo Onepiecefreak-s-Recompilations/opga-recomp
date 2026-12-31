@@ -564,8 +564,8 @@ int ApiSubscribe(lua_State* L, HookKind kind) {
     if (binding == nullptr) luaL_error(L, "%s: there is no hook point '%s' for scripts", api.c_str(), name.c_str());
     const bool fits = binding->kind == kind || (kind == HookKind::Filter && binding->kind == HookKind::PhasedFilter);
     if (!fits) {
-        luaL_error(L, "%s: '%s' is a %s point; use opga.hook.%s", api.c_str(), name.c_str(),
-                   ApiKindLabel(binding->kind), ApiKindApi(binding->kind));
+        luaL_error(L, "%s: '%s' is %s %s point; use opga.hook.%s", api.c_str(), name.c_str(),
+                   binding->kind == HookKind::Event ? "an" : "a", ApiKindLabel(binding->kind), ApiKindApi(binding->kind));
     }
     if (!vm.Loading() || HookHub::Frozen()) {
         luaL_error(L, "%s: hooks are subscribed while the mod's entry chunk runs (the hub freezes after the load)",
