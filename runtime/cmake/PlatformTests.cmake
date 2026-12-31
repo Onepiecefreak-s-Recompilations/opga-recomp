@@ -254,6 +254,17 @@ endif()
 add_test(NAME opga_mod_ram_tests COMMAND opga_mod_ram_tests)
 set_tests_properties(opga_mod_ram_tests PROPERTIES TIMEOUT 60)
 
+# The callback thunk pool (runtime/src/mods/thunks.cpp, docs/mod-system-phase3.md step 2) against a fake function
+# registry: index and address mapping, the 4,096 entries, allocation, release, exhaustion, a guest indirect call into
+# typed and raw handlers, and the fatal report of a thunk nobody holds.
+add_executable(opga_thunk_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/thunk_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/thunks.cpp")
+target_include_directories(opga_thunk_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_compile_features(opga_thunk_tests PRIVATE cxx_std_20)
+add_test(NAME opga_thunk_tests COMMAND opga_thunk_tests)
+set_tests_properties(opga_thunk_tests PROPERTIES TIMEOUT 60)
+
 # The hook point groups of the bundled mods (runtime/src/mods/points/*.cpp) and the bundled mod model-outline turned on
 # and off, against a fake registry and guest call on real guest memory (docs/mod-system-phase0.md step 9).
 set(MKW_MOD_POINT_SOURCES)
@@ -317,6 +328,7 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(opga_memory_access_tests PRIVATE Threads::Threads)
 target_link_libraries(opga_mod_ram_tests PRIVATE Threads::Threads)
+target_link_libraries(opga_thunk_tests PRIVATE Threads::Threads)
 target_link_libraries(opga_runtime_config_tests PRIVATE Threads::Threads)
 
 add_executable(opga_host_file_tests "${MKW_TEST_RUNTIME_DIR}/tests/host_file_tests.cpp")

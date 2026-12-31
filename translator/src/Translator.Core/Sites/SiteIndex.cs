@@ -26,14 +26,17 @@ public sealed record SiteEffectEntry(uint Address, GuestAbiContract Contract, bo
 /// </summary>
 public sealed record SiteIndex(SiteBinding[] Bindings, SiteEffectEntry[] Effects)
 {
-    /// <summary>The index of <paramref name="manifest"/>. A thunk row or <c>effects = "eabi"</c> is not translated yet.</summary>
+    /// <summary>
+    /// The index of <paramref name="manifest"/>. A thunk row (the pool is the <c>[thunks]</c> table, which needs nothing
+    /// from the translator) or <c>effects = "eabi"</c> is refused.
+    /// </summary>
     public static SiteIndex From(SitesManifest manifest)
     {
         var unsupported = manifest.Sites
             .Where(static site => site.Kind == SiteKind.Thunk || site.Effects.Kind == SiteEffectsKind.Eabi)
             .Select(static site => $"sites.toml:{site.Line}: 0x{site.Address:X8} {site.Name}: " +
                 (site.Kind == SiteKind.Thunk
-                    ? "thunk sites need mod RAM (phase 3)"
+                    ? SitesManifest.ThunkRowRefusal
                     : "effects = \"eabi\" is not supported by this translator yet"))
             .ToArray();
         if (unsupported.Length > 0)

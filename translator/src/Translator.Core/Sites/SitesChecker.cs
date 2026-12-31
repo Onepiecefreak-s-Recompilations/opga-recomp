@@ -26,8 +26,11 @@ public sealed record SiteCheckRow(SiteRow Site, IReadOnlyList<string> Problems, 
     public bool Ok => Problems.Count == 0;
 }
 
-/// <summary>The rows, plus problems that belong to no row (an OPGA_PLATFORM line or a hub binding without a row).</summary>
-public sealed record SitesCheckResult(IReadOnlyList<SiteCheckRow> Rows, IReadOnlyList<string> Problems)
+/// <summary>
+/// The rows, the problems that belong to no row (an OPGA_PLATFORM line or a hub binding without a row, the [thunks] table
+/// against the runtime), and the manifest's <c>[thunks]</c> table (null without one).
+/// </summary>
+public sealed record SitesCheckResult(IReadOnlyList<SiteCheckRow> Rows, IReadOnlyList<string> Problems, ThunkPool? Thunks = null)
 {
     public int Bad => Rows.Count(static row => !row.Ok) + Problems.Count;
 }
@@ -42,10 +45,13 @@ public sealed record SitesCheckResult(IReadOnlyList<SiteCheckRow> Rows, IReadOnl
 /// provider's definition; one per address); a wrap or thunk row has <c>provider = "hub"</c> and is bound by the Hook Hub
 /// (<c>HookHub::AttachRuntime</c>, <c>HookHub::BindSite</c> or <c>Sites::Attach</c>) in its <c>source</c>
 /// (<see cref="RuntimeSourceScan.Differences"/>);</item>
-/// <item>is not a thunk (phase 3), has no <c>effects = "eabi"</c> yet, a wrap row keeps <c>"full"</c>
+/// <item>is not a <c>kind = "thunk"</c> row (the pool is the <c>[thunks]</c> table, F2), has no <c>effects = "eabi"</c>
+/// yet, a wrap row keeps <c>"full"</c>
 /// (docs/mod-system-phase0.md B3, B5), <c>thread = "interrupt"</c> only on platform rows (design 9.7);</item>
 /// <item>cites a vault page that exists (when the vault is given).</item>
 /// </list>
+/// The <c>[thunks]</c> table (docs/mod-system-phase3.md step 2) must equal <c>runtime/include/mods/thunks.h</c> and lie in
+/// mod RAM above the runtime arena (<see cref="RuntimeSourceScan.ThunkDifferences"/>); its problems belong to no row.
 /// The Ghidra prototype check is opt-in (<c>tools/check-sites.mjs --ghidra</c>, B6).
 /// </summary>
 public static class SitesChecker
@@ -74,6 +80,7 @@ public static class SitesChecker
         var siteAddresses = manifest.Sites.Select(static site => site.Address).ToHashSet();
         foreach (var (address, messages) in differences.Where(pair => !siteAddresses.Contains(pair.Key)).OrderBy(static pair => pair.Key))
             global.AddRange(messages);
+        global.AddRange(options.Runtime.ThunkDifferences(manifest));
 
         var rows = new List<SiteCheckRow>();
         foreach (var site in manifest.Sites.OrderBy(static site => site.Address))
@@ -82,7 +89,7 @@ public static class SitesChecker
             var evidence = new List<string>();
 
             if (site.Kind == SiteKind.Thunk)
-                problems.Add("thunk sites need mod RAM (phase 3)");
+                problems.Add(SitesManifest.ThunkRowRefusal);
             if (site.Effects.Kind == SiteEffectsKind.Eabi)
                 problems.Add("effects = \"eabi\" is not supported yet");
             if (site.Kind == SiteKind.Wrap && site.Effects.Kind != SiteEffectsKind.Full)
@@ -131,7 +138,7 @@ public static class SitesChecker
             rows.Add(new SiteCheckRow(site, problems, string.Join("; ", evidence)));
         }
 
-        return new SitesCheckResult(rows, global);
+        return new SitesCheckResult(rows, global, manifest.Thunks);
     }
 
     /// <summary>The upstream normalization of an MKWii symbol (<c>RVL::OS::Foo</c> and friends) to the SDK spelling.</summary>
@@ -204,7 +211,7 @@ public static class SitesChecker
         $"\"platform\":{result.Rows.Count(static row => row.Site.Kind == SiteKind.Platform)}," +
         $"\"wrap\":{result.Rows.Count(static row => row.Site.Kind == SiteKind.Wrap)}," +
         $"\"thunk\":{result.Rows.Count(static row => row.Site.Kind == SiteKind.Thunk)}," +
-        $"\"base\":{result.Rows.Count(static row => row.Site.Base)}}}";
+        $"\"base\":{result.Rows.Count(static row => row.Site.Base)},\"thunks\":{result.Thunks?.Count ?? 0}}}";
 
     public static string ListLine(SiteCheckRow row) =>
         $"{(row.Ok ? "ok " : "BAD")} {row.Site.Address:X8} {KindName(row.Site.Kind),-8} {row.Site.Name} " +

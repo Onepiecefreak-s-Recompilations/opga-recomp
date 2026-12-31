@@ -94,7 +94,7 @@ public sealed class SiteLayerTests : IDisposable
     }
 
     [Fact]
-    public void ThunkAndEabiRowsAreNotTranslatedYet()
+    public void ThunkRowsAndEabiRowsAreNotTranslated()
     {
         var manifest = SitesManifest.Parse("""
             schema = 1
@@ -113,7 +113,7 @@ public sealed class SiteLayerTests : IDisposable
             effects = "eabi"
             """);
         var error = Assert.Throws<InvalidDataException>(() => SiteIndex.From(manifest));
-        Assert.Contains("0x81FFC000 thunk.pool: thunk sites need mod RAM (phase 3)", error.Message);
+        Assert.Contains("0x81FFC000 thunk.pool: " + SitesManifest.ThunkRowRefusal, error.Message);
         Assert.Contains("0x80000010 sdk.A: effects = \"eabi\" is not supported", error.Message);
     }
 

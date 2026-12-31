@@ -147,7 +147,76 @@ public sealed class SitesCheckerTests : IDisposable
         Assert.Contains("has 2 rows", thunk.Problems[0]);
 
         var unique = Check(text => text + "\n[[site]]\naddress = 0x81FFC000\nname = \"thunk.x\"\nkind = \"thunk\"\nsignature = \"raw\"\n");
-        Assert.Contains("thunk sites need mod RAM (phase 3)", Row(unique, 0x81FFC000).Problems);
+        Assert.Contains(SitesManifest.ThunkRowRefusal, Row(unique, 0x81FFC000).Problems);
+    }
+
+    // The runtime's constants as runtime/include/mods/thunks.h and mods/mod_ram.h spell them.
+    private void WriteRuntimeHeaders(uint poolBase = 0x81FFC000, uint poolCount = 4096, uint arenaEnd = 0x81FFC000)
+    {
+        var mods = Path.Combine(_root, "include", "mods");
+        Directory.CreateDirectory(mods);
+        File.WriteAllText(Path.Combine(mods, "thunks.h"),
+            $"inline constexpr uint32_t kPoolBase = 0x{poolBase:X8}u;\ninline constexpr uint32_t kPoolCount = {poolCount}u;\n" +
+            "inline constexpr uint32_t kStride = 4u;\n");
+        File.WriteAllText(Path.Combine(mods, "mod_ram.h"),
+            "inline constexpr uint32_t kPhysicalBase = 0x01800000u;\ninline constexpr uint32_t kBase = 0x81800000u;\n" +
+            $"inline constexpr uint32_t kSize = 0x00800000u;\ninline constexpr uint32_t kThunkPoolBase = 0x{arenaEnd:X8}u;\n" +
+            "inline constexpr uint32_t kArenaBase = kBase;\n");
+    }
+
+    private static Func<string, string> WithThunks(string table = "base = 0x81FFC000\ncount = 4096") =>
+        text => text.Replace("schema = 1\n", $"schema = 1\n\n[thunks]\n{table}\n", StringComparison.Ordinal);
+
+    [Fact]
+    public void TheThunkTableMatchesTheRuntime()
+    {
+        WriteRuntimeHeaders();
+        var result = Check(WithThunks());
+        Assert.Empty(result.Problems);
+        Assert.Equal(0, result.Bad);
+        Assert.Equal(new ThunkPool(0x81FFC000, 4096), result.Thunks);
+        Assert.EndsWith(",\"base\":0,\"thunks\":4096}", SitesChecker.SummaryJson(result));
+        // The pool is not a MAP.txt function start, and no row was checked for it.
+        Assert.Equal(3, result.Rows.Count);
+    }
+
+    [Fact]
+    public void TheThunkTableAndTheRuntimeMustBothHaveAPool()
+    {
+        var noHeader = Check(WithThunks());
+        Assert.Contains(noHeader.Problems, static problem => problem.EndsWith("[thunks], but the runtime has no mods/thunks.h", StringComparison.Ordinal));
+
+        WriteRuntimeHeaders();
+        var noTable = Check();
+        Assert.Contains("mods/thunks.h defines a thunk pool, but sites.toml has no [thunks] table", noTable.Problems);
+        Assert.EndsWith(",\"thunks\":0}", SitesChecker.SummaryJson(noTable));
+    }
+
+    [Fact]
+    public void TheThunkTableIsComparedWithTheRuntimeConstants()
+    {
+        WriteRuntimeHeaders();
+        var other = Check(WithThunks("base = 0x81FFD000\ncount = 1024"));
+        Assert.Contains(other.Problems, static problem => problem.EndsWith("mods/thunks.h kPoolBase is 0x81FFC000", StringComparison.Ordinal));
+        Assert.Contains(other.Problems, static problem => problem.EndsWith("mods/thunks.h kPoolCount is 4096", StringComparison.Ordinal));
+        Assert.Equal(2, other.Bad);
+    }
+
+    [Fact]
+    public void ThePoolLiesInModRamAboveTheArena()
+    {
+        // A pool that reaches down into the runtime arena (the runtime agrees, mod_ram.h's arena does not).
+        WriteRuntimeHeaders(poolBase: 0x81FF8000, poolCount: 4096);
+        var overlap = Check(WithThunks("base = 0x81FF8000\ncount = 4096"));
+        Assert.Contains(overlap.Problems, static problem =>
+            problem.Contains("the pool overlaps the runtime arena 0x81800000-0x81FFBFFF", StringComparison.Ordinal));
+
+        // A pool above mod RAM.
+        WriteRuntimeHeaders(poolBase: 0x82000000, poolCount: 4096);
+        var outside = Check(WithThunks("base = 0x82000000\ncount = 4096"));
+        Assert.Contains(outside.Problems, static problem =>
+            problem.Contains("the pool 0x82000000-0x82003FFF is not inside mod RAM 0x81800000-0x81FFFFFF", StringComparison.Ordinal));
+        Assert.DoesNotContain(outside.Problems, static problem => problem.Contains("overlaps", StringComparison.Ordinal));
     }
 
     [Theory]

@@ -16,7 +16,8 @@
 //             integrated fix of design 9.6.1, then the adapter of its hook points), which reaches the game's code
 //             through Sites::Base. The hub is the only caller of Sites::Attach; a hub row nobody binds runs the
 //             game's code.
-//   thunk     a callback address of the thunk pool (phase 3); rejected by check-sites until then.
+//   thunk     a per-address thunk row; check-sites rejects it. The thunk pool is the [thunks] table of sites.toml and
+//             runtime/include/mods/thunks.h, which registers its own entries (docs/mod-system-phase3.md F2).
 //
 // Boot order (runtime/src/main.cpp, mods/boot.h): mods::Boot() binds the integrated fixes and the hook points, freezes the Hook Hub
 // (which attaches the hub sites) and calls Sites::Freeze(), which registers the OPGA_PLATFORM providers and the entries of the hub sites with the function registry; then

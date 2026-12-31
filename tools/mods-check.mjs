@@ -101,7 +101,7 @@
 // ["no-such-bundled-mod", "credits-skip"], skip_logos = false, and every other line as written. A second run,
 // --mods-check on the same root, must report page-second before page-first in the load order and credits-skip off.
 //
-// `modram` (in `all` and `game` too) runs the two mod RAM cases (phase 3 step 1):
+// `modram` (in `all` and `game` too) runs the mod RAM cases (phase 3 steps 1 and 2):
 //   - modram: a root without mods, logos and movie skipped, run to the title twice and captured 6 and 9 s after it
 //     starts. With OPGA_TEST_MODRAM=1 every disc read, ARQ / AR transfer and AI DMA block passes through a staging block of
 //     the runtime arena (written through the cached window, compared through all three) and CMPR / C4 / C8 textures are
@@ -116,6 +116,12 @@
 //     auto-save test then saves with the hidden window and the "Saving" hint cut into and drawn from its block in mod
 //     RAM (>= 30 frames, OPGA_TRACE_ADVENTURE_SAVE=1), and the root's card copy changes. The cheats menu's block has no
 //     game case yet: it is built at the first battle pause menu (the battle route is phase 3 step 8).
+//   - modram-thunks (step 2): a root without mods, logos and movie skipped, OPGA_TEST_THUNKS=1, headless. Boot takes thunk 0
+//     (0x81FFC000) for runtime:thunk-test; at the first scene.change it goes into the task-update hook word 0x80399570,
+//     which Task::RunUpdates 80258F6C calls with bctrl (80258FDC) before each update node. The run ends after the 1000th
+//     call; the first must have r3 = a task in MEM1 and LR 0x80258FE0. The log must show the pool frozen with 1 thunk
+//     taken, the word set (was 0) and a second thunk taken after the boot; the report (rewritten by mods::RecordModRam)
+//     must list both thunks and 2 for the owner. The modram case checks that without the switch no thunk is taken.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -1145,6 +1151,9 @@ gameTest('modram: OPGA_TEST_MODRAM=1 stages disc reads, ARQ, AI DMA and CMPR / C
     if (!ARENA_LO.test(res.output)) p.push(`${label}: ArenaLo is not the vanilla 0x8040E4A0 (${res.output.match(/^\[runtime\] GameCube low memory: .*$/m)?.[0] ?? 'no low-memory line'})`);
     for (const row of MODRAM_ROWS) if (!res.report.includes(`\n${row}\n`)) p.push(`${label}: the report has no mod RAM row ${row}`);
     if (/^\[mods\] mod RAM arena: .* asked for /m.test(res.output)) p.push(`${label}: an arena request failed`);
+    // Without OPGA_TEST_THUNKS nobody takes a thunk (phase 3 step 2): the pool registers its entries, the report lists none.
+    if (!THUNK_FROZEN(0).test(res.output)) p.push(`${label}: no "[thunks] frozen: 4096 entries ..., 0 taken" line`);
+    if (/thunk test/.test(res.output) || res.report.includes("### Thunks")) p.push(`${label}: a thunk was taken without the test switch`);
   };
 
   const on = await runGameTwice(userData, { headless: false, until: title, shots: shots('modram_on_'), extraEnv: { OPGA_TEST_MODRAM: '1' } });
@@ -1178,6 +1187,41 @@ gameTest('modram: OPGA_TEST_MODRAM=1 stages disc reads, ARQ, AI DMA and CMPR / C
     if (logo === null || logo > 8) p.push(`${path.basename(f)}: the logo area differs by ${logo?.toFixed(2)}`);
   }
   return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+
+// The thunk pool (phase 3 step 2, runtime/include/mods/thunks.h): the game calls a thunk through its own function-pointer
+// word. OPGA_TEST_THUNKS=1 takes thunk 0 at boot and stores it in the task-update hook word 0x80399570 at the first
+// scene.change;
+// Task::RunUpdates 80258F6C calls it (bctrl at 80258FDC, so LR 0x80258FE0) before each update node with r3 = the task.
+const THUNK_TAKEN = /^\[mods\] thunk 0 0x81FFC000 for runtime:thunk-test \(task-update hook 0x80399570, game thread\)$/m;
+const THUNK_FROZEN = (taken) => new RegExp(`^\\[thunks\\] frozen: 4096 entries at 0x81FFC000-0x81FFFFFF, ${taken} taken$`, 'm');
+const THUNK_STORED = /^\[mods\] thunk test: task-update hook 0x80399570 = 0x81FFC000 \(was 0x00000000\) at scene.change \(result \d+\); thunk 0x81FFC004 taken after the boot; 4094 of 4096 thunks free$/m;
+const thunkCall = (n) => new RegExp(`^\\[mods\\] thunk test: call ${n} of thunk 0x81FFC000 from the task-update hook: r3 0x([0-9A-F]{8}) r4 0x([0-9A-F]{8}) lr 0x([0-9A-F]{8})$`, 'm');
+const THUNK_ROWS = ['| 0 | `0x81FFC000` | `runtime:thunk-test` | task-update hook 0x80399570 | game |',
+  '| 1 | `0x81FFC004` | `runtime:thunk-test` | after the boot (report check) | game |'];
+
+gameTest('modram-thunks: OPGA_TEST_THUNKS=1 puts a thunk in the task-update hook word 0x80399570; Task::RunUpdates calls it through its bctrl', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('modram-thunks', null, [], { skipLogos: true, skipMovie: true });
+  const res = await runGameTwice(userData, { headless: true, until: thunkCall(1000), afterMs: 1500, extraEnv: { OPGA_TEST_THUNKS: '1' } });
+  gameCommon(res, p);
+  if (!res.seen) p.push('the thunk was not called 1000 times');
+  if (!THUNK_TAKEN.test(res.output)) p.push('no "[mods] thunk 0 0x81FFC000 for runtime:thunk-test" line');
+  if (!THUNK_FROZEN(1).test(res.output)) p.push('no "[thunks] frozen: 4096 entries ..., 1 taken" line');
+  const stored = res.output.match(/^\[mods\] thunk test: task-update hook .*$/m);
+  if (!THUNK_STORED.test(res.output)) p.push(`the hook word was not set as expected (${stored?.[0] ?? 'no line'})`);
+  const first = res.output.match(thunkCall(1));
+  console.log(`      ${first?.[0] ?? 'no first call'}`);
+  if (!first) p.push('no first call line');
+  else {
+    const task = parseInt(first[1], 16);
+    if (task < 0x80000000 || task >= 0x81800000) p.push(`first call: r3 0x${first[1]} is not a task in MEM1`);
+    if (first[3] !== '80258FE0') p.push(`first call: LR 0x${first[3]}, not 0x80258FE0 (after the bctrl at 80258FDC)`);
+  }
+  for (const row of THUNK_ROWS) if (!res.report.includes(`\n${row}\n`)) p.push(`the report has no thunk row ${row}`);
+  if (!res.report.includes('\n| `runtime:thunk-test` | 2 |\n') || !res.report.includes('\n2 of 4096 thunks taken.\n')) p.push('the report has no thunk count per owner');
+  if (/^\[mods\] thunk pool: .* asked for a thunk/m.test(res.output)) p.push('a thunk allocation failed');
+  return [p, res];
 });
 
 // The adventure auto save with its "Saving" block in mod RAM: tools/adventure-save-check.mjs "credits" on a test root.

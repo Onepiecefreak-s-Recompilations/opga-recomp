@@ -354,15 +354,15 @@ std::string RenderReport(const BootResult& result) {
     }
 
     out << "\n## Mod RAM\n\n";
-    if (result.modRam.empty()) {
+    auto hex = [](uint32_t value, bool padded) {
+        char text[16];
+        std::snprintf(text, sizeof(text), padded ? "0x%08X" : "0x%X", value);
+        return std::string(text);
+    };
+    if (result.modRam.empty() && result.thunks.empty()) {
         out << "None.\n";
-    } else {
+    } else if (!result.modRam.empty()) {
         // Phase 3 step 1 (mods/mod_ram.h): the blocks of the runtime arena (0x81800000-0x81FFBFFF) after the boot.
-        auto hex = [](uint32_t value, bool padded) {
-            char text[16];
-            std::snprintf(text, sizeof(text), padded ? "0x%08X" : "0x%X", value);
-            return std::string(text);
-        };
         out << "| Address | Size | Owner | What |\n| --- | --- | --- | --- |\n";
         std::vector<std::string> owners;
         uint64_t used = 0;
@@ -386,6 +386,24 @@ std::string RenderReport(const BootResult& result) {
                 << " |\n";
         }
         out << "\n" << hex(static_cast<uint32_t>(used), false) << " of 0x7FC000 bytes of the arena used.\n";
+    }
+    if (!result.thunks.empty()) {
+        // Phase 3 step 2 (mods/thunks.h): the thunks of the pool 0x81FFC000-0x81FFFFFF someone holds.
+        out << (result.modRam.empty() ? "" : "\n") << "### Thunks\n\n| Thunk | Address | Owner | Name | Thread |\n| --- | --- | --- | --- | --- |\n";
+        std::vector<std::string> owners;
+        for (const ThunkRow& thunk : result.thunks) {
+            out << "| " << thunk.index << " | " << ReportCode(hex(thunk.address, true)) << " | " << ReportCode(thunk.owner)
+                << " | " << ReportCell(thunk.name) << " | " << thunk.thread << " |\n";
+            if (!ReportContains(owners, thunk.owner)) owners.push_back(thunk.owner);
+        }
+        std::sort(owners.begin(), owners.end());
+        out << "\n| Owner | Thunks |\n| --- | --- |\n";
+        for (const std::string& owner : owners) {
+            size_t count = 0;
+            for (const ThunkRow& thunk : result.thunks) count += thunk.owner == owner ? 1 : 0;
+            out << "| " << ReportCode(owner) << " | " << count << " |\n";
+        }
+        out << "\n" << result.thunks.size() << " of 4096 thunks taken.\n";
     }
 
     out << "\n## Texture layers\n\n";

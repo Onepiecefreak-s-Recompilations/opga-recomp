@@ -9,16 +9,18 @@
 // match the MKWii symbol of that address by name (projects/mkwii-reference/MAP.txt) or by a rebind_overrides.tsv line;
 // a platform row must equal the OPGA_PLATFORM line on its address in runtime/src (provider, source, base, the effects
 // of the provider's definition; one per address), a wrap row must be provider = "hub" and bound by the Hook Hub in its
-// source; no thunk rows (phase 3), no effects = "eabi" yet, wrap rows keep effects = "full", thread = "interrupt" only
-// on platform rows, the cited vault page exists.
+// source; no kind = "thunk" rows, no effects = "eabi" yet, wrap rows keep effects = "full", thread = "interrupt" only
+// on platform rows, the cited vault page exists. The [thunks] table (the callback thunk pool, docs/mod-system-phase3.md
+// F2) needs no MAP.txt start: it must equal runtime/include/mods/thunks.h kPoolBase / kPoolCount, lie inside mod RAM
+// (mods/mod_ram.h kBase, kSize) and stay above the runtime arena (below kThunkPoolBase), and no row may sit in it.
 //
 // --ghidra (opt-in): also asks the running Ghidra of project opga (GhidraMCP over HTTP, ports 8089-8104) that a
 // function starts at every row's address and, where Ghidra has a prototype and the row a typed signature, that the
 // parameter counts agree. Ghidra's default prototype ("undefined f(void)") is not compared.
 //
 // Prints the bad rows (every row with --list), then one JSON summary line {sites, ok, bad, platform, wrap, thunk,
-// base}. Exit 0 = all ok, 1 = bad rows, 2 = error. Builds the Release translator when it is missing or older than
-// its sources.
+// base, thunks (the pool size)}. Exit 0 = all ok, 1 = bad rows, 2 = error. Builds the Release translator when it is
+// missing or older than its sources.
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';

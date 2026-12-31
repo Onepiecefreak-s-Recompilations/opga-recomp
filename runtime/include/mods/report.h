@@ -20,7 +20,8 @@
 // the user mods with state, version and reason, the load order, the file overrides, the archive entries and pack edits
 // (phase 2) and the texture layers (a game run fills them; --mods-check starts neither the DVD layer nor aurora), the
 // table patches (phase 2 step 5: planned by every start, with the game's values once they apply), the hidden content
-// (phase 2 step 6), the mod RAM arena's blocks and their use per owner (phase 3 step 1), the errors and warnings, and
+// (phase 2 step 6), the mod RAM arena's blocks and their use per owner (phase 3 step 1) with the thunks taken and their
+// count per owner (phase 3 step 2), the errors and warnings, and
 // the notes. It holds no time stamp, so the same mods and Config.toml give the same file.
 
 #include "mods/loader.h"
@@ -108,6 +109,15 @@ struct ModRamBlock {
     std::string what;
 };
 
+// A thunk of the callback pool someone holds (phase 3 step 2, mods/thunks.h).
+struct ThunkRow {
+    uint32_t index = 0;
+    uint32_t address = 0;  // 0x81FFC000 + 4 * index
+    std::string owner;     // a mod id, or "runtime:<part>"
+    std::string name;      // what it is for
+    std::string thread;    // "game", "job", "interrupt" (design 9.7)
+};
+
 struct BundledModState {
     std::string id;
     std::string name;
@@ -129,6 +139,7 @@ struct BootResult {
     std::vector<TablePatch> tablePatches;        // phase 2 step 5: planned by Boot, applied after the DOL load
     std::vector<HiddenEntry> hiddenEntries;      // phase 2 step 6: content/remove.toml of the mods that are on
     std::vector<ModRamBlock> modRam;             // phase 3 step 1: the runtime arena's blocks after the boot
+    std::vector<ThunkRow> thunks;                // phase 3 step 2: the thunks taken (boot, then RecordModRam)
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }

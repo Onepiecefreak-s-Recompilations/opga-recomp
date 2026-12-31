@@ -241,14 +241,80 @@ public sealed class SitesManifestTests
     [Fact]
     public void AnEmptyManifestHasNoSites()
     {
-        Assert.Empty(SitesManifest.Parse("schema = 1\n").Sites);
+        var manifest = SitesManifest.Parse("schema = 1\n");
+        Assert.Empty(manifest.Sites);
+        Assert.Null(manifest.Thunks);
+    }
+
+    private const string ThunkTable = """
+        schema = 1
+
+        [thunks]
+        base      = 0x81FFC000
+        count     = 4096
+
+        [[site]]
+        address   = 0x801B0F30
+        name      = "game.KSBattleMenu::Unpack"
+        kind      = "wrap"
+        provider  = "hub"
+        source    = "hle/opga/menu_pictures.cpp"
+        signature = "raw"
+        effects   = "full"
+        thread    = "game"
+        users     = []
+
+        """;
+
+    [Fact]
+    public void ParsesTheThunkTable()
+    {
+        var manifest = SitesManifest.Parse(ThunkTable);
+        var pool = Assert.IsType<ThunkPool>(manifest.Thunks);
+        Assert.Equal(0x81FFC000u, pool.Base);
+        Assert.Equal(4096u, pool.Count);
+        Assert.Equal(3, pool.Line);
+        Assert.Equal(0x82000000UL, pool.End);
+        Assert.True(pool.Contains(0x81FFC000) && pool.Contains(0x81FFFFFC) && pool.Contains(0x81FFFFFF));
+        Assert.False(pool.Contains(0x81FFBFFC) || pool.Contains(0x82000000));
+        Assert.Single(manifest.Sites);
+    }
+
+    [Fact]
+    public void TheThunkTableRoundTrips()
+    {
+        var manifest = SitesManifest.Parse(ThunkTable);
+        var text = manifest.Serialize();
+        Assert.StartsWith("schema = 1\n\n[thunks]\nbase      = 0x81FFC000\ncount     = 4096\n\n[[site]]\n", text);
+        var reread = SitesManifest.Parse(text);
+        Assert.Equal(manifest.Thunks, reread.Thunks);
+        Assert.Equal(text, reread.Serialize());
+        Assert.DoesNotContain("[thunks]", SitesManifest.Parse("schema = 1\n").Serialize());
+    }
+
+    [Theory]
+    [InlineData("base      = 0x81FFC000", "base      = 0x81FFC002", "[thunks] base 0x81FFC002 is not 4-aligned")]
+    [InlineData("count     = 4096", "count     = 0", "[thunks] count = 0")]
+    [InlineData("count     = 4096", "", "missing 'count'")]
+    [InlineData("base      = 0x81FFC000", "", "missing 'base'")]
+    [InlineData("count     = 4096", "count     = 4096\nstride    = 4", "unknown [thunks] key 'stride'")]
+    [InlineData("count     = 4096", "count     = \"4096\"", "'count' must be an integer, not string")]
+    [InlineData("base      = 0x81FFC000", "base      = 0xFFFFF000", "[thunks] 4096 thunks from 0xFFFFF000 run past 0xFFFFFFFF")]
+    [InlineData("address   = 0x801B0F30", "address   = 0x81FFC010", "address 0x81FFC010 lies in the thunk pool 0x81FFC000-0x81FFFFFF")]
+    [InlineData("[thunks]\nbase      = 0x81FFC000\ncount     = 4096", "thunks = { base = 0x81FFC000, count = 4096 }", "'thunks' must be written as a [thunks] table, not inline table")]
+    public void RejectsBadThunkTables(string find, string replace, string message)
+    {
+        var text = ThunkTable.Replace("\r\n", "\n", StringComparison.Ordinal).Replace(find, replace, StringComparison.Ordinal);
+        var error = Assert.Throws<InvalidDataException>(() => SitesManifest.Parse(text));
+        Assert.Contains(message, error.Message);
     }
 
     [Theory]
     [InlineData("schema = 1", "", "missing 'schema'")]
     [InlineData("schema = 1", "schema = 2", "schema 2 is not supported")]
     [InlineData("schema = 1", "schema = \"1\"", "must be an integer")]
-    [InlineData("schema = 1", "schema = 1\nthunks = 3", "unknown top-level key 'thunks'")]
+    [InlineData("schema = 1", "schema = 1\ncolour = 3", "unknown top-level key 'colour'")]
+    [InlineData("schema = 1", "schema = 1\nthunks = 3", "'thunks' must be written as a [thunks] table, not integer")]
     [InlineData("vault     = \"entities/main-dol-layout\"", "colour = 1", "unknown site key 'colour'")]
     [InlineData("address   = 0x801FD620", "address   = 0x801FD622", "not 4-aligned")]
     [InlineData("address   = 0x801FD620", "address   = 0x1801FD620", "does not fit 32 bits")]

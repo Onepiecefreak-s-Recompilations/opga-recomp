@@ -35,8 +35,8 @@ struct BootOptions {
 
 void Boot(const BootOptions& options);
 
-// The result of Boot (an empty result before it). Changed only by RecordFileOverrides, RecordArchiveEntries and
-// RecordTextureLayers.
+// The result of Boot (an empty result before it). Changed only by RecordFileOverrides, RecordArchiveEntries,
+// RecordTextureLayers and RecordModRam.
 const BootResult& BootReport();
 
 // Phase 1 step 3, called once each by a game run: the files the mods' files/ folders serve (hle/storage/dvd.cpp
@@ -50,6 +50,10 @@ void RecordFileOverrides(std::vector<FileOverride> overrides, std::vector<Report
 void RecordArchiveEntries(std::vector<ArchiveEntry> entries, std::vector<ReportLine> lines = {},
                           std::vector<PackEdit> packEdits = {});
 void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLine> lines = {});
+// Phase 3 step 2: reads the mod RAM arena's blocks and the thunks taken again (mods/mod_ram.h, mods/thunks.h), adds
+// the allocations that failed since the last time as errors, and rewrites Logs/mods-report.md. Boot does the same once;
+// an owner that allocates after the boot calls this when its allocations are done (one call for many quiet ones).
+void RecordModRam();
 
 // Phase 2 step 5 (mods/tables.h): Boot loads the embedded schemas, parses every patches/*.patch.toml of the mods that
 // are on and merges them (the report's "Table patches"; key-column rows wait for guest RAM). SystemBridge::Initialize

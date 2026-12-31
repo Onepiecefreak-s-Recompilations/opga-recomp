@@ -109,6 +109,9 @@ void TestArena() {
           "runtime arena: an exhausted request is a failure row naming the owner");
     Check(modram::Blocks().size() == 2 && modram::Used() == 0x11000, "runtime arena: blocks and use");
     Check(modram::Free(second) && modram::Blocks().size() == 1, "runtime arena: free");
+    const uint32_t quiet = modram::AllocateQuiet(0x40, "text-service", "label", 32);
+    Check(quiet == second && modram::Blocks().size() == 2 && modram::Blocks()[1].owner == "text-service",
+          "runtime arena: a quiet allocation is a block like any other");
     modram::ResetForTests();
     Check(modram::Blocks().empty() && modram::Failures().empty(), "runtime arena: reset");
 }

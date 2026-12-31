@@ -7,7 +7,14 @@
 # provider = "hub": the Hook Hub binds it at run time (HookHub::AttachRuntime or BindSite in its source).
 # kind: platform = SDK replacement (base = true keeps the translated body for its provider), wrap = game function
 # whose body stays. effects: "full" = complete guest context, or the register contract of a typed provider.
+# [thunks]: the callback thunk pool (design 9.5, docs/mod-system-phase3.md F2), count addresses 4 bytes apart from base
+# at the top of mod RAM. They are not function starts and have no [[site]] rows: the runtime registers one entry per
+# thunk (runtime/include/mods/thunks.h kPoolBase / kPoolCount, which check-sites compares with this table).
 schema = 1
+
+[thunks]
+base      = 0x81FFC000
+count     = 4096
 
 [[site]]
 address   = 0x8003EA30

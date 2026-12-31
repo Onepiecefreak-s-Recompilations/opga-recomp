@@ -11,7 +11,11 @@ public enum SiteKind
     Platform,
     /// <summary>Game function: the body stays; the provider (later the Hook Hub chain) wraps it.</summary>
     Wrap,
-    /// <summary>Callback thunk (needs mod RAM, phase 3): parses, but <c>check-sites</c> rejects it until then.</summary>
+    /// <summary>
+    /// A per-address thunk row: parses, but <c>check-sites</c> and the translator reject it. The thunk pool is the one
+    /// <c>[thunks]</c> table instead (<see cref="ThunkPool"/>, docs/mod-system-phase3.md F2): its addresses are not
+    /// MAP.txt function starts.
+    /// </summary>
     Thunk
 }
 
@@ -102,15 +106,40 @@ public sealed record SiteRow(
 }
 
 /// <summary>
-/// <c>projects/&lt;project&gt;/sites.toml</c>: every address where host code meets a guest function. Parsing is strict:
-/// unknown keys, wrong types, a missing field, a second row on one address or one name are errors that name the line.
+/// The <c>[thunks]</c> table of <c>sites.toml</c> (docs/mod-system-design.md 9.1, 9.5; docs/mod-system-phase3.md F2):
+/// <see cref="Count"/> callback thunks, 4 bytes apart from <see cref="Base"/>. The runtime registers one native entry per
+/// thunk through the function registry (runtime/include/mods/thunks.h), so the translator emits nothing for them;
+/// <c>check-sites</c> compares the table with the runtime's constants and with mod RAM.
 /// </summary>
-public sealed record SitesManifest(int Schema, IReadOnlyList<SiteRow> Sites)
+public sealed record ThunkPool(uint Base, uint Count, int Line = 0)
+{
+    public const uint Stride = 4;
+
+    /// <summary>One past the last byte of the pool.</summary>
+    public ulong End => Base + (ulong)Count * Stride;
+
+    public bool Contains(uint address) => address >= Base && address < End;
+
+    public bool Equals(ThunkPool? other) => other is not null && Base == other.Base && Count == other.Count;
+
+    public override int GetHashCode() => HashCode.Combine(Base, Count);
+}
+
+/// <summary>
+/// <c>projects/&lt;project&gt;/sites.toml</c>: every address where host code meets a guest function, and the thunk pool
+/// (<see cref="Thunks"/>, the <c>[thunks]</c> table; null without one). Parsing is strict: unknown keys, wrong types, a
+/// missing field, a second row on one address or one name, a row inside the pool are errors that name the line.
+/// </summary>
+public sealed record SitesManifest(int Schema, IReadOnlyList<SiteRow> Sites, ThunkPool? Thunks = null)
 {
     public const int CurrentSchema = 1;
     public const string PlatformNamePrefix = "sdk.";
     public const string WrapNamePrefix = "game.";
     public const string ThunkNamePrefix = "thunk.";
+
+    /// <summary>Why a <c>kind = "thunk"</c> row is refused (check-sites and the translator).</summary>
+    public const string ThunkRowRefusal =
+        "kind = \"thunk\" rows are not used: the thunk pool is the [thunks] table (docs/mod-system-phase3.md F2)";
 
     /// <summary>
     /// The <c>provider</c> of a wrap or thunk row, which has no provider line: the runtime attaches it at run
@@ -158,8 +187,8 @@ public sealed record SitesManifest(int Schema, IReadOnlyList<SiteRow> Sites)
 
         foreach (var (key, value) in document.Entries)
         {
-            if (key is not ("schema" or "site"))
-                Fail(value.Line, $"unknown top-level key '{key}' (schema and [[site]] only)");
+            if (key is not ("schema" or "site" or "thunks"))
+                Fail(value.Line, $"unknown top-level key '{key}' (schema, [[site]] and [thunks] only)");
         }
 
         var schema = 0;
@@ -196,6 +225,27 @@ public sealed record SitesManifest(int Schema, IReadOnlyList<SiteRow> Sites)
                 break;
         }
 
+        ThunkPool? thunks = null;
+        switch (document.Get("thunks"))
+        {
+            case null:
+                break;
+            case TomlTable { IsInline: false } table:
+                thunks = ParseThunks(table, Fail);
+                break;
+            case { } other:
+                Fail(other.Line, $"'thunks' must be written as a [thunks] table, not {other.TypeName}");
+                break;
+        }
+        if (thunks is not null)
+        {
+            foreach (var site in sites.Where(site => thunks.Contains(site.Address)))
+            {
+                Fail(site.Line, $"address 0x{site.Address:X8} lies in the thunk pool 0x{thunks.Base:X8}-0x{thunks.End - 1:X8} " +
+                    $"([thunks], line {thunks.Line}); a thunk has no [[site]] row");
+            }
+        }
+
         foreach (var group in sites.GroupBy(static site => site.Address).Where(static group => group.Count() > 1))
         {
             Fail(group.Skip(1).First().Line,
@@ -215,7 +265,33 @@ public sealed record SitesManifest(int Schema, IReadOnlyList<SiteRow> Sites)
 
         if (errors.Count > 0)
             throw new InvalidDataException(string.Join(Environment.NewLine, errors));
-        return new SitesManifest(schema, sites);
+        return new SitesManifest(schema, sites, thunks);
+    }
+
+    private static readonly string[] ThunkKeys = ["base", "count"];
+
+    private static ThunkPool? ParseThunks(TomlTable table, Action<int, string> fail)
+    {
+        var failed = false;
+        void ThunkFail(int line, string message)
+        {
+            failed = true;
+            fail(line, message);
+        }
+        foreach (var (key, value) in table.Entries)
+        {
+            if (Array.IndexOf(ThunkKeys, key) < 0)
+                ThunkFail(value.Line, $"unknown [thunks] key '{key}' (base and count only)");
+        }
+        var poolBase = RequiredUInt32(table, "base", ThunkFail);
+        var count = RequiredUInt32(table, "count", ThunkFail);
+        if (poolBase is { } aligned && aligned % ThunkPool.Stride != 0)
+            ThunkFail(table.Get("base")!.Line, $"[thunks] base 0x{aligned:X8} is not 4-aligned");
+        if (count == 0)
+            ThunkFail(table.Get("count")!.Line, "[thunks] count = 0 (leave the table out for no pool)");
+        if (poolBase is { } start && count is { } number && start + (ulong)number * ThunkPool.Stride > 0x1_0000_0000UL)
+            ThunkFail(table.Get("count")!.Line, $"[thunks] {number} thunks from 0x{start:X8} run past 0xFFFFFFFF");
+        return failed || poolBase is null || count is null ? null : new ThunkPool(poolBase.Value, count.Value, table.Line);
     }
 
     private static SiteRow? ParseRow(TomlTable row, Action<int, string> fail)
@@ -421,6 +497,12 @@ public sealed record SitesManifest(int Schema, IReadOnlyList<SiteRow> Sites)
         foreach (var line in header ?? [])
             output.Append(line.Length == 0 ? "#" : "# " + line).Append('\n');
         output.Append("schema = ").Append(Schema.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        if (Thunks is { } pool)
+        {
+            output.Append('\n').Append("[thunks]").Append('\n');
+            Field("base", Hex(pool.Base));
+            Field("count", pool.Count.ToString(CultureInfo.InvariantCulture));
+        }
         foreach (var site in Sites.OrderBy(static site => site.Address))
         {
             output.Append('\n').Append("[[site]]").Append('\n');

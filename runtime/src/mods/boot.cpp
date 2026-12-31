@@ -3,8 +3,8 @@
 // docs/mod-system-phase1.md step 2): the integrated fixes take their sites as the Hook Hub's runtime tier, the hook
 // point groups bind their sites, the user mods are discovered and resolved, the bundled mods that are on subscribe,
 // the user mods that are on get their owners, the hub freezes (it attaches every site that has a layer) and then the
-// site layer freezes (it registers the providers and the entries, the sites without a layer on the game's code).
-// Last, the set cache and the load report.
+// site layer freezes (it registers the providers and the entries, the sites without a layer on the game's code), then
+// the thunk pool registers its 4,096 entries (phase 3 step 2). Last, the set cache and the load report.
 #include "mods/boot.h"
 
 #include "mods/bundled.h"
@@ -15,6 +15,7 @@
 #include "mods/points/points.h"
 #include "mods/sites.h"
 #include "mods/tables.h"
+#include "mods/thunks.h"
 #include "memory.h"
 
 #include <algorithm>
@@ -34,6 +35,30 @@ BootResult& BootState() {
 std::filesystem::path& BootLogsDirectory() {
     static std::filesystem::path directory;
     return directory;
+}
+
+// Phase 3 steps 1 and 2: the arena's blocks and the thunks taken, and the failed allocations not reported yet.
+void ReadModRam(BootResult& result) {
+    static size_t arenaFailuresReported = 0, thunkFailuresReported = 0;
+    result.modRam.clear();
+    for (const modram::Block& block : modram::Blocks()) {
+        result.modRam.push_back({block.address, block.size, block.owner, block.what});
+    }
+    result.thunks.clear();
+    for (const thunks::Thunk& thunk : thunks::Taken()) {
+        const char* thread = thunk.thread == SiteThread::Game ? "game" : thunk.thread == SiteThread::Job ? "job" : "interrupt";
+        result.thunks.push_back({thunk.index, thunk.address, thunk.owner, thunk.name, thread});
+    }
+    const std::vector<std::string> arenaFailures = modram::Failures();
+    for (size_t i = arenaFailuresReported; i < arenaFailures.size(); ++i) {
+        result.plan.report.push_back({ReportLine::Level::Error, "", arenaFailures[i]});
+    }
+    arenaFailuresReported = arenaFailures.size();
+    const std::vector<std::string> thunkFailures = thunks::Failures();
+    for (size_t i = thunkFailuresReported; i < thunkFailures.size(); ++i) {
+        result.plan.report.push_back({ReportLine::Level::Error, "", thunkFailures[i]});
+    }
+    thunkFailuresReported = thunkFailures.size();
 }
 
 // The table patches of the mods that are on, as Boot parsed them (load order, then file and row order).
@@ -107,16 +132,14 @@ void Boot(const BootOptions& options) {
     result.hiddenEntries = content::MergeRemoves(removes, result.plan.report);
     content::SubscribeHiddenEntries(result.hiddenEntries);
     content::SubscribeMenuProbe();
+    thunks::test::Arm();
     HookHub::Freeze();
     Sites::Freeze();
+    thunks::Freeze();
 
-    // Phase 3 step 1: the mod RAM arena's blocks (the bundled mods took theirs while they subscribed).
-    for (const modram::Block& block : modram::Blocks()) {
-        result.modRam.push_back({block.address, block.size, block.owner, block.what});
-    }
-    for (const std::string& failure : modram::Failures()) {
-        result.plan.report.push_back({ReportLine::Level::Error, "", failure});
-    }
+    // Phase 3 steps 1 and 2: the mod RAM arena's blocks (the bundled mods took theirs while they subscribed) and the
+    // thunks taken.
+    ReadModRam(result);
 
     PlanTablePatches(result);
 
@@ -175,6 +198,12 @@ void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLin
     BootResult& result = BootState();
     result.textureLayers = std::move(layers);
     AddBootLines(result, std::move(lines));
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
+void RecordModRam() {
+    BootResult& result = BootState();
+    ReadModRam(result);
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
 

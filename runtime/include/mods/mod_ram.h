@@ -104,6 +104,10 @@ private:
 // guest memory (the bundled mods take their blocks while they subscribe, before Memory::Init); writing the block does.
 // A failed allocation is logged and kept for the report ("mod RAM arena: <owner> asked for ...").
 uint32_t Allocate(uint32_t size, const std::string& owner, const std::string& what, uint32_t align = kDefaultAlign);
+// The same without the "[mods] mod RAM: <address> +<size> for <owner>" line, for owners that take many small blocks
+// (phase 3 step 2); a failure is still logged and kept. After the boot, mods::RecordModRam (mods/boot.h) puts the blocks
+// in the report.
+uint32_t AllocateQuiet(uint32_t size, const std::string& owner, const std::string& what, uint32_t align = kDefaultAlign);
 bool Free(uint32_t address);
 std::vector<Block> Blocks();
 std::vector<OwnerUse> UseByOwner();

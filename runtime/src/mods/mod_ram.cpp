@@ -128,7 +128,9 @@ RuntimeArenaState& State() {
 
 }  // namespace
 
-uint32_t Allocate(uint32_t size, const std::string& owner, const std::string& what, uint32_t align) {
+namespace {
+
+uint32_t ArenaTake(uint32_t size, const std::string& owner, const std::string& what, uint32_t align, bool quiet) {
     RuntimeArenaState& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);
     const uint32_t address = state.arena.Allocate(size, owner, what, align);
@@ -140,9 +142,21 @@ uint32_t Allocate(uint32_t size, const std::string& owner, const std::string& wh
         state.failures.push_back(failure);
         return 0;
     }
-    std::fprintf(stderr, "[mods] mod RAM: %s +%s for %s (%s)\n", Hex(address).c_str(), SizeText(AlignUp(size, align)).c_str(),
-                 owner.c_str(), what.c_str());
+    if (!quiet) {
+        std::fprintf(stderr, "[mods] mod RAM: %s +%s for %s (%s)\n", Hex(address).c_str(),
+                     SizeText(AlignUp(size, align)).c_str(), owner.c_str(), what.c_str());
+    }
     return address;
+}
+
+}  // namespace
+
+uint32_t Allocate(uint32_t size, const std::string& owner, const std::string& what, uint32_t align) {
+    return ArenaTake(size, owner, what, align, false);
+}
+
+uint32_t AllocateQuiet(uint32_t size, const std::string& owner, const std::string& what, uint32_t align) {
+    return ArenaTake(size, owner, what, align, true);
 }
 
 bool Free(uint32_t address) {

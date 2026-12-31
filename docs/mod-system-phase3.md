@@ -271,6 +271,117 @@ As built (`runtime/include/guest_abi/memory.h`, `src/memory.cpp`, `include/mods/
 - Game check: a run to the title with a test thunk taken (a test switch) logs its call through an indirect call, and
   `archive-many` (2,000 files) is unchanged.
 
+As built (`runtime/include/mods/thunks.h`, `src/mods/thunks.cpp`, `src/mods/thunks_test.cpp`; tests
+`runtime/tests/thunk_tests.cpp`, the translator's `SitesManifestTests`, `SitesCheckerTests`, `SiteLayerTests`; check
+`tools/mods-check.mjs modram`, case `modram-thunks`):
+
+- **The table.** `projects/opga/sites.toml` has `[thunks] base = 0x81FFC000, count = 4096` after `schema`.
+  `SitesManifest` parses it into `ThunkPool` (keys `base` and `count` only, both required, base 4-aligned, count > 0, no
+  wrap past 0xFFFFFFFF, no `[[site]]` row inside the pool, not an inline table) and writes it back in `Serialize`.
+  `RuntimeSourceScan` reads the literal constants `kPoolBase` / `kPoolCount` of `runtime/include/mods/thunks.h` and
+  `kBase` / `kSize` / `kThunkPoolBase` of `mods/mod_ram.h`. `ThunkDifferences` then reports:
+  - a table without the header, or the header without a table;
+  - a base or count other than the runtime's;
+  - a pool outside mod RAM, or one that overlaps the runtime arena.
+
+  There is no MAP.txt check for the pool. These problems belong to no row. The check-sites summary gains
+  `"thunks": 4096`.
+- **`kind = "thunk"` rows stay refused** (F2), now with the reason "the thunk pool is the [thunks] table" in check-sites
+  and in `SiteIndex` (the translator). That replaces design 17.4 item 5's "until mod RAM exists": the rule now exists
+  because pool addresses are not function starts, not because mod RAM is missing.
+- **Translate stage.** It was rerun. Only `generated/build_shards/sites/sites_table.cpp` changed (the sites.toml
+  digest); the other 180 generated files are byte-identical. Codegen does not change.
+- **The API (`mods::thunks`), as the task named it** (deviation: the plan's `Thunks::Take`):
+  - `Allocate(owner, name, handler, thread = Game)` returns the guest address of the lowest free thunk, or 0 when all
+    are taken. It logs `[mods] thunk <i> 0x<address> for <owner> (<name>, <thread> thread)`. A failure is logged and
+    kept, and Boot / `RecordModRam` turn it into a report error.
+  - `AllocateQuiet` does the same without the line.
+  - `Release(address)` gives a thunk back.
+  - Also `Taken()` (index, address, owner, name, thread, calls), `FreeCount()`, `Failures()`, `Freeze()`, `Frozen()`.
+  - The handler is `std::function<void(CpuContext*)>`. `Typed(callable)` makes one from a typed C++ callable: integers,
+    enums and guest pointers (`uint32_t`) from r3.., float / double from f1.. in EABI order, the result to r3 (signed
+    values sign-extended) or f1.
+  - Address helpers: `AddressOf`, `IndexOf`, `IsThunk`, `InPool`.
+- **Beyond the plan: allocation works before and after the freeze.** The plan refused taking a thunk after the freeze.
+  The entries are registered once for all 4,096 thunks, and holders only fill a slot (an atomic pointer the entry reads),
+  so a mod screen or a scripted stage can take thunks while the game runs. Only `Freeze` after
+  `TranslatedFunctionRegistry::Finalize`, or a native already registered inside the pool, is a boot error. A released
+  holder is kept until exit, not freed, because a call on another thread may still be running it. Whoever stored a
+  thunk's address in a game word must clear the word before releasing the thunk.
+- **Beyond the plan: `thunks::Freeze` runs from `mods::Boot`, right after `Sites::Freeze`** and before `Finalize`, not
+  inside `Sites::Freeze`. That way `opga_sites_tests`, `opga_hook_hub_tests` and `opga_mod_points_tests` do not link the
+  pool.
+- **Dispatch.** Each entry is the template instance `Entry<I>` (an array built with `std::make_integer_sequence`),
+  registered with the function registry as `thunk#<i>` with the f14-f31 guard (`fullFprMask`). The generated
+  `InvokeIndirectCpu` reaches it through `FindRawByAddressPtr`. A call to a thunk nobody holds goes to the site
+  backend's fatal error:
+
+  ```text
+  [thunks] the game called thunk <i> at 0x<address>, which nobody holds (never taken | released by <owner> (<name>));
+  LR 0x<lr>. ...
+  ```
+
+  A misaligned address inside the pool has no entry, so it stays the dispatcher's missing-target fatal error, as it was
+  before the pool existed.
+- **Threads (design 9.7).** Each thunk declares the thread the game calls it on (`SiteThread`, shown in the report).
+  - A C++ handler runs on the calling guest thread and must not block on a job or interrupt thread.
+  - A handler that ends in a script (step 4 on) must be declared Game, and its service checks the fiber before it
+    enters the VM.
+  - The pool itself runs no scripts and checks no thread in step 2: no script-backed thunk exists yet.
+- **Quiet arena allocation.** `modram::AllocateQuiet` is `Allocate` without the per-block line, for owners that take
+  many small blocks (the text service, step 9).
+- **The report.** The "Mod RAM" section gets a `### Thunks` subsection after the arena tables: thunk, address, owner,
+  name and thread per thunk, the count per owner, and "N of 4096 thunks taken".
+  - `mods::RecordModRam()` (`mods/boot.h`) reads the arena and the pool again, adds the failures that are new since the
+    last read, and rewrites the report.
+  - Boot runs the same read. An owner that allocates after the boot calls it once its allocations are done.
+- **`OPGA_TEST_THUNKS=1`** (test only):
+  - `mods::Boot` takes thunk 0 for `runtime:thunk-test` before the hub freezes, and subscribes it (runtime tier) to
+    `scene.change`.
+  - At the first scene change it stores `0x81FFC000` in the task-update hook word `0x80399570`, takes a second thunk
+    quietly, and calls `RecordModRam`.
+  - `Task::RunUpdates` `80258F6C` calls that word with `bctrl` before each update node. The handler counts the calls
+    and logs the first and every 1000th.
+  - Deviation: the plan said "at the first frame". A store at the first `GXCopyDisp` milestone was wiped before the game
+    called the word (the first run logged the store and no call), so the store moved to the first scene change.
+- **Unit tests** (`opga_thunk_tests`, fake registry):
+  - the mapping at both ends and the aliases;
+  - 4,096 distinct entries named `thunk#<i>` with the FPR guard;
+  - a second `Freeze` registers nothing; `Freeze` after `Finalize`, or with a native already in the pool, is refused;
+  - allocation is lowest-first, before and after the freeze;
+  - release, reuse, refused releases, a missing handler;
+  - exhaustion at 4,097 with the failure row, and room again after a release;
+  - a guest indirect call into a typed handler (r3, r4, f1, r5 in, signed r3 out, r1 / r31 / f14 untouched), into a
+    float result in f1, and into a raw handler that sees LR;
+  - call counts, and a new holder on the same entry;
+  - fatal calls to a never-taken and to a released thunk, and the missing target of a misaligned pool address.
+
+  `opga_mod_loader_tests` renders the report's thunk rows, and `opga_mod_ram_tests` a quiet arena block. The translator
+  tests cover the `[thunks]` parse, its round trip, nine bad tables, and the check-sites cross-check (match, missing
+  either side, other base / count, arena overlap, outside mod RAM).
+- **Game check** (`modram-thunks`, in `modram`, `game` and `all`): headless, logos and movie skipped, about 18 s.
+  - The pool is frozen with 1 thunk taken. The word is set at the first scene change (it was 0), and thunk `0x81FFC004`
+    is taken after the boot.
+  - The first call is `r3 0x803925A0 r4 0x00000203 lr 0x80258FE0`: a task in MEM1, its flags, and the return address
+    after the `bctrl` at `80258FDC`. The run ends at the 1000th call.
+  - The rewritten report lists both thunks and 2 for the owner.
+  - The `modram` case also checks that without the switch the pool logs
+    `[thunks] frozen: 4096 entries at 0x81FFC000-0x81FFFFFF, 0 taken` and the report has no thunks.
+  - `archive-many` (2,000 files) still reaches the title.
+- **No Ghidra change.** One read-only lookup in project `opga`:
+  - `Task::RunUpdates` `80258F6C` loads the hook at `80258FCC` (`lwz r12,0x7030(r31)`, r31 = `0x80392540`) and calls it
+    at `80258FDC`. The return value is unused: r3 is reloaded at `80258FE4`.
+  - The only other access to `0x80399570` is the zero store in `InitSystem` `802590A0` at `80259694`.
+  - `Task::RunDraws` `80258EE8` has no such hook.
+- **Regressions** (P145):
+  - build ok;
+  - ctest 307 passed (306 + `opga_thunk_tests`) plus the 14 aurora `NOT_BUILT`;
+  - `dotnet test` 847 passed;
+  - check-sites 286/286 with `"thunks":4096`; m1-gate FINISHED;
+  - mods-check all 30/30 (16 headless, 13 game cases with `modram-thunks`, dev UserData untouched). After the last
+    change (`modram::AllocateQuiet`), headless 16/16 and `modram` 4/4 were run again;
+  - credits 25/25; cli-check 8/8; m3-gate and m10-gate FINISHED.
+
 ### Step 3: the mod heap (slot 14)
 
 Dropped (F15): no mod heap, no slot-15 retry, no soft-reset rebuild.

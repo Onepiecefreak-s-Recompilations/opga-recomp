@@ -708,6 +708,35 @@ void Report() {
     fs::remove_all(logs.parent_path());
 }
 
+// ---- the report's Mod RAM section (phase 3 steps 1 and 2) ----
+
+void ReportModRam() {
+    Check(Has(mods::RenderReport(mods::BootResult{}), "## Mod RAM\n\nNone.\n"), "report: no mod RAM");
+
+    mods::BootResult thunksOnly;
+    thunksOnly.thunks.push_back({0, 0x81FFC000u, "runtime:thunk-test", "task-update hook 0x80399570", "game"});
+    thunksOnly.thunks.push_back({1, 0x81FFC004u, "runtime:thunk-test", "after the boot", "game"});
+    thunksOnly.thunks.push_back({7, 0x81FFC01Cu, "stage-mod", "stage hook 3", "job"});
+    const std::string text = mods::RenderReport(thunksOnly);
+    Check(Has(text, "## Mod RAM\n\n### Thunks\n\n| Thunk | Address | Owner | Name | Thread |\n| --- | --- | --- | --- | --- |\n"
+                    "| 0 | `0x81FFC000` | `runtime:thunk-test` | task-update hook 0x80399570 | game |\n"),
+          "report: a thunk row");
+    Check(Has(text, "| 7 | `0x81FFC01C` | `stage-mod` | stage hook 3 | job |\n"), "report: a job-thread thunk");
+    Check(Has(text, "| Owner | Thunks |\n| --- | --- |\n| `runtime:thunk-test` | 2 |\n| `stage-mod` | 1 |\n"),
+          "report: thunks per owner");
+    Check(Has(text, "\n3 of 4096 thunks taken.\n"), "report: thunks taken");
+    Check(!Has(text, "| Address | Size | Owner | What |"), "report: no arena table without arena blocks");
+
+    mods::BootResult both = thunksOnly;
+    both.modRam.push_back({0x81800000u, 0x1000u, "adventure-autosave", "\"Saving\" texture"});
+    const std::string bothText = mods::RenderReport(both);
+    const size_t arena = bothText.find("| `0x81800000` | 0x1000 | `adventure-autosave` |");
+    const size_t thunks = bothText.find("### Thunks");
+    Check(arena != std::string::npos && thunks != std::string::npos && arena < thunks &&
+              Has(bothText, "0x1000 of 0x7FC000 bytes of the arena used.\n\n### Thunks"),
+          "report: the arena blocks, then the thunks");
+}
+
 // ---- files/ layers (phase 1 step 3, D6) ----
 
 bool HasOverride(const mods::FileLayerPlan& plan, const std::string& path, const std::string& mod,
@@ -890,6 +919,7 @@ int main() {
     BootPlanDisabledList();
     SetCache();
     Report();
+    ReportModRam();
     FileLayers();
     fs::remove_all(g_base, ec);
 
