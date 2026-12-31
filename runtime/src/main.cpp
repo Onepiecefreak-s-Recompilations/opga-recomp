@@ -1369,15 +1369,15 @@ int RuntimeMain(int argc, char** argv) {
     // Config.toml [mods] disabled (mods/bundled.h; test runs).
     std::vector<std::string> disabledModArguments;
 
-    // What the error paths below may tear down: only the parts that were started (aurora: g_auroraInitialized).
-    // Tearing down the GX worker, the fibers or aurora before they ran faulted (0xC0000005 after a refused option).
-    bool gxWorkerStarted = false, fibersStarted = false;
+    // What the error paths below may tear down: only the parts that were started. Tearing down the GX worker, the
+    // fibers or aurora before they ran faulted (0xC0000005 after a refused option). auroraStarted is set as soon as
+    // aurora_initialize succeeds (g_auroraInitialized only after the setup that follows it).
+    bool auroraStarted = false, gxWorkerStarted = false, fibersStarted = false;
     const auto tearDownStarted = [&] {
         if (fibersStarted) Fiber::GuestFiberManager::Shutdown();
-        const bool auroraUp = g_auroraInitialized.load(std::memory_order_acquire);
-        if (auroraUp) WindowPlacementPersistence::Flush(true);
+        if (auroraStarted) WindowPlacementPersistence::Flush(true);
         if (gxWorkerStarted) GxWorker::Stop();
-        if (auroraUp) aurora_shutdown();
+        if (auroraStarted) aurora_shutdown();
         DiscordPresence::Shutdown();
     };
 
@@ -1521,6 +1521,7 @@ int RuntimeMain(int argc, char** argv) {
             throw std::runtime_error(auroraInfo.initializationError != nullptr
                 ? auroraInfo.initializationError : "No supported graphics backend is available");
         }
+        auroraStarted = true;
         if (requestedBackend != BACKEND_AUTO && auroraInfo.backend != requestedBackend) {
             RT_LOG(RT_TAG_RUNTIME) << "graphics_api=\"" << backend
                       << "\" is not available on this system; aurora fell back to \""
