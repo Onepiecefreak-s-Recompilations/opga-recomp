@@ -457,8 +457,8 @@ list is refused. Hiding never writes the save record.
 
 | Registry | Vanilla entries | Key fields | Vault page |
 |---|---|---|---|
-| `character` | 24 (`luf` .. `zef`) | code, names, costumes, files (12.2), stats, supports, voice set (12.2.5), AI profile (12.2.6), command chart, menu pictures, unlock, `save_fallback` (13), the value fields `support_class` and `duck_race_mount`, the quirk and AI flags (tables below; rows in 8.3), `pirate` / `male` (below) | references/character-ids, references/command-charts |
-| `costume` | per character: 5 slots for Luffy, Zolo, Nami, Usopp, Sanji, Chopper, Robin, 2 for the others; mods append any number per fighter (12.2.8) | character, base, model number and part-visibility record, files by role, label, unlock, `save_fallback`; its own hook points `costume.*` (12.2.8, A.9) | references/character-ids |
+| `character` | 24 (`luf` .. `zef`) | code, names, costumes (entries of the `costume` registry below, 12.2.8), files (12.2), stats, supports, voice set (12.2.5), AI profile (12.2.6), command chart, menu pictures, unlock, `save_fallback` (13), the value fields `support_class` and `duck_race_mount`, the quirk and AI flags (tables below; rows in 8.3), `pirate` / `male` (below) | references/character-ids, references/command-charts |
+| `costume` | per character: 5 slots for Luffy, Zolo, Nami, Usopp, Sanji, Chopper, Robin, 2 for the others; mods append any number per fighter (12.2.8) | character, base, model number (index + 1), part-visibility record and head offset, files by role, label, unlock, `save_fallback`; its own hook points `costume.*` (12.2.8, A.9) | references/character-ids |
 | `stage` | 20 selectable + `sp_*` | code, file slots, hook record and `[logic]` slots (12.3), music, icon, unlock, the `as:<id>` flag (8.3 "Stages"), spawn points (12.3) | entities/stage-select, entities/function-map |
 | `support` | 54 | owner, file, reward, object `type` from 0x203F with the `support_actor` flag (12.2.7, 8.3 "R10e"), behaviour `supports/<id>/support.toml` written as its `.spd` (12.2.7), icon (`support.icon`, A.3), support flags (below) | references/character-ids, entities/support-data |
 | `belonging` | 124 (+ end mark) Grand Adventure belongings | effect, owner, source | references/character-ids |
@@ -1899,41 +1899,78 @@ instruction). A support with two bodies like `kjg` is not offered: the second bo
 
 A costume is its own content with its own hook points, like a fighter or a stage, not a count in the character file.
 Any mod can add costumes to any fighter, vanilla or extended, and several mods can add costumes to the same fighter;
-nothing caps their number below the 255 model numbers a fighter's byte-valued model number allows (see Content).
+nothing caps their number below the 250 extended indexes a byte-valued model number leaves (see Content).
 
-**Facts.** *(vault: references/character-ids "Costumes", entities/character-select "Costumes", entities/save-record,
-entities/adventure-menus, entities/treasure-menu, entities/battle-flow-and-hud)*
+**Facts.** *(vault: references/character-ids "Costumes" and "Costume readers", entities/character-select "Costumes",
+entities/save-record, entities/adventure-menus, entities/treasure-menu, entities/battle-flow-and-hud,
+entities/grand-battle-menu (+8 / +0x6C), references/adventure-map-scripts (column 47), entities/arena-mode (3-bit
+costume, portraits), entities/battle-records (`8014A470`), references/moveset-files (branch 0x21))*
 
 - A costume is an index from 0, chosen per player and carried as a word: battle request +0x74 + 4 x player (character
   +0x64, support +0x6C, controlled +0x7C), the Grand Battle work +8 / +0x6C (the defaults are copied back on every
-  visit, so it is never kept), and column 47 of an adventure event row (costume - 1, -1 = default).
-- Vanilla slots: the count is byte 0 of the attribute row `0x802EF460 + 2 x id` (`GetCostumeCount` `800737B8`, read
-  by `InitDefaults` `80076610` (call at `8007669C`) and `OpenCostumeList` `801B3F68`, call at `801B3FC0`): 5 for Luffy, Zolo, Nami, Usopp, Sanji, Chopper
-  and Robin, 2 for the others.
-- Model: `GetModelVariant` `80098678` returns byte `0x80300DF0 + 5 x id + costume` - 1, and five more functions read
-  the same bytes inline (`mulli id, 5`; `ResetModelState` `80095AE0`, `SetAllPartsVisible` `800982F8`,
-  `ApplyPartVisibility` `800983D0`, `SetPartsVisibleByChara` `800984EC`, `ApplyDefaultPartVisibility` `800985B8`; their
-  `addi 0xDF0` sites `80095B18`, `80098334`, `800983F8`, `80098504`, `800985D0` are the `tables.toml`
-  `character.model_number` sites). The model number n picks the part-visibility record
-  `0x802E97F4 + 0x2D0 x id + 0x90 x (n - 1)`, five records per character (R5g).
-- Files: `MakeCharaPacPath` `8003FE64` and `MakeCharaPacPathVariant` `8003FD64` build
-  `chara/<code><variant letters>_<n>p_<lod>.pac` with `sprintf` and `%d` (format `0x802EDF80`), so any model number
-  forms a name. Packs `a` and `d` use n; pack `b` uses n only for ids 0, 1, 3 and 4 (Luffy, Zolo, Usopp, Sanji),
-  pack `c` always 1 (decompile 2026-12-31, vault: references/character-ids). The versus picture is `battle/vs/eng_<code>_<costume + 1>p.pac`
-  (`VSCall::StartLoad` `8007B09C`, `%d`), the Arena portrait `arena/<code>_NN.pac`, the select portraits group
-  0xD + id of `buff/char/char_sel_<code>.pac` (costume 0 from `char_sel_cos_def.pac`, `LoadCostumePac` `801BA25C`),
-  the Costume Art `treasure/gallery_s_<code>.pac` (count `0x802F01E4`: 5 or 2).
+  visit, so it is never kept), and column 47 of an adventure event row (costume - 1, -1 = default); as a byte in the
+  Tournament entrant record +0x24 (`lbz` `80169180` in `Tour::DrawResultScene` `80168EB0`) and as 3 bits in an Arena
+  ladder entry.
+- Vanilla slots: the count is byte 0 of the attribute row `0x802EF460 + 2 x id` (`GetCostumeCount` `800737B8`): 5 for
+  Luffy, Zolo, Nami, Usopp, Sanji, Chopper and Robin, 2 for the others. Its two callers: `InitDefaults` `80076610`
+  (call `8007669C`, `cmpwi r3,5` `800766A0`): a count of 5 gives a new save the owned bits 0 and 4 (Robin, `cmpwi 0xA`
+  `80076710`, also 3), any other count the bits 0 and 1, each new bit with `OnUnlock`; and `OpenCostumeList`
+  `801B3F68` (call `801B3FC0`).
+- Model: `GetModelVariant` `80098678` returns byte `0x80300DF0 + 5 x id + costume` - 1 (the model variant; the model
+  number n is variant + 1), and five more functions read the same bytes inline (`mulli id, 5`): `ResetModelState`
+  `80095AE0`, `SetAllPartsVisible` `800982F8` and `ApplyPartVisibility` `800983D0` take the fighter of a player
+  (`Chara::GetByPlayer`, fighter +0xC id, +0x10 costume), `SetPartsVisibleByChara` `800984EC` and
+  `ApplyDefaultPartVisibility` `800985B8` take (id, costume). Their `addi 0xDF0` sites `80095B18`, `80098334`,
+  `800983F8`, `80098504`, `800985D0` and `80098680` inside `GetModelVariant` are the six `tables.toml`
+  `character.model_number` sites. Bytes: 1 2 3 4 5 for the five-costume fighters, 1 2 1 1 1 for the others, so for
+  every owned vanilla costume variant = costume.
+- Part records: n picks the record `0x802E97F4 + 0x2D0 x id + 0x90 x (n - 1)`, five per character (R5g). Seven sites
+  read the table: the five functions above and `SetupFighter` `80035F48`, which forms the base `0x802E6D78`
+  (`80035F64`) and adds 0x2A7C at `800363F0` and `80036414`. It calls `GetModelVariant(fighter +0xC, +0x10)`
+  (`800363E4`), multiplies by 0x90 (`800363EC`), passes record +0x10 (the part names) with the model +0x40 to
+  `CharaAction::InitShapeTable` `80036B48` (`8003640C`; its only caller; it clears the 32-node table at fighter
+  +0x1958 and fills it with `LibObjMan::FindNode`), and the record words +0 / +4 (`lwzx` `80036434`, `lwz` `80036438`)
+  as show / hide masks to `CharaAction::SetShapeVisibility` `80036894` (`8003643C`; 15 callers, the others motion
+  commands). No call lies between `8003640C` and `8003643C`.
+- Head offset: `BattleData::GetCharaHeadOffsetY` `800AD3F0` reads the float `0x803025F8 + 0x14 x id + 4 x index`
+  (`tables.toml` `character.head_offset_y`, site `800AD400`) and returns slot 0 when it is negative (`fcmpo` with 0.0,
+  `bgelr` `800AD410`). `DrawPlayerMarker` `800413E0` (`80041434`), `CharaStateFx::Update` `80082BE4` (`80083F44`, the
+  status-7 particle on the head) and `Tour::DrawResultScene` (`801691B0`) pass the model variant; `Chara::LateUpdate`
+  `80022A74` (`80022C04`, fighter +0x10) and `TreasureCharData::UpdateModel` `801EC344` (`801EC614`, CharData +0x48)
+  pass the costume.
+- The callers of `GetModelVariant` (15 calls in 11 functions) and the number each needs:
+
+| Caller (call) | What the variant does there | Needs |
+|---|---|---|
+| `SetupFighter` `80035F48` (`800363E4`) | picks the part record (above) | the costume's own record (`fighter.part_records`) |
+| `MakeCharaPacPath` `8003FE64` (`8003FE90`), `MakeCharaPacPathVariant` `8003FD64` (`8003FDBC`), `CharaLoad::RequestCharaPac` `80040000` (`80040078`) | n in `chara/<code><letters>_<n>p_<lod>.pac` (format `0x802EDF80`) | own n (`costume.files`) |
+| `BattleTitle::Init` `800ADBE0` (`800ADCDC`) | entry +0xC for `VSCallBridge::Create` `8015E1E8`, copied by `VSCall::Create` `8007B874` to VSCall +0x1C / +0x34: the versus picture `battle/vs/eng_<code>_<n>p.pac` (`VSCall::StartLoad` `8007B09C`) | own n (`costume.files`) |
+| `EsotericDataload::RequestSecretFiles` `80148604` (`8014871C`, `801488B4`, `80148984`) | n in the Secret Attack model `<name>_<n>p.pac` (format `0x80310588`, names `0x80348020`, three per fighter: `esoteric/luf`, `lufa`, `lufw`), loaded only when present (`SnFileLoad::HasFileData`) | own n (`costume.files` role `secret_model`, default the base's file) |
+| `DrawPlayerMarker` `800413E0` (`80041428`), `CharaStateFx::Update` `80082BE4` (`80083F38`), `Tour::DrawResultScene` `80168EB0` (`80169188`) | head offset index (above) | own (`fighter.head_offset`) |
+| `CharaStateFx::Update` (`80084538`, `800845E4`) | left in r4 for `GetCharaOffsetVectorB` `800AD3DC` / `GetCharaOffsetVectorA` `800AD3C8`, which read only the id | either |
+| `InitHud` `8004FA64` (`8004FC48`) | descriptor +4 for `BtlWndMan::CreatePart` `800B081C`; `BtlWndChrMan::Create` `800AFFBC` reads the descriptor's +0 and +8..+0x1C only | either |
+| `CmdBranch` `80023E50` (`80024844`) | motion-script branch condition 0x21: compares the variant with operand +0x10 by the compare kind +0xC (0-7, table `0x8031675C`), branch target byte +2 | the base's (`costume.logic`) |
+
+- Files: `MakeCharaPacPath` and `MakeCharaPacPathVariant` print n with `%d`, so any model number forms a name. Packs `a`
+  and `d` use n; pack `b` uses n only for ids 0, 1, 3 and 4 (Luffy, Zolo, Usopp, Sanji), pack `c` always 1. The
+  battle loader `RequestCharaPac` (r4 the letter, r5 id, r6 costume, r7 variant flags) stores letter 3 (`d`) in slot 1
+  with `b` (`cmpwi r23,3` `80040014`, `li r23,1` `80040038`), so there `d` follows the `b` rule (`cmpwi r23,1`
+  `8004007C`), and on stage 0x21 a request for `b` loads `d` (`cmpwi r3,0x21` `800400D8`). The Arena portrait is
+  `arena/<code>_NN.pac`, the select portraits group 0xD + id of `buff/char/char_sel_<code>.pac` (costume 0 from
+  `char_sel_cos_def.pac`, `LoadCostumePac` `801BA25C`), the Costume Art `treasure/gallery_s_<code>.pac` (count
+  `0x802F01E4`: 5 or 2).
 - Owned: bits 0-4 of byte +0x4 of the character's record row (`+0xD08 + 0x34 x id`), that is record
   `+0xD0C + 0x34 x id` (`PrjRecord::SetCostumeOwned` `80075B5C`). `KSRecordQuery::GetCostumeFlags`
-  `80193574` (callers `801B7A20`, `801BCF54`, `801BDD94`, `801BE1B0`, `801BE730`) ORs the bits of record 0 and record 1 into five words;
-  `80075B5C` sets bit n - 1 for a costume item (kinds 7 and 8, `KSAdvResult::ApplyPrize` `80184374`). No record field holds a chosen costume.
+  `80193574` (callers `801B7A20`, `801BCF54`, `801BDD94`, `801BE1B0`, `801BE730`) ORs the bits of record 0 and record 1
+  into five words; `80075B5C` sets bit n - 1 for a costume item (kinds 7 and 8, `KSAdvResult::ApplyPrize` `80184374`).
 - Pickers, each built for five rows: the character select (`OpenCostumeList` `801B3F68`: five 0x2C-byte items per
   player at work +0x32730 + 0xDC x player, five label sprites at work + (5 x player + 0x457) x 0xB4 + 0x228, labels
   "1P"-"5P" = `eng_str.tpl` 0-4); the party select of Grand Adventure (`80180214`, list at work +0x114, costume icons
   of `StateSetupCostumeIcons` `8017D28C`); the random pick (`801B7850`); the Tournament CPU roll (`801BE6BC`); the
   Treasure model viewer's Z, which tries only the next two numbers (`801ECB78`).
 - Costume-keyed logic: the Secret Attack favourite (`8014A470`, by character, costume and the fighter's switch
-  +0x1E58), the same-fighter mark (`8007143C`: character and costume equal), the variant sets `_w` / `_e` (12.2.2).
+  +0x1E58), the same-fighter mark (`8007143C`: character and costume equal), the variant sets `_w` / `_e` (12.2.2),
+  and the motion-script branch 0x21 on the model variant (above).
 
 **Content.** One file per costume, `content/costumes/<id>.toml` (or under the fighter's folder):
 
@@ -1941,7 +1978,7 @@ entities/adventure-menus, entities/treasure-menu, entities/battle-flow-and-hud)*
 [costume]
 id = "luffy-plus:sun-vest"
 character = "vanilla:luf"          # the fighter it belongs to, vanilla or extended
-base = "vanilla:luf/0"             # optional: model number, part visibility, pictures, favourite and logic copied as defaults
+base = "vanilla:luf/0"             # optional: model, part visibility, head offset, pictures, favourite and logic copied as defaults
 save_fallback = "vanilla:luf/0"    # what the card and vanilla code see wherever this costume would be stored or tested
 label = "@lang:costume.sun_vest"   # the list label; text service (11.1) when no picture is given
 order = "after:vanilla:luf/4"      # anchor in the fighter's `costume.list` (9.3)
@@ -1951,43 +1988,80 @@ pack_a = "chara/luf_sunvest_a.pac"    # served as chara/luf_<n>p_a.pac (pack rol
 pack_d = "chara/luf_sunvest_d.pac"    # served as chara/luf_<n>p_d.pac
 pack_b = "chara/luf_sunvest_b.pac"    # only where pack b follows the costume: ids 0, 1, 3, 4, and extended fighters that say so; pack c is always 1
 select_picture = "pictures/select.tpl"
-vs_picture = "battle/vs/sunvest.pac"  # served as battle/vs/eng_luf_<costume + 1>p.pac
+vs_picture = "battle/vs/sunvest.pac"  # served as battle/vs/eng_luf_<n>p.pac
+secret_model = "esoteric/sunvest.pac" # optional: served as esoteric/luf_<n>p.pac; default the base's file
 arena_portrait = "arena/sunvest.pac"
 costume_art = "pictures/art.tpl"      # optional Treasure gallery entry
 
 [model]                            # optional: the part-visibility record (default, hide and show masks, part names)
 default_hide = 0x18
+head_offset_y = 0.0                # optional: GetCharaHeadOffsetY's value; negative = slot 0 of the fighter, as in the game
 
 [unlock]
 condition = "owned"                # or an adventure reward, a belonging, a script answer (12.5, 13)
 ```
 
 A vanilla costume is `vanilla:<code>/<index>` (index 0-4). An extended costume gets its index at load time, per
-fighter, from 5 up in list order; its model number is assigned past the fighter's highest vanilla number (byte, so at
-most 255 model numbers per fighter). Indexes and model numbers are never stored on the card (principle 6).
+fighter, from 5 up in list order, and its model number is index + 1 (6 .. 255), so its model variant equals its index:
+the readers that index a five-slot row with the costume and those that index it with the variant (the head offset,
+above) ask for the same costume. That leaves 250 extended costumes per fighter. An extended fighter's costumes fill its
+own five slots 0-4 first, in list order: they are rows of its relocated model-number, part-visibility and head-offset
+tables (8.3), its attribute count byte is the number of slots filled, and the vanilla code runs on them unchanged; its
+further costumes take indexes 5 and up. Indexes and model numbers are never stored on the card (principle 6).
+
+**Counts.** `GetCostumeCount` `800737B8` is a read of the relocated attribute row (8.3), not a `costume.list` reader:
+it returns the vanilla count for ids 0-23 and the slot count above for an extended fighter, whatever costumes mods
+add. So `InitDefaults` gives a new save the vanilla owned bits and notices for every vanilla fighter (8.1: the card's
+record stays vanilla; principle 7). `costume.list` is read only by the pickers, the random pick, the Tournament roll
+and the Treasure viewer's Z; the call of `OpenCostumeList` at `801B3FC0` lies behind `select.costume_list`.
+
+**Five-slot rows.** Three per-fighter tables hold five slots per fighter: the model numbers `0x80300DF0` (5 bytes),
+the part records `0x802E97F4` (5 x 0x90) and the head offsets `0x803025F8` (5 floats). Relocation (8.3) gives an
+extended fighter its rows, but no row has room for index 5 and up: the code fixes the strides (`mulli` 5, 0x2D0,
+0x14), and 0x2D0 = 5 x 0x90, so slot 5 of one fighter is slot 0 of the next. Following the relocated-getter rule of 8.3
+(one wrap per function, the vanilla rows read from the relocated copy, an extended answer from the registry), every
+reader of these rows is covered by a wrap (A.17); with an index of 0-4 each base body runs unchanged:
+
+- `fighter.model` (`GetModelVariant` `80098678`): for an extended costume the variant n - 1, which is its index, from
+  `costume.model`. Its eleven callers then get the costume's own number, which each caller in the table above needs
+  or tolerates, except `CmdBranch` (`fighter.costume_branch`) and `SetupFighter`'s record read (`fighter.part_records`).
+- `fighter.head_offset` (`GetCharaHeadOffsetY` `800AD3F0`): the costume's `head_offset_y` (default the base's),
+  slot 0 of the fighter when it is negative.
+- `fighter.part_records`: the five inline readers (`80095AE0`, `800982F8`, `800983D0`, `800984EC`, `800985B8`) do
+  their base body's steps on the costume's record in mod RAM (11.3) for an extended costume. `SetupFighter` is not
+  wrapped: `InitShapeTable` `80036B48`, which only `SetupFighter` calls, takes the names of the costume's record when
+  the fighter's costume (+0x10) is extended, and arms a one-shot that gives that fighter's next `SetShapeVisibility`
+  `80036894` call the record's words +0 / +4. That call is `SetupFighter`'s own at `8003643C`, since no call lies
+  between `8003640C` and `8003643C`. The two loads at `80036434` / `80036438` still read the relocated copy past the
+  fighter's row (plain mod RAM), and their values are replaced.
+- `fighter.costume_branch` (`CmdBranch` `80023E50`): for condition 0x21 (command byte +1) of a fighter whose costume
+  is extended, `fighter.model` answers with the costume `costume.logic` returns (by default the base) while the base
+  body runs; `80024844` is `CmdBranch`'s only call of `GetModelVariant`.
 
 **Hook points** (A.9, `costume.*`). Every costume system the game has goes through one of them; the vanilla handler
 answers from the vanilla tables for indexes 0-4, and a mod's handler answers for its own costumes.
 
 | Hook point | Kind | What it answers |
 |---|---|---|
-| `costume.list` | list (key: fighter) | the costumes a fighter offers, in order. Vanilla: 0 .. count - 1 of `0x802EF460`. Every picker, the random pick, the Tournament roll, the Treasure viewer's Z and `GetCostumeCount` read it |
+| `costume.list` | list (key: fighter) | the costumes a fighter offers, in order. Vanilla: 0 .. count - 1 of `0x802EF460`. Every picker, the random pick, the Tournament roll and the Treasure viewer's Z read it; `GetCostumeCount` does not (Counts) |
 | `costume.owned` | filter (key: fighter, costume) | whether a costume can be chosen. Vanilla: the five bits of `GetCostumeFlags`; an extended costume from the mod save store (13) |
-| `costume.model` | provider (key: fighter, costume) | the model number and the part-visibility record. Vanilla: the bytes of `0x80300DF0` and the records of `0x802E97F4`; an extended costume's record lives in mod RAM (11.3) |
-| `costume.files` | provider (key: fighter, costume, role) | the path a model, versus, Arena, select or Costume Art file of the costume is read from (VFS scope of `fighter.load`, 6.4) |
+| `costume.model` | provider (key: fighter, costume) | the model number, the part-visibility record and the head offset. Vanilla: the bytes of `0x80300DF0`, the records of `0x802E97F4` and the floats of `0x803025F8`; an extended costume's record and offset live in mod RAM (11.3). Read by `fighter.model`, `fighter.part_records` and `fighter.head_offset` |
+| `costume.files` | provider (key: fighter, costume, role) | the path a model, versus, Secret Attack, Arena, select or Costume Art file of the costume is read from (VFS scope of `fighter.load`, 6.4), under the costume's own n |
 | `costume.label` | provider (key: fighter, costume) | the list label: `eng_str.tpl` 0-4 for vanilla indexes, the costume's picture or a text-service label otherwise |
-| `costume.logic` | filter (key: fighter, costume) | the costume a costume-keyed test sees (favourite `8014A470`, variant sets): by default the costume's `base` |
+| `costume.logic` | filter (key: fighter, costume) | the costume a costume-keyed test sees (favourite `8014A470`, variant sets, the motion-script branch 0x21 through `fighter.costume_branch`): by default the costume's `base` |
 | `costume.unlock` | action | marks a costume owned: bit n - 1 through `80075B5C` for a vanilla costume, the store for an extended one |
 
 **Pickers.** The internal hooks `select.costume_list` and `adventure.party_costumes` (A.17) own the five-row pickers:
 they build the list from `costume.list` and `costume.owned`, show five rows at a time and scroll when there are more
 (the cursor and label sprites stay the game's five; the runtime moves the window and redraws the labels), and pass
-the chosen index on in the same word the game uses. With five costumes or fewer the base bodies run unchanged.
+the chosen index on in the same word the game uses. While a fighter's list holds only its vanilla costumes the base
+bodies run unchanged; any extended costume, even a third one of a two-costume fighter, goes through the handler.
 
 **Saves.** The card keeps only the vanilla bits 0-4 of byte +0x4; an extended costume's owned state is a store field
-(13). No record field holds a chosen costume, so the sanitiser has no costume field. Where vanilla data names a
-costume of 0-4 (an Arena ladder entry's 3-bit costume, an event row's column 47), a patch may name only vanilla
-costumes; an extended one is reached through `costume.list` and the event hooks (12.5).
+(13; phase 4, 18.1). Whether a record field holds a chosen costume is not established (18.2); if one does, the
+sanitiser writes the costume's `save_fallback` there. Where vanilla data names a costume of 0-4 (an Arena ladder
+entry's 3-bit costume, an event row's column 47), a patch may name only vanilla costumes; an extended one is reached
+through `costume.list` and the event hooks (12.5).
 
 **Combination.** Two mods conflict only when they give the same costume id or both replace the same vanilla
 costume's `costume.model` / `costume.files`; adding costumes to one fighter never conflicts. The list order is tier then
@@ -2610,7 +2684,7 @@ Invariant: **the GCI save never contains an extended id or a mod-only value**.
   none, elsewhere; the limit stays (`tables.toml` `[[limit]]`). `StateDecodePassword` `801BE9BC` is the only writer of
   the four slots, so the password row of the sanitiser never meets an extended id from the game; it stays for a mod
   that writes a slot through the record hooks *(vault: entities/name-and-password)*.
-- **Costumes** (12.2.8): the card keeps the vanilla owned bits 0-4 of record +0xD0C + 0x34 x id; an extended costume's owned state is a store field. No record field holds a chosen costume, so the sanitiser has no costume field.
+- **Costumes** (12.2.8): the card keeps the vanilla owned bits 0-4 of record +0xD0C + 0x34 x id; an extended costume's owned state is a store field. Whether a record field holds a chosen costume is not established (18.2); if one does, the sanitiser writes the costume's `save_fallback` there.
 - **Content progress of extended content** (results, levels, clears, unlocks, play times) lives in the extended
   record (8.3), which only the store persists. The `save.read` / `save.write` hooks on the record accessors (`80073C14`-`80076F0C`, vault: entities/save-record) answer for extended ids from the
   store.
@@ -3125,9 +3199,9 @@ list wins (decisions E1-E7 of the phase-2 plan, then what the steps added). As i
 | **1. Frame** | mod discovery, manifest, order, Mods page, report, set-hash cache, aurora texture layers per mod, whole-file `files/`. Done 2026-12-31, as built in 17.5 | phase 0 |
 | **2. Data** | composed `oga2.apf` / AFS / nxd, pack entry edits, table schemas for documented tables, remove (hide) for menu entries. Done 2026-12-31, as built in 17.6 | R1 |
 | **3. Scripts and services** | Luau host, thunk pool, mod RAM, text service, sound service, options, first user hook points (battle, menu lists, stage music, AI level) | R6 (settled; the macOS run R6f is a check in 18.2) |
-| **4. Saves and ids** | registries with extended ids, `tables.toml` and table relocation in the translator, widened bounds, quirk flags, the extended record, mod save store, sanitising | R5 |
+| **4. Saves and ids** | registries with extended ids, `tables.toml` and table relocation in the translator, widened bounds, quirk flags, the extended record, mod save store (including the owned bits of extended costumes as store fields, 12.2.8), sanitising | R5 |
 | **5. Stages** | reskinned stages, scripted stage slots, gimmicks, stage select pages | R4 for new collision |
-| **6. Characters** | fighters with their own ids and optional bases, file roles, voice sets, AI providers, command chart, character select pages; costumes for any fighter with the `costume.*` hook points and the scrolling pickers (12.2.8) | R2, R3, R5 |
+| **6. Characters** | fighters with their own ids and optional bases, file roles, voice sets, AI providers, command chart, character select pages; costumes for any fighter with the `costume.*` hook points, the five-slot row readers (`fighter.model`, `fighter.head_offset`, `fighter.part_records`, `fighter.costume_branch`) and the scrolling pickers (12.2.8) | R2, R3, R5 |
 | **7. Grand Adventure** | event rows, dialogue, conditions, rewards; then campaigns | R8 |
 | **8. Modes and extras** | special games, arena, tournament, cards, treasure | schemas as documented |
 | **9. Status effects and items** | status, item effect, item and hazard registries, side blocks for extended statuses, appended item types, the A.10 / A.11 hook points | R10, R11 |
@@ -3251,7 +3325,7 @@ or a short code check when the system is built; until then the fallback named in
 - **R5ah**: where the per-row sprites of the party select, the pause record name pictures (`0x80311990`) and the
   Treasure Gallery pictures of extended ids go; the side-block hooks own them (A.14, A.17; vault:
   references/character-ids).
-- **Costumes** (12.2.8): read in Ghidra before phase 6: the party select list `80180214`, the random pick `801B7850`, the Tournament roll `801BE6BC`, the Treasure viewer Z `801ECB78`, the favourite `8014A470` and `LoadCostumePac` `801BA25C` for arrays sized by five costumes; and the sites Grand Adventure+ patches for its scrolling lists, candidates only: `801C35F8`, `801C2558`, `801C2358`, `801C14EC`, `801C5CE4` (vault: references/grand-adventure-plus). Until then extended costumes are offered on the character select only.
+- **Costumes** (12.2.8): read in Ghidra before phase 6: the party select list `80180214`, the random pick `801B7850`, the Tournament roll `801BE6BC`, the Treasure viewer Z `801ECB78`, the favourite `8014A470` and `LoadCostumePac` `801BA25C` for arrays sized by five costumes; and the sites Grand Adventure+ patches for its scrolling lists, candidates only: `801C35F8`, `801C2558`, `801C2358`, `801C14EC`, `801C5CE4` (vault: references/grand-adventure-plus). Also unread: which vanilla motion scripts use branch condition 0x21 (`CmdBranch` `80023E50`) and which variants they test, which fixes what the `costume.logic` default keeps (vault: references/moveset-files); whether a save record field or the Grand Adventure party state holds a chosen costume (the accessors `80073C14`-`80076F0C`, vault: entities/save-record), which decides the sanitiser rule of 12.2.8 Saves; and which of `SetupFighter`'s callees read fighter +0x10, should a later hook want to change the costume word during `SetupFighter` (12.2.8 does not). Until then extended costumes are offered on the character select only.
 - **MusyX pop fix** (9.6.1): an out-of-order release of a mod fighter bank through `SoundBank::PopGroup` `80231520`
   keeps every FX base right with the fix (11.2; vault: references/musyx-banks).
 
@@ -3308,7 +3382,7 @@ hook; each group names the registry fields a mod author sets instead (8.1).
 | A.14 | `adventure.*` | 28 | Grand Adventure rules, rewards, campaigns, map, party select, ending, credits |
 | A.15 | `sound.*`, `music.*` | 3 | sounds and music |
 | A.16 | `gfx.*`, `ui.*` | 5 | drawing, the menu pointer, live texture swaps |
-| A.17 | internal (runtime only) | 38 | VFS, relocated getters, side blocks, record routes, sound service, mod heap, costume pickers |
+| A.17 | internal (runtime only) | 41 | VFS, relocated getters, side blocks, record routes, sound service, mod heap (dropped in phase 3: F15, docs/mod-system-phase3.md), costume pickers and five-slot row readers |
 
 Entries count table rows; a row may name several points of one kind (`battle.start` / `battle.round_start` / `battle.ko` /
 `battle.end`).
@@ -3471,12 +3545,12 @@ own auto save writes it like a change made in Options.
 | `fighter.add_gauge` | action | calls `800928F8` with the game's own cap | entities/battle-pause-menu-and-cheats | 2026-12-30 |
 | `character.support_class` | provider (key: character) | the class of a support called by a fighter: `Support::Init` `80123AC4(obj, desc)` switches on the owner's id (`GetFighterCharaId` `80097360`, `cmplwi 0x17` and jump table `0x8033FDA0` at `80123FA8`) and stores class 1 for 0, 1, 4, 0xA, 0xB, 0x11, 0x12, 0x15, 0x17, 0 for 2, 3, 5, 0x14, 0x16, 2 for 6-9, 0xE-0x10, 3 for 0xD, 0x13 at work +0x458, which picks a row of 0x14 bytes at `0x8033FA48`-`0x8033FAA4` that scales the support's fields; the provider answers 0-3 for an extended owner from the character field `support_class` (8.1), `vanilla()` runs the switch (its default is class 0) | references/character-ids | 2026-12-30 (R5aa) |
 | `character.by_code` | provider (key: code) | the character id of a three-letter code in the Grand Adventure status screen: `KSAdvStatusChr::UnpacDyn` `8019ACE8(this, entry)` copies the 24 codes `0x80317D18` to its stack (`li 0xC` / `mtctr` `8019ACF4`, site `8019AD08`) and finds the pack entry's name in the copy (`strstr` in the loop closed at `8019AD5C`; a miss gives 0x19); the provider answers the id of an extended code, `vanilla()` runs the search for the vanilla codes | references/character-ids | 2026-12-30 (R5ae) |
-| `costume.list` | list (key: fighter) | the costumes a fighter offers: `GetCostumeCount` `800737B8` (callers `InitDefaults` `80076610` at `8007669C`, `OpenCostumeList` `801B3F68` at `801B3FC0`), the party select list `80180214`, the random pick `801B7850`, the Tournament roll `801BE6BC`, the Treasure viewer Z `801ECB78` (12.2.8) | references/character-ids, entities/character-select, entities/adventure-menus | 2026-12-31 |
+| `costume.list` | list (key: fighter) | the costumes a fighter offers: the character select picker (`select.costume_list`, in place of `OpenCostumeList`'s `GetCostumeCount` call at `801B3FC0`), the party select list `80180214`, the random pick `801B7850`, the Tournament roll `801BE6BC`, the Treasure viewer Z `801ECB78`. `GetCostumeCount` `800737B8` is not a reader: it keeps the vanilla count, so `InitDefaults` `80076610` (call `8007669C`, `cmpwi r3,5` `800766A0`) gives every new save the vanilla owned bits (12.2.8 Counts) | references/character-ids, entities/character-select, entities/adventure-menus | 2026-12-31 |
 | `costume.owned` | filter (key: fighter, costume) | `KSRecordQuery::GetCostumeFlags` `80193574`, called from `801B7A20`, `801BCF54`, `801BDD94`, `801BE1B0`, `801BE730` (five words from bits 0-4 of record +0xD0C + 0x34 x id, both records); extended costumes from the store (13) | entities/save-record | 2026-12-31 |
-| `costume.model` | provider (key: fighter, costume) | `GetModelVariant` `80098678` and the inline readers of `0x80300DF0` (`ResetModelState` `80095AE0`, `SetAllPartsVisible` `800982F8`, `ApplyPartVisibility` `800983D0`, `SetPartsVisibleByChara` `800984EC`, `ApplyDefaultPartVisibility` `800985B8`); the part-visibility record `0x802E97F4` | references/character-ids | 2026-12-31 |
-| `costume.files` | provider (key: fighter, costume, role) | paths of `MakeCharaPacPath` `8003FE64` / `MakeCharaPacPathVariant` `8003FD64`, `VSCall::StartLoad` `8007B09C`, `LoadCostumePac` `801BA25C`, Arena portraits, Costume Art; served through the `fighter.load` VFS scope | references/character-ids, references/menu-texture-groups | 2026-12-31 |
+| `costume.model` | provider (key: fighter, costume) | the model number (an extended costume's is index + 1), the part-visibility record and the head offset, read through `fighter.model` (`GetModelVariant` `80098678`), `fighter.part_records` (the inline readers `ResetModelState` `80095AE0`, `SetAllPartsVisible` `800982F8`, `ApplyPartVisibility` `800983D0`, `SetPartsVisibleByChara` `800984EC`, `ApplyDefaultPartVisibility` `800985B8`, and `SetupFighter` `80035F48`'s record read at `800363E4`-`8003643C` through `InitShapeTable` `80036B48` / `SetShapeVisibility` `80036894`) and `fighter.head_offset` (`GetCharaHeadOffsetY` `800AD3F0`); vanilla tables `0x80300DF0`, `0x802E97F4`, `0x803025F8` (12.2.8) | references/character-ids | 2026-12-31 |
+| `costume.files` | provider (key: fighter, costume, role) | paths under the costume's own model number n: `MakeCharaPacPath` `8003FE64`, `MakeCharaPacPathVariant` `8003FD64`, `CharaLoad::RequestCharaPac` `80040000`; the versus picture of `VSCall::StartLoad` `8007B09C` (n from `BattleTitle::Init` `800ADBE0`); the Secret Attack model `esoteric/<name>_<n>p.pac` of `EsotericDataload::RequestSecretFiles` `80148604`; `LoadCostumePac` `801BA25C`, Arena portraits, Costume Art; served through the `fighter.load` VFS scope | references/character-ids, references/menu-texture-groups | 2026-12-31 |
 | `costume.label` | provider (key: fighter, costume) | the list label: `eng_str.tpl` 0-4 ("1P"-"5P") or the costume's picture or a text-service label (11.1) | references/menu-texture-groups | 2026-12-31 |
-| `costume.logic` | filter (key: fighter, costume) | the costume costume-keyed code sees: the Secret Attack favourite `8014A470`, the variant flags `80022EE8`; default the costume's `base` | entities/battle-records, references/character-ids | 2026-12-31 |
+| `costume.logic` | filter (key: fighter, costume) | the costume costume-keyed code sees: the Secret Attack favourite `8014A470`, the variant flags `80022EE8`, the motion-script branch 0x21 of `CmdBranch` `80023E50` (`80024844`, through `fighter.costume_branch`); default the costume's `base` | entities/battle-records, references/character-ids, references/moveset-files | 2026-12-31 |
 | `costume.unlock` | action | marks a costume owned: `80075B5C` (bit n - 1) for a vanilla costume, the store for an extended one | entities/unlocks | 2026-12-31 |
 
 Character fields need no hook: the quirk and AI flags, `support_class`, `duck_race_mount`, `pirate` and `male` are
@@ -3657,18 +3731,21 @@ vault: entities/grand-adventure), so they sit in this group.
 | `vfs.open` | internal (VFS) | `80299D7C` file open | references/fsm | first |
 | `vfs.mount` | internal (VFS fallback) | `80252FB0` mount `oga2.apf` | references/fsm | first |
 | `pack.handlers` | internal (thunks) | `80252638` set handler type 0x20-0x2F | references/fsm | first |
-| `select.costume_list` | internal (wrap, C++ handler) | the character select costume picker `OpenCostumeList` `801B3F68`: five 0x2C-byte items at work +0x32730 + 0xDC x player and five label sprites; builds the list from `costume.list` / `costume.owned`, shows five rows and scrolls past them; base body unchanged at five or fewer (12.2.8) | entities/character-select | 2026-12-31 |
+| `select.costume_list` | internal (wrap, C++ handler) | the character select costume picker `OpenCostumeList` `801B3F68`: five 0x2C-byte items at work +0x32730 + 0xDC x player and five label sprites; builds the list from `costume.list` / `costume.owned`, shows five rows and scrolls past them; base body unchanged while the fighter's list holds only its vanilla costumes (12.2.8) | entities/character-select | 2026-12-31 |
 | `adventure.party_costumes` | internal (wrap, C++ handler) | the party select costume list `80180214` (work +0x114) and its icons `StateSetupCostumeIcons` `8017D28C`, as `select.costume_list` (12.2.8) | entities/adventure-menus, entities/menu-framework | 2026-12-31 |
 | `fighter.code` | internal (getter; its table is relocated, 8.3) | `80073784` | references/character-ids | first |
 | `fighter.stats` | internal (getter; its table is relocated, 8.3) | `80073648` | references/character-ids | first |
-| `fighter.model` | internal (getter; its table is relocated, 8.3) | `80098678`; the getter reads the relocated row of the fighter for vanilla indexes 0-4 and asks `costume.model` (A.9, 12.2.8) for an extended index, so one wrap on `80098678` serves both | references/character-ids | first |
+| `fighter.model` | internal (getter; its table is relocated, 8.3) | `80098678`; the getter reads the relocated row of the fighter for vanilla indexes 0-4 and asks `costume.model` (A.9, 12.2.8) for an extended index (variant = index), so one wrap on `80098678` serves its 15 calls in 11 functions; the inline readers of the same rows are `fighter.part_records` and `fighter.head_offset` | references/character-ids | first |
+| `fighter.head_offset` | internal (getter; its table is relocated, 8.3) | `BattleData::GetCharaHeadOffsetY` `800AD3F0` (`character.head_offset_y` `0x803025F8`, site `800AD400`; callers `80041434`, `80022C04`, `80083F44`, `801691B0`, `801EC614`): the relocated row for indexes 0-4, the costume's `head_offset_y` from `costume.model` for an extended one, slot 0 when negative (12.2.8) | references/character-ids | 2026-12-31 |
+| `fighter.part_records` | internal (wraps, C++ handlers) | the part-record readers `ResetModelState` `80095AE0`, `SetAllPartsVisible` `800982F8`, `ApplyPartVisibility` `800983D0`, `SetPartsVisibleByChara` `800984EC`, `ApplyDefaultPartVisibility` `800985B8`: for an extended costume the base body's steps on the costume's record in mod RAM; `CharaAction::InitShapeTable` `80036B48` (only caller `SetupFighter` `80035F48`, `8003640C`): the costume record's names and a one-shot for the record's words +0 / +4 at the next `SetShapeVisibility` `80036894` of that fighter (`8003643C`) (12.2.8) | references/character-ids | 2026-12-31 |
+| `fighter.costume_branch` | internal (wrap, scope) | `CmdBranch` `80023E50`, condition 0x21 (`80024844`): `fighter.model` answers with the `costume.logic` costume of the fighter while the base body runs (12.2.8) | references/moveset-files | 2026-12-31 |
 | `stage.files` | internal (getter; its table is relocated, 8.3) | `801299F4` | entities/stage-select | first |
 | `adventure.event_table` | internal (scopes) | unpack `80188278`, getters `801896D4`-`80189BC8`, `StartEventScript` `80189450` | references/adventure-map-scripts | first |
 | `adventure.event_panel` | internal (wrap, C++ handler) | the map menu's own readers of the event row, `SetupInfoLine` `8018DE9C`, `SetupDetailPanel` `8018E568`, `SetupPortPanel` `8018E910`, `OpenDetailPanel` `8018F600`, `OpenPortEventList` `8018FBA8`: after the base body the picture numbers of fields whose compiled value names a registry entry (opponent, stage, rule, bonus) are replaced by that entry's pictures | references/adventure-map-scripts | 2026-12-30 (R8a) |
 | `adventure.area_pictures` | internal (wrap, C++ handler) | the area pictures of the running campaign (12.5): at the entry of `KSAdvWorldMap::SetupSprites` `80174E90` (only caller `StateWaitLoad` `80177560`, after `buff/adv_world_map.pac` filled group 3) records 0x14 + area (chart) and 0xC4 + area (name) of group 3; after the base body of `ConfirmMessage::LoadTextureCallback` `801D5B74` (unpack thread, before `ConfirmMessage::Update` `801D62C0` leaves state 0) record 9 + area of the confirm group (work +0x14) when the work's id is 5-0x14. A record is 0x18 bytes (`TexObj::AttachHeader` `802CC5F4`): the handler writes +0 (TPL descriptor), +0xC (GX format), +0x10 / +0x12 (width, height) and keeps +4 (the vanilla TPL buffer `TexMan::Close` frees); nothing is written for vanilla campaigns | entities/adventure-map | 2026-12-30 (R8d) |
 | `save.read` / `save.write` | internal (store) | accessors `80073C14`-`80076F0C`, card task `8007C488` | entities/save-record, entities/memory-card-dialogs | first |
-| `heap.alloc_failed` | internal | `AllocFromHeap` `802BC2C4` and `AllocHandleFromHeap` `802BBEE4`: a 0 from the slot-15 call is reported and retried in the mod heap, slot 14 in mod RAM (11.3) | entities/main-dol-layout | first |
-| `heap.mod_heap_reset` | internal | after `Mem::DestroyHeap` `802BC99C` destroys slot 15 (only from `SoftReset` `8007F3D0`) the runtime rebuilds slot 14 as one free block (11.3) | entities/main-dol-layout | 2026-12-30 (P99: R6b) |
+| `heap.alloc_failed` | internal | `AllocFromHeap` `802BC2C4` and `AllocHandleFromHeap` `802BBEE4`: a 0 from the slot-15 call is reported and retried in the mod heap, slot 14 in mod RAM (11.3). Dropped in phase 3 (F15, docs/mod-system-phase3.md): there is no mod heap and no slot-14 retry | entities/main-dol-layout | first |
+| `heap.mod_heap_reset` | internal | after `Mem::DestroyHeap` `802BC99C` destroys slot 15 (only from `SoftReset` `8007F3D0`) the runtime rebuilds slot 14 as one free block (11.3). Dropped in phase 3 with the mod heap (F15, docs/mod-system-phase3.md) | entities/main-dol-layout | 2026-12-30 (P99: R6b) |
 | `sound.resident_bank` | internal | after `oga2_base` is pushed in `PrjRoot::Create` `80072B38`: pushes the resident mod bank and marks it with `SoundRes::SetResident` `8023280C`, so no scene pop waits for it (11.2) | references/musyx-banks | 2026-12-30 (P99: R7b) |
 | `sound.pop_group` | internal (integrated fix, 9.6.1) | `SoundBank::PopGroup` `80231520`: a drained deferred pop clears the FX base with the deferred group's word, not the caller's (11.2) | references/musyx-banks | 2026-12-30 (P99: R7b) |
 | `treasure.voice_group` | internal (filter, C++ handler) | `GetWaveGroupId` `801F15E0`: the packed sound word of a Treasure voice page comes from constants, and an extended character gets 0 (which merges into `oga2_base`), so the handler answers its bank's word from the registry (11.2, 12.4) | references/musyx-banks | 2026-12-30 (P99: R7b) |
@@ -3712,7 +3789,7 @@ mod-facing ones:
 | System | Built from |
 |---|---|
 | virtual file system (6) | `vfs.lookup`, `vfs.open`, `vfs.mount` (mount fallback in mod RAM), `pack.handlers` |
-| extended content ids (8.3) | the relocated getters `fighter.code`, `fighter.stats`, `fighter.model`, `stage.files`; the side blocks `select.costume_pac`, `pause.record_rows`, `treasure.gallery_rows`, `treasure.share_rows`, `treasure.character_wheel`, `texture_slot`; the id answers `character.flag_set`, `character.entrant_masks`, `stage.round_drawn`, `adventure.event_unlocks`, `battle_menu.exit_settings` (with `training.stage`, `special_game.mount`), `adventure.party_supports`, `belonging.find`, `special_game.slot` / `special_game.ranking_table`; the pages of `select.characters`, `select.stages`, `select.supports`, `select.captains`, `menu.special_games`, `menu.card_sets` |
+| extended content ids (8.3) | the relocated getters `fighter.code`, `fighter.stats`, `fighter.model`, `fighter.head_offset`, `stage.files`; the side blocks `select.costume_pac`, `pause.record_rows`, `treasure.gallery_rows`, `treasure.share_rows`, `treasure.character_wheel`, `texture_slot`; the id answers `character.flag_set`, `character.entrant_masks`, `stage.round_drawn`, `adventure.event_unlocks`, `battle_menu.exit_settings` (with `training.stage`, `special_game.mount`), `adventure.party_supports`, `belonging.find`, `special_game.slot` / `special_game.ranking_table`; the pages of `select.characters`, `select.stages`, `select.supports`, `select.captains`, `menu.special_games`, `menu.card_sets` |
 | extended record and saves (8.3, 13) | `record.route`, `record.mirror`, `record.sanitise`, `save.read` / `save.write`, `record.loaded`, `record.unlock_notice` |
 | compiled Grand Adventure data (12.5) | `adventure.event_table`, `adventure.event_panel`, `adventure.area_pictures`, `adventure.campaign` and the campaign providers of A.14 |
 | status and item side blocks (12.8) | `status.route`, `item_effect.route`, `status.effect_banks`, `item.types`, `item.find_hit_type`; the runtime HUD layer through `status.icon` / `item_effect.icon` |
