@@ -181,8 +181,9 @@ function wr(b, base, spec, r, where = '') {
   }
 }
 function cname(d, off) {
+  assert(off < d.length, `the file is ${d.length} bytes (${hex(d.length)}) but a node name starts at ${hex(off)}: the .spd is truncated`);
   const z = d.indexOf(0, off);
-  assert(z >= 0, `name at ${hex(off)} has no terminating 0`);
+  assert(z >= 0, `the node name at ${hex(off)} runs to the end of the file (${d.length} bytes) without its terminating 0: the .spd is truncated`);
   return d.toString('latin1', off, z);
 }
 
@@ -224,9 +225,12 @@ export function parse(d) {
   assert((la - at) % ATKSZ === 0, 'attack block is not a multiple of 0x50');
   s.attacks = [];
   for (let k = 0; k < (la - at) / ATKSZ; k++) s.attacks.push(rd(d, at + ATKSZ * k, ATTACK));
-  assert(la + LAUNCHSZ * d[8] <= d.length, 'launch entries run past the file');
+  assert(la + LAUNCHSZ * d[8] <= d.length, `the file is ${d.length} bytes (${hex(d.length)}) but its ${d[8]} launch entries end at ${hex(la + LAUNCHSZ * d[8])}: the .spd is truncated`);
   s.launch = [];
   for (let k = 0; k < d[8]; k++) s.launch.push(rd(d, la + LAUNCHSZ * k, LAUNCH));
+  // The node names follow the launch entries, one slot each (the layout write() produces), so the file ends at the last slot.
+  const end = la + LAUNCHSZ * d[8] + s.effects.reduce((a, e) => a + (e.node === null ? 0 : slotOf(e.node)), 0);
+  assert(d.length >= end, `the file is ${d.length} bytes (${hex(d.length)}) but its node names end at ${hex(end)}: the .spd is truncated`);
   return s;
 }
 
@@ -1048,17 +1052,23 @@ export function selftest(apf = DEFAULT_APF, log = console.log, keep = null) {
     try { fromToml(text, opts); p.push(`${what} is not refused`); } catch (e) { if (!why.test(e.message)) p.push(`${what}: refused as "${e.message}"`); }
   }
   // Damaged .spd files: every cut of the base and a broken offset table are refused with a message that says so.
-  const cuts = [0, 100, 0x1974 - 1, 0x1974 + 0x10, Math.floor((0x1974 + base.length) / 2), base.length - 0x40, base.length - 1];
-  for (const n of cuts) {
-    try { parse(Buffer.from(base.subarray(0, n))); p.push(`a .spd cut at ${n} bytes is not refused`); }
-    catch (e) { if (!/at least 0x1974|truncated|run past the file/.test(e.message)) p.push(`a .spd cut at ${n} bytes: refused as "${e.message}"`); }
+  // vanilla:abt carries node names after its launch entries: every cut inside that block must be refused as truncated too.
+  const cutBases = [[label, base], ...(files.has('vanilla:abt') ? [['vanilla:abt', files.get('vanilla:abt')]] : [])];
+  const cutsOf = (b) => { const o = offsets(parse(b)); const c = [0, 100, 0x1974 - 1, 0x1974 + 0x10, Math.floor((0x1974 + b.length) / 2), b.length - 0x40, b.length - 1];
+    for (let n = o.nm; n < b.length; n += 7) c.push(n);
+    return c; };
+  let cuts = 0;
+  for (const [cl, cb] of cutBases) for (const n of cutsOf(cb)) {
+    cuts++;
+    try { parse(Buffer.from(cb.subarray(0, n))); p.push(`${cl} cut at ${n} bytes is not refused`); }
+    catch (e) { if (!/at least 0x1974|truncated/.test(e.message)) p.push(`${cl} cut at ${n} bytes: refused as "${e.message}"`); }
   }
   { const bad = Buffer.from(base); bad.writeUInt32BE(0x1975, 0x1958 + 4);
     try { parse(bad); p.push('a broken offset table is not refused'); }
     catch (e) { if (!/offset table at 0x1958 does not match/.test(e.message)) p.push(`a broken offset table: refused as "${e.message}"`); } }
   if (keep) keep.push(...structural);
   log(`spd --selftest: ${bases.map(([l]) => l).join(', ')}; ${edits} field edits in the from form, ${full} through the whole TOML form, ` +
-    `added attack / state / launch entry / node and 37-character name, ${refused.length} refusals, ${cuts.length} truncated files and a broken offset table${p.length ? `, ${p.length} problem(s)` : ', all pass'}`);
+    `added attack / state / launch entry / node and 37-character name, ${refused.length} refusals, ${cuts} truncated files and a broken offset table${p.length ? `, ${p.length} problem(s)` : ', all pass'}`);
   return p;
 }
 
