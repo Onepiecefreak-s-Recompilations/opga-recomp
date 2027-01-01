@@ -390,7 +390,7 @@ int RunTranslateRecursive(string? firstCommandArgument)
                     $"{tableRelocation.RewriteCount(Translator.Core.Tables.TableSiteForm.End)} end){(tableGuard ? "; table guard on" : string.Empty)}");
                 var words = layout.Words;
                 Console.WriteLine($"[translator] tables: {words.Bounds.Count} bound word(s), {words.Ends.Count} end word(s), {words.FlagTables.Count} flag table(s), " +
-                    $"{words.SplitTables.Count} split table(s), {words.MaskTables.Count} mask table(s) at 0x{words.Start:X8} +0x{words.End - words.Start:X}; " +
+                    $"{words.SplitTables.Count} split table(s), {words.MaskTables.Count} mask table(s), {words.BitTables.Count} bit table(s) at 0x{words.Start:X8} +0x{words.End - words.Start:X}; " +
                     $"{tableRelocation.CodeRewriteCount()} bound / quirk instruction(s) rewritten " +
                     $"({tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.BoundCompare)} compare, {tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.BoundLi)} li, " +
                     $"{tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.BoundAddi)} addi, {tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.QuirkCompare)} quirk compare, " +

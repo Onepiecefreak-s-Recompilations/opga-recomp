@@ -6,7 +6,8 @@
 # a wrong type or value, a missing field or a duplicate name. Phase 4 step 1 emits nothing from it; step 2 relocates the
 # tables; step 4 makes every [[bound]] but the fixed and split ones read a word of the tables region (the runtime writes
 # the registry's count there) and every quirk it can prove read flag bytes (TablesWords.cs, TablesRewrites.cs; the rows
-# it keeps as code: encodings, paired tests such as ride_sound_owner, object types). `node tools/check-tables.mjs`
+# it keeps as code: encodings, paired tests such as ride_sound_owner; since phase 9 step 9 the object_type trees read a bit
+# table). `node tools/check-tables.mjs`
 # checks every row against main.dol (TablesChecker.cs): see that file's header.
 # Source of the rows: tasks R5a-R5ad (docs/mod-research-loop.md), Ghidra project opga, main.dol read-only; facts and
 # their pages: wiki/references/character-ids.md, wiki/entities/stage-select.md, wiki/entities/save-record.md and the
@@ -4362,6 +4363,9 @@ test = "eq"
 # taken by StageObj::Setup), so the eight range blocks become a flag test instead of a wider cmpwi 0x203B.
 # Each block: cmpwi 0x2000 / blt, mr, bl 800C9260 (pure getter, re-reads the type), cmpwi 0x203B / ble;
 # not a support -> the li rX,1 at span end (at + 0x18), support -> at + 0x1C.
+# Phase 9 step 9 (TQ2, docs/mod-system-phase9.md): the translator rewrites the eight trees to read the bit table of
+# object_type.support_actor (TablesWords.BitTables, 0x2000 bytes); mods/support_content.h fills it (the extended
+# support types are 0x203F + id - 0x40).
 
 [[quirk]]
 at = 0x8011A620                      # Support::SetManualControl: cmpwi 0x2000 (0x8011A620), cmpwi 0x203B (0x8011A630)

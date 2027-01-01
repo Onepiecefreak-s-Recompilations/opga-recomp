@@ -1,0 +1,9 @@
+# An extended support on Pearl (docs/mod-system-phase9.md step 9, L11; mods/support_content.h): id 0x40, object type
+# 0x203F, canonical code s40 (support/s40.pac, a copy of support/prl.pac with hotpearl.pack.toml's edit and every entry's
+# key word 3 retyped to 0x203F). hotpearl.spd is not in the repository: tools/mods-check.mjs writes it at test time from
+# hotpearl.spd.toml with tools/spd.mjs (from the disc's prl.spd, attack record 0's hit type 3 instead of 1).
+
+[support]
+base = "vanilla:prl"
+code = "hotpearl"
+files = { from = "vanilla:prl", edits = "hotpearl.pack.toml" }

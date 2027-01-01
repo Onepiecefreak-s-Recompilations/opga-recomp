@@ -18,6 +18,36 @@
 namespace mods {
 namespace {
 
+// Phase 9 step 9 (mods/support_content.h): key word 3 (the object type) of every file node of a support pack that holds
+// a vanilla support type becomes `type`. Returns the number of entries retyped, or nullopt with `why`.
+std::optional<size_t> RetypeSupportPack(std::vector<uint8_t>& bytes, uint32_t type, std::string& why) {
+    std::string error;
+    std::optional<pack::Pack> parsed = pack::ReadPack(bytes.data(), bytes.size(), &error);
+    if (!parsed) {
+        why = "not a pack (" + error + ")";
+        return std::nullopt;
+    }
+    size_t retyped = 0;
+    for (pack::Item& item : parsed->items) {
+        if (item.directory || item.node.keys.size() < 4) continue;
+        if (item.node.keys[3] >= 0x2000u && item.node.keys[3] <= 0x203Bu) {
+            item.node.keys[3] = type;
+            ++retyped;
+        }
+    }
+    if (retyped == 0) {
+        why = "no entry carries a support object type 0x2000-0x203B as key word 3";
+        return std::nullopt;
+    }
+    std::optional<std::vector<uint8_t>> written = pack::WritePack(*parsed, &error);
+    if (!written) {
+        why = "cannot write the pack (" + error + ")";
+        return std::nullopt;
+    }
+    bytes = std::move(*written);
+    return retyped;
+}
+
 namespace fs = std::filesystem;
 
 // Deeper folders than this are not walked (a directory link loop).
@@ -591,7 +621,7 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
             }
             Change change;
             change.layer = layer;
-            if (!stage.host.empty()) {
+            if (!stage.host.empty() && stage.supportType == 0) {
                 std::error_code ec;
                 const uint64_t size = fs::file_size(stage.host, ec);
                 if (ec || size > 0xFFFFFFFFull) {
@@ -610,7 +640,16 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
                 // The source pack: a mod file, or an archive path as the layers above left it.
                 std::vector<uint8_t> source_;
                 std::string sourceOwner = "vanilla";
-                if (!stage.fromHost.empty()) {
+                if (!stage.host.empty()) {
+                    // Phase 9 step 9: a whole support pack, rebuilt for its key words.
+                    const auto bytes = cache::ReadWhole(stage.host);
+                    if (!bytes) {
+                        fail("cannot read " + ApfUtf8(stage.host));
+                        continue;
+                    }
+                    source_ = *bytes;
+                    sourceOwner = source.id;
+                } else if (!stage.fromHost.empty()) {
                     const auto bytes = cache::ReadWhole(stage.fromHost);
                     if (!bytes) {
                         fail("cannot read " + ApfUtf8(stage.fromHost));
@@ -688,6 +727,15 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
                     bytes = std::move(*built.bytes);
                     done.operations = built.edits.size();
                     for (PackEdit& edit : built.edits) result.packEdits.push_back(std::move(edit));
+                }
+                if (stage.supportType != 0) {
+                    std::string why;
+                    const std::optional<size_t> retyped = RetypeSupportPack(bytes, stage.supportType, why);
+                    if (!retyped) {
+                        fail(why);
+                        continue;
+                    }
+                    done.operations += *retyped;
                 }
                 if (bytes.size() > 0xFFFFFFFFull) {
                     fail("4 GiB or larger");

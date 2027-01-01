@@ -35,6 +35,9 @@ public enum TableCodeForm
 /// fields it writes are dead at every exit (proved), so only the exit is observable.</item>
 /// <item><see cref="Split"/> (split, range): <c>f</c> = the split table's byte of <c>x</c> (<see cref="ForceOut"/> above
 /// 0xFF); <c>s = f ? Target : x</c>.</item>
+/// <item><see cref="BitTree"/> (phase 9 step 9, an <c>object_type</c> tree): <c>f</c> = bit <c>x &amp; 7</c> of byte
+/// <c>x &gt;&gt; 3</c> of the bit table (<c>Flags[0].Table</c>) for <c>x</c> below 0x10000; <c>s = f ? Rep : DefaultRep</c>
+/// below 0x10000, <c>x</c> above.</item>
 /// </list>
 /// </summary>
 public sealed record TableSynthetic(
@@ -54,13 +57,17 @@ public sealed record TableSynthetic(
 
     public static TableSynthetic Split(uint table, bool forceOut, uint target) =>
         new(TableSyntheticKind.Split, 0, [], 0, table, forceOut, target);
+
+    public static TableSynthetic BitTree(uint table, uint rep, uint defaultRep) =>
+        new(TableSyntheticKind.BitTree, 0, [(table, 1, rep)], defaultRep, 0, false, 0);
 }
 
 public enum TableSyntheticKind
 {
     Exact,
     Tree,
-    Split
+    Split,
+    BitTree
 }
 
 /// <summary>One rewrite of a bound or quirk instruction.</summary>
@@ -181,6 +188,9 @@ public sealed class TableCodePlan
                         break;
                     case QuirkTest.Arith:
                         PlanArith(quirk, words, code, rewrites, Note);
+                        break;
+                    case QuirkTest.Tree when quirk.Key == TablesWords.ObjectTypeKey:
+                        PlanBitTree(quirk, words, code, rewrites, Note);
                         break;
                     default:
                         PlanTree(quirk, words, code, rewrites, Note);
@@ -361,6 +371,104 @@ public sealed class TableCodePlan
             string.Join(", ", flags.Select((flag, i) => $"0x{flag.Rep:X} -> {exits[i + 1]:X8}")) + "); the span's CR fields are dead at its exits");
     }
 
+    /// <summary>
+    /// Phase 9 step 9 (docs/mod-system-phase9.md TQ2): a tree of key <c>object_type</c>, the eight <c>support_actor</c> blocks
+    /// (<c>cmpwi r3,0x2000</c> / <c>blt</c>, <c>mr r3,rX</c>, <c>bl</c> the getter again, <c>cmpwi r3,0x203B</c> / <c>ble</c>). The
+    /// span may compare the id register and branch, and call again the getter that produced the id (the <c>bl</c> right
+    /// before the span), with one instruction before that call that writes only the id register (its argument). Every
+    /// compare reads the synthetic id: the bit table's flag picks the vanilla ids' exit (their lowest id) or the default
+    /// exit (the lowest id of the domain outside them). The getter returns the same id on every path (it is pure: check-tables
+    /// proves the tree with it), so only the exit is observable; the CR fields the span writes are dead at the exits.
+    /// </summary>
+    private static void PlanBitTree(QuirkRow quirk, TablesWords words, GuestCode code, List<TableCodeRewrite> rewrites, Action<uint, string> note)
+    {
+        var start = quirk.SpanStart!.Value;
+        var end = quirk.SpanEnd!.Value;
+        if (GuestWords.At(code, quirk.At) is not { IsCompareImmediate: true } first)
+            throw new InvalidDataException($"tree 0x{quirk.At:X8} is not a compare");
+        var idRegister = first.A;
+        if (idRegister != 3)
+            throw new InvalidDataException($"tree 0x{quirk.At:X8}: an {TablesWords.ObjectTypeKey} tree compares r3 (the getter's result), not r{idRegister}");
+        uint? getter = GuestWords.At(code, start - 4) is { IsCall: true, IsBranch: true } before ? before.BranchTarget : null;
+        var function = code.FunctionRange(code.FunctionOf(quirk.At) ?? throw new InvalidDataException($"tree 0x{quirk.At:X8} is in no function"));
+        var compares = new List<uint>();
+        var fields = 0;
+        for (var at = start; at < end; at += 4)
+        {
+            if (GuestWords.At(code, at) is not { } word)
+                throw new InvalidDataException($"tree 0x{quirk.At:X8}: no code at 0x{at:X8}");
+            if (word.IsCompareImmediate && word.A == idRegister)
+            {
+                compares.Add(at);
+                fields |= 1 << word.Crf;
+            }
+            else if ((word.IsConditionalBranch && !word.IsCall && !word.DecrementsCtr) || (word.IsBranch && !word.Lk))
+            {
+            }
+            else if (word.IsCall && word.IsBranch && getter == word.BranchTarget)
+            {
+            }
+            else if (!word.IsCall && !word.IsBranchToRegister && word.GprWrites == 1u << idRegister &&
+                     (word.CrWritesWhole | word.CrWritesPart) == 0 && at + 4 < end &&
+                     GuestWords.At(code, at + 4) is { IsCall: true, IsBranch: true } call && call.BranchTarget == getter)
+            {
+            }
+            else
+            {
+                throw new InvalidDataException($"tree 0x{quirk.At:X8}: {at:X8} ({GuestWords.Disassemble(code, at)}) is neither a compare of r{idRegister}, a branch, " +
+                    "the getter's call nor its argument");
+            }
+        }
+        var (_, field, _, ids) = TablesFlags.RowFlags(quirk)[0];
+        if (TablesFlags.RowFlags(quirk).Count != 1)
+            throw new InvalidDataException($"tree 0x{quirk.At:X8}: an {TablesWords.ObjectTypeKey} tree names one flag");
+        var table = words.BitTable(quirk.Key, field)?.Address ?? throw new InvalidDataException($"quirk 0x{quirk.At:X8}: no bit table for {quirk.Key}.{field}");
+        // The exits of the vanilla ids and of the ids around them (check-tables' domain).
+        var vanillaIds = ids.ToHashSet();
+        var low = ids.Min() > 0x200 ? ids.Min() - 0x100 : 0u;
+        var high = ids.Max() + 0x100;
+        uint? trueExit = null, defaultExit = null;
+        uint defaultRep = 0;
+        for (var id = low; id <= high; id++)
+        {
+            var run = GuestProofs.Run(code, start, idRegister, id, pc => pc >= start && pc < end, reloadCall: getter);
+            if (run.Exit is not { } exit)
+                throw new InvalidDataException($"tree 0x{quirk.At:X8}: id 0x{id:X}: {run.Refusal}");
+            exit = ResolveExit(code, exit);
+            if (vanillaIds.Contains(id))
+            {
+                if (trueExit is not null && trueExit != exit)
+                    throw new InvalidDataException($"tree 0x{quirk.At:X8}: the ids of flag '{field}' do not take one exit");
+                trueExit = exit;
+            }
+            else
+            {
+                if (defaultExit is not null && defaultExit != exit)
+                    throw new InvalidDataException($"tree 0x{quirk.At:X8}: the ids outside vanilla_id do not share one exit");
+                if (defaultExit is null)
+                    defaultRep = id;
+                defaultExit = exit;
+            }
+        }
+        if (trueExit is not { } flagExit || defaultExit is not { } otherExit || flagExit == otherExit)
+            throw new InvalidDataException($"tree 0x{quirk.At:X8}: the vanilla ids and the others do not take two exits");
+        foreach (var exit in new[] { flagExit, otherExit })
+        {
+            if (exit is GuestMachine.ReturnExit or GuestMachine.IndirectExit)
+                continue;
+            for (var crf = 0; crf < 8; crf++)
+            {
+                if ((fields & (1 << crf)) != 0 && FieldReadFrom(code, exit, crf, function) is { } reader)
+                    throw new InvalidDataException($"tree 0x{quirk.At:X8}: cr{crf} of the span is read at 0x{reader:X8} after the exit 0x{exit:X8}");
+            }
+        }
+        var synthetic = TableSynthetic.BitTree(table, ids.Min(), defaultRep);
+        foreach (var at in compares)
+            rewrites.Add(new TableCodeRewrite(at, TableCodeForm.QuirkCompare, $"tree {quirk.Key}.{quirk.Flag} (0x{quirk.At:X8})", $"r{idRegister}", 0, synthetic));
+        note(quirk.At, $"{compares.Count} compare(s) of r{idRegister} read the synthetic id of the bit table 0x{table:X8} (set 0x{ids.Min():X} -> {flagExit:X8}, " +
+            $"clear 0x{defaultRep:X} -> {otherExit:X8}; ids from 0x10000 as they are); the span's CR fields are dead at its exits");
+    }
+
     private static void PlanSplit(TableSplitTable table, GuestCode code, List<TableCodeRewrite> rewrites, Action<uint, string> note)
     {
         if (GuestWords.At(code, table.At) is not { IsCompareImmediate: true } compare)
@@ -535,6 +643,18 @@ public sealed class TableCodePlan
                         pick = ops.Select(pick, rep, set);
                     }
                     return ops.Select(id, pick, below);
+                }
+            case TableSyntheticKind.BitTree:
+                {
+                    var (table, _, rep) = synthetic.Flags[0];
+                    var inside = ops.IsZero(ops.Bin("shr", id, 16));
+                    var index = ops.Bin("shr", ops.Bin("and", id, 0xFFFF), 3);
+                    var bits = ops.LoadAt(ops.Bin("add", index, table), 1);
+                    var set = ops.Bin("and", ops.Bin("shr", bits, ops.Bin("and", id, 7)), 1);
+                    var pick = ops.Temp();
+                    ops.List.Add(new IrAssign(pick, Imm(synthetic.DefaultRep)));
+                    pick = ops.Select(pick, rep, ops.Bin("mul", set, inside));
+                    return ops.Select(id, pick, inside);
                 }
             default:
                 {

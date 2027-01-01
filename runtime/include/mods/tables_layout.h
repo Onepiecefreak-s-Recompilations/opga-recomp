@@ -172,7 +172,11 @@ struct Words {
     uint32_t maskCount;
     uint32_t instructions;    // bound and quirk instructions the translator rewrote
     uint32_t quirks;          // quirk rows rewritten
-    uint32_t keptQuirks;      // quirk rows checked only (encoding, paired tests, object types)
+    uint32_t keptQuirks;      // quirk rows checked only (encoding, paired tests)
+    // Phase 9 step 9 (docs/mod-system-phase9.md TQ2): the bit tables of the object_type fields, 0x2000 bytes each: bit
+    // id & 7 of byte id >> 3 is the field of object type id (support_actor; mods/support_content.h fills it).
+    const FlagTable* bitTables;
+    uint32_t bitTableCount;
 };
 struct WordsRegistrar {
     explicit WordsRegistrar(const Words* words);

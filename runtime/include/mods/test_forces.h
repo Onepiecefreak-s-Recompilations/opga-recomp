@@ -22,6 +22,10 @@
 //                                      +0x10) with the last forced object (the arguments of OnEffectCommand's call at
 //                                      80029148: the object's hit-container entry and its Hit)
 //   release:p<n>:<mode>                CharaAction::ReleaseHeldItem 8002E2DC(fighter, mode), modes 0-6
+//   support:p<n>                       phase 9 step 9: CharaScene::SpawnSupportActor 80041A3C(fighter, 0) and
+//                                      UpdateSupportCameraMode 800419D8(fighter), as the Den Den Mushi calls them
+//                                      (ApplyItemEffect case 0x1023, 8003C37C / 8003C384), the fighter's own support
+//                                      (fighter +0x14); skipped while one is out (fighter +0x6450)
 //
 // <id>, <hit type>, <slot> and <type> take a number or a string id of the registries status / item_effect / item and
 // hazard (a hit type by its status's string id: the status's planned hit type, mods::statuses::Live(), or the

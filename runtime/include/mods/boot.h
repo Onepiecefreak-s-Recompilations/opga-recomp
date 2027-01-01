@@ -70,6 +70,9 @@ void ConfirmCharacterFiles(const std::set<std::string>& composed, const std::vec
 // Phase 6 step 4 (mods/costumes.h CostumeArchiveFiles): logs what became of each costume file and alias (one line per
 // file, "[mods] costume <id>: /chara/luf_7p_a.pac composed ..."), a file that is not served as a report error.
 void ConfirmCostumeFiles(const std::vector<ApfStageResult>& results);
+// Phase 9 step 9 (mods/support_content.h): logs what became of each extended support's pack; one that is not served
+// gets its base's code and type back (supports::ConfirmFiles).
+void ConfirmSupportFiles(const std::vector<ApfStageResult>& results);
 // Phase 3 step 2: reads the mod RAM arena's blocks and the thunks taken again (mods/mod_ram.h, mods/thunks.h), adds
 // the allocations that failed since the last time as errors, and rewrites Logs/mods-report.md. Boot does the same once;
 // an owner that allocates after the boot calls this when its allocations are done (one call for many quiet ones).

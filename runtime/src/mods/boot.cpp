@@ -53,6 +53,7 @@
 #include "mods/thunks.h"
 #include "mods/status_content.h"  // phase 9 step 2
 #include "mods/item_content.h"    // phase 9 step 2
+#include "mods/support_content.h" // phase 9 step 9
 #include "fiber_manager.h"
 #include "memory.h"
 #include "runtime_config.h"
@@ -348,6 +349,23 @@ void PlanCharacters(BootResult& result) {
                           fighter.files[static_cast<size_t>(characters::Role::CommandChart)].set});
     }
     for (const std::string& line : command_chart::Configure(charts, result.plan.report)) std::fprintf(stderr, "%s\n", line.c_str());
+}
+
+// Phase 9 step 9 (mods/support_content.h): the support.toml keys of every added support of the live registries.
+void PlanSupports(BootResult& result) {
+    std::vector<std::pair<std::string, std::filesystem::path>> folders;
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind == FoundMod::Kind::Folder) folders.emplace_back(mod->id, mod->path);
+    }
+    supports::Live() = supports::BuildPlan(registry::Live(), folders, result.plan.report);
+    for (const supports::Support& support : supports::Live().supports) {
+        std::fprintf(stderr, "[mods] support 0x%02X %s: code %s, type 0x%04X; base %s; pack %s (%s)\n", support.id,
+                     support.stringId.c_str(), supports::CanonicalCode(support.id).c_str(), support.type,
+                     support.baseStringId.empty() ? "none" : support.baseStringId.c_str(), support.path.c_str(),
+                     !support.usable ? support.state.c_str()
+                     : support.files.kind == supports::FileSpec::Kind::Copy ? ("a copy of " + support.files.fromArchive).c_str()
+                                                                            : support.files.written.c_str());
+    }
 }
 
 // Phase 5 step 2 (mods/stage_content.h): the stage.toml keys of every added stage of the live registries.
@@ -763,6 +781,7 @@ void Boot(const BootOptions& options) {
     // Phase 5 step 2: the stage keys of the added stages (their music is a table patch row).
     PlanStages(result);
     PlanCharacters(result);  // phase 6 step 2: the fighters' keys (their stats are table patch rows)
+    PlanSupports(result);    // phase 9 step 9: the extended supports' code, type and pack
     // Phase 6 step 3: the costume registry over the live character registry (before the extended record's defaults).
     PlanCostumes(result);
     // Phase 6 step 10 (I8, I11): the AI points route a fighter by the live character registry: its own provider key,
@@ -902,6 +921,18 @@ void ConfirmCharacterFiles(const std::set<std::string>& composed, const std::vec
         std::fprintf(stderr, "%s\n", line.c_str());
     }
     result.characters = characters::Rows(characters::Live());
+    AddBootLines(result, std::move(lines));
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
+void ConfirmSupportFiles(const std::vector<ApfStageResult>& results) {
+    BootResult& result = BootState();
+    if (supports::Live().supports.empty()) return;
+    RuntimeGuestMemory memory;
+    std::vector<ReportLine> lines;
+    for (const std::string& line : supports::ConfirmFiles(supports::Live(), results, tables::LinkedLayout(), &memory, lines)) {
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
     AddBootLines(result, std::move(lines));
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
@@ -1047,6 +1078,9 @@ void FillTableCopies() {
             std::fprintf(stderr, "[tables] %s\n", problem.c_str());
             lines.push_back({ReportLine::Level::Error, "", problem});
         }
+        // Phase 9 step 9 (mods/support_content.h TQ2): the support_actor bit table, vanilla types and extended supports.
+        const std::string bits = supports::FillActorFlags(*words, tables::LinkedFlags(), registry::Live(), memory, lines);
+        if (!bits.empty()) std::fprintf(stderr, "%s\n", bits.c_str());
     }
     // Phase 5 step 2 (mods/stage_content.h H2, H13): the canonical file names and spawn points of the added stages.
     for (const std::string& line : stages::WriteRows(stages::Live(), *layout, memory, lines)) {
@@ -1060,6 +1094,10 @@ void FillTableCopies() {
     const std::vector<std::string> characterLines = characters::WriteRows(characters::Live(), *layout, memory, allocateString, lines);
     for (const std::string& line : characterLines) std::fprintf(stderr, "%s\n", line.c_str());
     if (!characters::Live().fighters.empty()) result.characters = characters::Rows(characters::Live());
+    // Phase 9 step 9 (mods/support_content.h): the canonical codes and object types of the added supports.
+    for (const std::string& line : supports::WriteRows(supports::Live(), *layout, memory, lines)) {
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
     // Phase 6 step 3 (mods/costumes.h): the costume count byte of each extended fighter with costumes of its own.
     for (const std::string& line : costumes::WriteRows(costumes::Live(), *layout, memory, lines)) {
         std::fprintf(stderr, "%s\n", line.c_str());

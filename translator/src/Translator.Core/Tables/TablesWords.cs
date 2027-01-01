@@ -23,6 +23,13 @@ public sealed record TableSplitTable(uint At, string Key, uint Address, QuirkRow
 /// <summary>The 256-word table of one <c>mask</c> instruction (G8 <c>mask_bits</c>): word <c>id</c> is the mask bits of id <c>id</c>.</summary>
 public sealed record TableMaskTable(uint At, string Key, uint Address, IReadOnlyList<QuirkRow> Rows);
 
+/// <summary>
+/// Phase 9 step 9 (docs/mod-system-phase9.md L11, TQ2): the bit table of one field of key <c>object_type</c> (the 16-bit
+/// object-type ids of type records): bit <c>id &amp; 7</c> of byte <c>id &gt;&gt; 3</c> is the field of type <c>id</c>, 0x10000
+/// bits in 0x2000 bytes. The runtime sets <c>support_actor</c> for 0x2000-0x203B and every support registry type.
+/// </summary>
+public sealed record TableBitTable(string Key, string Field, uint Address);
+
 /// <summary>A row the translator checks but does not rewrite, and why.</summary>
 public sealed record TableKeptRow(string Kind, uint At, string What, string Reason);
 
@@ -37,7 +44,10 @@ public sealed record TableKeptRow(string Kind, uint At, string What, string Reas
 /// <item>An <c>eq</c>, <c>tree</c> or <c>arith</c> quirk is rewritten when every flag it names is a field whose vanilla
 /// set is exactly the ids the row sends to that flag's exit, and every id is below 0x100 (the byte tables). A field that
 /// several rows test with different ids is a paired test (<c>ride_sound_owner</c>: a character id together with a
-/// support id); object types (0x2000-) have no byte table (phase 6). Those rows and the <c>encoding</c> rows are kept.</item>
+/// support id); a row of another key whose ids are above 0xFF has no byte table. Those rows and the <c>encoding</c> rows
+/// are kept.</item>
+/// <item>A <c>tree</c> row of key <c>object_type</c> (phase 9 step 9) reads a bit table of its field instead (0x2000 bytes,
+/// laid out after the mask tables) when its field's vanilla set is exactly its ids.</item>
 /// <item><c>split</c> and <c>range</c> rows get one table per instruction, <c>mask</c> rows one word table per
 /// instruction.</item>
 /// </list>
@@ -46,11 +56,15 @@ public sealed class TablesWords
 {
     public const uint FlagTableBytes = 0x100;
     public const uint MaskTableBytes = 0x400;
+    public const uint BitTableBytes = 0x2000;
+    /// <summary>The key whose ids are 16-bit object types (phase 9 step 9): its tree rows read bit tables.</summary>
+    public const string ObjectTypeKey = "object_type";
 
     private TablesWords(uint start, uint end, IReadOnlyList<TableBoundWord> bounds, IReadOnlyList<TableEndWord> ends,
         IReadOnlyList<TableFlagTable> flagTables, IReadOnlyList<TableSplitTable> splitTables, IReadOnlyList<TableMaskTable> maskTables,
-        IReadOnlyList<QuirkRow> rewritten, IReadOnlyList<TableKeptRow> kept)
+        IReadOnlyList<QuirkRow> rewritten, IReadOnlyList<TableKeptRow> kept, IReadOnlyList<TableBitTable> bitTables)
     {
+        BitTables = bitTables;
         Start = start;
         End = end;
         Bounds = bounds;
@@ -73,6 +87,11 @@ public sealed class TablesWords
     public IReadOnlyList<QuirkRow> RewrittenQuirks { get; }
     /// <summary>The bound and quirk rows that are checked only.</summary>
     public IReadOnlyList<TableKeptRow> Kept { get; }
+    /// <summary>Phase 9 step 9: the bit tables of the <c>object_type</c> fields, after the mask tables.</summary>
+    public IReadOnlyList<TableBitTable> BitTables { get; }
+
+    public TableBitTable? BitTable(string key, string field) =>
+        BitTables.FirstOrDefault(table => table.Key == key && table.Field == field);
 
     public TableFlagTable? FlagTable(string key, string field) =>
         FlagTables.FirstOrDefault(table => table.Key == key && table.Field == field);
@@ -115,6 +134,7 @@ public sealed class TablesWords
         var fieldSets = flagSets.ToDictionary(static set => (set.Key, set.Field, set.Value), static set => set.Ids.ToHashSet());
         var rewritten = new List<QuirkRow>();
         var flagFields = new List<(string Key, string Field)>();
+        var bitFields = new List<(string Key, string Field)>();
         foreach (var quirk in manifest.Quirks)
         {
             switch (quirk.Test)
@@ -127,8 +147,20 @@ public sealed class TablesWords
                     continue;
             }
             string? reason = null;
+            // Phase 9 step 9 (TQ2): an object_type tree reads a bit table when each of its fields' vanilla sets is its ids.
+            var bits = quirk.Key == ObjectTypeKey && quirk.Test == QuirkTest.Tree;
             foreach (var (name, field, value, ids) in TablesFlags.RowFlags(quirk))
             {
+                if (bits)
+                {
+                    if (value != 1 || ids.Any(static id => id > 0xFFFF))
+                        reason = $"an {ObjectTypeKey} field must be a boolean of ids below 0x10000 ('{name}')";
+                    else if (!fieldSets[(quirk.Key, field, value)].SetEquals(ids))
+                        reason = $"a paired test: field '{field}' holds {Describe(fieldSets[(quirk.Key, field, value)])}, this row tests {Describe(ids)}";
+                    if (reason is not null)
+                        break;
+                    continue;
+                }
                 if (ids.Any(static id => id >= FlagTableBytes))
                 {
                     reason = $"ids above 0xFF ({quirk.Key}): no byte table; the flag is kept as code (phase 6)";
@@ -149,8 +181,9 @@ public sealed class TablesWords
             rewritten.Add(quirk);
             foreach (var (_, field, _, _) in TablesFlags.RowFlags(quirk))
             {
-                if (!flagFields.Contains((quirk.Key, field)))
-                    flagFields.Add((quirk.Key, field));
+                var fields = bits ? bitFields : flagFields;
+                if (!fields.Contains((quirk.Key, field)))
+                    fields.Add((quirk.Key, field));
             }
         }
 
@@ -182,9 +215,16 @@ public sealed class TablesWords
             cursor += MaskTableBytes;
         }
         cursor = AlignUp(cursor);
+        var bitTables = new List<TableBitTable>();
+        foreach (var (key, field) in bitFields.OrderBy(static pair => pair.Key, StringComparer.Ordinal).ThenBy(static pair => pair.Field, StringComparer.Ordinal))
+        {
+            bitTables.Add(new TableBitTable(key, field, (uint)cursor));
+            cursor += BitTableBytes;
+        }
+        cursor = AlignUp(cursor);
         if (cursor > uint.MaxValue)
             throw new InvalidDataException("tables.toml: the tables region does not fit below 4 GiB");
-        return new TablesWords(start, (uint)cursor, bounds, ends, flagTables, splitTables, maskTables, rewritten, kept);
+        return new TablesWords(start, (uint)cursor, bounds, ends, flagTables, splitTables, maskTables, rewritten, kept, bitTables);
     }
 
     private static ulong AlignUp(ulong value) => (value + TablesLayout.Alignment - 1) / TablesLayout.Alignment * TablesLayout.Alignment;

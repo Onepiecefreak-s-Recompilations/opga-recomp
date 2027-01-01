@@ -262,7 +262,7 @@ void TestContent() {
     Check(c.unlockDefault && *c.unlockDefault == 2, "content: unlock default locked");
     Check(Has(report, "files.e is not a file role", ReportLine::Level::Warning) && Has(report, "files.menu.vs: '../../../../x.pac' leaves the mod's folder", ReportLine::Level::Error) &&
               Has(report, "stats.speed is not a stat", ReportLine::Level::Warning) && Has(report, "unlock.condition is kept", ReportLine::Level::Note) &&
-              Has(report, "files.a: 'gone.pac' is missing", ReportLine::Level::Error) && Has(report, "'vanilla:nope' is no vanilla support", ReportLine::Level::Error) &&
+              Has(report, "files.a: 'gone.pac' is missing", ReportLine::Level::Error) && Has(report, "'vanilla:nope' is no entry of the support registry", ReportLine::Level::Error) &&
               Has(report, "unlock.default must be", ReportLine::Level::Error),
           "content: the problems" + Dump(report));
     const std::string patch = PatchText(c);

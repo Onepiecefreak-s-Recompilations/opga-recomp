@@ -407,6 +407,32 @@ endif()
 add_test(NAME opga_chara_tests COMMAND opga_chara_tests)
 set_tests_properties(opga_chara_tests PROPERTIES TIMEOUT 60)
 
+# Extended supports in battle (runtime/src/mods/support_content.cpp, docs/mod-system-phase9.md step 9): the object types
+# and canonical codes, the support.toml keys and refusals, the rows on a buffer, ConfirmFiles, the archive files and the
+# support_actor bit table.
+add_executable(opga_support_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/support_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/support_content.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/registry.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables_relocation.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
+    ${MKW_MOD_ARCHIVE_SOURCES}
+    "${MKW_MEMORY_TEST_MAPPING_SOURCE}"
+    "${MKW_MOD_SCHEMAS_SOURCE}"
+    "${MKW_MOD_REGISTRIES_SOURCE}")
+target_include_directories(opga_support_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_support_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_support_tests PRIVATE cxx_std_20)
+if(MKW_PLATFORM_WINDOWS)
+    target_link_libraries(opga_support_tests PRIVATE dbghelp)
+endif()
+add_test(NAME opga_support_tests COMMAND opga_support_tests)
+set_tests_properties(opga_support_tests PROPERTIES TIMEOUT 60)
+
 # The costume registry (runtime/src/mods/costumes.cpp, docs/mod-system-phase6.md step 3): the vanilla counts against
 # main.dol (OPGA_TEST_DISC_DOL; skipped without it), the content keys and refusals, the index rule, save_fallback, the
 # owned state through the record bits and the mod save store, costume.unlock, the labels, the attribute count byte and

@@ -515,10 +515,18 @@ public static class TablesLayoutEmitter
         if (words.MaskTables.Count == 0)
             table.Append("    {},\n");
         table.Append("};\n");
+        // Phase 9 step 9: the object_type bit tables (0x2000 bytes each).
+        table.Append(Invariant($"const ::mods::tables::FlagTable kOpgaBitTables[{Math.Max(words.BitTables.Count, 1)}] = {{\n"));
+        foreach (var bits in words.BitTables)
+            table.Append(Invariant($"    {{\"{bits.Key}\", \"{bits.Field}\", 0x{bits.Address:X8}u}},\n"));
+        if (words.BitTables.Count == 0)
+            table.Append("    {},\n");
+        table.Append("};\n");
         table.Append(Invariant(
             $"const ::mods::tables::Words kOpgaWords{{1u, 0x{words.Start:X8}u, 0x{words.End:X8}u, kOpgaBoundWords, {words.Bounds.Count}u, kOpgaEndWords, {words.Ends.Count}u, ") + Invariant(
             $"kOpgaFlagTables, {words.FlagTables.Count}u, kOpgaSplitTables, {words.SplitTables.Count}u, kOpgaMaskTables, {words.MaskTables.Count}u, ") + Invariant(
-            $"{relocation.CodeRewriteCount()}u, {words.RewrittenQuirks.Count}u, {words.Kept.Count(static kept => kept.Kind == "quirk")}u}};\n"));
+            $"{relocation.CodeRewriteCount()}u, {words.RewrittenQuirks.Count}u, {words.Kept.Count(static kept => kept.Kind == "quirk")}u, ") + Invariant(
+            $"kOpgaBitTables, {words.BitTables.Count}u}};\n"));
         table.Append("const ::mods::tables::WordsRegistrar kOpgaWordsRegistrar(&kOpgaWords);\n\n");
     }
 

@@ -219,10 +219,11 @@ Content ParseContent(std::string_view text, const registry::Entry& entry, const 
                       " of a character.own_supports record";
         } else {
             for (const TomlValue& item : value.as_array()) {
+                // Phase 9 step 9: an extended support of the registry too (mods/support_content.h).
                 const registry::Entry* support = item.is_string() ? supports.Find(item.as_string()) : nullptr;
-                if (support == nullptr || !support->Vanilla()) {
+                if (support == nullptr) {
                     problem = (item.is_string() ? "'" + item.as_string() + "'" : std::string("a value")) +
-                              " is no vanilla support (extended supports come with phase 9)";
+                              " is no entry of the support registry";
                     break;
                 }
                 ids.push_back(support->id);

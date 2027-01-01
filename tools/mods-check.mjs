@@ -437,6 +437,9 @@
 // Phase 9 step 1 (docs/mod-system-phase9.md; no fixture): force-status, force-effect, force-item (headless,
 // versus:p1=0,p2=0,p2cpu=0,stage=0xA with the OPGA_TEST_FORCE actions status: / hit: / item_effect: / item: / pickup: /
 // release: and the status and item probes), described where they are defined.
+// Phase 9 step 9 (docs/mod-system-phase9.md L11, step 9; fixture support-add with hotpearl.spd written at test time by
+// tools/spd.mjs): support-add and support-identity (headless, versus:p1=0,p2=0,p2cpu=0,stage=0xA with support:p1),
+// described where they are defined.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -1542,7 +1545,7 @@ test('characters (phase 6 step 2): the Characters rows with the canonical code a
   }
   if (!res.report.split('\n').some((l) => l.startsWith('| `character.start_exp` |') && l.includes('chara-files:red') && l.includes('| 1234 |'))) p.push('no character.start_exp row 1234');
   for (const [level, part] of [['error', 'chara-bad:nofiles refused: no base and no files.a'], ['error', 'chara-bad:nocostume refused: no base and no costume'],
-    ['error', "files.a: '../../../../outside.pac' leaves the mod's folder"], ['error', "'vanilla:no_such_support' is no vanilla support"],
+    ['error', "files.a: '../../../../outside.pac' leaves the mod's folder"], ['error', "'vanilla:no_such_support' is no entry of the support registry"],
     ['warning', 'files.e is not a file role'], ['error', "files.menu.vs: 'vanilla:nobody' is no vanilla fighter"], ['warning', 'stats.speed is not a stat'],
     ['error', 'unlock.default must be']]) {
     if (!reportLine(res.report, level, 'chara-bad', part)) p.push(`no ${level} of chara-bad: ${part}`);
@@ -4545,6 +4548,132 @@ gameTest('force-item: meat, sword and barrel spawned on P1 (no mod, items at the
   console.log(`      meat touch ${meatTouch?.via} at ${meatTouch?.at}, heal ${heal?.from}->${heal?.to}; sword touch ${swordTouch?.via} at ${swordTouch?.at}; ` +
     `barrel ${barrel?.obj} row ${barrel?.row}${barrel?.copy ?? ''}, held ${pick?.at}-${drop?.at}`);
   return [p, res];
+});
+
+// ---- phase 9 step 9: extended supports in battle (mods/support_content.h; fixture support-add) ----
+//   - support-add (headless): versus:p1=0,p2=0,p2cpu=0,stage=0xA,p1support=support-add:hotpearl with support:p1@frames=60
+//     and ko:p2@frames=1800 (P2 the CPU, so it walks into the fire), the status and item probes: the support 0x40 gets code s40 and type 0x203F, the composed
+//     oga2.apf serves support/s40.pac (the derived pack: prl.spd replaced, every entry retyped) and the game reads it,
+//     the support object is created with type 0x203F and updated every frame (Support::Update counted by the item
+//     probe: the eight support_actor blocks read the bit table), and P2 gets status 2 (spin: hit type 3 of hotpearl.spd's
+//     attack record 0) when Pearl's fire lands; no status 0 (burning, Pearl's own hit type 1) on P2.
+//   - support-identity (headless, identity): p1support=0x1D (Pearl) with the same forces, once with support-add loaded
+//     (and nothing of it used) and once without a mod: the support lines of the item probe (the anchor's words and
+//     copies, the support object's create line and its first update) and the fighter lines at frame 1 are equal (object
+//     addresses and positions masked), the update counts at 120 within 5 (hit stops pause the stage objects), the support
+//     object has Pearl's type 0x201D and P2 gets no status but 0 (burning; spin is hotpearl's). The hits themselves are
+//     not compared: the CPU's moves, Pearl's random transitions and the item drops differ from run to run with or without
+//     a mod, and in some runs the CPU never walks into the fire.
+// P1 idle at x 3, the CPU P2 (from x -3) walks into the support's fire; Pearl's transitions are random (condition 2),
+// so the frame of the first hit differs between runs.
+const SUPPORT_ENTER = 'versus:p1=0,p2=0,p2cpu=1,stage=0xA';
+const SUPPORT_FORCE = 'support:p1@frames=60;ko:p2@frames=1800';
+const SUPPORT_PROBES = { OPGA_TEST_STATUS_PROBE: '300,600', OPGA_TEST_ITEM_PROBE: '120,300,600' };
+// hotpearl.spd from the fixture's hotpearl.spd.toml and the disc's prl.spd (no game bytes in the repository).
+function writeSupportAdd(mods) {
+  const folder = path.join(mods, 'support-add', 'content', 'supports', 'hotpearl');
+  const apf = path.join(ROOT, 'data', 'extract', 'files', 'oga2.apf');
+  const text = fs.readFileSync(path.join(folder, 'hotpearl.spd.toml'), 'utf8');
+  fs.writeFileSync(path.join(folder, 'hotpearl.spd'), spdTool.write(spdTool.fromTomlModel(text, { apf, dir: folder })));
+}
+async function supportRun(name, support, fixture) {
+  const enabled = fixture ? [fixture] : [];
+  const { userData, mods } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+  if (fixture === 'support-add') writeSupportAdd(mods);
+  writeDirectConfig(userData, enabled);
+  const env = { OPGA_TEST_ENTER: `${SUPPORT_ENTER},p1support=${support}`, OPGA_TEST_FORCE: SUPPORT_FORCE, OPGA_TEST_BATTLE_PROBE: '1', ...SUPPORT_PROBES };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 150000, extraEnv: env });
+  fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
+  console.log(`      ${name}: ${res.seconds.toFixed(1)} s`);
+  for (const m of res.output.matchAll(/^\[test-entry\] (force: support.*)$/gm)) console.log(`        ${m[1]}`);
+  return res;
+}
+const SUPPORT_FIRST = /^\[item-probe\] support: object (?<obj>0x[0-9A-F]+) type (?<type>0x[0-9A-F]+) first update \(spd 0x[0-9A-F]+ id (?<id>0x[0-9A-F]+) attacks (?<attacks>0x[0-9A-F]+)\) at (?<at>\d+)$/gm;
+const SUPPORT_COUNT = /^\[item-probe\] support updates at (?<at>\d+): (?<list>.*)$/gm;
+const supportCalls = (out, type) => probeLines(out, SUPPORT_COUNT).map((l) => ({ at: l.at, calls: Number((l.list.match(new RegExp(`${type} (\\d+)`)) ?? [])[1] ?? 0) }));
+// The objects the support's steps spawn (Support::SpawnActionObject: an allocated hit type with the .spd's attack record):
+// the hit type of their first record, from the item probe's create lines after the call.
+// Only the objects whose record lies in the called support's attack records (its first update line names them): the CPU
+// P2's own support spawns objects too.
+const supportShots = (out, records) => [...out.matchAll(/^\[item-probe\] create: type (0x[0-9A-F]+) category (0x[0-9A-F]+) [^\n]* attacks \d+ at (0x[0-9A-F]+) hit type (0x[0-9A-F]+) desc type [^\n]* at (\d+)$/gm)]
+  .map((m) => ({ type: m[1], cat: m[2], record: parseInt(m[3], 16), hit: m[4], at: Number(m[5]) }))
+  .filter((s) => s.at > 60 && s.record >= records && s.record < records + 8 * 0x50);
+function supportCommon(label, res, type, spdId, statusWanted, statusNot, p, shotHit = null) {
+  forceCommon(label, res, p);
+  const out = res.output;
+  if (shotHit) {
+    const firstLine = probeLines(out, SUPPORT_FIRST).find((l) => l.type === type);
+    const shots = firstLine ? supportShots(out, parseInt(firstLine.attacks, 16)) : [];
+    if (!shots.length || shots.some((s) => s.hit !== shotHit)) p.push(`${label}: the support's spawned objects: ${shots.map((s) => `${s.type} hit ${s.hit}@${s.at}`).slice(0, 6).join(', ') || 'none'} (all with hit type ${shotHit} expected)`);
+    else console.log(`      ${label}: ${shots.length} spawned object(s) of type ${[...new Set(shots.map((s) => s.type))].join('/')} with hit type ${shotHit}, the first at ${shots[0].at}`);
+  }
+  const spawn = out.match(/^\[test-entry\] force: support:p1 P1 \(frames 60, fight frame 60, round 0\): SpawnSupportActor\(0x[0-9A-F]+, 0\): support (0x[0-9A-F]+) handle (0x[0-9A-F]+);/m);
+  if (!spawn || spawn[2] === '0x0') p.push(`${label}: force line ${spawn ? `support ${spawn[1]} handle ${spawn[2]}` : 'missing'} (a support handle expected)`);
+  const created = [...out.matchAll(/^\[item-probe\] create: type (0x20[0-9A-F]{2}) category (0x[0-9A-F]+) [^\n]* at (\d+)$/gm)].map((m) => ({ type: m[1], cat: m[2], at: Number(m[3]) }));
+  // Later supports: the CPU P2 calls its own (0x12, type 0x2012) and a Den Den Mushi from a box calls its toucher's.
+  if (created[0]?.type !== type || created[0]?.at !== 60) p.push(`${label}: support objects created ${created.map((c) => `${c.type}@${c.at}`).join(', ') || 'none'} (the first of type ${type} at 60 expected)`);
+  const first = probeLines(out, SUPPORT_FIRST).filter((l) => l.type === type);
+  if (!first.length || first[0].id !== spdId || !near(first[0].at, 61, 2)) p.push(`${label}: first update of type ${type}: ${first[0] ? `spd id ${first[0].id} at ${first[0].at}` : 'none'} (spd id ${spdId} at 61 expected)`);
+  const calls = supportCalls(out, type);
+  const at120 = calls.find((c) => c.at === 120)?.calls ?? 0, at300 = calls.find((c) => c.at === 300)?.calls ?? 0;
+  if (at120 < 50 || at300 <= at120) p.push(`${label}: Support::Update calls of ${type}: ${at120} at 120, ${at300} at 300 (about one a frame from 61 expected)`);
+  const sets = probeLines(out, STATUS_SET).filter((s) => s.who === 'P2');
+  if (sets.some((s) => s.id !== (statusWanted ?? '0'))) p.push(`${label}: P2 got status ${sets.find((s) => s.id !== (statusWanted ?? '0')).id} (only ${statusWanted ?? '0'} expected)`);
+  if (statusNot != null && sets.some((s) => s.id === statusNot)) p.push(`${label}: P2 got status ${statusNot}`);
+  console.log(`      ${label}: support ${spawn?.[1]} type ${created[0]?.type} category ${created[0]?.cat} first update ${first[0]?.at} (spd id ${first[0]?.id}); updates ${at120} at 120, ${at300} at 300; P2 statuses ${sets.map((s) => `${s.id}@${s.at} dur ${s.dur}`).join(', ') || 'none'}`);
+}
+
+gameTest('support-add: p1support=support-add:hotpearl (0x40, base prl) is called by support:p1: support/s40.pac (prl.spd replaced, entries retyped to 0x203F) is read, the object of type 0x203F is updated every frame (support_actor bit table), and its fire gives P2 spin (status 2), not burning', async () => {
+  const p = [];
+  let res = await supportRun('support-add', 'support-add:hotpearl', 'support-add');
+  // The CPU P2 may not reach the fire within 1800 frames (its moves and Pearl's transitions are random): once more. The
+  // fire's attack records carry hit type 3 in every run (the create lines); a hit is then seen, or said to be missing.
+  const spun = (r) => probeLines(r.output, STATUS_SET).some((s) => s.who === 'P2' && s.id === '2');
+  if (!spun(res)) {
+    console.log('      support-add: P2 was not hit by the fire in this run; once more');
+    const again = await supportRun('support-add-2', 'support-add:hotpearl', 'support-add');
+    again.seconds += res.seconds;
+    res = again;
+  }
+  supportCommon('support-add', res, '0x203F', '0x1D', '2', '0', p, '0x3');
+  if (!spun(res)) console.log('      support-add: note: the CPU P2 did not walk into the fire in either run (no status 2 line); the hit type 0x3 of the fire is checked on its attack records');
+  const out = res.output;
+  for (const text of ['[test-entry] p1support support-add:hotpearl = 0x40',
+    '[mods] support 0x40 support-add:hotpearl: code s40, type 0x203F; base vanilla:prl; pack support/s40.pac (from vanilla:prl + hotpearl.pack.toml)',
+    '[mods] support 0x40 support-add:hotpearl: code s40 in support.entry, type 0x203F in support.object_type (base vanilla:prl type 0x201D); pack support/s40.pac',
+    '[mods] oga2.apf:/support/s40.pac from support-add']) {
+    if (!out.includes(text)) p.push(`no "${text}" line`);
+  }
+  // prl.pac's 11 entries retyped, plus the replace.
+  if (!/^\[mods\] support 0x40 support-add:hotpearl: support\/s40\.pac composed \(\d+ bytes, 12 operation\(s\) with the retyped entries\)$/m.test(out)) p.push('no "support/s40.pac composed (..., 12 operation(s) ...)" line');
+  if (!/^\[mods\] bit tables: object_type\.support_actor at 0x[0-9A-F]{8}: 60 vanilla type\(s\), 1 extended support type\(s\)$/m.test(out)) p.push('no "[mods] bit tables: object_type.support_actor ...: 60 vanilla type(s), 1 extended support type(s)" line');
+  if (/^\[mods\] oga2\.apf:\/support\/prl\.pac/m.test(out)) p.push('support/prl.pac was read as a mod file');
+  return [p, res];
+});
+
+gameTest('support-identity: p1support=0x1D (Pearl) called by support:p1, with support-add loaded and without a mod: equal support probe lines (object addresses masked), type 0x201D, P2 gets no status but burning', async () => {
+  const p = [];
+  const bare = await supportRun('support-identity', '0x1D', null);
+  supportCommon('support-identity no mod', bare, '0x201D', '0x1D', null, '2', p, '0x1');
+  const mod = await supportRun('support-identity-mod', '0x1D', 'support-add');
+  supportCommon('support-identity support-add', mod, '0x201D', '0x1D', null, '2', p, '0x1');
+  const burns = [bare, mod].map((r) => probeLines(r.output, STATUS_SET).filter((s) => s.who === 'P2' && s.id === '0').length);
+  if (!/^\[mods\] bit tables: object_type\.support_actor at 0x[0-9A-F]{8}: 60 vanilla type\(s\), 0 extended support type\(s\)$/m.test(bare.output)) p.push('no mod: no "bit tables: ... 60 vanilla type(s), 0 extended" line');
+  const lines = (out) => out.split(/\r?\n/)
+    .filter((l) => /^\[item-probe\] (words|copy|type table)/.test(l) || /^\[item-probe\] (create: type 0x20[0-9A-F]{2} |support: object ).* at 60$/.test(l) ||
+      /^\[status-probe\] fighter: .* at 1$/.test(l))
+    .map((l) => l.replace(/0x[0-9A-F]{7,8}\b/g, 'ADDR').replace(/ at \(-?[0-9.]+, -?[0-9.]+, -?[0-9.]+\)/, ' at (pos)'));
+  const a = lines(bare.output), b = lines(mod.output);
+  const n = Math.max(a.length, b.length);
+  let first = -1;
+  for (let i = 0; i < n && first < 0; i++) if (a[i] !== b[i]) first = i;
+  if (first >= 0) p.push(`probe lines differ at ${first} of ${a.length} / ${b.length}: "${a[first] ?? '-'}" / "${b[first] ?? '-'}"`);
+  // The update counts: hit stops of the CPU's fight pause the stage objects, so a frame or two apart.
+  const c1 = supportCalls(bare.output, '0x201D').find((c) => c.at === 120)?.calls ?? 0, c2 = supportCalls(mod.output, '0x201D').find((c) => c.at === 120)?.calls ?? 0;
+  if (Math.abs(c1 - c2) > 5) p.push(`Support::Update calls at 120: ${c1} without a mod, ${c2} with support-add (within 5 expected)`);
+  console.log(`      support-identity: P2 burned ${burns[0]} / ${burns[1]} time(s); updates at 120 ${c1} / ${c2}`);
+  console.log(`      support-identity: ${a.length} probe lines without a mod, ${b.length} with support-add; ${first < 0 ? 'equal' : `first difference at ${first}`}`);
+  return [p, { ...bare, seconds: bare.seconds + mod.seconds }];
 });
 
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----

@@ -821,6 +821,84 @@ Goal: a support with its own id, type and `.spd` is called in a Versus battle an
   - `chara-base`, `chara-files` (supports of fighters), `stage-base`.
 - Fast tier with translate; game cases `support-add`, `support-identity`, `chara-base`, `chara-files`, `stage-base`.
 
+As built (2027-01-02, branch `mod-p9-s9`; `runtime/{include,src}/mods/support_content.*` (new), `runtime/tests/support_tests.cpp`
+(`opga_support_tests`, new), the translator's `TablesWords` / `TablesRewrites` / `TablesLayout`, `tables::Words::bitTables`,
+`ApfStageFile::supportType` in `mods/archive_compose.*`, `hle/storage/dvd.cpp`, `mods/boot.*`, `mods/test_forces.*`,
+`mods/test_entry.cpp`, `mods/item_probe.cpp` and its `sites.toml` row, fixture `runtime/tests/mods/support-add`, the game
+cases `support-add` and `support-identity` of `tools/mods-check.mjs`):
+
+- **Content.** `content/supports/<name>/support.toml` `[support]` `base` (required; `vanilla:kjg` is refused: its second
+  body's type is the constant 0x2001 at 80125C20; a support without a base is refused too), `code` (report only),
+  `files` = a whole pack, or `{ from = "vanilla:<code>" | "<pack>", edits = "<file>.pack.toml" }`; without `files` a plain
+  copy of the base's pack. A bad `files` is an error and leaves the plain copy. `registry.cpp` no longer warns on `code`
+  / `files` of a support, and a fighter's `supports` (phase 6 I13) may name an extended support (the message is now
+  "is no entry of the support registry").
+- **Object type and code.** The type is a function of the id, **0x203F + (id - 0x40)** (`supports::ObjectType`; no
+  ids.toml row: the support ids are stable there, so the types are), the canonical code `s<id>` ("s40"). `WriteRows`
+  (after FillCopies, whose searched record for the id is the base's {id, type}) writes the code into the support.entry
+  row (+0, four bytes) and the type into word 1 of the support.object_type record; `ConfirmFiles` (DVDInit) writes the
+  base's code and type back when the pack was not composed, so the support then plays as its base with the base's pack.
+  The .spd keeps its base's header +0x02 (0x1D for Pearl): GetResourceId, GetModelIndex, GetMotionIndex and
+  SpawnActionObject see the base.
+- **The pack.** `supports::ArchiveFiles` gives the composition `support/s40.pac` (an `ApfStageFile` with `supportType`
+  0x203F) in the mod's layer after its fighter and costume files; `archive_compose.cpp` applies the edits and then
+  rewrites key word 3 of every file node whose key 3 is a vanilla support type 0x2000-0x203B (a whole pack is rebuilt for
+  it; a pack with no such entry is refused). `support/prl.pac`'s 11 entries all carry 0x201D, so the derived pack has 12
+  operations (the replace and the 11 retypes).
+- **support_actor (TQ2).** The eight R10e trees are rewritten (check-tables: 180 quirk rows rewritten, 13 kept, was 172 /
+  21): a `tree` row of key `object_type` gets a **bit table** (`TablesWords.BitTables`, 0x2000 bytes after the mask
+  tables, bit id & 7 of byte id >> 3; `kOpgaBitTables` in the generated layout, `tables::Words::bitTables`), and
+  `TableCodePlan.PlanBitTree` proves the span: compares of r3, branches, the getter's second call (the `bl` right before
+  the span, `GetObjType` 800C9260) and its one-instruction argument (`mr r3,rX`); the exits of the vanilla ids and of
+  the ids around them (0x1F00-0x213B) through `GuestProofs.Run` with the getter reload; the CR fields dead at both exits.
+  Both compares of a block read `s = bit ? 0x2000 : 0x1F00` (ids from 0x10000 as they are). The table lies at
+  0x818F45A0 (the words 0x818EECC0-0x818F65A0, +0x78E0). `supports::FillActorFlags` writes it after WriteWords, with or
+  without mods: tables.toml's 60 vanilla types and `ObjectType` of every support entry (`[mods] bit tables:
+  object_type.support_actor at 0x818F45A0: 60 vanilla type(s), 1 extended support type(s)`).
+- **Test entry.** `p1support=` / `p2support=` take string ids of the support registry; `support:p<n>` lives in
+  `mods/test_forces.cpp` with the other phase 9 actions (not in `test_entry.cpp`). RQ9a (Ghidra, read from code): the
+  Den Den Mushi's case 0x1023 of `ApplyItemEffect` calls `PlayVoice` 80097834, then, when fighter +0x6450 is 0,
+  `SpawnSupportActor`(fighter, 0) (8003C37C) and `UpdateSupportCameraMode`(fighter) (8003C384), else
+  `Support::RecallAll` 80119A34 (code: 8003C35C-8003C384); `SpawnSupportActor` 80041A3C(fighter, manual) calls `Support::Spawn`(fighter +0x14 the
+  support id, +8 the player, fighter +0x280, its position, an offset through the matrix +0x3A0, its rotation) and keeps
+  the result at +0x6450, a **handle, not the StageObj** (the object of the run was created separately, type 0x203F).
+  The force makes the two calls (no voice, no sound) and is skipped while +0x6450 is set.
+- **Probe.** The item probe wraps `Support::Update` **8011DA6C** (the function entry; entities/support-data's 8011DAD4 is
+  its class dispatch inside it): `support: object ... type 0x203F first update (spd ... id 0x1D) at 60` and `support
+  updates at <frame>: 0x203F <calls>`. The create line of an object whose hit row is an allocated hit type with attack
+  records (`Support::SpawnActionObject` 8011BDAC: `StageObjHitType::Create`, `SetExtraData`(info, spd +0x196C + attack
+  index x 0x50, 1) 800F5B78 (+0x18 records, +0x14 count, word 1 |= 0x1000), `StageObjDesc::SetField88`, then
+  `StageObj::Create`) names the first record's hit type, so the case checks the .spd's hit type on every object the
+  support throws, hit or not.
+- **Seen in the runs** (versus:p1=0,p2=0,p2cpu=1,stage=0xA, P1 at x 3, P2 at x -3): hotpearl's object type 0x203F
+  category 6 is created at fight frame 60 and `Support::Update` runs once a frame (61 calls by 120, 241 by 300, 541 by
+  600), so the rewritten blocks take it as a support; Pearl stands at x 2 and throws bursts of six objects of type 0x1108
+  (category 7, `vanilla:hazard_1108`) two frames apart every about 126 frames (303-313, 430-440, 556-566 ...), whose hit
+  rows are allocated hit types, not rows of `item.hit_types`, each with one attack record of hotpearl.spd: hit type
+  **0x3** (30 objects in the last run, the first at 251); when the CPU P2 walks into them P2 gets status 2 for 300 frames
+  (spin) and never status 0; with `p1support=0x1D` (Pearl, type 0x201D) the objects carry hit type 0x1 and P2 burns
+  (status 0, 300 frames) with or without `support-add`. The file log names `[mods] oga2.apf:/support/s40.pac from support-add`; the composed pack is 98,071
+  bytes (prl.pac 90,199 plus the stored .spd). Not deterministic between runs: the CPU's moves, Pearl's random
+  transitions (condition 2), the order of the two item drops at frame 1, a Den Den Mushi from a box calling its
+  toucher's support, the CPU P2 calling its own support (0x12, type 0x2012); an update count can be one frame apart
+  (a hit stop); in 3 of 7 support-add runs the CPU P2 did not reach the fire within 1800 frames. So the cases check the
+  hit type on the attack records of every object the called support throws (the records inside its copy's +0x196C
+  list), require P2's statuses to be only 2 (hotpearl) or only 0 (Pearl), and `support-add` runs once more when P2 was not
+  hit (a miss after that is a note, not a failure); `support-identity` compares the support lines (the create line and
+  first update at 60, the anchor's words and copies, the fighter lines at 1) exactly and the update counts at 120 within
+  5.
+- **For later.** The widened `CommandList DrawRow` bound 80162A58 (0x36 -> 0x41) lets the chart ask for icon 0x40 +
+  0x86 = 0xC6, which `cmpwi 0xBD` at 80162A3C turns into 0xBC (step 16's `support.icon`). P223: the select names at group 5
+  index 0x85 + id reach the chara pages' faces 0xD5-0xF4 from id 0x50; step 9 hands out 0x40 first, so a mod's first 16
+  supports stay below it. Step 16 decides the rest.
+- **Checks** (this worktree, `programs/Recomp-p5`): translate 7.8 s / 7.6 s (the wrap and the rewritten trees; again
+  after a tables.toml comment), build 95 s (first) / 12-18 s, check-tables 482/482 (1.0 s), check-sites 382/382 (0.9 s),
+  m1 gate FINISHED (0.9 s), ctest `^opga_` 52/52 (4.5 s, `opga_support_tests` new), `dotnet test` 922/922 (4.7 s),
+  `mods-check` headless 49/49 (9.1 s); game cases `support-add` (57.5 s, one run: P2 spun at 941), `support-identity`
+  (113 s, two runs), `chara-base` (72.7 s), `chara-files` (54.2 s), `stage-base` (77.5 s; these three on the build
+  before the item probe's last two lines, which only an armed item probe prints). Not run (speed rule): the phase tier,
+  guard, `table-registry`, `force-item` (its create lines gained the attacks text only for allocated hit types).
+
 ### Step 10: status behaviour: speed, input, contact, environment, cleanse, AI
 
 Goal: the behaviour fields of 12.8 item 3 that are not the tick.

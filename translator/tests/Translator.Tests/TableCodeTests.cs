@@ -143,12 +143,13 @@ public sealed class TableCodeTests
         Assert.Equal([0x81800000u, 0x81800004u], words.Bounds.Select(static word => word.Address));
         Assert.Contains(words.Kept, static row => row.Kind == "bound" && row.At == 0x80003004 && row.Reason.StartsWith("fixed", StringComparison.Ordinal));
         Assert.Contains(words.Kept, static row => row.Kind == "bound" && row.At == 0x80003008 && row.Reason.StartsWith("split:", StringComparison.Ordinal));
-        // The paired test, the encoding and the object types are kept; eq, split, range and mask are rewritten.
+        // The paired test and the encoding are kept; eq, the object_type tree (phase 9 step 9: a bit table), split, range and
+        // mask are rewritten.
         Assert.Contains(words.Kept, static row => row.At == 0x80003014 && row.Reason.StartsWith("a paired test", StringComparison.Ordinal));
         Assert.Contains(words.Kept, static row => row.At == 0x80003018 && row.Reason.StartsWith("a paired test", StringComparison.Ordinal));
         Assert.Contains(words.Kept, static row => row.At == 0x8000301C && row.Reason.StartsWith("encoding", StringComparison.Ordinal));
-        Assert.Contains(words.Kept, static row => row.At == 0x80003020 && row.Reason.StartsWith("ids above 0xFF", StringComparison.Ordinal));
-        Assert.Equal(4, words.RewrittenQuirks.Count);
+        Assert.DoesNotContain(words.Kept, static row => row.At == 0x80003020);
+        Assert.Equal(5, words.RewrittenQuirks.Count);
         // One flag table (guard_special), one split table for the two rows at one compare, one mask table.
         Assert.Equal(["guard_special"], words.FlagTables.Select(static table => table.Field));
         Assert.Equal(0x81800020u, words.FlagTables[0].Address);
@@ -157,8 +158,11 @@ public sealed class TableCodeTests
         Assert.NotNull(words.SplitTables[0].Range);
         Assert.Equal(0x81800120u, words.SplitTables[0].Address);
         Assert.Equal(0x81800220u, words.MaskTables[0].Address);
-        Assert.Equal(0x81800620u, words.End);
-        Assert.Equal(0x620u, layout.Size);
+        // Phase 9 step 9: the object_type bit table (0x2000 bytes) after the mask tables.
+        Assert.Equal(["support_actor"], words.BitTables.Select(static table => table.Field));
+        Assert.Equal(0x81800620u, words.BitTables[0].Address);
+        Assert.Equal(0x81802620u, words.End);
+        Assert.Equal(0x2620u, layout.Size);
     }
 
     // --- bounds --------------------------------------------------------------
@@ -324,6 +328,45 @@ public sealed class TableCodeTests
         var read = Manifest(Quirk(live, "stage", "as:0x0-0x1|as:0x5", "tree", $"vanilla_id = [0, 1, 5]\nspan = [0x{live:X8}, 0x{live + 32:X8}]"));
         var liveError = Assert.Throws<InvalidDataException>(() => Relocate(read, code));
         Assert.Contains($"cr0 of the span is read at 0x{live + 48:X8}", liveError.Message, StringComparison.Ordinal);
+    }
+
+    private static uint Bl(uint from, uint to) => B(from, to) | 1u;
+
+    /// <summary>
+    /// Phase 9 step 9: the support_actor block of Support::UpdateAction 80122BA4 on a small range (types 0x2000-0x2001): the
+    /// getter, then cmpwi r3,0x2000 / blt D, mr r3,r30, bl getter, cmpwi r3,0x2001 / ble T, D: li r29,1, T: blr.
+    /// </summary>
+    [Fact]
+    public void AnObjectTypeTreeReadsItsBitTableAndMayCallItsGetterAgain()
+    {
+        var program = new Guest();
+        var getter = program.Function(W(Lwz(3, 3, 8)), W(Blr()));
+        var block = program.Function(
+            W(Or(3, 30, 30)),                               // +0  mr r3,r30
+            at => Bl(at, getter),                           // +4  bl getter
+            W(Cmpwi(0, 3, 0x2000)),                         // +8  span start
+            at => Blt(0, at, at + 24),                      // +12 -> D (+36)
+            W(Or(3, 30, 30)),                               // +16
+            at => Bl(at, getter),                           // +20
+            W(Cmpwi(0, 3, 0x2001)),                         // +24
+            at => Bc(4, 1, at, at + 12),                    // +28 ble -> T (+40)
+            at => B(at, at + 4),                            // +32 -> D
+            W(Li(29, 1)),                                   // +36 D
+            W(Blr()));                                      // +40 T
+        var code = program.Build();
+        var manifest = Manifest(Quirk(block + 8, "object_type", "support_actor", "tree", $"vanilla_id = [0x2000, 0x2001]\nspan = [0x{block + 8:X8}, 0x{block + 36:X8}]"));
+        var relocation = Relocate(manifest, code);
+        var words = relocation.Layout.Words;
+        Assert.Empty(words.FlagTables);
+        Assert.Equal(["support_actor"], words.BitTables.Select(static table => table.Field));
+        Assert.Equal(2, relocation.CodeRewriteCount(TableCodeForm.QuirkCompare));
+        var rewrite = relocation.Plan!.Rewrites.First();
+        Assert.Equal(TableSyntheticKind.BitTree, rewrite.Synthetic!.Kind);
+        Assert.Equal(0x2000u, rewrite.Synthetic.Flags[0].Rep);
+        Assert.True(rewrite.Synthetic.DefaultRep < 0x2000u);
+        var cxx = Cxx(code, block, relocation);
+        Assert.Contains($"+ {Signed(words.BitTables[0].Address)})", cxx);
+        Assert.Contains("// tables: tree object_type.support_actor", cxx);
     }
 
     [Fact]

@@ -55,6 +55,9 @@ constexpr uint32_t kSetStatusForDuration = 0x8009276C, kSetStatusDefaultDuration
 constexpr uint32_t kDescClear = 0x8010F318, kDescSetType = 0x8010F148, kDescSetPosition = 0x8010EE34;
 constexpr uint32_t kDescRotation = 0x8010ED34, kObjCreate = 0x800D1F70;
 constexpr uint32_t kPickUpItem = 0x8002EEA8, kReleaseHeldItem = 0x8002E2DC;
+// Phase 9 step 9: the Den Den Mushi's call (ApplyItemEffect case 0x1023, 8003C35C-8003C384).
+constexpr uint32_t kSpawnSupportActor = 0x80041A3C, kUpdateSupportCameraMode = 0x800419D8;
+constexpr uint32_t kFighterSupportId = 0x14, kFighterSupportObject = 0x6450;
 constexpr uint32_t kDescSize = 0x588;
 constexpr uint32_t kHeld = 0x10D4;
 constexpr uint32_t kStatusLast = 0x12;      // the last CharaStatus slot (Set accepts 0x13: the order bytes at +0x104)
@@ -64,7 +67,7 @@ constexpr uint32_t kRecordSize = 0xD0, kRecordFlags = 0x14;
 // StageObjType::CloneToList's tables, in its search order: base and count words.
 constexpr uint32_t kTypeTables[3][2] = {{0x803F8728, 0x803F872C}, {0x803F8720, 0x803F8724}, {0x803F8718, 0x803F871C}};
 
-enum class Kind { Status, Hit, ItemEffect, Item, Pickup, Release };
+enum class Kind { Status, Hit, ItemEffect, Item, Pickup, Release, Support };
 
 struct Action {
     Kind kind = Kind::Status;
@@ -332,6 +335,31 @@ void Act(const CpuContext& cpu, Action& a, uint32_t fighter, uint32_t cp, const 
              Hex(Memory::Read32(fighter + kHeld)));
         break;
     }
+    case Kind::Support: {
+        // Phase 9 step 9 (RQ9a): as the Den Den Mushi calls it, without its voice (PlayVoice 80097834) and its sound: a
+        // support already out (fighter +0x6450) is not called again (the item recalls it, Support::RecallAll 80119A34).
+        const uint32_t out = Memory::Read32(fighter + kFighterSupportObject);
+        const uint32_t id = Memory::Read32(fighter + kFighterSupportId);
+        if (out != 0) {
+            Line(head + ": support " + Hex(id) + " is out (object " + Hex(out) + "); skipped");
+            break;
+        }
+        OpgaGuest::Call(cpu, kSpawnSupportActor, {fighter, 0});
+        OpgaGuest::Call(cpu, kUpdateSupportCameraMode, {fighter});
+        // Fighter +0x6450 is the support's handle (Support::Spawn's result), not its StageObj: the item probe's create
+        // and support lines name the object and its type.
+        std::string where;
+        for (uint32_t p = 0; p < 2; ++p) {
+            const uint32_t f = Memory::Read32(kFighters + 4u * p);
+            const uint32_t body = f != 0 ? Memory::Read32(f + 0x200) : 0;
+            if (body == 0 || !Memory::Contains(body + 0x178, 12)) continue;
+            where += "; P" + std::to_string(p + 1) + " at (" + FloatText(ReadFloat(body + 0x178)) + ", " +
+                     FloatText(ReadFloat(body + 0x17C)) + ", " + FloatText(ReadFloat(body + 0x180)) + ")";
+        }
+        Line(head + ": SpawnSupportActor(" + Hex(fighter) + ", 0): support " + Hex(id) + " handle " +
+             Hex(Memory::Read32(fighter + kFighterSupportObject)) + where);
+        break;
+    }
     case Kind::Release: {
         const uint32_t mode = static_cast<uint32_t>(static_cast<int32_t>(a.number));
         const uint32_t held = Memory::Read32(fighter + kHeld);
@@ -359,6 +387,7 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
     else if (name == "item") a.kind = Kind::Item;
     else if (name == "pickup") a.kind = Kind::Pickup;
     else if (name == "release") a.kind = Kind::Release;
+    else if (name == "support") a.kind = Kind::Support;  // phase 9 step 9
     else return false;
     a.text = action;
     a.condition = condition;
@@ -374,7 +403,7 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
     size_t p = 1;
     while (p < t.size() && !IsPlayer(t[p])) ++p;
     std::string rest;
-    if (a.kind == Kind::Pickup || a.kind == Kind::Release) {
+    if (a.kind == Kind::Pickup || a.kind == Kind::Release || a.kind == Kind::Support) {
         if (p != 1 || p >= t.size()) return refuse("expected " + name + ":p<n>" + (a.kind == Kind::Release ? ":<mode>" : ""));
     } else {
         for (size_t i = 1; i < p; ++i) a.id += (i > 1 ? ":" : "") + t[i];
@@ -386,7 +415,7 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
         for (size_t i = p + 1; i < t.size(); ++i) rest += (i > p + 1 ? ":" : "") + t[i];
     }
     if (!rest.empty()) {
-        if (a.kind == Kind::Hit || a.kind == Kind::Pickup) return refuse("unexpected '" + rest + "'");
+        if (a.kind == Kind::Hit || a.kind == Kind::Pickup || a.kind == Kind::Support) return refuse("unexpected '" + rest + "'");
         char* stop = nullptr;
         a.number = a.kind == Kind::Item ? std::strtod(rest.c_str(), &stop) : static_cast<double>(std::strtol(rest.c_str(), &stop, 0));
         if (stop == nullptr || *stop != '\0') return refuse("'" + rest + "' is no number");
@@ -413,7 +442,7 @@ void Tick(const CpuContext& cpu, const Clock& clock) {
         if (!fighter || (Memory::Read32(fighter + 0x38) & 5u) != 5u) continue;
         const uint32_t cp = Memory::Read32(fighter + 0x1E8);
         if (!cp || !Memory::Contains(cp, 0x138)) continue;
-        if (a.kind != Kind::Pickup && a.kind != Kind::Release && !a.resolved) {
+        if (a.kind != Kind::Pickup && a.kind != Kind::Release && a.kind != Kind::Support && !a.resolved) {
             a.resolved = Resolve(a);
             if (!a.resolved) {
                 a.dead = true;
