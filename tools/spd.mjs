@@ -192,8 +192,12 @@ export function parse(d) {
   assert(Buffer.isBuffer(d) && d.length >= 0x1974, `a .spd is at least 0x1974 bytes, not ${d?.length}`);
   const s = { ...rd(d, 0, HEAD), ...rd(d, 0, TAIL) };
   const [nn, t1, t2, ef, cu, at, la] = [0, 1, 2, 3, 4, 5, 6].map((i) => d.readUInt32BE(0x1958 + 4 * i));
-  assert(t1 === 0x1974 && t2 === t1 + 4 * nn && ef === t2 + 0x20 * nn && cu === ef + 0x2E0 && at === cu + 0x180, 'layout');
-  assert(la >= at && la <= d.length, 'layout');
+  assert(t1 === 0x1974 && t2 === t1 + 4 * nn && ef === t2 + 0x20 * nn && cu === ef + 0x2E0 && at === cu + 0x180,
+    `the offset table at 0x1958 does not match the layout (${nn} nodes: node table ${hex(t1)}, names ${hex(t2)}, effects ${hex(ef)}, ` +
+    `cues ${hex(cu)}, attacks ${hex(at)}); not a .spd, or a damaged one`);
+  assert(la >= at, `the launch entries start at ${hex(la)}, before the attack records at ${hex(at)}; a damaged .spd`);
+  assert(la <= d.length && at <= d.length, `the file is ${d.length} bytes (${hex(d.length)}) but its attack records start at ${hex(at)} and its ` +
+    `launch entries at ${hex(la)}: the .spd is truncated`);
   assert(d.subarray(t1, t2).every((x) => x === 0), 'node pointer table not 0');
   s.nodes = [];
   for (let i = 0; i < nn; i++) s.nodes.push(cname(d, t2 + 0x20 * i));
@@ -1043,9 +1047,18 @@ export function selftest(apf = DEFAULT_APF, log = console.log, keep = null) {
   for (const [what, text, why] of refused) {
     try { fromToml(text, opts); p.push(`${what} is not refused`); } catch (e) { if (!why.test(e.message)) p.push(`${what}: refused as "${e.message}"`); }
   }
+  // Damaged .spd files: every cut of the base and a broken offset table are refused with a message that says so.
+  const cuts = [0, 100, 0x1974 - 1, 0x1974 + 0x10, Math.floor((0x1974 + base.length) / 2), base.length - 0x40, base.length - 1];
+  for (const n of cuts) {
+    try { parse(Buffer.from(base.subarray(0, n))); p.push(`a .spd cut at ${n} bytes is not refused`); }
+    catch (e) { if (!/at least 0x1974|truncated|run past the file/.test(e.message)) p.push(`a .spd cut at ${n} bytes: refused as "${e.message}"`); }
+  }
+  { const bad = Buffer.from(base); bad.writeUInt32BE(0x1975, 0x1958 + 4);
+    try { parse(bad); p.push('a broken offset table is not refused'); }
+    catch (e) { if (!/offset table at 0x1958 does not match/.test(e.message)) p.push(`a broken offset table: refused as "${e.message}"`); } }
   if (keep) keep.push(...structural);
   log(`spd --selftest: ${bases.map(([l]) => l).join(', ')}; ${edits} field edits in the from form, ${full} through the whole TOML form, ` +
-    `added attack / state / launch entry / node and 37-character name, ${refused.length} refusals${p.length ? `, ${p.length} problem(s)` : ', all pass'}`);
+    `added attack / state / launch entry / node and 37-character name, ${refused.length} refusals, ${cuts.length} truncated files and a broken offset table${p.length ? `, ${p.length} problem(s)` : ', all pass'}`);
   return p;
 }
 

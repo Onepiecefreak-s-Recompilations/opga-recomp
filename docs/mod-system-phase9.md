@@ -526,6 +526,8 @@ As built (2027-01-01, branch `mod-p9-s3`):
   check-tables 1.1 s, check-sites 0.9 s (377 / 377), `ctest -R '^opga_'` 4.6 s (51 / 51), `mods-check` headless 9.0 s
   (48 / 48), m1 gate 0.9 s (FINISHED).
 
+- Damaged files (P202 verifier): a `.spd` cut between 0x1974 bytes and its launch block is refused with "the file is N bytes ... the .spd is truncated", and an offset table at 0x1958 that does not match the layout with its own message; the selftest cuts the base at seven lengths and breaks the offset table once.
+
 ### Step 4: the status side block and extended hit types
 
 Goal: an extended status is set, ticks, ends and blocks like a vanilla one, from a force and from an extended hit
