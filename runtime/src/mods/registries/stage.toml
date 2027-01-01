@@ -3,6 +3,11 @@
 # checked against the code table of main.dol at 0x802EF790 (9 bytes per id, getter 80073710) by opga_registry_tests.
 # Ids 0-0x13 are the selectable stages, 0x14-0x21 the special-game stages, 0x22-0x29 debug codes. Mods add stages with
 # the extended ids 0x40-0x7F (design 8.2).
+#
+# Fields: the quirk flags of projects/opga/tables.toml (the translator derives them and their vanilla ids; this file
+# lists none). Most are "as:<id>" (plays as vanilla <id>: the stage modules' own-id tests). Phase 5 step 1 adds
+# face_hit (Stage::Update 80062BF8: HitStage::SetFaceHitCallback(1) for 8-0xA, 0xC, 0xD, 0x10, 0x11) and the rows of the
+# RQ1 census; an added stage copies its base's fields, a content file may set face_hit in [flags].
 
 [registry]
 kind = "stage"

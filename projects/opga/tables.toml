@@ -4523,3 +4523,354 @@ entry = 0x801EF074
 proto = "void TreasureCharMenu::SetCharaAvailable(Task* menu, u32 slot, s32 flag)"
 kind = "internal"
 no_mod = "base body; with extended ids the handler sets the side-block slot and rebuilds the wheel list over vanilla and extended slots"
+
+# ================================================================ stages: StageMan +4 tests read through this (RQ1, phase 5 step 1, 2027-01-01)
+#
+# Source: docs/mod-system-phase5.md step 1 RQ1; main.dol read-only with the R5k decoder (programs/ModResearch/r5k/ppc.py):
+# every lwz rX,4(rY) in the Stage module (8005A92C-80066664) and in every function named Stage* / HitStage*, where
+# rY is the function's this, a copy of it, *(0x803F85B0) (r13-0x77F0) or the result of Stage::GetInstance 80064758,
+# followed in the straight line to a cmpwi / cmplwi / subfic with an immediate 0-0x29; then the same for battle
+# parameter +0x10 through a non-global register (BattleParam::GetSupportAttackScale 80059F44 reads +0x10 of a player
+# block, not the stage: no hit). Each base register was traced to StageMan (task +0x14 in Stage::Update 80062AEC and
+# Stage::DrawObjectShadows 80060250; r3 of a hook slot function; Stage::GetInstance in the Drum and Sky Islands
+# helpers). The stage modules test their own ids in their slot functions (the a / b pair of one stage shares a module),
+# so an extended stage whose base is one of them needs these rows to run its base's branch. Vault:
+# wiki/references/character-ids.md "Stage-id tests read through StageMan", wiki/entities/function-map.md "Stage hook table".
+#
+# Kept as code (no row):
+# - 80062F8C, 800633C0 (Stage::Update states 9 and 0xB) and 800602CC (Stage::DrawObjectShadows): cmpwi 0x27, db5 only;
+#   db0-db7 have no hook record and are no base (phase 5 H1).
+# - 80127664 (SurfaceFx::PlaySurfaceEvent 80127458, StageMan from Stage::GetInstance 8012765C): cmpwi 0x17 / bge sets
+#   the id to 0 (li r21,0 80127670) for every id from 0x17, then a tree 80127678-801276C4 picks the surface event
+#   (1 for 0-5 and 0x13). The li between the two compares is no tree span, and a row over the first compare would
+#   need every id 0x17-0xFF in its vanilla set, so an extended stage takes fsm_a's answer (1); a base 6-0x12 answers 0.
+# - 800B6054 / 800B605C (StageArp::OnCollisionHit 800B6034, slot 11 of arp_a / arp_b, 0x8032A250 / 0x8032A29C):
+#   cmpwi 6 / bge, cmpwi 4 / bge on +4 of the fifth argument r7, which no caller in HitSphere::QueryRecursive 80131478
+#   sets (the slot arguments are RQ4 of phase 5 step 3); left as code until r7 is known.
+# - Not stage ids: +4 of StageObj* objects, of hit records (StageObj*::OnHit, StageObjHit 0x17 tests), of stage works
+#   (StageArp::Update 800B6580, StageRac::BuildCourse 801E4C0C with r3 = StageMan +0x838), of stack copies
+#   (StageBrt::Load 800663E8, StageFsm::Load 80066A34), of spawner entries (Stage::UpdateEnemySpawner) and of HitStage.
+
+[[quirk]]
+at = 0x80062BD8                     # Stage::Update 80062ABC state 3: lwz r0,4(r31) 80062BD4 (r31 = task +0x14 = StageMan), bne: HitStage::SetSetupTable 80131BE0(1) for arp_b, else (0)
+key = "stage"
+flag = "as:0x5"
+vanilla_id = 0x5
+test = "eq"
+
+[[quirk]]
+at = 0x8006631C                     # StageBrt::Init 80066270: lwz r0,4(r24) 80066318 (r24 = r3 = StageMan), bne 80066358: the brt_b block
+key = "stage"
+flag = "as:0x3"
+vanilla_id = 0x3
+test = "eq"
+
+[[quirk]]
+at = 0x80066474                     # StageBrt::Load 8006636C: lwz r0,4(r30) 80066470 (r30 = r3), bne 800664A0: Stage::AddStripEffect 8005A9AC only for brt_b
+key = "stage"
+flag = "as:0x3"
+vanilla_id = 0x3
+test = "eq"
+
+[[quirk]]
+at = 0x800669C0                     # StageFsm::Load 80066980: lwz r0,4(r27) 800669BC (r27 = r3), bne 800669EC: the fsm_b block (AddStripEffect 800669E4)
+key = "stage"
+flag = "as:0x1"
+vanilla_id = 0x1
+test = "eq"
+
+[[quirk]]
+at = 0x800B5770                     # StageArb::Init 800B5738: lwz r0,4(r31) 800B576C (r31 = r3), bne 800B57AC: the arb_a block (800ECE78(0x30A))
+key = "stage"
+flag = "as:0xA"
+vanilla_id = 0xA
+test = "eq"
+
+[[quirk]]
+at = 0x800B9E04                     # StageDrm::UpdateSnowField 800B9DC4: StageMan from Stage::GetInstance 80064758 (800B9DE8), beq 800B9E10 / b 800B9E24
+key = "stage"
+flag = "as:0x8"
+vanilla_id = 0x8
+test = "eq"
+
+[[quirk]]
+at = 0x800BB800                     # StageDrm::Load 800BB7A4: lwz r0,4(r30) 800BB7FC (r30 = r3), beq 800BB80C / b 800BB934: the drm_a block
+key = "stage"
+flag = "as:0x8"
+vanilla_id = 0x8
+test = "eq"
+
+[[quirk]]
+at = 0x800BB9A4                     # StageDrm::Load: lwz r0,4(r30) 800BB9A0, bne 800BBA04: the drm_b block
+key = "stage"
+flag = "as:0x9"
+vanilla_id = 0x9
+test = "eq"
+
+[[quirk]]
+at = 0x800C11D4                     # StageMrj::RebuildPillars 800C1050 (from StageMrj::HandleEvent 800C12EC with r3 = StageMan): lwz r0,4(r27) 800C11D0, bne 800C11FC
+key = "stage"
+flag = "as:0xD"
+vanilla_id = 0xD
+test = "eq"
+
+[[quirk]]
+at = 0x800C135C                     # StageMrj::Load 800C1308: lwz r0,4(r30) 800C1358 (r30 = r3), bne 800C1384: the mrj_b block
+key = "stage"
+flag = "as:0xD"
+vanilla_id = 0xD
+test = "eq"
+
+[[quirk]]
+at = 0x80127F9C                     # StageSfx::SetStageModelVisible 80127F78: StageMan from Stage::GetInstance (80127F94), beq 80127FA8 / b 80127FC8
+key = "stage"
+flag = "as:0x13"
+vanilla_id = 0x13
+test = "eq"
+
+[[quirk]]
+at = 0x80128414                     # StageSfx::HandleEvent 801283D4: lwz r0,4(r3) 80128410, beq 80128420 / b 80128440
+key = "stage"
+flag = "as:0x12"
+vanilla_id = 0x12
+test = "eq"
+
+[[quirk]]
+at = 0x80128430                     # StageSfx::HandleEvent: lwz r0,4(r3) 8012842C, beq 8012843C / b 80128440
+key = "stage"
+flag = "as:0x12"
+vanilla_id = 0x12
+test = "eq"
+
+[[quirk]]
+at = 0x80128580                     # StageSfx::Load 80128548: lwz r0,4(r30) 8012857C (r30 = r3), beq 8012858C / b 80128590
+key = "stage"
+flag = "as:0x12"
+vanilla_id = 0x12
+test = "eq"
+
+[[quirk]]
+at = 0x801E2838                     # StageDet::Init 801E281C: lwz r0,4(r3) 801E2830, bne 801E2874: the sp_det_a block
+key = "stage"
+flag = "as:0x17"
+vanilla_id = 0x17
+test = "eq"
+
+[[quirk]]
+at = 0x801E2BA0                     # StageMry::Load 801E2B70: lwz r0,4(r30) 801E2B9C (r30 = r3), bne 801E2BCC: the sp_mry_a block
+key = "stage"
+flag = "as:0x1D"
+vanilla_id = 0x1D
+test = "eq"
+
+[[quirk]]
+at = 0x801E7168                     # StageTwn::Load 801E7138: lwz r0,4(r30) 801E7164 (r30 = r3), bne 801E7194: the sp_twn_b block
+key = "stage"
+flag = "as:0x1C"
+vanilla_id = 0x1C
+test = "eq"
+
+[[quirk]]
+at = 0x80062BF8                     # Stage::Update state 3: lwz r0,4(r31) 80062BF4, cmpwi 0xE / 0xB / 8 / 0x12 / 0x10; 80062C2C = HitStage::SetFaceHitCallback 80131BD0(1), 80062C38 = (0)
+key = "stage"
+flag = "face_hit"
+vanilla_id = [0x8, 0x9, 0xA, 0xC, 0xD, 0x10, 0x11]
+test = "tree"
+span = [0x80062BF8, 0x80062C28]
+
+[[quirk]]
+at = 0x800B5638                     # StageArb::Update 800B5614: lwz r0,4(r31) 800B5634 (r31 = r3); 0xB -> 800B5698, 0xA -> 800B5650, else 800B56A8
+key = "stage"
+flag = "as:0xB|as:0xA"
+vanilla_id = [0xB, 0xA]
+test = "tree"
+span = [0x800B5638, 0x800B564C]
+
+[[quirk]]
+at = 0x800B9B8C                     # StageDrm::GetSnowDepth 800B9B5C: StageMan from Stage::GetInstance (800B9B70); 8, 9 -> 800B9BA4, else 800B9B9C
+key = "stage"
+flag = "as:0x8|as:0x9"
+vanilla_id = [0x8, 0x9]
+test = "tree"
+span = [0x800B9B8C, 0x800B9B9C]
+
+[[quirk]]
+at = 0x800BA264                     # StageDrm::CreateSnowField 800BA158: StageMan from Stage::GetInstance (800BA25C); 9 -> 800BA284, 8 -> 800BA27C, else 800BA288
+key = "stage"
+flag = "as:0x9|as:0x8"
+vanilla_id = [0x9, 0x8]
+test = "tree"
+span = [0x800BA264, 0x800BA278]
+
+[[quirk]]
+at = 0x800BA420                     # StageDrm::GetSnowSpeedFactor 800BA3EC: StageMan from Stage::GetInstance (800BA408); 8, 9 -> 800BA434, else 800BA520
+key = "stage"
+flag = "as:0x8|as:0x9"
+vanilla_id = [0x8, 0x9]
+test = "tree"
+span = [0x800BA420, 0x800BA430]
+
+[[quirk]]
+at = 0x800BA464                     # StageDrm::GetSnowSpeedFactor: lwz r0,4(r3) 800BA460; 8, 9 -> 800BA47C, else 800BA474
+key = "stage"
+flag = "as:0x8|as:0x9"
+vanilla_id = [0x8, 0x9]
+test = "tree"
+span = [0x800BA464, 0x800BA474]
+
+[[quirk]]
+at = 0x800BAB8C                     # StageDrm::OnObjectHit 800BA998 (slot 11 of drm_a / drm_b): StageMan from Stage::GetInstance (800BAB74); 8, 9 -> 800BABA4, else 800BAB9C
+key = "stage"
+flag = "as:0x8|as:0x9"
+vanilla_id = [0x8, 0x9]
+test = "tree"
+span = [0x800BAB8C, 0x800BAB9C]
+
+[[quirk]]
+at = 0x800BB618                     # StageDrm::Init 800BB5C0: lwz r0,4(r3) 800BB614; 9 -> 800BB638, 8 -> 800BB630, else 800BB63C
+key = "stage"
+flag = "as:0x9|as:0x8"
+vanilla_id = [0x9, 0x8]
+test = "tree"
+span = [0x800BB618, 0x800BB62C]
+
+[[quirk]]
+at = 0x800C0848                     # StageLgt::Update 800C081C: lwz r0,4(r30) 800C0844 (r30 = r3); 7 -> 800C0870, 6 -> 800C0860, else 800C08BC
+key = "stage"
+flag = "as:0x7|as:0x6"
+vanilla_id = [0x7, 0x6]
+test = "tree"
+span = [0x800C0848, 0x800C085C]
+
+[[quirk]]
+at = 0x800C09C0                     # StageLgt::Update: lwz r0,4(r30) 800C09BC; beq 800C09D0 and bge 800C09F0 on one CR field (so a tree): 7 -> 800C09D0, else 800C09F0
+key = "stage"
+flag = "as:0x7"
+vanilla_id = [0x7]
+test = "tree"
+span = [0x800C09C0, 0x800C09CC]
+
+[[quirk]]
+at = 0x800C0A30                     # StageLgt::Exit 800C0A08: lwz r0,4(r3) 800C0A2C; 7 -> 800C0A40, else 800C0A60
+key = "stage"
+flag = "as:0x7"
+vanilla_id = [0x7]
+test = "tree"
+span = [0x800C0A30, 0x800C0A3C]
+
+[[quirk]]
+at = 0x800C0BDC                     # StageLgt::Init 800C0BBC: lwz r0,4(r3) 800C0BD4; 7 -> 800C0C04, 6 -> 800C0BF4, else 800C0C98
+key = "stage"
+flag = "as:0x7|as:0x6"
+vanilla_id = [0x7, 0x6]
+test = "tree"
+span = [0x800C0BDC, 0x800C0BF0]
+
+[[quirk]]
+at = 0x800C1EEC                     # StageMxm::Update 800C1EC8: lwz r0,4(r3) 800C1EE4; 0x11 -> 800C1F10, 0x10 -> 800C1F04, else 800C2004
+key = "stage"
+flag = "as:0x11|as:0x10"
+vanilla_id = [0x11, 0x10]
+test = "tree"
+span = [0x800C1EEC, 0x800C1F00]
+
+[[quirk]]
+at = 0x800C20E4                     # StageMxm::Exit 800C20BC: lwz r0,4(r30) 800C20E0 (r30 = r3); 0x11 -> 800C2110, 0x10 -> 800C20FC, else 800C2120
+key = "stage"
+flag = "as:0x11|as:0x10"
+vanilla_id = [0x11, 0x10]
+test = "tree"
+span = [0x800C20E4, 0x800C20F8]
+
+[[quirk]]
+at = 0x800C2164                     # StageMxm::Init 800C214C: lwz r0,4(r3) 800C215C; 0x11 -> 800C21C8, 0x10 -> 800C217C, else 800C21EC
+key = "stage"
+flag = "as:0x11|as:0x10"
+vanilla_id = [0x11, 0x10]
+test = "tree"
+span = [0x800C2164, 0x800C2178]
+
+[[quirk]]
+at = 0x80128014                     # StageSfx::SegmentHitsStageMesh 80127FE0 (CpuAI ledge tests): StageMan from Stage::GetInstance (80127FFC, r31); 0x12, 0x13 -> 8012802C, else 80128024
+key = "stage"
+flag = "as:0x12|as:0x13"
+vanilla_id = [0x12, 0x13]
+test = "tree"
+span = [0x80128014, 0x80128024]
+
+[[quirk]]
+at = 0x801281A0                     # StageSfx::Update 80128180: lwz r0,4(r3) 80128198; 0x13 -> 801281C0, 0x12 -> 801281B8, else 801282E4
+key = "stage"
+flag = "as:0x13|as:0x12"
+vanilla_id = [0x13, 0x12]
+test = "tree"
+span = [0x801281A0, 0x801281B4]
+
+[[quirk]]
+at = 0x80128320                     # StageSfx::Exit 80128300: lwz r0,4(r3) 80128318; 0x12 -> 80128338, 0x13 and every other id 8012833C
+key = "stage"
+flag = "as:0x12"
+vanilla_id = [0x12]
+test = "tree"
+span = [0x80128320, 0x80128334]
+
+[[quirk]]
+at = 0x80128348                     # StageSfx::Exit: lwz r0,4(r30) 80128344 (r30 = r3); 0x13 -> 8012836C, 0x12 -> 80128360, else 801283AC
+key = "stage"
+flag = "as:0x13|as:0x12"
+vanilla_id = [0x13, 0x12]
+test = "tree"
+span = [0x80128348, 0x8012835C]
+
+[[quirk]]
+at = 0x8012846C                     # StageSfx::Init 80128450: lwz r0,4(r3) 80128464; 0x13 -> 801284A0, 0x12 -> 80128484, else 80128530
+key = "stage"
+flag = "as:0x13|as:0x12"
+vanilla_id = [0x13, 0x12]
+test = "tree"
+span = [0x8012846C, 0x80128480]
+
+[[quirk]]
+at = 0x80129114                     # StageSky::Init 801290F4: lwz r0,4(r3) 8012910C; 0xF -> 80129154, 0xE -> 8012912C, else 8012919C
+key = "stage"
+flag = "as:0xF|as:0xE"
+vanilla_id = [0xF, 0xE]
+test = "tree"
+span = [0x80129114, 0x80129128]
+
+[[quirk]]
+at = 0x80129288                     # StageSky::Load 80129254: lwz r0,4(r30) 80129284 (r30 = r3); 0xE -> 801292A0, 0xF and every other id 801292E8
+key = "stage"
+flag = "as:0xE"
+vanilla_id = [0xE]
+test = "tree"
+span = [0x80129288, 0x8012929C]
+
+# StageObjType::GetSideValue 80124774(type): StageMan from Stage::GetInstance 8012478C, lwz r0,4(r3) 801247A0,
+# cmplwi 0x13 / bgt 801247D0 (ids above 0x13 skip the switch and keep the caller's r31 as the side), else a switch
+# through the 20 words at 0x80347C54 (addi 801247B4): 801247C4 = side 0 for the even ids (the "a" stages), 801247CC =
+# side 1 for the odd ones; the answer is 0x80347C2C[type * 8 + side * 4] (addi 801247D8, keyed by type). StageDrm::Load
+# calls it with type 4 (800BB97C): without these rows an extended stage based on drm_a read a word far outside memory
+# (the caller's r31 as the side). The split lets extended ids into the switch, the relocated table gives them their
+# base's case (the translated switch reads its word from guest memory at run time).
+
+[[table]]
+name = "stage.side_cases"            # the switch words of GetSideValue: 801247C4 (side 0) / 801247CC (side 1) by stage id 0-0x13
+key = "stage"
+address = 0x80347C54
+stride = 4
+rows = 20
+capacity = 256
+writable = false
+sites = [0x801247B4]
+end_sites = []
+data_refs = []
+
+[[quirk]]
+at = 0x801247A4                      # StageObjType::GetSideValue: cmplwi 0x13 / bgt; le = the switch over stage.side_cases
+key = "stage"
+flag = "side_case"
+vanilla_id = 0x13
+test = "split"
+ranges = [[0x00, 0x14], [0x40, -1]]
+branch = "le"

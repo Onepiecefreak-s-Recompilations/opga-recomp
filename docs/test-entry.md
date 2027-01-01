@@ -21,10 +21,15 @@ the game's damage call.
 | `dump` | nothing changes; each Grand Battle result (6-10) logs the settings block: record what the menus write before adding a new entry | none |
 
 Keys of `versus` and `fighter_select`: `p1`, `p2` (character ids), `p1cpu`, `p2cpu` (0 human, 1-4), `p1support`,
-`p2support`, `p1costume`, `p2costume`, `wins` (1-3), `time` (60, 99, 0 none, 10, 30), `stage` (an id; the stage mode becomes
-0, fixed), `stage_mode` (0 fixed, 2 random, 3 random each round), `items`, `gauge`. The defaults are the block the menus
+`p2support`, `p1costume`, `p2costume`, `wins` (1-3), `time` (60, 99, 0 none, 10, 30), `stage` (an id, decimal or `0x..`; the stage
+mode becomes 0, fixed), `stage_mode` (0 fixed, 2 random, 3 random each round), `items`, `gauge`. The defaults are the block the menus
 wrote on the old battle route (recorded with `dump`): Luffy against the CPU's Crocodile (level 1, support 0x12), one win,
 60 s, random stage.
+
+`stage` takes any id the registry knows, the extended ones too: `versus:stage=0x40` plays the first hidden stage of a
+fresh id map. `PrjRoot::PickStage` 80071848 returns the settings block's +0xE4 unchanged for stage mode 0 (no range
+check, no mask: `lwz r3,0x7CC(r4)` 80071860), so the id reaches the battle parameter (+0x10) and StageMan (+4) as it
+is; the registry fills its table rows, hook record and quirk flags from its base (docs/mod-system-phase5.md step 1).
 
 `OPGA_TEST_FORCE=<action>@<condition>[;...]`: `ko:p1` / `ko:p2` calls `CharaParam::ChangeHp` 80092F88(cp, -max HP, 0, 0,
 0) for that fighter, so `battle.damage` sees the hit, `BattleMain::CheckKnockout` 800A2958 ends the round and
@@ -35,6 +40,14 @@ wrote on the old battle route (recorded with `dump`): Luffy against the CPU's Cr
 still count from the first PADRead. Each entry logs `[test-entry] ...` lines a check can wait for; `PAD: script anchor at
 <s> s` marks the anchor.
 
+`OPGA_TEST_STAGE_PROBE=<frames>` (`mods/stage_probe.h`, phase 5 H14) logs `[stage-probe] ...` lines: from the start each
+request of the stage file loader (StageMan +0x14: the id and slot it asked `StageFileLoader::Request` 800C0E3C for, the
+path handed to LibFile and the `stage.files` copy's slot), and once, at the fight anchor + `<frames>` battle ticks with
+the round running (the same anchor as `versus`): battle parameter +0x10, StageMan +4, the 19 words at StageMan +0x1C (the
+hook record), the vanilla records with the same 18 slots, the five `stage.files` slots of the id, the light colour
+(`Battle::GetStageLightColor` 8004BEA8), `StageObjType::GetSideValue` 80124774(4), the words `HitStage::SetSetupTable`
+80131BE0 and `SetFaceHitCallback` 80131BD0 stored (0x80347E58 / 0x80347E60) and the stage quirk flags set for the id.
+
 ## What mods-check uses
 
 | Case | Entry | Before (pad route) | After |
@@ -43,6 +56,7 @@ still count from the first PADRead. Each entry logs `[test-entry] ...` lines a c
 | pause-item, quirk-chart | `versus` and the pause presses from `+2` s, windowed | START at 128 s | about 25-40 s a run |
 | hidden-select | `fighter_select`, captures 4 and 4.6 s after the scene change | Proceed! at 78 s | about 8 s a run |
 | record-crew | `captain_select:reset=1`, `+0.3:A:0.2`, headless | card question, title, RIGHT x5 | about 5 s |
+| stage-base, stage-base-drm | `versus:stage=0x40` / `0xA` / `0x41`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s a run |
 
 The guard cases (`guard-registry`, `guard-battle`) keep the full route on purpose: they look for table reads the map
 missed, and the menus on the way are part of what they read.

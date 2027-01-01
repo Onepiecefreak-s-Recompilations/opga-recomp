@@ -337,6 +337,17 @@
 // took five hits, so battle.ko / battle.end fire as after a lethal hit. Pad presses "+s" count from the moment the
 // scene is up (versus: the round runs). The guard cases keep BATTLE_ROUTE: the menus are part of what they read.
 //
+// Phase 5 step 1 (docs/mod-system-phase5.md H5, H14; in `all` and `game`; fixture stage-base: stage-base:arena 0x40,
+// base vanilla:arb_a, and stage-base:drum 0x41, base vanilla:drm_a), headless on the direct entry versus:stage=<id>
+// with OPGA_TEST_STAGE_PROBE=180 and ko:p2@frames=600:
+//   - stage-base: 0x40 against a run on 0xA (same fixture): StageMan +4 and parameter +0x10 are the id, word 0 of
+//     StageMan +0x1C the id and the 18 slots the 0xA run's (and arb_a's vanilla record), the loader asks for
+//     stage/arb_a_0.pac with the extended id, the stage.files slots, flags (as:0xA, face_hit), side value, light colour
+//     and the HitStage words equal, the round ends by the forced KO;
+//   - stage-base-drm: 0x41 has drm_a's slots and files, face_hit and as:0x8, the face-hit word 1
+//     (SetFaceHitCallback(1)) and GetSideValue(4) = 0xC (drm_a's side; without the split at 801247A4 the game read
+//     far outside memory).
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -3195,6 +3206,81 @@ const guardSummary = (label, res, p) => {
   console.log(`      ${label}: ${misses.length} guard miss(es)${misses.length ? ': ' + misses.slice(0, 12).map((m) => `${m.pc} -> ${m.ea} ${m.table} row ${m.row}${m.fatal ? ' FATAL' : ''}`).join('; ') : ''}`);
   for (const m of misses) p.push(`${label}: guard miss at ${m.pc}: ${m.ea} in ${m.table} row ${m.row} +0x${m.offset}${m.fatal ? ' (writable, fatal)' : ''}`);
 };
+
+// Phase 5 step 1 (docs/mod-system-phase5.md H5, H14; fixture stage-base: registry stages stage-base:arena 0x40, base
+// vanilla:arb_a, and stage-base:drum 0x41, base vanilla:drm_a). Direct entry versus:stage=<id>, OPGA_TEST_STAGE_PROBE
+// (mods/stage_probe.h) at fight frame 180 (about 3 s after the round runs), the round ended by ko:p2@frames=600.
+const STAGE_PROBE_FRAMES = 180;
+function stageProbe(out) {
+  const head = out.match(/^\[stage-probe\] fight frame (\d+): parameter \+0x10 (0x[0-9A-F]+), StageMan \+4 (0x[0-9A-F]+)/m);
+  const hit = out.match(/^\[stage-probe\] hit stage: setup table (0x[0-9A-F]+), face-hit callback (0x[0-9A-F]+)$/m);
+  return {
+    frame: head ? Number(head[1]) : null, param: head?.[2] ?? null, stage: head?.[3] ?? null,
+    record: out.match(/^\[stage-probe\] StageMan \+0x1C record: (.*)$/m)?.[1].split(' ') ?? null,
+    same: out.match(/^\[stage-probe\] slots equal the vanilla record of: (.*)$/m)?.[1].split(' ') ?? null,
+    files: out.match(/^\[stage-probe\] stage\.files 0x[0-9A-F]+: (.*)$/m)?.[1] ?? null,
+    light: out.match(/^\[stage-probe\] light colour: (.*)$/m)?.[1] ?? null,
+    side: out.match(/^\[stage-probe\] side value \(type 4\): (0x[0-9A-F]+)$/m)?.[1] ?? null,
+    setup: hit?.[1] ?? null, faceHit: hit?.[2] ?? null,
+    flags: out.match(/^\[stage-probe\] flags 0x[0-9A-F]+ \(\d+ stage flag tables\): (.*)$/m)?.[1] ?? null,
+    requests: [...out.matchAll(/^\[stage-probe\] loader request: stage (0x[0-9A-F]+) slot (\d+) "([^"]*)"/gm)].map((m) => `${m[1]} ${m[2]} ${m[3]}`),
+  };
+}
+async function stageRun(name, stage) {
+  const { userData } = makeGameRoot(name, 'stage-base', ['stage-base'], { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, ['stage-base']);
+  const env = { OPGA_TEST_ENTER: `versus:stage=${stage}`, OPGA_TEST_FORCE: 'ko:p2@frames=600', OPGA_TEST_STAGE_PROBE: String(STAGE_PROBE_FRAMES),
+    OPGA_TEST_BATTLE_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 120000, extraEnv: env });
+  const probe = stageProbe(res.output);
+  console.log(`      ${name}: stage ${probe.stage ?? '-'} (parameter ${probe.param ?? '-'}) at fight frame ${probe.frame ?? '-'}; slots of ${probe.same?.join(' ') ?? '-'}; ` +
+    `requests ${probe.requests.join(', ') || '-'}; flags ${probe.flags ?? '-'}; setup ${probe.setup ?? '-'} face-hit ${probe.faceHit ?? '-'}; side ${probe.side ?? '-'}; light ${probe.light ?? '-'}; ${res.seconds.toFixed(1)} s`);
+  return { res, probe };
+}
+function stageCommon(label, { res, probe }, id, p) {
+  gameCommon(res, p);
+  if (!res.seen) p.push(`${label}: no battle.end (ko:p2@frames=600)`);
+  if (probe.stage !== id || probe.param !== id) p.push(`${label}: StageMan +4 ${probe.stage} / parameter +0x10 ${probe.param}, not ${id}`);
+  if (probe.frame !== STAGE_PROBE_FRAMES) p.push(`${label}: the probe reported at fight frame ${probe.frame}`);
+  if (!probe.record || probe.record.length !== 19 || probe.record[0] !== id) p.push(`${label}: StageMan +0x1C record ${probe.record?.join(' ') ?? 'missing'} (word 0 not ${id})`);
+  if (!/ko P2 \(frames 600/.test(res.output)) p.push(`${label}: no "[test-entry] force: ko P2 (frames 600" line`);
+}
+
+gameTest('stage-base: versus:stage=0x40 (stage-base:arena, base arb_a) runs arb_a\'s hook record, files and quirk flags, as a run on 0xA does; the round ends by ko:p2@frames=600', async () => {
+  const p = [];
+  const ext = await stageRun('stage-base', '0x40');
+  const base = await stageRun('stage-base-0a', '0xA');
+  stageCommon('0x40', ext, '0x40', p);
+  stageCommon('0xA', base, '0xA', p);
+  if (!registryLine('stage', '0x40', 'stage-base:arena', 'assigned').test(ext.res.output)) p.push('0x40: no "[mods] registry stage 0x40 = stage-base:arena (assigned" line');
+  const a = ext.probe, b = base.probe;
+  if (!a.record || !b.record || a.record.slice(1).join(' ') !== b.record.slice(1).join(' ')) p.push('0x40: StageMan +0x20..+0x64 are not the 18 words of the 0xA run');
+  if (!a.same?.includes('0xA')) p.push(`0x40: the slots equal the vanilla record(s) ${a.same?.join(' ') ?? '-'}, not arb_a's`);
+  if (!a.files || a.files !== b.files || !a.files.startsWith('0 "stage/arb_a_0.pac"') || !a.files.includes('3 "stage/arb_a_9.pac"')) p.push(`0x40: stage.files ${a.files} (0xA: ${b.files})`);
+  if (!a.requests.includes('0x40 0 stage/arb_a_0.pac')) p.push(`0x40: the loader did not ask for stage/arb_a_0.pac with 0x40 (${a.requests.join(', ') || 'no request'})`);
+  if (!b.requests.includes('0xA 0 stage/arb_a_0.pac')) p.push(`0xA: the loader did not ask for stage/arb_a_0.pac (${b.requests.join(', ') || 'no request'})`);
+  if (!a.flags || a.flags !== b.flags || !a.flags.split(' ').includes('as:0xA=1') || !a.flags.split(' ').includes('face_hit=1')) p.push(`0x40: flags ${a.flags} (0xA: ${b.flags}; as:0xA=1 and face_hit=1 expected)`);
+  if (a.side === null || a.side !== b.side) p.push(`0x40: side value ${a.side} (0xA: ${b.side})`);
+  if (a.light === null || a.light !== b.light) p.push(`0x40: light colour ${a.light} (0xA: ${b.light})`);
+  if (a.setup !== b.setup || a.faceHit !== b.faceHit || a.faceHit !== '0x1' || a.setup !== '0x0') p.push(`0x40: setup table ${a.setup} / face-hit ${a.faceHit} (0xA: ${b.setup} / ${b.faceHit}; 0x0 / 0x1 expected)`);
+  return [p, { ...ext.res, seconds: ext.res.seconds + base.res.seconds }];
+});
+
+gameTest('stage-base-drm: versus:stage=0x41 (stage-base:drum, base drm_a) has face_hit 1 and reaches HitStage::SetFaceHitCallback(1), with drm_a\'s record and files', async () => {
+  const p = [];
+  const drm = await stageRun('stage-base-drm', '0x41');
+  stageCommon('0x41', drm, '0x41', p);
+  const a = drm.probe;
+  if (!registryLine('stage', '0x41', 'stage-base:drum', 'assigned').test(drm.res.output)) p.push('0x41: no "[mods] registry stage 0x41 = stage-base:drum (assigned" line');
+  if (!a.same?.includes('0x8')) p.push(`0x41: the slots equal the vanilla record(s) ${a.same?.join(' ') ?? '-'}, not drm_a's`);
+  if (!a.requests.includes('0x41 0 stage/drm_a_0.pac')) p.push(`0x41: the loader did not ask for stage/drm_a_0.pac with 0x41 (${a.requests.join(', ') || 'no request'})`);
+  const flags = a.flags?.split(' ') ?? [];
+  if (!flags.includes('face_hit=1') || !flags.includes('as:0x8=1') || flags.includes('as:0xA=1')) p.push(`0x41: flags ${a.flags} (face_hit=1 and as:0x8=1, no as:0xA)`);
+  // StageObjType::GetSideValue(4): drm_a is side 0 of type 4 (0x80347C2C[8] = 0xC); without the split it read the caller's r31.
+  if (a.side !== '0xC') p.push(`0x41: side value (type 4) ${a.side}, not drm_a's 0xC`);
+  if (a.faceHit !== '0x1') p.push(`0x41: the face-hit callback word is ${a.faceHit}, not 0x1 (SetFaceHitCallback(1) for drm_a's face_hit)`);
+  return [p, drm.res];
+});
 
 gameTest('guard-fresh-save: the guard build boots, reaches the title and writes the quick-start save without a guard miss', async () => {
   const p = [];

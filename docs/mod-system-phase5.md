@@ -238,6 +238,74 @@ the stage code tests of H5 hold for the new id.
 - Fast tier with translate (codegen changes); game cases: `stage-base`, and `hidden-select` / `fresh-save` (their
   route reads the stage flags).
 
+As built (`projects/opga/tables.toml` section "stages: StageMan +4 tests read through this (RQ1, phase 5 step 1)";
+`runtime/include/mods/stage_probe.h`, `runtime/src/mods/stage_probe.cpp`, armed in `mods/boot.cpp` beside the test
+entry; fixture `runtime/tests/mods/stage-base`; the game cases `stage-base` and `stage-base-drm` of
+`tools/mods-check.mjs`; tests `TablesFlagsTests`, `TablesManifestTests`, `opga_registry_tests` `TestWords`;
+`docs/test-entry.md`):
+
+- **RQ1 census.** Done offline on `main.dol` with the R5k decoder (`programs/ModResearch/r5k/ppc.py`; Ghidra was not
+  needed): every `lwz rX,4(rY)` in the Stage module and every function named `Stage*` / `HitStage*` whose `rY` is the
+  function's `this` (or a copy), `*(0x803F85B0)` or the result of `Stage::GetInstance` 80064758, followed to a
+  `cmpwi` / `cmplwi` / `subfic` with an immediate 0-0x29; each base register traced by hand (task +0x14 in
+  `Stage::Update` and `Stage::DrawObjectShadows`, r3 of a slot function, `GetInstance` in the Drum / Sky Islands / Sfx
+  helpers). Battle parameter +0x10 through a non-global register: no hit (`BattleParam::GetSupportAttackScale`
+  80059F44 reads +0x10 of a player block). The expectation "the five tests plus few others" did not hold: the stage
+  modules test their own ids in their slot functions (the a / b pair of a stage shares one module), so a reskin of
+  Alabasta A lost `StageArb::Init` / `Update`'s branches and one of Drum A `StageDrm::Load`'s. **40 rows** were added,
+  all proven by check-tables and the translation on the first run: 17 `eq` (`as:<id>`, among them the plan's
+  `80062BD8` as:0x5 and `80066474` as:0x3), 22 `tree` (the plan's `face_hit` tree at `80062BF8`, span to `80062C28`;
+  the compare, not the `lwz` at `80062BF4`, starts a span because the load writes the id register; trees such as
+  `800BA264` `as:0x9|as:0x8`, and `as:0x8|as:0x9` where both ids share an exit) and one `split` at `801247A4`.
+- **`StageObjType::GetSideValue` 80124774** (found by the census, missed first because its `GetInstance` result is
+  tested for null before the load): `cmplwi 0x13` / `bgt` skips a switch through the 20 words at `0x80347C54` and keeps
+  the caller's r31 as the side, so `StageDrm::Load` (`800BB97C`, type 4) on an extended Drum stage read a word far
+  outside memory (the first `stage-base-drm` run: `[memory] unmapped guest touch` at `0x84E83ACC`). The rows: the
+  switch words as a relocated table `stage.side_cases` (fill id, site `801247B4`; the translated switch reads its word
+  from guest memory, so the copy's row of an extended id, its base's, picks the case) and a `split` quirk
+  `side_case` with ranges `[[0, 0x14], [0x40, -1]]`, branch `le`. The side is 0 for the even ids 0-0x12 and 1 for
+  the odd ones; the answer is `0x80347C2C[type * 8 + side * 4]`.
+- **Kept as code** (listed in the section, no row): the three `cmpwi 0x27` tests (`80062F8C`, `800633C0`, and
+  `800602CC` in `Stage::DrawObjectShadows`, new), db5 being no base; `SurfaceFx::PlaySurfaceEvent` `80127664` (ids
+  from 0x17 are set to 0 by `li r21,0` before a second tree, so no span covers it and a row over the first compare
+  would need every id 0x17-0xFF in its vanilla set: an extended stage gets fsm_a's surface answer, 1, where a base
+  among 6-0x12 answers 0); `StageArp::OnCollisionHit` `800B6054` (slot 11 of arp_a / arp_b tests +4 of its fifth
+  argument r7, which is not shown to be StageMan: RQ4, step 3). Not stage ids: `StageObj*` / hit records / stage works
+  (`StageArp::Update` `800B6580`, `StageRac::BuildCourse` `801E4C0C`), stack copies (`StageBrt::Load` `800663E8`,
+  `StageFsm::Load` `80066A34`), spawner entries, `HitStage`.
+- **Translation.** check-tables 466/466 (81 tables, 68 relocated, 180 quirks), rewrites 159 quirk rows / 21 kept
+  (119 before), 271 instructions (208), 65 flag tables (58; new: `face_hit`, `as:0x6`, `as:0xD`, `as:0x10`,
+  `as:0x11`, `as:0x17`, `as:0x1D`), 9 split tables (8; new: `side_case`); the region grew to `0x81800000` +0xF33A0 (+0xC00), so the words start at `0x818EDCC0` and the bundled blocks moved up
+  (only log-derived expectations, as before).
+- **`face_hit`** is a registry field like the `as:` ones: the translator derives its vanilla ids from the tree
+  (8-0xA, 0xC, 0xD, 0x10, 0x11); `runtime/src/mods/registries/stage.toml` has no field list to extend, so it only
+  names the fields in its header comment. An added stage copies it from its base; a content file may set it in
+  `[flags]`.
+- **`OPGA_TEST_STAGE_PROBE=<frames>`** (H14) in its own file: every request of the stage file loader (StageMan +0x14;
+  the id and slot `StageFileLoader::Request` 800C0E3C was given, the path in the LibFile request +0xC and the
+  `stage.files` copy's slot), then once at the fight anchor + N: parameter +0x10, StageMan +4, the 19 words at StageMan
+  +0x1C, the vanilla records with the same 18 slots, the five slots, the light colour (guest call of 8004BEA8), the
+  side value (`GetSideValue(4)`), the words `SetSetupTable` / `SetFaceHitCallback` stored (`0x80347E58` /
+  `0x80347E60`: the calls' arguments, so the call is observable) and the stage flags set for the id. A Versus battle
+  asks the loader for slot 0 and then slot 3 (the `_9.pac` sound bank), not slot 0 alone.
+- **Fixture.** `stage-base` (new, not `registry-probe`: a second stage there would take 0x41, which `registry-probe`'s
+  run 2 gives `registry-other`): `stage-base:arena` 0x40 (base arb_a), `stage-base:drum` 0x41 (base drm_a).
+- **Checks** (2027-01-01, in `programs/Recomp-p5`; times of this worktree):
+  - `dotnet test` 921/921 (12 s); check-tables 466/466, 0 unlisted, runtime literals 6 / 0 open (1 s); check-sites
+    335/335 (1 s); m1 gate FINISHED (1 s); translate 6 s; build 20-30 s incremental; ctest 41/41 (4-5 s; this
+    worktree's offline configure leaves aurora's gtest suite out, no aurora change); `mods-check` headless 39/39 (4 s).
+  - game `stage-base` (77 s, two headless runs of about 38 s): `versus:stage=0x40`, probe at fight frame 180: parameter
+    +0x10 and StageMan +4 0x40, record word 0 0x40 and the 18 slots of the 0xA run (the vanilla records 0xA / 0xB hold
+    them), loader requests `0x40 0 stage/arb_a_0.pac` and `0x40 3 stage/arb_a_9.pac`, flags `as:0xA=1 face_hit=1`,
+    setup table 0 / face-hit 1, side 0xC, light 255 255 255 255, all equal to the 0xA run; `ko:p2@frames=600` and
+    `battle.end`. The light colour of arb_a is the getter's default too, so this equality proves little until H6
+    (step 2).
+  - game `stage-base-drm` (39 s): 0x41 holds drm_a's slots (records 8 / 9) and files, `as:0x8=1 face_hit=1`, the
+    face-hit word 1 (`SetFaceHitCallback(1)`), side 0xC, no fault, the round ended.
+  - routes this step touches: `fresh-save` 11 s (golden hash, no `USA/ModSaves`), `registry-probe` 10 s, `quirk-edit`
+    12 s (0 flag bytes off the vanilla sets without mods, 2 with). `hidden-select` not run: no bound row changed (50
+    words, the same widened rows).
+
 ### Step 2: reskin content (files, music, names) and the base-keyed switches
 
 Goal: a mod stage with its own derived pack and music plays on its own files; the light colour and damage-ignore

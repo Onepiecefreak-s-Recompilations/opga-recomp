@@ -114,6 +114,12 @@ public sealed class TablesFlagsTests
         Assert.Equal([4u, 0x23, 0x28], Set("support", "ride_sound_owner").Ids);
         Assert.Equal([5u, 6, 7], Set("special_game", "one_player").Ids);
         Assert.Equal([0x21u], Set("stage", "as:0x21").Ids);
+        // Phase 5 step 1 (RQ1): the face-hit tree of Stage::Update 80062BF8 and the stage modules' own-id tests.
+        Assert.Equal([8u, 9, 0xA, 0xC, 0xD, 0x10, 0x11], Set("stage", "face_hit").Ids);
+        Assert.Equal([5u], Set("stage", "as:0x5").Ids);
+        Assert.Equal([0xAu], Set("stage", "as:0xA").Ids);
+        Assert.Equal([0x17u], Set("stage", "as:0x17").Ids);
+        Assert.True(Set("stage", "face_hit").Mask == false);
         Assert.True(Set("character", "default_hidden").Mask);
         Assert.False(Set("character", "variant_e_self").Mask);
         Assert.DoesNotContain(sets, static set => set.Field is "data_slot" or "character_cell" or "event_byte");

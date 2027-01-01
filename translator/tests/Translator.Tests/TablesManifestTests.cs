@@ -272,7 +272,7 @@ public sealed class TablesManifestTests
     {
         var path = Path.Combine(ProjectPathsForTests.FindRepositoryRoot(), "projects", "opga", "tables.toml");
         var manifest = TablesManifest.Load(path);
-        Assert.Equal(80, manifest.Tables.Count);
+        Assert.Equal(81, manifest.Tables.Count);   // phase 5 step 1: stage.side_cases
         Assert.Equal(13, manifest.Tables.Count(static table => !table.Relocate));
         Assert.True(manifest.Bounds.Count >= 65);
         Assert.True(manifest.Quirks.Count >= 138);
