@@ -564,7 +564,31 @@ Goal: a modder writes a fighter's `_status.bin` as text.
   edit changes exactly its bytes, the unused fields are copied; unit-free (Node).
 - Fast tier, no translate, no game case (an offline tool).
 
-As built: (to be filled when committed)
+As built (2027-01-01, branch `mod-p6-s12`):
+
+- `tools/chara-status.mjs` (`--check [--dir]`, `--to-toml <source> [<out>]`, `--from-toml <in> <out.bin>`, `--selftest`):
+  r2st.py's layout, every byte a field, with the 12.2.3 names (the header lists the r2st.py name of each);
+  r2st.py's `unread_2C` + `b32` are one field, `frozen_shell_skip_parts` (8 bytes). Sources: a `.bin`, a `.pac` (its
+  type 0x28 slot 0 entry), `chara/<set>_a.pac` or `vanilla:<set>`, read from `oga2.apf` with no extract tree
+  (`tools/fsm.mjs`); the TOML reader is `tools/objreg.mjs`'s `parseToml`.
+- `status.toml`: one `[status]` table; `from = "<source>"` takes every field not given (a mod lists only what it
+  changes), without it every field is required; short lists are filled (sound ids 0xFFFF, voice pairs
+  `[0xFFFF, 0xFFFF]`, Super commands -1, frozen parts 0; a number in `voices` is `[n, 0]`); `flags` / `crew_flags` take
+  an integer or bit names (`no_damage_from_flag_1000` 0x2, `no_water_ringout_loss` 0x10, `body_flag_200000` 0x100;
+  `crew_voice_pairing` 0x1, `ringout_ends_mode_timer` 0x20). Sound ids are numbers: a string (a cue id) is refused with a
+  pointer to `character.toml` `[voices]` (step 9). The reserved ranges are not exposed, but a file whose reserved bytes
+  are not zero keeps them as `zero_<offset> = "<hex>"` (lossless instead of refusing the file).
+- Changed while building: 12.2.3's "bit 2" of +0x06 is mask 0x2 (Ghidra, read-only: `ApplyHit` `lhz` 8003B47C +
+  `rlwinm. 30,30`; `RingOutMain` 8002C13C mask 0x10; `SetupFighter` 80036184 mask 0x100). Four more readers of +0x06
+  have no name and stay numbers: 0x200 (`PlayHitEffects` 80053E2C, 80053F20), 0x20 (`HasBaseFlag20` 80097154), 0x1 and
+  0x8 (`UpdateTimedEffects` 8009237C, 800925F0); vanilla 0x40 has no reader found.
+- Checks: headless `chara-status-tool` (new, no fixture): `--check` 79 files identical, 79 through TOML, and r2st.py's
+  non-zero census of the same files equal to r2st.py's own run (`status ok 79 bad 0`); `--selftest` 296 field edits
+  (every scalar, list element and pair half, on a synthetic file and `vanilla:luf_1p`) each change exactly their bytes,
+  unused fields and non-zero reserved bytes copied, `from`, short lists, flag names, 8 refusals; it runs without the
+  disc on the synthetic file. Times: `--check` + `--selftest` 0.1 s, `mods-check` headless 5.4 s (43 / 44: `stage-pages`
+  fails only because the worktree's build predates phase 5 step 9, `opga_stage_pages_tests.exe` missing; no runtime
+  file changed, so no build), m1 gate 0.9 s (FINISHED, check-sites 342 / 342).
 
 ### Step 13: docs
 

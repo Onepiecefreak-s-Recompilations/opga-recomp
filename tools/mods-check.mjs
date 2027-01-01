@@ -405,6 +405,11 @@
 //     brt_a.obj_typ with type 0x101 copied as 0xF80 and brt_a.obj_reg with the first 0x101 record copied as a record of
 //     0xF80 (flag 0x80000, a node name on effect 0); the object is created (init once, the game's answer 1), updated
 //     once a frame and exited after battle.end; the registration names it a new type of the pack.
+//
+// Phase 6 step 12 (docs/mod-system-phase6.md I15, step 12; tools/chara-status.mjs, no fixture):
+//   - headless chara-status-tool: --check on the disc's oga2.apf (the 79 _status.bin of the chara packs identical when
+//     written back and through the TOML form; r2st.py's census) and --selftest (every field edit changes exactly its
+//     bytes, unused and reserved bytes copied, the refusals); skipped without data/extract.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -415,6 +420,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { checkGci, readRecordFields, RECORD, CARD_COPY } from './gci-check.mjs';
 import * as hsdc from './hsdc.mjs';
+import * as charaStatus from './chara-status.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ARGS = process.argv.slice(2);
@@ -1354,6 +1360,25 @@ test('objreg (phase 5 step 6): --check rebuilds the 128 .obj_reg / .obj_typ of t
   for (const l of lines.filter((x) => /^(TOML )?(DIFF|FAIL)/.test(x))) p.push(l);
   p.push(...objreg.selftest(apf, (l) => lines.push(l)));
   console.log(`      ${lines.filter((l) => l.startsWith('objreg')).join('; ')}`);
+  return [p, { r: { status: 0 }, seconds: (Date.now() - started) / 1000, output: lines.join('\n') }];
+});
+
+// ---- phase 6 step 12: tools/chara-status.mjs on the disc's status files (docs/mod-system-phase6.md step 12) ----
+test('chara-status-tool (phase 6 step 12): --check rebuilds the 79 _status.bin of the chara packs byte for byte, also through the TOML form, with r2st.py\'s census; --selftest: every field edit changes exactly its bytes, unused and reserved bytes are copied', () => {
+  const p = [];
+  const apf = path.join(ROOT, 'data', 'extract', 'files', 'oga2.apf');
+  const started = Date.now();
+  if (!fs.existsSync(apf)) return [p, { r: { status: 0 }, seconds: 0, output: `no ${apf}: skipped` }];
+  const lines = [];
+  const r = charaStatus.check(apf, (l) => lines.push(l));
+  if (r.files !== 79 || r.ok !== 79 || r.bad !== 0 || r.tomlOk !== 79 || r.tomlBad !== 0) p.push(`--check: ${r.files} files, identical ${r.ok}, different ${r.bad}, TOML ${r.tomlOk} / ${r.tomlBad} (79, 79 / 0, 79 / 0 expected)`);
+  // r2st.py's census of the same 79 files (py -3 -I programs/ModResearch/r2/r2st.py <folder>, 2027-01-01).
+  const r2st = { b09: 79, b0A: 79, b0B: 79, b0C: 66, branch_0E: 34, b11: 62, unread_B4: 79, unread_F6: 79, b0F: 16, b10: 65, unread_2C: 2 };
+  const text = (c) => Object.entries(c).sort().map(([k, v]) => `${k}:${v}`).join(' ');
+  if (text(r.census) !== text(r2st)) p.push(`census ${text(r.census)}, r2st.py ${text(r2st)}`);
+  for (const l of lines.filter((x) => /^(TOML )?(DIFF|FAIL)/.test(x))) p.push(l);
+  p.push(...charaStatus.selftest(apf, (l) => lines.push(l)));
+  console.log(`      ${lines.filter((l) => l.startsWith('chara-status')).join('; ')}`);
   return [p, { r: { status: 0 }, seconds: (Date.now() - started) / 1000, output: lines.join('\n') }];
 });
 
