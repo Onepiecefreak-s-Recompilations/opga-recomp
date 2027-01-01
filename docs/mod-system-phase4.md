@@ -115,8 +115,9 @@ information only.
   - A known string id keeps its id. A new one takes the lowest free id of its range in load order (characters
     0x20-0x3F, then 0x60-0x7F; stages and supports 0x40-0x7F).
   - A removed mod's ids stay reserved (tombstones), so re-adding it restores them.
-  - Only when a range is exhausted is the oldest tombstone reused, with a report warning. Past that, the entry is
-    refused with an error.
+  - Ids are never reused (as built in step 3, narrower than the first draft's "oldest tombstone reused"): when a
+    range is exhausted, the new entry is refused with an error that counts the reserved ids. Deleting a line from
+    `ids.toml` frees that id.
   - `--mods-check` plans ids without writing the map.
 - **G12. Behaviour identity is checked against a golden fresh save.** Step 1 records, with the pre-relocation build,
   the hash of the record bytes of the save that quick-start creates on a fresh test card: GCI offset `0x2090`, 0x23F0
