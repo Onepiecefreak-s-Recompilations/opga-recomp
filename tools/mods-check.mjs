@@ -244,6 +244,8 @@
 // tools/build.ps1 -TableGuard): the guard build over the fresh-save route (boot, title, the quick-start save) and the
 // battle route with the pause menu. Every "[tables] guard: <pc> reaches <ea> in <table> ..." line is a miss the map
 // missed; the case lists them and fails on any. `node tools/mods-check.mjs guard`.
+// Phase 5 step 11 adds guard-stage: the guard build on the direct entry versus:stage=0x40 (stage-reskin:docks) and
+// versus:stage=stage-script:arena (its slot thunks), both fixtures on, 0 misses.
 //
 // `registry-probe` (phase 4 step 3, docs/mod-system-phase4.md G10 / G11; in `all` and `game`): fixture registry-probe (a
 // hidden character registry-probe:probe based on vanilla:luf, a hidden stage registry-probe:arena based on vanilla:arb_a).
@@ -4618,6 +4620,38 @@ gameTest('guard-battle: the guard build runs a Versus battle and its pause menu 
   if (!res.seen) p.push('the battle did not end (no battle.end)');
   guardSummary('battle and pause', res, p);
   return [p, res];
+});
+
+// Phase 5 step 11 (docs/mod-system-phase5.md step 11): the stage steps change which tables the game reads (canonical
+// stage.files / stage.code rows, spawn points, slot thunks in the stage.hooks copy, the stage.side_cases split), so the
+// guard build runs a battle on an extended stage with the step 2 fixture (stage-reskin: docks 0x40, zbroken 0x41) and the
+// step 3 fixture (stage-script: arena 0x42 with its six slot providers) on: versus:stage=0x40, then the scripted stage.
+gameTest('guard-stage: the guard build runs a battle on stage-reskin:docks (0x40) and one on stage-script:arena (slot thunks) without a guard miss', async () => {
+  const p = [];
+  const enabled = ['stage-reskin', 'stage-script'];
+  const { userData, mods } = makeGameRoot('guard-stage', 'stage-reskin', enabled, { skipLogos: true, skipMovie: true });
+  fs.cpSync(path.join(FIXTURES, 'stage-script'), mods, { recursive: true });
+  fs.writeFileSync(path.join(mods, 'stage-reskin', 'content', 'stages', 'docks', 'icon.png'), solidPng(8, 8, [255, 0, 255, 255]));
+  writeDirectConfig(userData, enabled);
+  const run = (stage) => runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 240000,
+    extraEnv: { OPGA_TEST_ENTER: `versus:stage=${stage}`, OPGA_TEST_FORCE: 'ko:p2@frames=300', OPGA_TEST_BATTLE_PROBE: '1',
+      OPGA_TEST_STAGE_PROBE: String(STAGE_PROBE_FRAMES), OPGA_TABLE_GUARD_FATAL: '0' } });
+  const docks = await run('0x40');
+  gameCommon(docks, p);
+  if (!docks.seen) p.push('docks: the battle did not end (no battle.end)');
+  const docksProbe = stageProbe(docks.output);
+  if (docksProbe.stage !== '0x40') p.push(`docks: StageMan +4 is ${docksProbe.stage ?? 'not logged'}, not 0x40`);
+  if (!docksProbe.requests.includes('0x40 0 stage/x40_0.pac')) p.push(`docks: the loader did not ask for stage/x40_0.pac (${docksProbe.requests.join('; ') || 'no request'})`);
+  guardSummary('stage-reskin:docks battle', docks, p);
+  const arena = await run('stage-script:arena');
+  gameCommon(arena, p);
+  if (!arena.seen) p.push('arena: the battle did not end (no battle.end)');
+  const thunks = arena.output.match(/^\[mods\] stage slots: (\d+) thunk\(s\) written into the stage\.hooks copy/m);
+  console.log(`      arena: ${thunks?.[1] ?? 'no'} slot thunk(s); StageMan +4 ${stageProbe(arena.output).stage ?? '-'}; ${arena.seconds.toFixed(1)} s`);
+  if (!thunks || Number(thunks[1]) < 6) p.push(`arena: ${thunks?.[1] ?? 'no'} slot thunk(s) written (6 or more expected)`);
+  if (!/^\[test-entry\] stage stage-script:arena = 0x42$/m.test(arena.output)) p.push('arena: no "[test-entry] stage stage-script:arena = 0x42" line');
+  guardSummary('stage-script:arena battle', arena, p);
+  return [p, { ...arena, seconds: docks.seconds + arena.seconds }];
 });
 
 let failed = 0;
