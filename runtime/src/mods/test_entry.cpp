@@ -301,9 +301,10 @@ std::string SettingsText(uint32_t root) {
 // 801C95CC writes each cell's stage id to item +0 (work +0x1864 + 0x2C i) only when the better of the two records
 // (GetStageState 801936BC, which asks PrjRecord::GetStageState 800758FC of both) gives state 0 or 1; a locked stage's cell
 // holds -1. StateSetupCursor 801C9FE4 then looks the fixed stage up (801C4BEC, -1 when no item has it) and stores the
-// result at work +0x22C0 unchecked (801CA0A0), and StateInput 801C9CCC reads item -1 (work +0x1838, a float: 0x40A2E199
-// was seen) and hands it to 801936BC as a stage id at 801C9E08: 800758FC reads record +0x1548 + 4 id, unmapped. The
-// game's own route should not get there (inferred: its fixed stage is the one last picked on this stage select), but a fresh
+// result at work +0x22C0 unchecked (801CA0A0). The first reader of item -1 (work +0x1838, a float: 0x40A2E199 was seen)
+// is StateWaitFirstCursor 801C9E4C, when the cursor first arrives, before any A: it hands it to 801936BC as a stage id at
+// 801C9F88 (the dump's saved LR 801C9F8C; StateInput 801C9CCC's call at 801C9E08 has the same body) and 800758FC reads
+// record +0x1548 + 4 id, unmapped. The game's own route should not get there (inferred: its fixed stage is the one last picked on this stage select), but a fresh
 // save locks stage 0xA (InitDefaults 80076610: mask 0xBE666 over the 20 stages, state 2 for 1, 2, 5, 6, 9, 0xA, 0xD-0x11,
 // 0x13). So the entry asks 801936BC as the stage select will (the records are the ones the autoload scene, the first
 // menu scene, whose end the entry turns, loaded or made) and, for a stage it would not list, starts the stage select on

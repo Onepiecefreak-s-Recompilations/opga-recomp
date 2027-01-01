@@ -4803,12 +4803,17 @@ gameTest('stage-select-entry: OPGA_TEST_ENTER=stage_select reaches the stage sel
 // cursor on Crocodile the same) and A on the stage select. stage=0xB (unlocked on a new save) puts the cursor on its cell
 // and the battle is on 0xB. stage=0xA is locked on a new save (PrjRecord InitDefaults 80076610), so the stage select
 // lists no cell for it: the entry starts it on RANDOM (stage mode 2) and logs why, and A starts a battle on a drawn
-// stage; before the fix StateSetupCursor 801C9FE4 stored -1 as the cursor and StateInput's GetStageState call
-// (801936BC > PrjRecord::GetStageState 800758FC) read through a float, unmapped. Without a mod and with one
+// stage; before the fix StateSetupCursor 801C9FE4 stored -1 as the cursor and StateWaitFirstCursor 801C9E4C's
+// GetStageState call at 801C9F88 (801936BC > PrjRecord::GetStageState 800758FC), when the cursor first arrived, read
+// through a float, unmapped. Without a mod and with one
 // (stage-pages, which adds a runtime page to the same stage select); no unmapped guest touch in any run.
+// P218: with stage-pages the RANDOM draw is stage.random_pool's (runtime:stage-pool, docs/mod-system-phase5.md H12): the
+// open vanilla stages and the fixture's visible open 0x40 (0x41 is locked), so about one run in nine drew 0x40, which
+// the case took for a wrong stage. The mod run now takes the stage the pool's line names: a vanilla id or 0x40.
+const DECIDE_POOL = /^\[mods\] stage\.random_pool: mode 2 draws (0x[0-9A-F]+) \(n \d+ of \d+(?:, refilled)?; pool \d+ vanilla 0x[0-9A-F]+, (\d+) added;/m;
 const DECIDE_PAD = '+5.5:A:0.15;+6.5:A:0.15;+7.5:A:0.15;+8.7:A:0.15;+9.7:A:0.15;+10.7:A:0.15;+14:A:0.15';
 const DECIDE_REFUSED = /^\[test-entry\] fighter_select: stage 0xA has state 2 on this save \(the stage select lists no cell for it\); stage mode 2, the cursor starts on RANDOM$/m;
-gameTest('stage-select-decide: fighter_select:stage=0xB / 0xA, the picks by the pad, A on the stage select starts the battle (0xB on its cell; the locked 0xA on RANDOM), without and with a mod, no unmapped touch', async () => {
+gameTest('stage-select-decide: fighter_select:stage=0xB / 0xA, the picks by the pad, A on the stage select starts the battle (0xB on its cell; the locked 0xA on RANDOM: a vanilla stage, with the mod the pool\'s draw, a vanilla stage or 0x40), without and with a mod, no unmapped touch', async () => {
   const p = [];
   const runs = [];
   for (const fixture of [null, 'stage-pages']) {
@@ -4837,7 +4842,18 @@ gameTest('stage-select-decide: fighter_select:stage=0xB / 0xA, the picks by the 
       } else {
         if (!refused) p.push(`${label}: no "fighter_select: stage 0xA has state 2 on this save ..." line`);
         if (!result || result[2] !== '2') p.push(`${label}: the battle is not of stage mode 2 (${result?.[0] ?? 'no result 6 line'})`);
-        if (probe.param === null || probe.param !== probe.stage || parseInt(probe.param, 16) >= 0x14) p.push(`${label}: battle parameter +0x10 ${probe.param}, StageMan +4 ${probe.stage} (one vanilla stage expected)`);
+        const pool = out.match(DECIDE_POOL);
+        if (fixture) {
+          // The pool: the open vanilla stages and the fixture's open 0x40.
+          console.log(`      ${label}: ${pool?.[0].replace(/^\[mods\] /, '') ?? 'no stage.random_pool line'}`);
+          if (!pool || pool[2] !== '1') p.push(`${label}: no "stage.random_pool: mode 2 draws .. (.. 1 added ..)" line (${pool?.[0] ?? 'none'})`);
+          const drawn = pool ? parseInt(pool[1], 16) : -1;
+          if (pool && !(drawn < 0x14 || drawn === 0x40)) p.push(`${label}: the pool drew ${pool[1]} (a vanilla stage or 0x40 expected)`);
+          if (probe.param === null || probe.param !== probe.stage || (pool && parseInt(probe.param, 16) !== drawn)) p.push(`${label}: battle parameter +0x10 ${probe.param}, StageMan +4 ${probe.stage} (the drawn ${pool?.[1] ?? '-'} expected)`);
+        } else {
+          if (pool) p.push(`${label}: stage.random_pool drew without a mod (${pool[0]})`);
+          if (probe.param === null || probe.param !== probe.stage || parseInt(probe.param, 16) >= 0x14) p.push(`${label}: battle parameter +0x10 ${probe.param}, StageMan +4 ${probe.stage} (one vanilla stage expected)`);
+        }
       }
     }
   }
