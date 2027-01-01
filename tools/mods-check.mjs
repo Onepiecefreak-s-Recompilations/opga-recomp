@@ -298,6 +298,22 @@
 //     rows), and no record function runs off the game fiber.
 //   - The no-mod fresh-save case above is the identity check: the golden hash and no USA/ModSaves folder.
 //
+// Phase 4 step 6 (docs/mod-system-phase4.md G15; tools/gci-check.mjs):
+//   - gci-check (headless): a synthetic GCI (header, comments, zero record with the size word, the sum) passes every
+//     check of tools/gci-check.mjs; each damaged copy (size, name, checksum, size word, a crew byte 0x25, a support 0x36,
+//     a high-score 0x20, a costume bit 5, a state 5) fails exactly its check; the CLI exits 0 / 1 and writes nothing.
+//   - card-dropin (game, fixtures registry-probe + registry-helper): run A is a no-mod fresh save (the golden hash,
+//     gci-check passes). Run B (a fresh card, both mods, OPGA_TEST_RECORD_INJECT=1 before quick start's save: 0x20 in
+//     high-score table 0 entry 0, password slot 0 and captain 0's crew slot 1, the helper 0x40 in captain 0's support
+//     slot 0): gci-check passes on the written GCI, whose fields hold the fallbacks (0 / 0 / 0 / 0x37); the store
+//     lists the real values ([[sanitised]], 3 in registry-probe.toml, 1 in registry-helper.toml); after the save's
+//     copy-back record.loaded restores them (the inject log reads 0x20 / 0x20 / 0x20 / 0x40). Run C (same root): the
+//     same after the boot load. Run D (vanilla runtime: B's GCI alone in a new root, no mods): it loads without a card
+//     window and without a repair, and the record a re-save would write (OPGA_TEST_RECORD_DUMP) equals the GCI's. Run
+//     E (foreign card: B's GCI with crew byte 2 = 0x25 and the sum fixed, a new root, both mods on): 0x25 -> 0x19, one
+//     repair line per loaded record (the boot load fills record 0 and record 1) and one report row. Run F (A's vanilla GCI, a new root, registry-probe on, no store): no repair, nothing restored, and
+//     the record a re-save would write equals the golden fresh save's 0x2218 record bytes (play time masked; the
+//     card copy's 0x1D8-byte compare-copy tail is the record's start after a load, zero in a new save: vanilla).
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -309,6 +325,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { checkGci, readRecordFields, RECORD, CARD_COPY } from './gci-check.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ARGS = process.argv.slice(2);
@@ -412,6 +429,76 @@ test('summary match: the [mods] summary is found at a line start and after an in
   if (!hasModsSummary(split)) p.push('a summary cut by another writer has no summary');
   if (hasModsSummary('[runtime] Initializing\n[mods] user mods\n') || hasModsSummary('')) p.push('a log without the summary matches');
   return [p, { r: { status: 0 }, seconds: 0, output: '' }];
+});
+
+// ---- phase 4 step 6: gci-check on synthetic files ----
+
+// A GCI of the game with a zero record (the size word only) and the right sum; no game bytes.
+function syntheticGci() {
+  const gci = Buffer.alloc(0x6040);
+  gci.write('GOQEAF', 0, 'latin1');
+  gci[0x07] = 2;
+  gci.write('ONE PIECE:GRAND ADVENTURE', 0x08, 'latin1');
+  gci.writeUInt32BE(0x40, 0x2C);
+  gci.writeUInt16BE(0x0002, 0x30);
+  gci.writeUInt16BE(0x0003, 0x32);
+  gci[0x34] = 4;
+  gci.writeUInt16BE(5, 0x36);
+  gci.writeUInt16BE(3, 0x38);
+  gci.write('ONE PIECE:GRAND ADVENTURE', 0x40, 'latin1');
+  gci.write('01/01/2027 12:00:00\n', 0x60, 'latin1');
+  gci.write('GANB', 0x2080, 'latin1');
+  gci.writeUInt32BE(0x2218, RECORD);
+  fixGciSum(gci);
+  return gci;
+}
+function fixGciSum(gci) {
+  let sum = 0;
+  for (let i = RECORD; i < RECORD + CARD_COPY; i++) sum += gci[i];
+  gci.writeUInt32BE((13 * sum) >>> 0, 0x2084);
+}
+
+test('gci-check (phase 4 step 6): a synthetic save passes; each damaged copy fails exactly its check; the CLI exits 0 / 1 and writes nothing', () => {
+  const p = [];
+  const fields = readRecordFields();
+  if (fields.map((f) => f.name).join(' ') !== 'ranking.character password_fighter.character adventure.crew adventure.supports adventure.position') p.push(`tables.toml record fields: ${fields.map((f) => f.name).join(', ')}`);
+  const good = syntheticGci();
+  const failing = (gci) => checkGci(gci, fields).filter((r) => !r.ok).map((r) => r.name);
+  if (failing(good).length) p.push(`the synthetic save fails: ${failing(good).join(', ')}`);
+  const damage = [
+    ['size', (g) => g.subarray(0, 0x6000)],
+    ['file name', (g) => { g.write('X', 0x08, 'latin1'); return g; }],
+    ['checksum', (g) => { g.writeUInt32BE(g.readUInt32BE(0x2084) + 13, 0x2084); return g; }],
+    ['size word', (g) => { g.writeUInt32BE(0x2219, RECORD); fixGciSum(g); return g; }],
+    ['field adventure.crew', (g) => { g[RECORD + 0x165F + 2] = 0x25; fixGciSum(g); return g; }],
+    ['field adventure.supports', (g) => { g[RECORD + 0x1667 + 0x214] = 0x36; fixGciSum(g); return g; }],
+    ['field ranking.character', (g) => { g.writeUInt32BE(0x20, RECORD + 0x740); fixGciSum(g); return g; }],
+    ['costumes', (g) => { g[RECORD + 0xD08 + 0x34 * 3 + 4] = 0x20; fixGciSum(g); return g; }],
+    ['states', (g) => { g.writeUInt32BE(5, RECORD + 0x1548 + 4); fixGciSum(g); return g; }],
+  ];
+  for (const [name, fn] of damage) {
+    const bad = failing(fn(Buffer.from(good)));
+    const want = name === 'size' ? ['size'] : [name];
+    if (bad.join('|') !== want.join('|')) p.push(`damaged ${name}: fails ${bad.join(', ') || 'nothing'}`);
+  }
+  // The vanilla sentinels of the high-score character pass.
+  const sentinel = Buffer.from(good);
+  sentinel.writeUInt32BE(0x19, RECORD + 0x740);
+  sentinel.writeUInt32BE(0xFFFFFFFF, RECORD + 0x744);
+  fixGciSum(sentinel);
+  if (failing(sentinel).length) p.push(`the high-score sentinels 0x19 / -1 fail: ${failing(sentinel).join(', ')}`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opga-gci-check-'));
+  const okFile = path.join(dir, 'good.gci'), badFile = path.join(dir, 'bad.gci');
+  fs.writeFileSync(okFile, good);
+  fs.writeFileSync(badFile, damage[4][1](Buffer.from(good)));
+  const before = JSON.stringify(fs.readdirSync(dir).map((n) => [n, fs.statSync(path.join(dir, n)).mtimeMs]));
+  const cli = (file) => spawnSync(process.execPath, [path.join(ROOT, 'tools', 'gci-check.mjs'), file], { encoding: 'utf8' });
+  const a = cli(okFile), b = cli(badFile);
+  if (a.status !== 0 || !/gci-check: 17\/17 pass/.test(a.stdout)) p.push(`CLI on the good file: exit ${a.status}, ${a.stdout.split('\n').at(-2)}`);
+  if (b.status !== 1 || !/FAIL  field adventure\.crew: row 0 \[2\] = 0x25/.test(b.stdout)) p.push(`CLI on the bad file: exit ${b.status}`);
+  if (JSON.stringify(fs.readdirSync(dir).map((n) => [n, fs.statSync(path.join(dir, n)).mtimeMs])) !== before) p.push('the CLI changed the folder');
+  fs.rmSync(dir, { recursive: true, force: true });
+  return [p, { r: { status: a.status }, seconds: 0, output: a.stdout }];
 });
 
 test('nothing enabled: exit 0, the mod is new, no set and no cache folder', () => {
@@ -3110,6 +3197,128 @@ gameTest('record-fail: a failed card write drops the mod save store\'s snapshot:
   if (!/^\[mods\] save store: the card write of Card A\/AF-GOQE-ONE PIECE_GRAND ADVENTURE failed \(result -5\); the snapshot is dropped, the store is unchanged$/m.test(res.output)) p.push('no "[mods] save store: the card write ... failed ...; the snapshot is dropped" line');
   if (fs.existsSync(path.join(userData, 'USA', 'ModSaves', 'Card A'))) p.push(`USA/ModSaves/Card A exists: ${filesOf(path.join(userData, 'USA', 'ModSaves', 'Card A')).join(', ')}`);
   return [p, res];
+});
+
+// ---- phase 4 step 6: the drop-in card (G15) ----
+
+const RECORD_INJECT_SET = /^\[mods\] record inject \(set\): record 0x[0-9A-F]{8}: (.*)$/m;
+const RECORD_INJECT_LOADED = /^\[mods\] record inject \(loaded\): record 0x[0-9A-F]{8}: (.*)$/gm;
+const RECORD_INJECT_LOADED_ONE = /^\[mods\] record inject \(loaded\): /m;
+const RECORD_DUMP = /^\[mods\] record dump: record 0x[0-9A-F]{8}, 0x23F0 bytes to .*$/m;
+const INJECTED = 'ranking 0x20 (count 1), password 0x20, crew 0x00 0x20 0x00, support 0x40';
+const SANITISED_CARD = 'ranking 0x00 (count 1), password 0x00, crew 0x00 0x00 0x00, support 0x37';
+const gciFails = (gci) => checkGci(gci).filter((r) => !r.ok).map((r) => `${r.name}: ${r.detail}`);
+const loadedLines = (output) => [...output.matchAll(RECORD_INJECT_LOADED)].map((m) => m[1]);
+const sanitisedItems = (text) => (text ?? '').split('[[sanitised]]').slice(1).map((s) => {
+  const v = (k) => s.match(new RegExp(`^${k} = (.*)$`, 'm'))?.[1];
+  return `${JSON.parse(v('field'))} ${v('row')} ${v('index')} ${JSON.parse(v('value'))} ${v('fallback')}`;
+});
+// A root of its own with only a card file and Config.toml (quick start loads the save at boot).
+function cardRoot(name, gci, enabled, fixtures = []) {
+  const { userData, mods } = makeGameRoot(name, null, enabled, { skipLogos: true, skipMovie: true });
+  for (const fixture of fixtures) fs.cpSync(path.join(FIXTURES, fixture), mods, { recursive: true });
+  writeStoreConfig(userData, enabled);
+  fs.mkdirSync(path.join(userData, 'USA', 'Card A'), { recursive: true });
+  fs.writeFileSync(path.join(userData, FRESH_SAVE_GCI), gci);
+  return userData;
+}
+
+gameTest('card-dropin: extended ids never reach the card (gci-check passes, the fallbacks on the card, the real values in the store and restored after the copy-back and the boot load); the card loads in a vanilla runtime; a foreign value is repaired; a vanilla card with mods on is unchanged', async () => {
+  const p = [];
+  const both = ['registry-probe', 'registry-helper'];
+  // Run A: a no-mod fresh save, the golden one.
+  const a = await freshSaveRun('card-dropin-a');
+  gameCommon(a.res, p);
+  let seconds = a.res.seconds;
+  if (!a.gci) return [[...p, 'run A: no GCI'], a.res];
+  if (freshSaveHash(a.gci).sha256 !== FRESH_SAVE_GOLDEN) p.push('run A: the no-mod fresh save is not the golden one');
+  for (const f of gciFails(a.gci)) p.push(`run A: gci-check: ${f}`);
+  // Run B: both mods, the inject before quick start's save.
+  const { userData: bData, mods: bMods } = makeGameRoot('card-dropin-b', 'registry-probe', both, { skipLogos: true, skipMovie: true });
+  fs.cpSync(path.join(FIXTURES, 'registry-helper'), bMods, { recursive: true });
+  writeStoreConfig(bData, both);
+  const b = await runGameTwice(bData, { headless: true, until: NEW_SAVE_WRITTEN, afterMs: 3000, pad: '', killMs: 60000, extraEnv: { OPGA_TEST_RECORD_INJECT: '1' } });
+  seconds += b.seconds;
+  gameCommon(b, p);
+  const injected = b.output.match(RECORD_INJECT_SET)?.[1];
+  console.log(`      run B: inject ${injected ?? 'none'}; loaded ${loadedLines(b.output).join(' | ') || 'none'}`);
+  if (injected !== INJECTED) p.push(`run B: the inject wrote "${injected}", not "${INJECTED}"`);
+  if (!/^\[mods\] registry support 0x40 = registry-helper:helper /m.test(b.output)) p.push('run B: registry-helper:helper is not support 0x40');
+  const bGci = readOr(path.join(bData, FRESH_SAVE_GCI)) !== null ? fs.readFileSync(path.join(bData, FRESH_SAVE_GCI)) : null;
+  if (!bGci) return [[...p, 'run B: no GCI'], { ...b, seconds }];
+  for (const f of gciFails(bGci)) p.push(`run B: gci-check: ${f}`);
+  const card = (gci) => `ranking 0x${gci.readUInt32BE(RECORD + 0x740).toString(16).padStart(2, '0').toUpperCase()} (count ${gci[RECORD + 0x73D]}), password 0x${gci.readUInt32BE(RECORD + 0xC94).toString(16).padStart(2, '0').toUpperCase()}, crew ${[0, 1, 2].map((i) => `0x${gci[RECORD + 0x165F + i].toString(16).padStart(2, '0').toUpperCase()}`).join(' ')}, support 0x${gci[RECORD + 0x1667].toString(16).padStart(2, '0').toUpperCase()}`;
+  console.log(`      run B: the card holds ${card(bGci)}`);
+  if (card(bGci) !== SANITISED_CARD) p.push(`run B: the card holds "${card(bGci)}", not "${SANITISED_CARD}"`);
+  const folder = storeFolder(bData);
+  const probeItems = sanitisedItems(readOr(path.join(folder, 'registry-probe.toml')));
+  const helperItems = sanitisedItems(readOr(path.join(folder, 'registry-helper.toml')));
+  console.log(`      run B: store [[sanitised]] ${[...probeItems, ...helperItems].join('; ')}`);
+  if (probeItems.join('; ') !== 'ranking.character 0 0 registry-probe:probe 0x00000000; password_fighter.character 0 0 registry-probe:probe 0x00000000; adventure.crew 0 1 registry-probe:probe 0x00000000') p.push('run B: registry-probe.toml does not list the three character fields');
+  if (helperItems.join('; ') !== 'adventure.supports 0 0 registry-helper:helper 0x00000037') p.push('run B: registry-helper.toml does not list the support field');
+  if (!/^\[mods\] sanitiser: 4 fields given a vanilla value in the card copy$/m.test(b.output)) p.push('run B: no "4 fields given a vanilla value" line');
+  if (!loadedLines(b.output).includes(INJECTED)) p.push('run B: the copy-back did not restore the live record');
+  if (!/^\[mods\] sanitiser: 4 of 4 sanitised fields restored in record/m.test(b.output)) p.push('run B: no "4 of 4 sanitised fields restored" line');
+  if (!b.report.includes('\n## Saves\n') || !b.report.includes('| sanitised | `adventure.supports row 0 [0]` | `registry-helper:helper` (0x40) | 0x37 | `registry-helper` |')) p.push('run B: the report\'s Saves section lacks the support row');
+  // Run C: the same root, the boot load.
+  const c = await runGameTwice(bData, { headless: true, until: RECORD_INJECT_LOADED_ONE, afterMs: 1500, pad: '', killMs: 60000, extraEnv: { OPGA_TEST_RECORD_INJECT: 'read' } });
+  seconds += c.seconds;
+  gameCommon(c, p);
+  console.log(`      run C: loaded ${loadedLines(c.output).join(' | ') || 'none'}`);
+  if (loadedLines(c.output)[0] !== INJECTED) p.push('run C: the boot load did not restore the real values');
+  // Run D: the vanilla runtime (no mods) with B's GCI alone.
+  const dDump = path.join(GAME_BASE, 'card-dropin-d.bin');
+  const dData = cardRoot('card-dropin-d', bGci, []);
+  const d = await runGameTwice(dData, { headless: true, until: RECORD_DUMP, afterMs: 1500, pad: '', killMs: 60000, extraEnv: { OPGA_TEST_RECORD_INJECT: 'read', OPGA_TEST_RECORD_DUMP: dDump } });
+  seconds += d.seconds;
+  gameCommon(d, p);
+  console.log(`      run D: loaded ${loadedLines(d.output)[0] ?? 'none'}`);
+  if (!d.seen) p.push('run D: the card was not loaded');
+  if (/quick start: .*memory-card window shown/.test(d.output)) p.push('run D: the load showed a card window');
+  if (/sanitiser: (load repair|restored)/.test(d.output)) p.push('run D: a repair or restore in the vanilla runtime');
+  if (loadedLines(d.output)[0] !== SANITISED_CARD) p.push(`run D: the loaded record holds "${loadedLines(d.output)[0]}", not the card's values`);
+  if (fs.existsSync(dDump)) {
+    const dump = fs.readFileSync(dDump), onCard = bGci.subarray(RECORD, RECORD + 0x2218);
+    const diff = differingRanges(dump.subarray(0, 0x2218), onCard, false).filter((r) => r !== '0x21A8-0x21AB');
+    if (diff.length) p.push(`run D: the record differs from the card's at ${diff.slice(0, 4).join(', ')}`);
+  } else p.push('run D: no record dump');
+  // Run E: a foreign card (crew byte 2 = 0x25), both mods on, no store.
+  const foreign = Buffer.from(bGci);
+  foreign[RECORD + 0x165F + 2] = 0x25;
+  fixGciSum(foreign);
+  const eData = cardRoot('card-dropin-e', foreign, both, ['registry-probe', 'registry-helper']);
+  const e = await runGameTwice(eData, { headless: true, until: RECORD_INJECT_LOADED_ONE, afterMs: 1500, pad: '', killMs: 60000, extraEnv: { OPGA_TEST_RECORD_INJECT: 'read' } });
+  seconds += e.seconds;
+  gameCommon(e, p);
+  const repairs = e.output.match(/^\[mods\] sanitiser: load repair: .*$/gm) ?? [];
+  console.log(`      run E: ${repairs.join(' | ') || 'no repair'}; loaded ${loadedLines(e.output)[0] ?? 'none'}`);
+  // The boot load puts slot A's data into record 0 and record 1 (UpdateFlow 8007BE28 / 8007BE34-8007BE44): one repair per
+  // loaded record, one row in the report.
+  const loads = loadedLines(e.output).length;
+  if (!repairs.length || repairs.length !== loads || repairs.some((l) => l !== '[mods] sanitiser: load repair: adventure.crew row 0 [2] holds 0x25, not a vanilla value; set to 0x19')) p.push(`run E: ${repairs.length} repair line(s) for ${loads} load(s), not one per load for crew byte 2`);
+  const repairRows = e.report.split('\n').filter((l) => l.startsWith('| repaired |'));
+  if (repairRows.length !== 1 || !repairRows[0].startsWith('| repaired | `adventure.crew row 0 [2]` | 0x25 | 0x19 | - |')) p.push(`run E: the report's Saves has ${repairRows.length} repaired row(s): ${repairRows.join(' / ')}`);
+  if (loadedLines(e.output)[0] !== 'ranking 0x00 (count 1), password 0x00, crew 0x00 0x00 0x19, support 0x37') p.push('run E: the loaded record does not hold the repaired crew byte');
+  // Run F: A's vanilla GCI with registry-probe on, no store.
+  const fDump = path.join(GAME_BASE, 'card-dropin-f.bin');
+  const fData = cardRoot('card-dropin-f', a.gci, ['registry-probe'], ['registry-probe']);
+  const f = await runGameTwice(fData, { headless: true, until: RECORD_DUMP, afterMs: 1500, pad: '', killMs: 60000, extraEnv: { OPGA_TEST_RECORD_DUMP: fDump } });
+  seconds += f.seconds;
+  gameCommon(f, p);
+  if (/sanitiser: (load repair|restored|.*given a vanilla value)/.test(f.output)) p.push('run F: the sanitiser changed something on a vanilla card');
+  // The card copy's last 0x1D8 bytes are the start of the compare copy (vault entities/save-record "On the memory card"):
+  // zero in quick start's new save, the loaded record's start after a load (LoadSave refreshes it, vanilla behaviour). So
+  // the golden record is compared on its 0x2218 bytes (play time masked), and the tail must be the record's start.
+  if (fs.existsSync(fDump)) {
+    const dump = fs.readFileSync(fDump);
+    const diff = differingRanges(dump.subarray(0, 0x2218), a.gci.subarray(RECORD, RECORD + 0x2218), false).filter((r) => r !== '0x21A8-0x21AB');
+    const tail = dump.subarray(0x2218, CARD_COPY).equals(dump.subarray(0, CARD_COPY - 0x2218));
+    console.log(`      run F: a re-save's record ${diff.length ? `differs at ${diff.slice(0, 4).join(', ')}` : 'equals the golden fresh save\'s'}; compare-copy tail ${tail ? 'is the record\'s start' : 'differs'}`);
+    if (diff.length) p.push(`run F: the record a re-save would write differs from the golden fresh save at ${diff.slice(0, 4).join(', ')}`);
+    if (!tail) p.push('run F: the card copy\'s tail is not the record\'s start');
+  } else p.push('run F: no record dump');
+  if (fs.existsSync(path.join(fData, 'USA', 'ModSaves', 'Card A'))) p.push('run F: a store folder was written without a save');
+  return [p, { ...b, seconds }];
 });
 
 // The captain select's RESET item: after the card question, START on the title, A on the main menu's first screen, A on

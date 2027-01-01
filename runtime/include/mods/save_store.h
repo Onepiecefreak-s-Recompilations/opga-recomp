@@ -17,7 +17,10 @@
 //                                                              character, support 0x10, stage 4, in the record's own
 //                                                              layout: vault entities/save-record); [costumes] owned
 //                                                              state by costume string id (the API only, phase 6 fills
-//                                                              it); [save] the mod's opga.save keys
+//                                                              it); [save] the mod's opga.save keys; [[sanitised]] the
+//                                                              record fields the sanitiser gave a vanilla value in the
+//                                                              card copy (mods/sanitiser.h): field, row, index, value (the
+//                                                              entry's string id) and fallback (the value on the card)
 //
 // <gci stem> is the GCI's file name without ".gci" (aurora's gci_filename: "AF-GOQE-ONE PIECE_GRAND ADVENTURE").
 // Nothing is ever written into "Card A/" itself. TOML, not the design's JSON (decision Q1).
@@ -64,6 +67,17 @@ inline constexpr uint32_t kDataRecordSize = 0x2050u;
 // An opga.save value.
 using Value = std::variant<bool, double, std::string>;
 
+// A record field the sanitiser rewrote in the card copy (mods/sanitiser.h): the card holds `fallback`, the save holds
+// the entry `value`.
+struct SanitisedField {
+    std::string field;     // the [[record_field]] name ("adventure.crew")
+    uint32_t row = 0;
+    uint32_t index = 0;
+    std::string value;     // the entry's string id ("registry-probe:probe")
+    uint32_t fallback = 0;
+    friend bool operator==(const SanitisedField&, const SanitisedField&) = default;
+};
+
 // One entry's rows of the extended record, by block name ("results", "progress", "support", "stage").
 struct EntryData {
     std::string registry;  // "character", "support", "stage"
@@ -76,8 +90,9 @@ struct ModData {
     std::map<std::string, EntryData> entries;  // by string id ("registry-probe:probe")
     std::map<std::string, bool> costumes;      // owned state by costume string id
     std::map<std::string, Value> save;         // opga.save
+    std::vector<SanitisedField> sanitised;     // the fields of this mod's entries the card holds a fallback in
     std::optional<uint32_t> cardSum;           // the stamp the file was written with
-    bool Empty() const { return entries.empty() && costumes.empty() && save.empty(); }
+    bool Empty() const { return entries.empty() && costumes.empty() && save.empty() && sanitised.empty(); }
 };
 
 // The card copy a store belongs to.
@@ -151,6 +166,8 @@ public:
     // of the mods that are on become the image's; files of mods that are off are noted once per folder.
     const Image* Loaded();
     std::string LoadedFolderName() const;  // "Card A/<stem>" or ""
+    // The GANB checksum word of the card copy the last read or write covered, when it covered it.
+    std::optional<uint32_t> LoadedSum() const;
 
     // opga.save (per mod): nullopt for a key the mod does not have.
     std::optional<Value> Get(const std::string& mod, const std::string& key) const;

@@ -526,6 +526,20 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    out << "\n## Saves\n\n";
+    if (result.saves.empty()) {
+        out << "None.\n";
+    } else {
+        // Phase 4 step 6 (mods/sanitiser.h): the card copy holds only vanilla values; the mod save store keeps the real
+        // ones and record.loaded puts them back where the card still holds the fallback.
+        out << "| Action | Field | Value | Written | Mod | Times | Note |\n| --- | --- | --- | --- | --- | --- | --- |\n";
+        for (const SaveRow& row : result.saves) {
+            out << "| " << row.action << " | " << ReportCode(row.field) << " | " << ReportCell(row.value) << " | "
+                << ReportCell(row.written) << " | " << (row.mod.empty() ? std::string("-") : ReportCode(row.mod)) << " | "
+                << row.times << " | " << (row.note.empty() ? std::string("-") : ReportCell(row.note)) << " |\n";
+        }
+    }
+
     out << "\n## Mod RAM\n\n";
     auto hex = [](uint32_t value, bool padded) {
         char text[16];

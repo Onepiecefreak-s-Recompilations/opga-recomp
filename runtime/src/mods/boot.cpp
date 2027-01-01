@@ -470,6 +470,20 @@ void RecordRuntimeLine(ReportLine line) {
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
 
+void RecordSaveRow(SaveRow row) {
+    BootResult& result = BootState();
+    for (SaveRow& known : result.saves) {
+        if (known.action == row.action && known.field == row.field && known.value == row.value &&
+            known.written == row.written && known.mod == row.mod && known.note == row.note) {
+            ++known.times;
+            if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+            return;
+        }
+    }
+    result.saves.push_back(std::move(row));
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
 namespace {
 
 void RecordScriptStop(scripts::Vm& vm) {

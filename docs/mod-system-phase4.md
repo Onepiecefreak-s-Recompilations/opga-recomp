@@ -880,6 +880,105 @@ As built (`runtime/include/mods/extended_record.h`, `runtime/src/mods/extended_r
 
   Real hardware and Dolphin read only `Card A/*.gci`, which `gci-check` validates (Q8).
 
+As built (`runtime/include/mods/sanitiser.h`, `runtime/src/mods/sanitiser.cpp`; the hooks in `mods/extended_record.cpp`
+(`RunCreateSaveBuffer`, `RunLoadSave`); `[[sanitised]]` and `Store::LoadedSum` in `mods/save_store.{h,cpp}`; the report's
+"Saves" (`SaveRow`, `RecordSaveRow`); the test switches in `mods/extended_record_sites.cpp`; `tools/gci-check.mjs`; tests
+`opga_sanitiser_tests`; the fixture `registry-helper`; the headless case `gci-check` and the game case `card-dropin` in
+`tools/mods-check.mjs`):
+
+- **Fields.** The runtime holds the five `[[record_field]]` rows as a constant table (`sanitiser::kFields`);
+  `opga_sanitiser_tests` parses `projects/opga/tables.toml` and fails when the two differ, and `gci-check` reads the rows
+  from `tables.toml` itself. No codegen change, so the translator, `tables_layout` and the translate stage are untouched.
+  Vanilla values (Ghidra `opga`, RQ6 below): characters 0-0x17, supports 0-0x35 and the field's empty value; the
+  high-score character also 0x19 and -1. `adventure.position` (key `area`) has no registry and no proven bound: it is
+  neither sanitised, repaired nor checked (gci-check prints "not checked").
+- **Sanitise** (`record.sanitise`, after `CreateSaveBuffer`'s base body, on its r3 buffer only): a field holding an added
+  entry's id gets the entry's `save_fallback` (a vanilla id of its registry; `EntryInfo::saveFallback`, from the registry),
+  else the field's empty value, else `vanilla:luf`; each is an item of the entry's mod (`[[sanitised]]` in
+  `<mod>.toml`: `field`, `row`, `index`, `value` = string id, `fallback`), taken into the pending snapshot and committed
+  with it (format 1: the key is new within phase 4, before any release). Any other non-vanilla value in the copy is
+  repaired there ("repaired on save", no item), so nothing outside the vanilla range reaches a card this runtime writes.
+  It runs with or without mods and store; with no extended id and no foreign value it changes nothing (fresh-save's
+  golden hash).
+- **Load** (`record.loaded`, every buffer `LoadSave` / `LoadSaveKeepSound` accepted): repair first (with or without mods),
+  then the extended record's image, then restore (mods that are on, entries registered in this start and owned by the
+  file's mod, only where the field still holds the stored fallback; otherwise "not restored" with the reason). A mod
+  file whose `[card] sum` is not the loaded card's is restored by the same rule and flagged ("the card was written
+  elsewhere"), besides step 5's note. Repairs and restores are mirrored into the record's compare copy (+0x2218) where it
+  holds the same value: both load functions refresh it inside their body, so a load alone is no unsaved change for
+  `HasUnsavedChanges`.
+- **The record a load goes to.** `LoadSaveKeepSound` `800763B8` ends with `SelectRecord(0)` (`li r3,0` / `bl 8006EEF8` at
+  `800764F4`) and then copies record 0 to its compare copy, so after the boot load's second call (slot A's data into
+  record 1, `UpdateFlow` `8007BE34`-`8007BE44`) record 0 is current again. `RunLoadSave` now takes the record current at
+  entry. Step 5 read it after the body, so it applied the store's image to record 0 twice and left record 1's extended
+  rows at the defaults; fixed here (record 1 gets the image, its repairs and restores). The `loaded` callback gets that
+  record.
+- **Report "Saves".** One row per (action, field row [index], value, written, mod, note), counted (`Times`): sanitised,
+  repaired on save, restored, not restored, repaired. Each also logs a `[mods] sanitiser: ...` line.
+- **RQ4 (Ghidra `opga`, read-only).** No record field and no byte of the 0x210-byte adventure state holds a chosen
+  costume (the state is fully mapped: position, crew, supports, ship, open areas, loot, done and bonus bits, name). The
+  chosen costume lives outside the record: the Versus / Arena select's menu block +8 (`KSCharSelectCursor::HandleDecide`
+  `801B59AC`), the party select's work +0x187D0 (`GetChosenCostume` `80181F38`) copied to map work +0x3B08C by
+  `BuildBattleRequest` (`8019DFD0`, past the state's end +0x3B025), and BattleParam +0x74 in battle. So no new
+  `[[record_field]]`: the store fields of G14 are all phase 6 needs.
+- **RQ5.** No card task writes slot B: `MemoryCard::UpdateSetup` `8007BEE0` sets channel 1 only for modes 4 / 5
+  (`li r0,1` / `stw` `8007BF94`/`8007BF98`), channel 0 otherwise (`8007C0D4`/`8007C0D8`); modes 4 and 5 run `StepBootLoad`
+  `802E4DF8`, which mounts, reads, formats or deletes (after a yes) but never writes; `RequestWrite` `802E4498` has two
+  callers, `StepAskedSave` (mode 1) and `StepAutoSave` (mode 3). Record 1 is only loaded into. `Card B` stays read-only.
+- **RQ6 (the vanilla ranges).** The password fighter's character is < 24 (`Decode` `cmplw` `8007CB78` against
+  `0x802F051C` = 24); crew bytes get 0-0x17 or 0x19 (all writers and the four join tables `0x80314864`-`0x80314E04`
+  read); supports get 0-0x32, 0x37 or the constants 0x1E / 0x2B / 0x2C / 5 (0x33-0x36 are never stored); the high-score
+  character is a fighter id on every traced path, but player 1 of a one-player special game carries 0x19
+  (`ApplyExitSettings` `801ADA80`) and `GetPlayerCharacter` answers -1 without a BattleParam, so both are accepted. The
+  menu block to BattleParam +0x64 path is not traced.
+- **gci-check** (`node tools/gci-check.mjs <file> [--json]`, exit 0 / 1 / 2, writes nothing; importable: `checkGci`,
+  `readRecordFields`): 17 checks: size 0x6040; "GOQEAF"; file name "ONE PIECE:GRAND ADVENTURE"; banner format 2 at image
+  offset 0x40; icon formats 0x0002 with speed 0x0003 (one RGB5A3 icon); 3 blocks, comments at 0; the two comments (name,
+  "MM/DD/YYYY hh:mm:ss" + LF); "GANB", the sum 13 x the byte sum, two zero words; the size word 0x2218; zeros from 0x4480;
+  the five fields (position "not checked"); costumes owned bits 0-4; 329 state words 0-4 (character state and Treasure
+  pages, support owner and list states, stages, Special Games, the main menu, Grand Battle, captain and Treasure lists,
+  the damage bonus conditions).
+- **Test switches (tests only).** `OPGA_TEST_RECORD_INJECT=1`: at the first `CreateSaveBuffer` (before quick start's new
+  save on a fresh card), the first added character's id into high-score table 0 entry 0 (count byte +0x73D = 1), password
+  slot 0 (+0xC94) and captain 0's crew slot 1 (+0x1660), the first added support's id into captain 0's support slot 0
+  (+0x1667); any value logs `[mods] record inject (loaded): ...` (those fields and crew slots 0 / 2) after every accepted
+  load. `OPGA_TEST_RECORD_DUMP=<file>`: after the first accepted load, the 0x23F0 bytes a save of that record would put on
+  the card (the record through the sanitiser, quietly, on a copy) go to `<file>`: the "re-save" of the checks without a
+  route to a save.
+- **Decisions.** The helper support is its own fixture `registry-helper` (`registry-helper:helper`, base `vanilla:kjg`, no
+  `save_fallback`: 0x40), not a third entry of `registry-probe`, so the step 3-5 cases keep their expectations; the
+  probe's `save_fallback` `vanilla:luf` gives 0 in all character fields, so the card holds 0 / 0 / 0 / 0x37 (plan:
+  "0x00 / 0x19 per field"; 0x19 is what a crew field of an entry without a fallback gets, covered by the unit tests).
+  "Golden after a re-save" (the vanilla card with mods on) is checked on the record's 0x2218 bytes: the card copy's last
+  0x1D8 bytes are the compare copy's start, zero in quick start's new save and the record's own start after any load
+  (vanilla behaviour, measured); the dump's tail is checked to be exactly that.
+- **Checks.**
+  - `card-dropin` (headless game runs, 25 s): run A (no mods, fresh card): the golden hash, gci-check 17/17. Run B (both
+    fixtures, inject): the inject writes 0x20 / 0x20 / 0x20 / 0x40; "4 fields given a vanilla value"; the GCI passes
+    gci-check and holds ranking 0, password 0, crew 0, support 0x37; `registry-probe.toml` lists the three character
+    items, `registry-helper.toml` the support item (fallback 0x37); the copy-back restores 4 of 4 (the inject log reads
+    0x20 / 0x20 / 0x20 / 0x40); the report's Saves lists them. Run C (same root): after the boot load both records read
+    the real values. Run D (B's GCI alone, no mods): loads without a card window, no repair or restore, the fields read
+    the card's values and the record a re-save would write equals the GCI's record (play time masked). Run E (B's GCI
+    with crew byte 2 = 0x25, sum fixed, both mods, no store): one repair line per loaded record (0x25 -> 0x19, records 0
+    and 1) and one report row (Times 2). Run F (A's GCI, `registry-probe` on, no store): no sanitiser line, the record a
+    re-save would write equals the golden save's 0x2218 record bytes, its tail is the record's start, no store folder.
+  - `gci-check` (headless): a synthetic GCI (no game bytes) passes; nine damaged copies (size, name, checksum, size word,
+    crew 0x25, support 0x36, high score 0x20, costume bit 5, a state 5) each fail exactly their check; the sentinels 0x19
+    / -1 pass; the CLI exits 0 / 1 and leaves its folder as it was.
+  - `opga_sanitiser_tests`: the rows against `tables.toml`; every field kind with a fallback, with the empty value and
+    with `vanilla:luf`; another mod's entry; vanilla values and the sentinels untouched; `adventure.position` untouched; a
+    foreign value repaired in the copy without an item; the live record unchanged; restore only where the fallback is
+    there (changed since, an entry that is gone, an unknown field, a mod that is off, another mod's file); the compare
+    copy mirrored; the load repair; the stamp mismatch; `[[sanitised]]` through `RenderMod` / `ParseMod`.
+  - Identity: `fresh-save` gives the golden hash `ed95981b...` (both runs); `record-store`, `record-fail` and
+    `registry-probe` pass unchanged.
+- **Regressions (fast tier).** No translate stage (no codegen or translator change; `sites.toml` unchanged, check-sites
+  335/335); check-tables 425/425 + region; `build/all.ps1 build`; ctest 316/330 (the new `opga_sanitiser_tests`; the 14
+  NOT_BUILT placeholders as before); `mods-check` headless 38/38; m1 gate FINISHED; game cases `card-dropin`,
+  `fresh-save`, `record-store`, `record-fail`, `registry-probe`. Not run in this step (phase end, step 8): `mods-check
+  all`, `guard`, credits, cli, controls, m3, m10. A manual Dolphin load of a `card-dropin` GCI (Q8) was not done.
+
 ### Step 7: table patches on registry ids
 
 - `mods/tables`:

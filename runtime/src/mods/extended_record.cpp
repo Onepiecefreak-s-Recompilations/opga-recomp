@@ -2,6 +2,7 @@
 // blocks, the routing of the accessors and the mirrors of the whole-record functions. The sites and the boot glue are
 // in extended_record_sites.cpp.
 #include "mods/extended_record.h"
+#include "mods/sanitiser.h"
 
 #include "memory.h"
 
@@ -315,7 +316,9 @@ void DropNotice(uint32_t kind, uint32_t id) {
 
 // The key whose id OnUnlock(kind, id) takes, from the arguments its callers pass ^[inferred]: character for 0
 // (SetCharaState), 1 (SetCostumeOwned), 0xF / 0x10 / 0x12 / 0x14 (UnlockTreasurePage kinds 2, 1, 3, 4); support for
-// 2 (SetSupportOwnerState) and 3 (CountSupportBattle); stage for 4 (SetStageState). The other kinds take no registry id.
+// 2 (SetSupportOwnerState) and 3 (CountSupportBattle); stage for 4 (SetStageState). SetAllTechniquesUsed 80074EF8 (kind 5)
+// and UpdateBestTime 80074DC4 (kind 6) pass the character id too (or r4,r3,r3 at 80074F28 / 80074ED0), but OnUnlock has
+// no case for 5 or 6 and queues nothing, so the base body runs. The other kinds take no registry id.
 bool KindKey(uint32_t kind, Key& key) {
     switch (kind) {
     case 0x0: case 0x1: case 0xF: case 0x10: case 0x12: case 0x14: key = Key::Character; return true;
@@ -498,16 +501,22 @@ void RunRefreshCompareCopy(CpuContext* cpu, SiteEntry next) {
     if (slot) Copy(CompareOf(*slot), LiveOf(*slot), kCopySize);
 }
 
-void RunLoadSave(CpuContext* cpu, SiteEntry next, void (*loaded)(CpuContext*)) {
+void RunLoadSave(CpuContext* cpu, SiteEntry next, void (*loaded)(CpuContext*, uint32_t)) {
     const uint32_t buffer = cpu->gpr[3];
     const bool accepted = Memory::Contains(buffer, 4) && Memory::Read32(buffer) == kRecordSize;
+    // The record the buffer goes to: the current one at entry. LoadSaveKeepSound 800763B8 selects record 0 before it
+    // returns (li r3,0 / bl SelectRecord 8006EEF8 at 800764F4, then the compare copy of record 0), so a load into
+    // record 1 (UpdateFlow 8007BE34-8007BE44) leaves record 0 current.
+    const uint32_t record = RealRecord();
     OnReal(cpu, next);
     if (!accepted) return;
+    // Load repair (G15): a foreign value in an id field of the loaded record, with or without mods.
+    sanitiser::Repair(record);
     save_store::Store& store = save_store::Live();
     const save_store::Image* image = store.Enabled() ? store.Loaded() : nullptr;
     if (Active()) {
-        const uint32_t record = Memory::Read32(kCurrentRecord);
         const size_t applied = ApplyImage(record, image, store.ModsOn());
+        sanitiser::Restore(record, image, store.ModsOn(), store.LoadedSum());
         ++S().stats.loads;
         const std::string folder = store.LoadedFolderName();
         LogLine("[mods] extended record: record " + Hex(record) + " loaded; " + std::to_string(applied) +
@@ -515,7 +524,7 @@ void RunLoadSave(CpuContext* cpu, SiteEntry next, void (*loaded)(CpuContext*)) {
                 (folder.empty() ? std::string(" (no card file read or written yet)") : " " + folder) +
                 (image && !image->exists ? " (no store yet)" : ""));
     }
-    if (loaded) loaded(cpu);
+    if (loaded) loaded(cpu, record);
 }
 
 void RunInitDefaults(CpuContext* cpu, SiteEntry next) {
@@ -533,10 +542,14 @@ void RunInitDefaults(CpuContext* cpu, SiteEntry next) {
 
 void RunCreateSaveBuffer(CpuContext* cpu, SiteEntry next) {
     OnReal(cpu, next);
+    // The card copy (r3, 0x23F0 bytes of the current record) gets vanilla values in its id fields; the live record keeps
+    // its own (G15). With no extended id and no foreign value this changes nothing.
+    std::map<std::string, std::vector<save_store::SanitisedField>> sanitised = sanitiser::Sanitise(cpu->gpr[3]);
     save_store::Store& store = save_store::Live();
     if (!store.Enabled()) return;
     std::map<std::string, save_store::ModData> entries;
     if (Active()) entries = SnapshotEntries(Memory::Read32(kCurrentRecord));
+    for (auto& [mod, fields] : sanitised) entries[mod].sanitised = std::move(fields);
     store.Snapshot(std::move(entries));
     ++S().stats.snapshots;
 }

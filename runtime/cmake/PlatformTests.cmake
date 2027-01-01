@@ -350,6 +350,7 @@ set_tests_properties(opga_registry_tests PROPERTIES TIMEOUT 60)
 add_executable(opga_extended_record_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/extended_record_tests.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/extended_record.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/sanitiser.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/save_store.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
@@ -362,6 +363,29 @@ if(MKW_PLATFORM_WINDOWS)
 endif()
 add_test(NAME opga_extended_record_tests COMMAND opga_extended_record_tests)
 set_tests_properties(opga_extended_record_tests PROPERTIES TIMEOUT 60)
+
+# The save sanitiser and load repair (runtime/src/mods/sanitiser.cpp; docs/mod-system-phase4.md step 6) on a fake
+# record and card copy in guest memory: the field rows against projects/opga/tables.toml's [[record_field]] rows, each
+# field kind with a fallback and with the empty value, vanilla values untouched, the live record unchanged, restore only
+# where the fallback is still there, the load repair, the card-stamp mismatch and the store's [[sanitised]] items.
+add_executable(opga_sanitiser_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/sanitiser_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/sanitiser.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/extended_record.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/save_store.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
+    "${MKW_MEMORY_TEST_MAPPING_SOURCE}")
+target_include_directories(opga_sanitiser_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_sanitiser_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_sanitiser_tests PRIVATE cxx_std_20)
+target_compile_definitions(opga_sanitiser_tests PRIVATE
+    OPGA_TABLES_TOML="${MKW_TEST_RUNTIME_DIR}/../projects/opga/tables.toml")
+if(MKW_PLATFORM_WINDOWS)
+    target_link_libraries(opga_sanitiser_tests PRIVATE dbghelp)
+endif()
+add_test(NAME opga_sanitiser_tests COMMAND opga_sanitiser_tests)
+set_tests_properties(opga_sanitiser_tests PROPERTIES TIMEOUT 60)
 
 # The text service (runtime/src/mods/text_service.cpp, docs/mod-system-phase3.md step 9): the label builder against the
 # cheats-menu builder it was moved from (tests/cheats_labels_v1.*), the layout, the font's letters and refusals, lang/

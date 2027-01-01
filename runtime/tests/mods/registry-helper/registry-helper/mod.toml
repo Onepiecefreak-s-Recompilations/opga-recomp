@@ -1,0 +1,6 @@
+[mod]
+id = "registry-helper"
+name = "Registry helper"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 4 step 6): a hidden support without a save_fallback, so a record field holding it gets the field's empty value on the card (0x37)."

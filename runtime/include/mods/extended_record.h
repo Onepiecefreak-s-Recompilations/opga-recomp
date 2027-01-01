@@ -29,7 +29,8 @@
 // B + offset + stride x id = the extended row, runs the base body and restores the word ("rebase"). A wrap reached
 // while a rebase is active takes the real record from the rebase (nested calls: SetBelonging -> UnlockTreasurePage),
 // and a wrap that is not routed runs its base body on the real record pointer and then puts B back (OnUnlock of a
-// kind whose argument is no registry id). The three handlers:
+// kind it has no registry key for: kinds 5 / 6 get the character id from SetAllTechniquesUsed / UpdateBestTime and
+// queue nothing). The three handlers:
 //   - CountCharasWithTime 80074D1C (the unrolled 24-row count): the base count plus the added characters whose
 //     results +0x35 is set;
 //   - CopyCharaTreasureData 80075C8C (two arrays): its base body runs on a shadow record in mod RAM that holds the
@@ -50,8 +51,9 @@
 // (the first InitDefaults, of record 0 at boot), its own id and state 3 (hidden) while it is not visible; an id no entry
 // has gets zero rows with state 3 (8.3 R5m). RestoreAdventureSlots 80076010 copies captain slots only, which the
 // extended record does not hold in phase 4 (no captain registry): not wrapped.
-// record.sanitise: CreateSaveBuffer 80076554 takes the store's pending snapshot after its base body (step 6 adds the
-// field sanitiser there).
+// record.sanitise: CreateSaveBuffer 80076554 runs the field sanitiser (mods/sanitiser.h) on the card copy its base body
+// returned and takes the store's pending snapshot with the sanitised fields. record.loaded also repairs the loaded
+// record's id fields and restores the sanitised ones (mods/sanitiser.h, step 6).
 
 #include "guest_abi/cpu_context.h"
 #include "mods/save_store.h"
@@ -128,6 +130,7 @@ struct EntryInfo {
     std::string mod;
     int64_t base = -1;     // vanilla id, -1 none
     bool visible = false;
+    int64_t saveFallback = -1;  // the vanilla id the card gets in a record field (mods/sanitiser.h); -1: the field's empty value
 };
 
 struct Config {
@@ -157,7 +160,9 @@ void RunSnapshotRecord(CpuContext* cpu, SiteEntry next);
 void RunHasUnsavedChanges(CpuContext* cpu, SiteEntry next);
 void RunRefreshCompareCopy(CpuContext* cpu, SiteEntry next);
 // LoadSave and LoadSaveKeepSound; `loaded` runs after the store's image was applied (the test probe).
-void RunLoadSave(CpuContext* cpu, SiteEntry next, void (*loaded)(CpuContext*) = nullptr);
+// Every accepted load repairs the id fields (with or without mods), then applies the store's image and restores.
+// `record`: the record the buffer went to (the current one at entry; LoadSaveKeepSound selects record 0 on its way out).
+void RunLoadSave(CpuContext* cpu, SiteEntry next, void (*loaded)(CpuContext*, uint32_t record) = nullptr);
 void RunInitDefaults(CpuContext* cpu, SiteEntry next);
 void RunCreateSaveBuffer(CpuContext* cpu, SiteEntry next);
 
@@ -193,6 +198,7 @@ void ResetForTests();
 // CreateSaveBuffer: the first scene change comes only after quick start's new save), then the getters and HasJoinedCrew
 // 0x17-0x21, and logs "[mods] record probe (set): ..."; "read" logs the getters after the first record.loaded
 // ("[mods] record probe (loaded): ..."). OPGA_TRACE_RECORD=1 logs every routed (accessor, caller, id) once.
+// OPGA_TEST_RECORD_INJECT and OPGA_TEST_RECORD_DUMP (tests only, step 6): see extended_record_sites.cpp.
 void Attach();
 void ConfigureForBoot(const std::filesystem::path& userData, const std::vector<std::string>& modsOn);
 

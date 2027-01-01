@@ -206,6 +206,10 @@ std::string RenderMod(const std::string& modId, const ModData& data) {
             text += "\n";
         }
     }
+    for (const SanitisedField& field : data.sanitised) {
+        text += "\n[[sanitised]]\nfield = " + Quote(field.field) + "\nrow = " + std::to_string(field.row) + "\nindex = " +
+                std::to_string(field.index) + "\nvalue = " + Quote(field.value) + "\nfallback = " + Hex32(field.fallback) + "\n";
+    }
     return text;
 }
 
@@ -226,7 +230,8 @@ bool ParseMod(const std::string& text, ModData& out, std::string& error, bool& n
     if (!CheckFormat(*doc, error, newer)) return false;
     if (doc->contains("card")) out.cardSum = Word(doc->at("card"), "sum");
     for (const auto& [key, value] : doc->as_table()) {
-        if (key != "format" && key != "card" && key != "entries" && key != "costumes" && key != "save") {
+        if (key != "format" && key != "card" && key != "entries" && key != "costumes" && key != "save" &&
+            key != "sanitised") {
             error = "unknown table [" + key + "]";
             return false;
         }
@@ -283,6 +288,28 @@ bool ParseMod(const std::string& text, ModData& out, std::string& error, bool& n
                 error = "save key " + key + " is not a boolean, number or string";
                 return false;
             }
+        }
+    }
+    if (doc->contains("sanitised")) {
+        const TomlValue& list = doc->at("sanitised");
+        if (!list.is_array()) {
+            error = "sanitised is not an array of tables";
+            return false;
+        }
+        for (const TomlValue& item : list.as_array()) {
+            SanitisedField field;
+            const std::optional<uint32_t> row = Word(item, "row"), index = Word(item, "index"), fallback = Word(item, "fallback");
+            if (!item.is_table() || !item.contains("field") || !item.at("field").is_string() || !item.contains("value") ||
+                !item.at("value").is_string() || !row || !index || !fallback) {
+                error = "a [[sanitised]] item needs field, row, index, value and fallback";
+                return false;
+            }
+            field.field = item.at("field").as_string();
+            field.row = *row;
+            field.index = *index;
+            field.value = item.at("value").as_string();
+            field.fallback = *fallback;
+            out.sanitised.push_back(std::move(field));
         }
     }
     return true;
@@ -435,7 +462,10 @@ void Store::Snapshot(std::map<std::string, ModData> entries) {
     std::map<std::string, ModData> snapshot;
     for (const std::string& mod : modsOn_) {
         ModData data;
-        if (auto found = entries.find(mod); found != entries.end()) data.entries = std::move(found->second.entries);
+        if (auto found = entries.find(mod); found != entries.end()) {
+            data.entries = std::move(found->second.entries);
+            data.sanitised = std::move(found->second.sanitised);
+        }
         if (auto values = values_.find(mod); values != values_.end()) {
             data.save = values->second.save;
             data.costumes = values->second.costumes;
@@ -489,6 +519,7 @@ void Store::CardWrite(const CardEvent& event) {
         ModData merged = found != image.mods.end() ? found->second : ModData{};
         for (auto& [stringId, entry] : data.entries) merged.entries[stringId] = std::move(entry);
         merged.save = std::move(data.save);
+        merged.sanitised = std::move(data.sanitised);  // the fields of this card copy (none: the card holds no fallback)
         merged.costumes = std::move(data.costumes);
         merged.cardSum = stamp ? std::optional<uint32_t>(stamp->sum) : std::nullopt;
         if (image.readOnly) continue;
@@ -553,6 +584,11 @@ const Image* Store::Loaded() {
 std::string Store::LoadedFolderName() const {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     return source_.chan < 0 ? std::string() : SlotName(source_.chan) + "/" + source_.stem;
+}
+
+std::optional<uint32_t> Store::LoadedSum() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return source_.sum;
 }
 
 std::optional<Value> Store::Get(const std::string& mod, const std::string& key) const {

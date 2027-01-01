@@ -1,0 +1,3 @@
+# A hidden test support: the rows and flags of support 0x00 (vanilla:kjg) as defaults, no save_fallback.
+[support]
+base = "vanilla:kjg"

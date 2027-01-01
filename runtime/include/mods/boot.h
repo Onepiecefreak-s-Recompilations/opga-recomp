@@ -71,6 +71,9 @@ void RecordSounds(std::vector<SoundRow> rows, bool write = false);
 // mods/points/menu.h SetWarningSink, which Boot points here). Added once (the same level, mod and text again is
 // dropped), printed to stderr like the boot summary, and Logs/mods-report.md rewritten.
 void RecordRuntimeLine(ReportLine line);
+// Phase 4 step 6: a field the save sanitiser rewrote, restored or repaired (mods/sanitiser.h): the report's "Saves"
+// (the same row again counts up) and Logs/mods-report.md rewritten.
+void RecordSaveRow(SaveRow row);
 
 // Phase 2 step 5 (mods/tables.h): Boot loads the embedded schemas, parses every patches/*.patch.toml of the mods that
 // are on and merges them (the report's "Table patches"; key-column rows wait for guest RAM). SystemBridge::Initialize

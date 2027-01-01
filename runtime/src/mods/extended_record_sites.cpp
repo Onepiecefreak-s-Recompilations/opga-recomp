@@ -13,11 +13,14 @@
 #include "mods/hook_hub.h"
 #include "mods/mod_ram.h"
 #include "mods/registry.h"
+#include "mods/sanitiser.h"
 #include "mods/save_store.h"
 #include "mods/sites.h"
 
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <vector>
 #include <set>
 #include <string>
 #include <thread>
@@ -156,7 +159,80 @@ std::string ProbeValues(CpuContext* cpu) {
     return line;
 }
 
-void ProbeLoaded(CpuContext* cpu) {
+// OPGA_TEST_RECORD_INJECT (tests only, docs/mod-system-phase4.md step 6): "1" writes, before the first card task copies
+// the record (quick start's new save on a fresh card), the first added character's id into high-score table 0 entry 0
+// (count byte 1), password slot 0 and captain 0's crew slot 1, and the first added support's id into captain 0's
+// support slot 0. Any value logs these fields (and crew slots 0 and 2) after every accepted record.loaded.
+const char* InjectMode() {
+    static const char* value = std::getenv("OPGA_TEST_RECORD_INJECT");
+    return value != nullptr && value[0] != '\0' ? value : nullptr;
+}
+
+constexpr uint32_t kRankingCount = 0x73Du, kRankingCharacter = 0x740u, kPasswordCharacter = 0xC94u, kCrew = 0x165Fu,
+                   kSupports = 0x1667u;
+
+std::string InjectedFields(uint32_t record) {
+    char text[200];
+    std::snprintf(text, sizeof(text), "ranking 0x%02X (count %u), password 0x%02X, crew 0x%02X 0x%02X 0x%02X, support 0x%02X",
+                  Memory::Read32(record + kRankingCharacter), Memory::Read8(record + kRankingCount),
+                  Memory::Read32(record + kPasswordCharacter), Memory::Read8(record + kCrew), Memory::Read8(record + kCrew + 1),
+                  Memory::Read8(record + kCrew + 2), Memory::Read8(record + kSupports));
+    return text;
+}
+
+void InjectSet() {
+    static bool done = false;
+    const char* mode = InjectMode();
+    if (mode == nullptr || std::string(mode) != "1" || done) return;
+    done = true;
+    const uint32_t record = Memory::Read32(kCurrentRecord);
+    int64_t character = -1, support = -1;
+    for (const EntryInfo& entry : Current().entries) {
+        if (entry.key == Key::Character && character < 0) character = entry.id;
+        if (entry.key == Key::Support && support < 0) support = entry.id;
+    }
+    if (character >= 0) {
+        Memory::Write8(record + kRankingCount, 1);
+        Memory::Write32(record + kRankingCharacter, static_cast<uint32_t>(character));
+        Memory::Write32(record + kPasswordCharacter, static_cast<uint32_t>(character));
+        Memory::Write8(record + kCrew + 1, static_cast<uint8_t>(character));
+    }
+    if (support >= 0) Memory::Write8(record + kSupports, static_cast<uint8_t>(support));
+    std::fprintf(stderr, "[mods] record inject (set): record 0x%08X: %s%s%s\n", record, InjectedFields(record).c_str(),
+                 character < 0 ? "; no added character" : "", support < 0 ? "; no added support" : "");
+    std::fflush(stderr);
+}
+
+// OPGA_TEST_RECORD_DUMP=<file> (tests only): after the first accepted record.loaded, the 0x23F0 bytes a save of the
+// loaded record would put on the card (CreateSaveBuffer's copy, through the sanitiser) go to <file>.
+void DumpLoaded(uint32_t record) {
+    static bool done = false;
+    const char* file = std::getenv("OPGA_TEST_RECORD_DUMP");
+    if (file == nullptr || file[0] == '\0' || done) return;
+    done = true;
+    constexpr uint32_t kCardCopy = 0x23F0u;
+    std::vector<uint8_t> live(kCardCopy);
+    for (uint32_t i = 0; i < kCardCopy; ++i) live[i] = Memory::Read8(record + i);
+    sanitiser::Sanitise(record, true);
+    std::vector<uint8_t> copy(kCardCopy);
+    for (uint32_t i = 0; i < kCardCopy; ++i) {
+        copy[i] = Memory::Read8(record + i);
+        Memory::Write8(record + i, live[i]);
+    }
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(copy.data()), static_cast<std::streamsize>(copy.size()));
+    out.close();
+    std::fprintf(stderr, "[mods] record dump: record 0x%08X, 0x%X bytes to %s%s\n", record, kCardCopy, file,
+                 out ? "" : " (not written)");
+    std::fflush(stderr);
+}
+
+void ProbeLoaded(CpuContext* cpu, uint32_t record) {
+    if (InjectMode() != nullptr) {
+        std::fprintf(stderr, "[mods] record inject (loaded): record 0x%08X: %s\n", record, InjectedFields(record).c_str());
+        std::fflush(stderr);
+    }
+    DumpLoaded(record);
     static bool done = false;
     if (Probe() != ProbeMode::Read || done) return;
     done = true;
@@ -201,6 +277,7 @@ void LoadSaveKeepSoundEntry(CpuContext* cpu) {
 void InitDefaultsEntry(CpuContext* cpu) { RunInitDefaults(cpu, HookHub::Next(site::game_PrjRecord__InitDefaults)); }
 void CreateSaveBufferEntry(CpuContext* cpu) {
     ProbeSet(cpu);
+    InjectSet();
     RunCreateSaveBuffer(cpu, HookHub::Next(site::game_PrjRecord__CreateSaveBuffer));
 }
 
@@ -287,7 +364,7 @@ void ConfigureForBoot(const std::filesystem::path& userData, const std::vector<s
         for (const registry::Entry& entry : set.Of(kind.kind).entries) {
             if (entry.Vanilla()) continue;
             config.routed[static_cast<size_t>(kind.key)] = true;
-            config.entries.push_back({kind.key, entry.id, entry.stringId, entry.mod, entry.base, entry.visible});
+            config.entries.push_back({kind.key, entry.id, entry.stringId, entry.mod, entry.base, entry.visible, entry.saveFallback});
         }
     }
     std::string routed;
@@ -310,6 +387,34 @@ void ConfigureForBoot(const std::filesystem::path& userData, const std::vector<s
         std::fprintf(stderr, "[mods] extended record: %zu entr%s, routed ids: %s; region 0x%08X +0x%X\n", entries,
                      entries == 1 ? "y" : "ies", routed.c_str(), region, kRegionSize);
     }
+    sanitiser::SetSink([](const sanitiser::Event& event) {
+        auto hex = [](uint32_t value) {
+            char text[16];
+            std::snprintf(text, sizeof(text), "0x%02X", value);
+            return std::string(text);
+        };
+        SaveRow row;
+        row.action = sanitiser::EventKindName(event.kind);
+        row.field = event.field + " row " + std::to_string(event.row) + " [" + std::to_string(event.index) + "]";
+        const bool entry = !event.stringId.empty();
+        switch (event.kind) {
+        case sanitiser::Event::Kind::Restored:
+            row.value = "`" + event.stringId + "`";
+            row.written = hex(event.replacement);
+            break;
+        case sanitiser::Event::Kind::NotRestored:
+            row.value = "`" + event.stringId + "`";
+            row.written = "-";
+            row.note = event.note;
+            break;
+        default:
+            row.value = entry ? "`" + event.stringId + "` (" + hex(event.value) + ")" : hex(event.value);
+            row.written = hex(event.replacement);
+            break;
+        }
+        row.mod = event.mod;
+        RecordSaveRow(std::move(row));
+    });
     save_store::Store& store = save_store::Live();
     store.SetSinks([](const std::string& line) { std::fprintf(stderr, "%s\n", line.c_str()); std::fflush(stderr); },
                    [](const std::string& line) { RecordRuntimeLine({ReportLine::Level::Note, "", line}); },

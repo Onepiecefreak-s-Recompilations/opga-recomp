@@ -207,6 +207,17 @@ struct SoundRow {
     uint32_t id = 0;      // the stream id or the game sound id; 0: none (yet)
 };
 
+// What the save sanitiser did to one record field (phase 4 step 6, mods/sanitiser.h), for the report's "Saves".
+struct SaveRow {
+    std::string action;    // "sanitised", "restored", "not restored", "repaired", "repaired on save"
+    std::string field;     // "adventure.crew row 0 [1]"
+    std::string value;     // the entry or the foreign value: "`registry-probe:probe` (0x20)", "0x25"
+    std::string written;   // the value written: the fallback, the id, the repair value; "-" for "not restored"
+    std::string mod;       // the entry's mod; "" for a repair
+    std::string note;      // "not restored": why
+    uint32_t times = 1;    // the same row again (every save sanitises again)
+};
+
 struct BundledModState {
     std::string id;
     std::string name;
@@ -244,6 +255,7 @@ struct BootResult {
     std::string idMapState;                      // "written", "unchanged", "planned (--mods-check writes no map)", ...
     std::vector<BoundWordRow> boundWords;        // phase 4 step 4: the words that differ from vanilla (Boot)
     uint32_t boundWordCount = 0;                 // every bound and end word (0: no words linked)
+    std::vector<SaveRow> saves;                  // phase 4 step 6: the sanitiser's fields (card writes and loads)
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }
