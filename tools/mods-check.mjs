@@ -2355,6 +2355,19 @@ const FACE_SLOT = 0x1800;
 const ADVENTURE_ROUTE = `${CARD_ROUTE};15:START:0.2;18:A:0.2;21:A:0.2;24:A:0.2;27:A:0.2;30:A:0.2`;
 const ROUTE_DONE = /PAD: script buttons 0x0000 at 30\.\d+ s/;
 
+// Mean R, G, B of a box of a capture (the chara-pages case; stage-pages measures with boxDifference since P217).
+function boxMean(file, [fx0, fy0, fx1, fy1]) {
+  const png = readPng(file);
+  const x0 = Math.floor(png.width * fx0), x1 = Math.ceil(png.width * fx1), y0 = Math.floor(png.height * fy0), y1 = Math.ceil(png.height * fy1);
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = (y * png.width + x) * png.channels;
+    for (let c = 0; c < 3; c++) sum[c] += png.pixels[i + c];
+    n++;
+  }
+  return sum.map((v) => v / n);
+}
 // Mean absolute difference of two screenshots over a box (fractions of the picture), per channel.
 function boxDifference(a, b, [fx0, fy0, fx1, fy1]) {
   const pa = readPng(a), pb = readPng(b);
