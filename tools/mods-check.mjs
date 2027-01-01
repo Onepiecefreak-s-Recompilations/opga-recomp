@@ -437,6 +437,10 @@
 // Phase 9 step 1 (docs/mod-system-phase9.md; no fixture): force-status, force-effect, force-item (headless,
 // versus:p1=0,p2=0,p2cpu=0,stage=0xA with the OPGA_TEST_FORCE actions status: / hit: / item_effect: / item: / pickup: /
 // release: and the status and item probes), described where they are defined.
+// Phase 9 step 7 (docs/mod-system-phase9.md step 7, mods/points/status.h): status-script (fixture status-script: the veto,
+// a status.tick provider of vanilla:poison, opga.status.get / set / clear, the events), status-edit (fixture status-edit:
+// an edited vanilla:burning's duration and data tick, L4) and status-script-identity (fixture status-vanilla: every
+// vanilla tick through vanilla(), the probe lines of a run with no mod), on the forced entry of step 1.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -961,7 +965,8 @@ for (const [fixture, ids, needles] of [
   ['scripts-syntax', ['script-syntax'], ["scripts/main.luau:3: Expected identifier when parsing expression, got '='"]],
   ['scripts-error', ['script-error'], ["scripts/main.luau:3: attempt to index nil with 'missing'"]],
   ['scripts-loop', ['script-loop'], ['scripts/main.luau:3: the entry chunk ran longer than 2000 ms (the load limit)']],
-  ['scripts-capability', ['script-capability'], ['scripts/main.luau:2: capability memory_raw not declared']],
+  ['scripts-capability', ['script-capability', 'script-capability-status'],
+    ['scripts/main.luau:2: capability memory_raw not declared', 'scripts/main.luau:2: capability status not declared']],
   ['scripts-hook', ['script-hook-unknown'], ["scripts/main.luau:3: opga.hook.filter: there is no hook point 'battle.hit_result' for scripts"]],
   ['scripts-sandbox', ['script-io', 'script-os', 'script-loadstring', 'script-require-out'],
     ["scripts/main.luau:2: attempt to index nil with 'open'", 'scripts/main.luau:2: attempt to call a nil value',
@@ -1015,9 +1020,10 @@ test('scripts isolated: script-error stops, script-good in the same set runs', (
 });
 
 // Phase 3 step 5: the script API core at load (no game: no hook fires).
-test('scripts-api: exit 0, the four API fixtures load with their subscriptions; opga.log and opga.options.get at top level', () => {
+test('scripts-api: exit 0, the five API fixtures load with their subscriptions; opga.log and opga.options.get at top level', () => {
   const p = [];
-  const ids = ['script-scenes', 'script-broken', 'script-slow', 'script-options'];
+  // script-status (phase 9 step 7): the five status points and opga.status at load.
+  const ids = ['script-scenes', 'script-broken', 'script-slow', 'script-options', 'script-status'];
   const { userData } = makeRoot('scripts-api', ['scripts-api'], ids);
   const res = run(userData);
   common(res, 0, p);
@@ -1026,6 +1032,8 @@ test('scripts-api: exit 0, the four API fixtures load with their subscriptions; 
     'script-broken': '2 (`frame (event)`, `scene.change (event)`)',
     'script-slow': '1 (`frame (event)`)',
     'script-options': '2 (`scene.change (event)`, `frame (event)`)',
+    'script-status': '5 (`status.from_hit (phased filter)`, `status.applying (veto)`, `status.applied (event)`, ' +
+      '`status.ended (event)`, `status.tick (provider, key "vanilla:poison")`)',
   };
   for (const id of ids) {
     expectRow(res.report, id, 'on', p);
@@ -1036,6 +1044,7 @@ test('scripts-api: exit 0, the four API fixtures load with their subscriptions; 
   }
   if (!/^\[mod:script-scenes\] loaded: api 1\.0, scene\.change true, frame true, battle\.hit_result false$/m.test(res.output)) p.push('no load line of script-scenes');
   if (!/^\[mod:script-options\] options at load: fast=false level=3 mode=easy missing=nil$/m.test(res.output)) p.push('no options line of script-options');
+  if (!/^\[mod:script-status\] loaded: status\.from_hit true, status\.applying true, status\.applied true, status\.ended true, status\.tick true, opga\.status true, get function, set function, clear function$/m.test(res.output)) p.push('no load line of script-status');
   return [p, res];
 });
 
@@ -4578,6 +4587,109 @@ gameTest('status-identity: hit:1:p2, hit:2:p1 at 60 and hit:6:p2 at 400 (versus:
   const sets = probeLines(none.output, STATUS_SET);
   for (const [who, id] of [['P2', '0'], ['P1', '1'], ['P2', '4']]) if (!sets.some((s) => s.who === who && s.id === id)) p.push(`no-mod run: no set line for ${who} status ${id}`);
   console.log(`      ${a.length} / ${b.length} probe lines`);
+  mod.seconds += none.seconds;
+  return [p, mod];
+});
+
+// ---- phase 9 step 7: the status hook points and opga.status (mods/points/status.h, mods/script_status.cpp) ----
+
+const statusModLine = (out, mod, re) => new RegExp(`^\\[mod:${mod}\\] ${re}$`, 'm').test(out);
+gameTest('status-script: with status-script, hit:1:p2 at 30, hit:1:p1 and hit:2:p2 at 60 (versus:p1=0,p2=0,p2cpu=0,stage=0xA): status.applying denies P1\'s burning; P2\'s poison heals 10 HP every 60 frames through a status.tick provider (vanilla() never called); opga.status.set / clear put oil on and off; status.applied / status.ended with their causes', async () => {
+  const p = [];
+  const res = await forceRun('status-script', 'hit:1:p2@frames=30;hit:1:p1@frames=60;hit:2:p2@frames=60;ko:p2@frames=800',
+    { OPGA_TEST_STATUS_PROBE: '300' }, 'status-script');
+  forceCommon('status-script', res, p);
+  const out = res.output;
+  if (!statusModLine(out, 'status-script', 'loaded: status\\.applying true, status\\.tick true, status\\.set true, status\\.get true')) p.push('no load line of status-script');
+  if (!/^\[mods\] status ticks taken over \(L4\): vanilla:poison$/m.test(out)) p.push('no "[mods] status ticks taken over (L4): vanilla:poison" line');
+  const sets = probeLines(out, STATUS_SET), ends = probeLines(out, STATUS_END);
+  // P1: burning denied by the veto (no set line, the probe's refusal, the script's line).
+  if (sets.some((s) => s.who === 'P1' && s.id === '0')) p.push('P1 burning was set (status.applying denies it)');
+  if (!/^\[status-probe\] status: P1 refused 0 \(denied by status\.applying\) at \d+$/m.test(out)) p.push('no "status: P1 refused 0 (denied by status.applying)" line');
+  if (!statusModLine(out, 'status-script', 'applying denied: P1 vanilla:burning \\(300 frames, cause hit\\)')) p.push('no "applying denied: P1 vanilla:burning (300 frames, cause hit)" line');
+  // P2: burning from 31 (allowed, damage to heal), poison from 61.
+  const burn = sets.find((s) => s.who === 'P2' && s.id === '0');
+  const poison = sets.find((s) => s.who === 'P2' && s.id === '1');
+  if (!burn || burn.dur !== '300' || burn.at !== 31) p.push(`P2 burning: ${burn ? `dur ${burn.dur} at ${burn.at}` : 'no set line'} (dur 300 at 31 expected)`);
+  if (!poison || poison.dur !== '600' || poison.at !== 61) p.push(`P2 poison: ${poison ? `dur ${poison.dur} at ${poison.at}` : 'no set line'} (dur 600 at 61 expected)`);
+  // The provider's heals: HP taken down by 10 at poison elapsed 60, 120, ..., 600 (fight frames 120 ... 660).
+  const heals = probeLines(out, HP_LINE).filter((h) => h.who === 'P2' && Number(h.to) - Number(h.from) === -10);
+  if (heals.length !== 10) p.push(`P2: ${heals.length} heals of 10 (10 expected: poison elapsed 60 ... 600)`);
+  heals.forEach((h, i) => { if (!near(h.at, 120 + 60 * i, 1)) p.push(`P2 heal ${i + 1} at ${h.at} (${120 + 60 * i} expected)`); });
+  const healCalls = probeDamage(out).filter((d) => d.player === 2 && d.amount === 10);
+  if (healCalls.length !== 10) p.push(`P2: ${healCalls.length} battle.damage lines of +10 (10 ChangeHp heals expected)`);
+  // opga.status.set / clear of oil at poison elapsed 120 / 240.
+  const oil = sets.find((s) => s.who === 'P2' && s.id === '4');
+  const oilEnd = ends.find((s) => s.who === 'P2' && s.id === '4');
+  if (!oil || oil.dur !== '0' || !near(oil.at, 181, 1)) p.push(`P2 oil: ${oil ? `dur ${oil.dur} at ${oil.at}` : 'no set line'} (dur 0 at 181 expected)`);
+  if (!oilEnd || !near(oilEnd.at, 301, 1)) p.push(`P2 oil end: ${oilEnd ? `at ${oilEnd.at}` : 'no end line'} (at 301 expected)`);
+  for (const [re, what] of [
+    ['set oil: true', 'set oil: true'],
+    ['clear oil: true \\(vanilla:oil active false dur 0 elapsed \\d+ order 0\\)', 'clear oil: true (... active false ...)'],
+    ['tick: P2 vanilla:poison elapsed 60: heal 10 \\(vanilla:poison active true dur 600 elapsed 60 order \\d+\\)', 'the first tick line with opga.status.get'],
+    ['applied: P2 vanilla:burning \\(0\\) dur 300 cause hit', 'applied burning cause hit'],
+    ['applied: P2 vanilla:poison \\(1\\) dur 600 cause hit', 'applied poison cause hit'],
+    ['applied: P2 vanilla:oil \\(4\\) dur 0 cause set', 'applied oil cause set'],
+    ['ended: P2 vanilla:oil \\(4\\) elapsed \\d+ cause clear', 'ended oil cause clear'],
+    ['ended: P2 vanilla:burning \\(0\\) elapsed 301 cause time', 'ended burning cause time'],
+    ['battle\\.end: 10 heals, vanilla\\(\\) called 0 times', 'battle.end: 10 heals, vanilla() called 0 times'],
+  ]) if (!statusModLine(out, 'status-script', re)) p.push(`no "${what}" line of status-script`);
+  if (statusModLine(out, 'status-script', 'applied: P1 vanilla:burning.*')) p.push('an applied event for P1\'s denied burning');
+  console.log(`      P2 burning ${burn?.at}, poison ${poison?.at}, ${heals.length} heals at ${heals.map((h) => h.at).join(',')}; oil ${oil?.at}-${oilEnd?.at}`);
+  return [p, res];
+});
+
+gameTest('status-edit: with status-edit (edit = "vanilla:burning", duration 600, tick 1 % every 20), hit:1:p2 at 60 (versus:p1=0,p2=0,p2cpu=0,stage=0xA): burning 600 frames (ITM 5 against 5) with 26 HP every 20 frames instead of the game\'s 13', async () => {
+  const p = [];
+  const res = await forceRun('status-edit', 'hit:1:p2@frames=60;ko:p2@frames=800', { OPGA_TEST_STATUS_PROBE: '300' }, 'status-edit');
+  forceCommon('status-edit', res, p);
+  const out = res.output;
+  if (!/^\[mods\] status ticks taken over \(L4\): vanilla:burning$/m.test(out)) p.push('no "[mods] status ticks taken over (L4): vanilla:burning" line');
+  const burn = probeLines(out, STATUS_SET).find((s) => s.who === 'P2' && s.id === '0');
+  const end = probeLines(out, STATUS_END).find((s) => s.who === 'P2' && s.id === '0');
+  if (!burn || burn.dur !== '600' || burn.at !== 61) p.push(`P2 burning: ${burn ? `dur ${burn.dur} at ${burn.at}` : 'no set line'} (dur 600 at 61 expected)`);
+  if (!end || end.at !== 661 || end.elapsed !== '600') p.push(`P2 burning end: ${end ? `at ${end.at} elapsed ${end.elapsed}` : 'no end line'} (at 661, elapsed 600 expected)`);
+  const max = Number(probeLines(out, FIGHTER_LINE).find((f) => f.who === 'P2')?.max ?? 0);
+  const tick = Math.trunc(Math.trunc(max * 1.0) / 100);
+  const hp = probeLines(out, HP_LINE).filter((h) => h.who === 'P2' && h.at > 61 && h.at <= 661);
+  if (hp.length !== 30) p.push(`P2: ${hp.length} HP lines while burning (30 expected: elapsed 20 ... 600)`);
+  hp.forEach((h, i) => {
+    if (Number(h.to) - Number(h.from) !== tick) p.push(`P2 hp ${h.from} -> ${h.to} at ${h.at} (a ${tick} HP tick expected)`);
+    if (h.at !== 80 + 20 * i) p.push(`P2 burning tick ${i + 1} at ${h.at} (${80 + 20 * i} expected)`);
+  });
+  // The force ko:p2 deals -max at 800; every other damage of P2 is a burning tick.
+  const damage = probeDamage(out).filter((d) => d.player === 2 && d.amount < 0 && d.amount !== -d.max);
+  if (damage.length !== 30) p.push(`P2: ${damage.length} battle.damage lines of burning (30 expected)`);
+  if (damage.some((d) => d.amount !== -tick)) p.push(`P2: a battle.damage line other than ${-tick} (the game's 0.5 % case ran?)`);
+  console.log(`      P2 burning ${burn?.at}-${end?.at}, ${hp.length} ticks of ${tick} (max ${max})`);
+  return [p, res];
+});
+
+gameTest('status-script-identity: the inputs of status-identity with status-vanilla (every vanilla tick through a provider that returns vanilla(), pass-through from_hit and applying) and with no mod: equal status probe lines and damage', async () => {
+  const p = [];
+  const force = 'hit:1:p2@frames=60;hit:2:p1@frames=60;hit:6:p2@frames=400;ko:p2@frames=1000';
+  const mod = await forceRun('status-script-identity-mod', force, { OPGA_TEST_STATUS_PROBE: '300,600' }, 'status-vanilla');
+  const none = await forceRun('status-script-identity-none', force, { OPGA_TEST_STATUS_PROBE: '300,600' });
+  forceCommon('status-script-identity-mod', mod, p);
+  forceCommon('status-script-identity-none', none, p);
+  if (!/^\[mods\] status ticks taken over \(L4\): vanilla:burning, vanilla:poison, (.*, )?vanilla:carried$/m.test(mod.output)) p.push('mod run: no "[mods] status ticks taken over (L4): vanilla:burning, ..." line');
+  const taken = (mod.output.match(/^\[mods\] status ticks taken over \(L4\): (.*)$/m)?.[1] ?? '').split(', ').filter(Boolean);
+  if (taken.length !== 16) p.push(`mod run: ${taken.length} vanilla ticks taken over (16 expected)`);
+  const endLine = mod.output.match(/^\[mod:status-vanilla\] battle\.end: (\d+) tick calls through vanilla\(\), (\d+) hits, (\d+) applied, (\d+) ended$/m);
+  if (!endLine) p.push('mod run: no battle.end line of status-vanilla');
+  else if (Number(endLine[1]) < 1000 || Number(endLine[2]) < 3 || Number(endLine[3]) < 3 || Number(endLine[4]) < 2) p.push(`mod run: ${endLine[0]} (>= 1000 tick calls, >= 3 hits, >= 3 applied, >= 2 ended expected)`);
+  const a = statusProbeIdentityLines(mod.output), b = statusProbeIdentityLines(none.output);
+  const first = a.findIndex((l, i) => l !== b[i]);
+  if (a.length !== b.length || first >= 0) p.push(`status probe lines differ (${a.length} with status-vanilla, ${b.length} without; first at ${first}: '${a[first] ?? '-'}' / '${b[first] ?? '-'}')`);
+  // The damage that changed HP (the idle CPU's 0-damage hits vary from run to run with no mod at all, as its motion bits).
+  for (const player of [1, 2]) {
+    const da = probeDamage(mod.output).filter((d) => d.player === player && d.amount !== 0).map((d) => `${d.amount}/${d.applied}/${d.taken}`).join(' ');
+    const db = probeDamage(none.output).filter((d) => d.player === player && d.amount !== 0).map((d) => `${d.amount}/${d.applied}/${d.taken}`).join(' ');
+    if (da !== db) p.push(`P${player}: battle.damage lines differ with status-vanilla`);
+  }
+  const sets = probeLines(none.output, STATUS_SET);
+  for (const [who, id] of [['P2', '0'], ['P1', '1'], ['P2', '4']]) if (!sets.some((s) => s.who === who && s.id === id)) p.push(`no-mod run: no set line for ${who} status ${id}`);
+  console.log(`      ${a.length} / ${b.length} probe lines; ${endLine?.[0] ?? '-'}`);
   mod.seconds += none.seconds;
   return [p, mod];
 });

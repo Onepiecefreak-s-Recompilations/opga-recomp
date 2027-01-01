@@ -16,6 +16,40 @@ const Rule* Rules::Find(uint32_t id) const {
     return it == byId.end() ? nullptr : &it->second;
 }
 
+std::optional<HitAnswer> GameCase(uint32_t hitType) {
+    // CharaDamage::ApplyStatusEffect's cases (jump table 0x80327058, tables: vanilla): li r31 status, li r30 frames,
+    // li r29 scaled; registries/status.toml holds the same rows (checked by opga_registry_tests).
+    struct Case {
+        uint32_t hit;
+        HitAnswer answer;
+    };
+    static constexpr Case kCases[] = {
+        {0x01, {0x00, 300, true}},  {0x02, {0x01, 600, true}},  {0x03, {0x02, 300, true}},  {0x06, {0x04, 900, true}},
+        {0x07, {0x05, 500, true}},  {0x08, {0x06, 600, true}},  {0x09, {0x07, 300, true}},  {0x0A, {0x09, 0, true}},
+        {0x0C, {0x0C, 180, false}}, {0x0D, {0x0D, 120, false}}, {0x0E, {0x0E, 600, true}},  {0x0F, {0x0F, 600, true}},
+        {0x10, {0x10, 600, true}},  {0x11, {0x11, 60, false}},  {0x12, {0x12, 0, false}},
+    };
+    for (const Case& c : kCases) {
+        if (c.hit == hitType) return c.answer;
+    }
+    return std::nullopt;
+}
+
+HitAnswer Rules::FromHit(uint32_t hitType) const {
+    const auto added = hitTypes.find(hitType);
+    if (added != hitTypes.end()) {
+        const Rule* rule = Find(added->second);
+        if (rule != nullptr) return {static_cast<int32_t>(rule->id), rule->duration, rule->scaledByStat};
+    }
+    std::optional<HitAnswer> game = GameCase(hitType);
+    if (!game) return {};
+    if (const Rule* rule = Find(static_cast<uint32_t>(game->status))) {
+        if (rule->editDuration) game->frames = rule->duration;
+        if (rule->editScaled) game->scaled = rule->scaledByStat;
+    }
+    return *game;
+}
+
 int Rules::SlotOf(uint32_t id) const {
     for (size_t i = 0; i < side.size(); ++i) {
         if (side[i] == id) return static_cast<int>(i);
@@ -46,8 +80,15 @@ Rules FromPlan(const statuses::Plan& plan) {
         r.endsOn = e.endsOn;
         r.group = e.group;
         if (e.vanilla) {
-            const bool groupEdited = std::find(e.given.begin(), e.given.end(), "group") != e.given.end();
+            const auto gave = [&e](const char* key) { return std::find(e.given.begin(), e.given.end(), key) != e.given.end(); };
+            const bool groupEdited = gave("group");
             if (!e.visible || !e.blocks.empty() || !e.endsOn.empty() || groupEdited) rules.live = true;
+            // Step 7 (L4): an edited duration / scaled_by_stat / tick of a vanilla status takes effect.
+            r.editDuration = gave("duration") && e.duration.has_value();
+            r.editScaled = gave("scaled_by_stat");
+            r.editTick = gave("tick") && r.tick;
+            if (r.editDuration || r.editScaled || r.editTick) rules.live = true;
+            if (r.editTick) rules.dataTicks.push_back(e.id);
         } else {
             rules.side.push_back(e.id);
             rules.live = true;
@@ -62,6 +103,59 @@ int16_t TickDelta(double percent, int16_t maxHp) {
     const float product = static_cast<float>(percent) * static_cast<float>(maxHp);
     const int32_t truncated = static_cast<int16_t>(static_cast<int32_t>(product));  // fctiwz, extsh
     return static_cast<int16_t>(-(truncated / 100));
+}
+
+int16_t DataTick(const Rule& rule, int16_t elapsed, int16_t maxHp) {
+    if (!rule.tick || rule.interval <= 0 || elapsed % rule.interval != 0) return 0;
+    return TickDelta(rule.percent, maxHp);
+}
+
+namespace {
+uint16_t ReadHalf(const tables::GuestMemory& memory, uint32_t at) {
+    uint8_t b[2] = {};
+    if (!memory.Read(at, b, 2)) return 0;
+    return static_cast<uint16_t>((b[0] << 8) | b[1]);
+}
+void WriteHalf(tables::GuestMemory& memory, uint32_t at, uint16_t v) {
+    const uint8_t b[2] = {static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v)};
+    memory.Write(at, b, 2);
+}
+}  // namespace
+
+Hidden Hide(tables::GuestMemory& memory, uint32_t cp, const std::vector<uint32_t>& ids) {
+    Hidden hidden;
+    for (const uint32_t id : ids) {
+        if (id >= kVanillaCount) continue;
+        const uint32_t at = cp + kSlots + kSlotBytes * id;
+        const int16_t word = static_cast<int16_t>(ReadHalf(memory, at));
+        if (word == 0) continue;
+        hidden.emplace_back(id, word);
+        WriteHalf(memory, at, 0);
+    }
+    return hidden;
+}
+
+void Restore(tables::GuestMemory& memory, uint32_t cp, const Hidden& hidden) {
+    for (const auto& [id, word] : hidden) WriteHalf(memory, cp + kSlots + kSlotBytes * id, static_cast<uint16_t>(word));
+}
+
+Hidden Isolate(tables::GuestMemory& memory, uint32_t cp, uint32_t id, uint32_t flags) {
+    std::vector<uint32_t> others;
+    for (uint32_t i = 0; i < kVanillaCount; ++i) {
+        if (i != id) others.push_back(i);
+    }
+    Hidden hidden = Hide(memory, cp, others);
+    const uint32_t elapsedAt = cp + kSlots + kSlotBytes * id + 4;
+    WriteHalf(memory, elapsedAt, static_cast<uint16_t>(static_cast<int16_t>(ReadHalf(memory, elapsedAt)) - 1));
+    uint8_t w[4] = {};
+    if (memory.Read(cp + kFrameFlags, w, 4)) {
+        uint32_t now = (uint32_t(w[0]) << 24) | (uint32_t(w[1]) << 16) | (uint32_t(w[2]) << 8) | w[3];
+        now |= flags & kFrameFlagsCleared;
+        const uint8_t o[4] = {static_cast<uint8_t>(now >> 24), static_cast<uint8_t>(now >> 16), static_cast<uint8_t>(now >> 8),
+                              static_cast<uint8_t>(now)};
+        memory.Write(cp + kFrameFlags, o, 4);
+    }
+    return hidden;
 }
 
 int16_t ScaledFrames(int64_t frames, float factor) {
@@ -110,6 +204,25 @@ void Block::WriteSide(int slot, const Slot& s) {
 bool Block::VanillaActive(uint32_t id) const {
     return id < kVanillaCount && Read16(cp_ + kSlots + kSlotBytes * id) != 0;
 }
+Slot Block::Vanilla(uint32_t id) const {
+    Slot s;
+    if (id >= kVanillaCount) return s;
+    const uint32_t at = cp_ + kSlots + kSlotBytes * id;
+    s.active = static_cast<int16_t>(Read16(at));
+    s.duration = static_cast<int16_t>(Read16(at + 2));
+    s.elapsed = static_cast<int16_t>(Read16(at + 4));
+    s.order = Read8(cp_ + kOrderBytes + id);
+    return s;
+}
+
+void Block::WriteVanilla(uint32_t id, const Slot& s) {
+    if (id >= kVanillaCount) return;
+    const uint32_t at = cp_ + kSlots + kSlotBytes * id;
+    Write16(at, static_cast<uint16_t>(s.active));
+    Write16(at + 2, static_cast<uint16_t>(s.duration));
+    Write16(at + 4, static_cast<uint16_t>(s.elapsed));
+}
+
 uint8_t Block::VanillaOrder(uint32_t id) const { return id < kVanillaCount ? Read8(cp_ + kOrderBytes + id) : 0; }
 
 bool Block::Active(uint32_t id) const {
@@ -283,8 +396,9 @@ Block::TickResult Block::Tick() {
             continue;
         }
         WriteSide(static_cast<int>(i), s);
-        if (rule == nullptr || !rule->tick || rule->interval <= 0 || s.elapsed % rule->interval != 0) continue;
-        const int16_t delta = TickDelta(rule->percent, maxHp);
+        result.running.push_back(rules_.side[i]);
+        if (rule == nullptr) continue;
+        const int16_t delta = DataTick(*rule, s.elapsed, maxHp);
         if (delta == 0) continue;
         result.damage.push_back({rule->id, delta, rule->canKo ? 0u : 2u});
     }

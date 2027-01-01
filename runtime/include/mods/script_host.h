@@ -75,7 +75,7 @@ struct Limits {
     double loadStopMs = 2000.0;
 };
 
-enum class Capability { MemoryRaw, Save, InputHost, SettingsWrite, CardErrors };
+enum class Capability { MemoryRaw, Save, InputHost, SettingsWrite, CardErrors, Status /* phase 9 step 7 */ };
 const char* CapabilityName(Capability capability);  // "memory_raw", "save", "input_host", ...
 
 // What Load needs of one mod.

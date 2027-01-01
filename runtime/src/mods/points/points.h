@@ -29,6 +29,9 @@
 //   gfx        A.16  gfx.outline, the action gfx.clear_color
 //   heap       A.17  heap.alloc_failed (802BC2C4, 802BBEE4)
 //   fighter    A.17  fighter.param_reset (800936B4, 8009333C; phase 9 step 1, mods/points/fighter_param.h)
+//   status     A.10  status.from_hit, status.applying, status.applied, status.ended, status.tick (phase 9 step 7,
+//                    mods/points/status.h): fired by the status side block's runtime wraps, no site of their own;
+//                    bound for scripts by points::BindStatus (mods::Boot), not by BindAll
 
 namespace mods::points {
 

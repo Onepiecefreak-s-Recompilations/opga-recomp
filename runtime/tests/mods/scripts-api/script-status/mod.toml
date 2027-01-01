@@ -1,0 +1,13 @@
+[mod]
+id = "script-status"
+name = "Script: status points"
+version = "1.0.0"
+api = "1"
+description = "The status hook points and opga.status (phase 9 step 7): subscribes to the five points and logs opga.api.has at load."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true
+status = true
