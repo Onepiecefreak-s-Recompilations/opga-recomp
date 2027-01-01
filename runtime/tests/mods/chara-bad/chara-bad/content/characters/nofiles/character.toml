@@ -1,0 +1,6 @@
+# No base and no pack a: refused (I1).
+[character]
+
+[files]
+b = { from = "vanilla:zor" }
+c = { from = "vanilla:zor" }

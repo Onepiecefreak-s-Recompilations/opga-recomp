@@ -432,8 +432,18 @@ Declaration ParseDeclaration(std::string_view text, const std::string& shown, co
     };
     // Phase 5 step 2: the stage keys of mods/stage_content.h are read by the stage plan, not here.
     const bool stage = kind == Kind::Stage;
+    // Phase 6 step 2: the character keys of mods/chara_content.h are read by the character plan.
+    const bool character = kind == Kind::Character;
     for (const auto& [key, value] : doc.as_table()) {
         if (key == info.name || key == "flags") continue;
+        if (character && (key == "files" || key == "stats" || key == "unlock")) {
+            if (key == "files" && value.is_table()) {
+                for (const char* role : {"a", "b", "c"}) {
+                    if (value.contains(role)) declaration.roles.insert(role);
+                }
+            }
+            continue;
+        }
         warn(ValueLine(value), stage ? "'" + key + "' is not read yet (stage slot providers and gimmicks come with later "
                                                    "steps of phase 5; ignored)"
                                      : "'" + key + "' is read by " + info.phase + " (ignored in phase 4)");
@@ -467,6 +477,7 @@ Declaration ParseDeclaration(std::string_view text, const std::string& shown, co
                       key == "spawn_points")) {
             continue;
         }
+        if (character && (key == "name" || key == "code" || key == "supports")) continue;  // phase 6 step 2
         warn(ValueLine(value), stage ? "'" + key + "' is not a key of [stage] (ignored)"
                                      : std::string("'") + key + "' is read by " + info.phase + " (ignored in phase 4)");
     }
@@ -522,6 +533,36 @@ Declaration ParseDeclaration(std::string_view text, const std::string& shown, co
     return declaration;
 }
 
+// Phase 6 step 2: the costume files of fighter <mod>:<name>: every .toml in its folder's costumes/, and every
+// content/costumes/*.toml whose [costume] character names it ("<mod>:<name>" or "<name>"). The costume registry
+// (phase 6 step 3) reads them; this only counts them for the refusal of a fighter without a base.
+static uint32_t CountCostumes(const fs::path& modFolder, const std::string& mod, const std::string& name, const fs::path& folder) {
+    uint32_t count = 0;
+    std::error_code ec;
+    if (!folder.empty() && fs::is_directory(folder / "costumes", ec)) {
+        for (const fs::directory_entry& item : fs::directory_iterator(folder / "costumes", ec)) {
+            if (item.path().extension() == ".toml") ++count;
+        }
+    }
+    const fs::path shared = modFolder / kContentFolder / "costumes";
+    if (fs::is_directory(shared, ec)) {
+        for (const fs::directory_entry& item : fs::directory_iterator(shared, ec)) {
+            if (item.path().extension() != ".toml") continue;
+            std::ifstream stream(item.path(), std::ios::binary);
+            std::ostringstream text;
+            text << stream.rdbuf();
+            std::vector<std::string> errors;
+            const std::optional<TomlValue> root = ParseToml(text.str(), Utf8(item.path().filename()), errors);
+            if (!root || !root->contains("costume") || !root->at("costume").is_table()) continue;
+            const TomlValue& head = root->at("costume");
+            if (!head.contains("character") || !head.at("character").is_string()) continue;
+            const std::string& fighter = head.at("character").as_string();
+            if (fighter == mod + ":" + name || fighter == name) ++count;
+        }
+    }
+    return count;
+}
+
 std::vector<Declaration> CollectContent(const fs::path& modFolder, const std::string& mod, std::vector<ReportLine>& report) {
     std::vector<Declaration> declarations;
     for (const KindInfo& info : kKinds) {
@@ -565,6 +606,10 @@ std::vector<Declaration> CollectContent(const fs::path& modFolder, const std::st
             }
             bool ok = false;
             Declaration declaration = ParseDeclaration(text.str(), shown, mod, info.kind, folderFile, name, report, &ok);
+            // Phase 6 step 2 (mods/chara_content.h I1): the costume files of an added fighter.
+            if (ok && info.kind == Kind::Character && declaration.edit.empty()) {
+                declaration.costumes = CountCostumes(modFolder, mod, declaration.name, folderFile ? item.path() : fs::path());
+            }
             if (ok) declarations.push_back(std::move(declaration));
         }
     }
@@ -641,6 +686,24 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
             if (base != nullptr && base->id >= 0x22) {
                 refuse("base '" + declaration.base + "' has no hook record and no files (ids 0x22-0x29, db0-db7, are no "
                        "base; a base is one of the ids 0-0x21)");
+                continue;
+            }
+        }
+        // Phase 6 step 2 (mods/chara_content.h I1): a fighter without a base takes the template's body rows and must
+        // bring its own battle packs and a costume.
+        if (declaration.kind == Kind::Character && declaration.base.empty()) {
+            std::string missing;
+            for (const char* role : {"a", "b", "c"}) {
+                if (declaration.roles.count(role) == 0) missing += (missing.empty() ? "" : ", ") + std::string("files.") + role;
+            }
+            if (!missing.empty()) {
+                refuse("no base and no " + missing + ": a fighter without a base gives its battle packs a, b and c (or "
+                       "names base = \"vanilla:<code>\")");
+                continue;
+            }
+            if (declaration.costumes == 0) {
+                refuse("no base and no costume: a fighter without a base needs a costume file (content/costumes/*.toml "
+                       "with character = \"" + stringId + "\", or content/characters/" + declaration.name + "/costumes/*.toml)");
                 continue;
             }
         }

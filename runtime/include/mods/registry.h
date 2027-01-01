@@ -54,6 +54,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -170,6 +171,11 @@ struct Declaration {
     std::map<std::string, int> flagLines;
     std::string file;              // shown path, "content/characters/probe/character.toml"
     int line = 0;
+    // Phase 6 step 2 (mods/chara_content.h I1): a character's [files] roles a / b / c that are given, and the costume
+    // files that name it (content/costumes/*.toml, content/characters/<name>/costumes/*.toml): a fighter without a base
+    // needs all three and one costume.
+    std::set<std::string> roles;
+    uint32_t costumes = 0;
 };
 
 // One mod's content/characters, content/stages and content/supports, in kind then file-name order. Problems of a file's

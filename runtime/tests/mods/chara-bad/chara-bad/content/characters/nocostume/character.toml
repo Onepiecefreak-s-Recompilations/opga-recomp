@@ -1,0 +1,7 @@
+# No base and every battle pack, but no costume file: refused (I1).
+[character]
+
+[files]
+a = { from = "vanilla:zor" }
+b = { from = "vanilla:zor" }
+c = { from = "vanilla:zor" }

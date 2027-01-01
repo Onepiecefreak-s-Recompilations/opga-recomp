@@ -371,6 +371,34 @@ endif()
 add_test(NAME opga_stage_tests COMMAND opga_stage_tests)
 set_tests_properties(opga_stage_tests PROPERTIES TIMEOUT 60)
 
+# Fighters with their own code and files (runtime/src/mods/chara_content.cpp, docs/mod-system-phase6.md step 2): the
+# secret names against main.dol (skipped without it), the canonical names, every character.toml key and its problems,
+# the refusals of a fighter without a base, the template fill, the rows written into relocated copies on a buffer, the
+# stats patch rows, the archive files and alias rules, and ConfirmFiles.
+add_executable(opga_chara_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/chara_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/chara_content.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/registry.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables_relocation.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
+    ${MKW_MOD_ARCHIVE_SOURCES}
+    "${MKW_MEMORY_TEST_MAPPING_SOURCE}"
+    "${MKW_MOD_SCHEMAS_SOURCE}"
+    "${MKW_MOD_REGISTRIES_SOURCE}")
+target_include_directories(opga_chara_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_chara_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_definitions(opga_chara_tests PRIVATE "OPGA_TEST_DISC_DOL=\"${MKW_TEST_DISC_DOL}\"")
+target_compile_features(opga_chara_tests PRIVATE cxx_std_20)
+if(MKW_PLATFORM_WINDOWS)
+    target_link_libraries(opga_chara_tests PRIVATE dbghelp)
+endif()
+add_test(NAME opga_chara_tests COMMAND opga_chara_tests)
+set_tests_properties(opga_chara_tests PROPERTIES TIMEOUT 60)
+
 # The stage select's runtime pages (runtime/src/mods/stage_pages_layout.cpp, docs/mod-system-phase5.md step 9): the page
 # layout for 0, 1, 20, 21 and 41 visible extended stages, the L / R ring, the picture indexes, the box filter and the
 # GX RGBA8 tiles. The guest side (stage_pages.cpp) runs in the game cases stage-pages, stage-pages-pick, stage-pages-locked.
