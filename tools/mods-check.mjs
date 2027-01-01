@@ -3475,6 +3475,112 @@ gameTest('stage-base-drm: versus:stage=0x41 (stage-base:drum, base drm_a) has fa
   return [p, drm.res];
 });
 
+// ---- phase 6 step 1: the extended fighter plays as its base ----
+// docs/mod-system-phase6.md I4, I16, step 1 (fixture chara-base: chara-base:luf 0x20, base vanilla:luf, and
+// chara-base:uso 0x21, base vanilla:uso). Direct entry versus:p1=<string id>, OPGA_TEST_CHARA_PROBE (mods/chara_probe.h)
+// at fight frame 180, the round ended by ko:p2@frames=600, headless.
+//   - chara-base: P1 chara-base:luf against the CPU vanilla:luf (p2=0): P1 +0xC 0x20, code "luf", the pack requests
+//     chara/luf_1p_c.pac, _1p_a, _1p_b in that order, model variant, sound offset, table entry, the rows of the
+//     relocated tables and the character flags equal P2's (id 0) and every id-filled table's row equals vanilla row 0;
+//     a second run with p1costume=1 asks for chara/luf_2p_b.pac (the pack_b_per_costume rows: 0x20 asked _1p_b before),
+//     and its P2 chara-base:zflat (0x22, base luf, [flags] pack_b_per_costume = false) with p2costume=1 asks for
+//     luf_2p_a.pac but luf_1p_b.pac (the flag drives the rewritten tree);
+//   - chara-base-cpu: P2 chara-base:uso as the CPU (level 1): the round runs 600 frames without a fault, P2 +0xC 0x21,
+//     code "uso", uso_1p_c / _a / _b, firearm_own_slot and pack_b_per_costume set for 0x21.
+const CHARA_PROBE_FRAMES = 180;
+function charaProbe(out) {
+  const fighter = (n) => {
+    const head = out.match(new RegExp(`^\\[chara-probe\\] P${n}: \\+0xC (0x[0-9A-F]+) \\+0x10 (0x[0-9A-F]+) \\+0x1C (0x[0-9A-F]+) code "([^"]*)" model variant (0x[0-9A-F]+) sound offset (0x[0-9A-F]+) table entry (0x[0-9A-F]+)$`, 'm'));
+    const rows = {};
+    for (const m of out.matchAll(new RegExp(`^\\[chara-probe\\] P${n} row (character\\.[a-z_0-9]+): (.*)$`, 'gm'))) rows[m[1]] = m[2];
+    const same = {};
+    for (const part of (out.match(new RegExp(`^\\[chara-probe\\] P${n} rows equal vanilla: (.*)$`, 'm'))?.[1] ?? '').split(' ')) {
+      const eq = part.indexOf('=');
+      if (eq > 0) same[part.slice(0, eq)] = part.slice(eq + 1).split('|');
+    }
+    return {
+      id: head?.[1] ?? null, costume: head?.[2] ?? null, variant: head?.[3] ?? null, code: head?.[4] ?? null,
+      model: head?.[5] ?? null, sound: head?.[6] ?? null, entry: head?.[7] ?? null, rows, same,
+      flags: out.match(new RegExp(`^\\[chara-probe\\] P${n} flags 0x[0-9A-F]+ \\(\\d+ character flag tables\\): (.*)$`, 'm'))?.[1] ?? null,
+      requests: [...out.matchAll(new RegExp(`^\\[chara-probe\\] pack request: P${n} slot \\d letter ([a-d?]) id (0x[0-9A-F]+) costume 0x[0-9A-F]+ "([^"]*)"$`, 'gm'))].map((m) => `${m[2]} ${m[3]}`),
+    };
+  };
+  const frame = out.match(/^\[chara-probe\] fight frame (\d+)$/m);
+  return { frame: frame ? Number(frame[1]) : null, p1: fighter(1), p2: fighter(2) };
+}
+async function charaRun(name, enter) {
+  const { userData } = makeGameRoot(name, 'chara-base', ['chara-base'], { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, ['chara-base']);
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: 'ko:p2@frames=600', OPGA_TEST_CHARA_PROBE: String(CHARA_PROBE_FRAMES),
+    OPGA_TEST_BATTLE_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 120000, extraEnv: env });
+  const probe = charaProbe(res.output);
+  const show = (f) => `${f.id ?? '-'} "${f.code ?? '-'}" costume ${f.costume ?? '-'} model ${f.model ?? '-'}; requests ${f.requests.join(', ') || '-'}; flags ${f.flags ?? '-'}`;
+  console.log(`      ${name}: fight frame ${probe.frame ?? '-'}; P1 ${show(probe.p1)}; P2 ${show(probe.p2)}; ${res.seconds.toFixed(1)} s`);
+  return { res, probe };
+}
+function charaCommon(label, { res, probe }, p) {
+  gameCommon(res, p);
+  if (!res.seen) p.push(`${label}: no battle.end (ko:p2@frames=600)`);
+  if (probe.frame !== CHARA_PROBE_FRAMES) p.push(`${label}: the probe reported at fight frame ${probe.frame}`);
+  if (!/ko P2 \(frames 600/.test(res.output)) p.push(`${label}: no "[test-entry] force: ko P2 (frames 600" line`);
+}
+// The fighter plays as its base: the getters, the named rows and the flags equal the base's (here: the other fighter
+// of the same run, or a vanilla row), and every id-filled character table's row equals vanilla row `base`.
+function charaAsBase(label, f, base, baseId, p) {
+  for (const k of ['model', 'sound', 'entry']) if (f[k] === null || f[k] !== base[k]) p.push(`${label}: ${k} ${f[k]} (base ${base[k]})`);
+  for (const [name, row] of Object.entries(base.rows)) if (f.rows[name] !== row) p.push(`${label}: row ${name} ${f.rows[name]} (base ${row})`);
+  if (!Object.keys(f.rows).length) p.push(`${label}: no row lines`);
+  if (f.flags === null || f.flags !== base.flags) p.push(`${label}: flags ${f.flags} (base ${base.flags})`);
+  const tables = Object.keys(f.same);
+  if (tables.length < 20) p.push(`${label}: ${tables.length} id-filled character tables in the probe`);
+  const off = tables.filter((t) => !f.same[t].includes(baseId));
+  if (off.length) p.push(`${label}: rows not equal to vanilla ${baseId}: ${off.map((t) => `${t}=${f.same[t].join('|')}`).join(' ')}`);
+}
+
+gameTest('chara-base: versus:p1=chara-base:luf (0x20, base luf) loads luf_1p_c / _a / _b and holds Luffy\'s rows and flags; with p1costume=1 it asks for luf_2p_b.pac (pack_b_per_costume)', async () => {
+  const p = [];
+  const run = await charaRun('chara-base', 'versus:p1=chara-base:luf,p2=0');
+  charaCommon('costume 0', run, p);
+  const a = run.probe.p1, b = run.probe.p2;
+  if (!registryLine('character', '0x20', 'chara-base:luf', 'assigned').test(run.res.output)) p.push('no "[mods] registry character 0x20 = chara-base:luf (assigned" line');
+  if (!/^\[test-entry\] p1 chara-base:luf = 0x20$/m.test(run.res.output)) p.push('no "[test-entry] p1 chara-base:luf = 0x20" line');
+  if (a.id !== '0x20' || a.code !== 'luf' || b.id !== '0x0') p.push(`P1 +0xC ${a.id} code ${a.code}, P2 +0xC ${b.id} (0x20 "luf" / 0x0 expected)`);
+  const want = ['0x20 chara/luf_1p_c.pac', '0x20 chara/luf_1p_a.pac', '0x20 chara/luf_1p_b.pac'];
+  if (a.requests.slice(0, 3).join(', ') !== want.join(', ')) p.push(`P1 requests ${a.requests.join(', ') || 'none'} (${want.join(', ')} expected, in that order)`);
+  charaAsBase('P1 0x20', a, b, '0x0', p);
+  const flags = (a.flags ?? '').split(' ');
+  for (const f of ['pack_b_per_costume=1', 'gum_gum_storm=1', 'third_super=1', 'variant_e_self=1']) if (!flags.includes(f)) p.push(`P1 flags ${a.flags}: no ${f}`);
+  const two = await charaRun('chara-base-c1', 'versus:p1=chara-base:luf,p1costume=1,p2=chara-base:zflat,p2costume=1');
+  charaCommon('costume 1', two, p);
+  const c = two.probe.p1;
+  if (c.id !== '0x20' || c.costume !== '0x1') p.push(`costume 1: P1 +0xC ${c.id} +0x10 ${c.costume}`);
+  const want1 = ['0x20 chara/luf_1p_c.pac', '0x20 chara/luf_2p_a.pac', '0x20 chara/luf_2p_b.pac'];
+  if (c.requests.slice(0, 3).join(', ') !== want1.join(', ')) p.push(`costume 1: P1 requests ${c.requests.join(', ') || 'none'} (${want1.join(', ')} expected)`);
+  const z = two.probe.p2;
+  const wantZ = ['0x22 chara/luf_1p_c.pac', '0x22 chara/luf_2p_a.pac', '0x22 chara/luf_1p_b.pac'];
+  if (z.id !== '0x22' || z.requests.slice(0, 3).join(', ') !== wantZ.join(', ')) p.push(`costume 1: P2 (zflat) +0xC ${z.id} requests ${z.requests.join(', ') || 'none'} (${wantZ.join(', ')} expected)`);
+  if ((z.flags ?? '').split(' ').includes('pack_b_per_costume=1')) p.push(`P2 (zflat) flags ${z.flags}: pack_b_per_costume not cleared`);
+  return [p, { ...run.res, seconds: run.res.seconds + two.res.seconds }];
+});
+
+gameTest('chara-base-cpu: versus:p2=chara-base:uso (0x21, base uso) as the CPU runs 600 fight frames without a fault, with Usopp\'s packs, rows and firearm_own_slot', async () => {
+  const p = [];
+  const run = await charaRun('chara-base-cpu', 'versus:p1=0,p2=chara-base:uso,p2cpu=1');
+  charaCommon('chara-base-cpu', run, p);
+  const u = run.probe.p2;
+  if (!registryLine('character', '0x21', 'chara-base:uso', 'assigned').test(run.res.output)) p.push('no "[mods] registry character 0x21 = chara-base:uso (assigned" line');
+  if (u.id !== '0x21' || u.code !== 'uso') p.push(`P2 +0xC ${u.id} code ${u.code} (0x21 "uso" expected)`);
+  const want = ['0x21 chara/uso_1p_c.pac', '0x21 chara/uso_1p_a.pac', '0x21 chara/uso_1p_b.pac'];
+  if (u.requests.slice(0, 3).join(', ') !== want.join(', ')) p.push(`P2 requests ${u.requests.join(', ') || 'none'} (${want.join(', ')} expected)`);
+  const flags = (u.flags ?? '').split(' ');
+  for (const f of ['firearm_own_slot=1', 'pack_b_per_costume=1']) if (!flags.includes(f)) p.push(`P2 flags ${u.flags}: no ${f}`);
+  if (flags.includes('gum_gum_storm=1')) p.push(`P2 flags ${u.flags}: gum_gum_storm set for Usopp's fighter`);
+  const off = Object.keys(u.same).filter((t) => !u.same[t].includes('0x3'));
+  if (Object.keys(u.same).length < 20 || off.length) p.push(`P2 rows not equal to vanilla 0x3: ${off.join(' ') || `(${Object.keys(u.same).length} tables)`}`);
+  return [p, run.res];
+});
+
 // ---- phase 5 step 2: the reskinned stage in the game ----
 
 const RESKIN_ENTER = 'versus:stage=stage-reskin:docks';

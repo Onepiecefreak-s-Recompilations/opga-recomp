@@ -195,13 +195,35 @@ std::vector<Force> ParseForces(const char* text) {
     return forces;
 }
 
+// Phase 6 step 1 (I16): p1=<mod>:<name> / p2=... (or vanilla:<code>) is a string id of the character registry, which
+// mods::Boot built before the game started; a number stays the id as it is.
+int32_t CharacterKey(const Entry& e, const char* key, int32_t fallback) {
+    const auto text = e.texts.find(key);
+    if (text == e.texts.end()) return e.Key(key, fallback);
+    const registry::Entry* entry = registry::Live().Of(registry::Kind::Character).Find(text->second);
+    if (entry == nullptr) {
+        Line(std::string(key) + " '" + text->second + "' is no entry of the character registry; " + Hex(static_cast<uint32_t>(fallback)) + " used");
+        return fallback;
+    }
+    Line(std::string(key) + " " + text->second + " = " + Hex(entry->id));
+    return static_cast<int32_t>(entry->id);
+}
+
+// The side's +0x18 as KSTopMenu::SetSecretAttackValues 801CF758 leaves it without the hidden L: 1 (Gum Gum Cannon) for
+// a fighter with the gum_gum_storm flag (Luffy, or one based on him: tables.toml phase 6 step 1), else 0.
+uint32_t StormWord(int32_t id) {
+    if (id >= 0 && id < 0x18) return id == 0 ? 1u : 0u;
+    const registry::Entry* entry = registry::Live().Of(registry::Kind::Character).FindId(static_cast<uint32_t>(id));
+    return entry != nullptr && entry->Flag("gum_gum_storm") != 0 ? 1u : 0u;
+}
+
 // The Versus settings block as the Grand Battle menu leaves it at root +0x8BC (the defaults of InitBattleSettings
 // 80075108, the route's picks, then KSBattleMenu's destructor 801ADA80).
 void WriteVersusSettings(uint32_t root, const Entry& e) {
     const uint32_t s = root + kSettings;
     for (uint32_t o = 0; o < kSettingsSize; o += 4) Memory::Write32(s + o, 0);
     Memory::Write32(s + 0x0, kResultVersus);
-    const int32_t chars[2] = {e.Key("p1", 0), e.Key("p2", 9)};
+    const int32_t chars[2] = {CharacterKey(e, "p1", 0), CharacterKey(e, "p2", 9)};
     const int32_t cpus[2] = {e.Key("p1cpu", 0), e.Key("p2cpu", 1)};
     const int32_t supports[2] = {e.Key("p1support", 0), e.Key("p2support", 0x12)};
     const int32_t costumes[2] = {e.Key("p1costume", 0), e.Key("p2costume", 0)};
@@ -211,7 +233,7 @@ void WriteVersusSettings(uint32_t root, const Entry& e) {
         Memory::Write32(side + 0x04, static_cast<uint32_t>(costumes[i]));
         Memory::Write32(side + 0x08, static_cast<uint32_t>(supports[i]));
         Memory::Write32(side + 0x0C, static_cast<uint32_t>(cpus[i]));
-        Memory::Write32(side + 0x18, chars[i] == 0 ? 1u : 0u);  // SetSecretAttackValues 801CF758
+        Memory::Write32(side + 0x18, StormWord(chars[i]));  // SetSecretAttackValues 801CF758
     }
     int32_t timeCode = 1;
     switch (e.Key("time", 60)) {

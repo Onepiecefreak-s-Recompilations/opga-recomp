@@ -120,6 +120,10 @@ public sealed class TablesFlagsTests
         Assert.Equal([0xAu], Set("stage", "as:0xA").Ids);
         Assert.Equal([0x17u], Set("stage", "as:0x17").Ids);
         Assert.True(Set("stage", "face_hit").Mask == false);
+        // Phase 6 step 1 (RQ1): the path builders' pack-b tree (three rows, one field) and the Gum Gum Storm tests.
+        Assert.Equal([0u, 1, 3, 4], Set("character", "pack_b_per_costume").Ids);
+        Assert.False(Set("character", "pack_b_per_costume").Mask);
+        Assert.Equal([0u], Set("character", "gum_gum_storm").Ids);
         Assert.True(Set("character", "default_hidden").Mask);
         Assert.False(Set("character", "variant_e_self").Mask);
         Assert.DoesNotContain(sets, static set => set.Field is "data_slot" or "character_cell" or "event_byte");

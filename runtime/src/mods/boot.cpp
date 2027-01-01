@@ -33,6 +33,7 @@
 #include "mods/stage_gimmicks.h"
 #include "mods/stage_pages.h"
 #include "mods/stage_probe.h"
+#include "mods/chara_probe.h"
 #include "mods/stage_slots.h"
 #include "mods/test_entry.h"
 #include "mods/thunks.h"
@@ -504,6 +505,7 @@ void Boot(const BootOptions& options) {
     points::battle::SubscribeBattleProbe();
     test_entry::Arm();  // OPGA_TEST_ENTER / OPGA_TEST_FORCE (tests only, mods/test_entry.h)
     stage_probe::Arm();  // OPGA_TEST_STAGE_PROBE (tests only, mods/stage_probe.h)
+    chara_probe::Arm();  // OPGA_TEST_CHARA_PROBE (tests only, mods/chara_probe.h; phase 6 step 1)
     stage_gimmicks::ArmProbe();  // OPGA_TEST_GIMMICK_PROBE (tests only, mods/stage_gimmicks.h)
     stage_gimmicks::SetReportSink([](ReportLine line) { RecordRuntimeLine(std::move(line)); });
     // Phase 3 step 7: a menu list whose subscribers (scripts) leave no entry to show is a report warning.

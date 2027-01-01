@@ -3,6 +3,12 @@
 # checked against the code table of main.dol at 0x802EF490 (4 bytes per id, getter 80073784) by opga_registry_tests.
 # Mods add characters with the extended ids 0x20-0x3F, then 0x60-0x7F (design 8.2: 0x40-0x5F would read a vanilla
 # fighter's bit at a missed 1 << id test).
+#
+# Fields: the quirk flags of projects/opga/tables.toml (the translator derives them and their vanilla ids; this file
+# lists none); an added fighter copies its base's, a content file may set them in [flags]. Phase 6 step 1 adds
+# pack_b_per_costume (the path builders' tree at 8003FEB4, 8003FDE0, 8004009C: pack b follows the costume's model
+# variant for 0, 1, 3, 4; every other id loads _1p_b) and gum_gum_storm (Luffy, 0: the hidden-L choice of UpdateGrid
+# 801B7050 and KSTopMenu::SetSecretAttackValues 801CF758), from the RQ1 census (docs/mod-system-phase6.md).
 
 [registry]
 kind = "character"

@@ -79,6 +79,8 @@ const uint32_t kHidden[] = {16, 18, 22, 23};
 const uint32_t kAsArb[] = {0xA};
 const uint32_t kFaceHit[] = {8, 9, 0xA, 0xC, 0xD, 0x10, 0x11};   // Stage::Update 80062BF8 (phase 5 step 1)
 const uint32_t kActor[] = {0x2000};
+const uint32_t kPackB[] = {0, 1, 3, 4};   // MakeCharaPacPath 8003FEB4 and its two twins (phase 6 step 1)
+const uint32_t kStorm[] = {0};            // UpdateGrid 801B7050, SetSecretAttackValues 801CF758 (phase 6 step 1)
 const tables::FlagSet kSets[] = {
     {"character", "default_hidden", 1, true, kHidden, 4},
     {"character", "duck_race_mount", 4, false, kMountNami, 1},
@@ -87,12 +89,14 @@ const tables::FlagSet kSets[] = {
     {"object_type", "support_actor", 1, false, kActor, 1},
     {"stage", "as:0xA", 1, false, kAsArb, 1},
     {"stage", "face_hit", 1, false, kFaceHit, 7},
+    {"character", "pack_b_per_costume", 1, false, kPackB, 4},
+    {"character", "gum_gum_storm", 1, false, kStorm, 1},
 };
 const tables::MaskRow kMasks[] = {
     {0x8007665Cu, "character", "default_hidden", 0xC50000u},
     {0x8007665Cu, "character", "default_locked", 0x245C0u},
 };
-const tables::Flags kFlags{kSets, 7, kMasks, 2};
+const tables::Flags kFlags{kSets, 9, kMasks, 2};
 
 Declaration Add(Kind kind, const std::string& mod, const std::string& name, const std::string& base = "") {
     Declaration declaration;
@@ -608,10 +612,12 @@ void TestWords() {
     const tables::FlagTable flagTables[] = {{"character", "third_super", kWords + 0x100},
                                             {"character", "duck_race_mount", kWords + 0x200},
                                             {"stage", "face_hit", kWords + 0x800},
-                                            {"stage", "as:0xA", kWords + 0x900}};
+                                            {"stage", "as:0xA", kWords + 0x900},
+                                            {"character", "pack_b_per_costume", kWords + 0xA00},
+                                            {"character", "gum_gum_storm", kWords + 0xB00}};
     const tables::SplitTable splits[] = {{0x80001024u, "character", 0x18, splitRanges, 1, true, 0x1C, kWords + 0x300}};
     const tables::MaskTable masks[] = {{0x8007665Cu, "character", kWords + 0x400}};
-    const tables::Words words{1u, kWords, kWords + 0xA00, bounds, 9, ends, 1, flagTables, 4, splits, 1, masks, 1, 10, 5, 1};
+    const tables::Words words{1u, kWords, kWords + 0xC00, bounds, 9, ends, 1, flagTables, 6, splits, 1, masks, 1, 10, 5, 1};
     auto byteAt = [](tables::BufferMemory& memory, uint32_t address) {
         uint8_t b = 0;
         memory.Read(address, &b, 1);
@@ -683,6 +689,25 @@ void TestWords() {
     const Entry* drum = Find(stages, Kind::Stage, "a:drum");
     Check(drum != nullptr && drum->id == 0x41 && drum->Flag("face_hit") == 1 && drum->Flag("as:0xA") == 0,
           "entries: the stage based on drm_a carries face_hit from its base");
+
+    // Phase 6 step 1: an extended fighter plays as its base: 0x20 (luf) and 0x21 (uso) take pack b per costume, 0x22
+    // (cho) does not; only 0x20 has gum_gum_storm.
+    std::string packB;
+    for (uint32_t id = 0; id < 0x18; ++id) packB += byteAt(plain, kWords + 0xA00 + id) ? '1' : '0';
+    Check(packB == "110110000000000000000000", "flags: pack_b_per_costume holds the vanilla ids 0, 1, 3, 4: " + packB);
+    const BuildResult fighters = Run({Add(Kind::Character, "a", "luf", "vanilla:luf"), Add(Kind::Character, "a", "uso", "vanilla:uso"),
+                                      Add(Kind::Character, "a", "cho", "vanilla:cho")});
+    tables::BufferMemory fighterMemory(kGuestBase, 0x40000);
+    Check(WriteWords(words, fighters.set, &kFlags, fighterMemory).problems.empty(), "words with three hidden fighters: no problem");
+    Check(byteAt(fighterMemory, kWords + 0xA00 + 0x20) == 1 && byteAt(fighterMemory, kWords + 0xA00 + 0x21) == 1 &&
+              byteAt(fighterMemory, kWords + 0xA00 + 0x22) == 0 && byteAt(fighterMemory, kWords + 0xA00 + 5) == 0,
+          "flags: pack_b_per_costume copied from the base (luf, uso set; cho clear)");
+    Check(byteAt(fighterMemory, kWords + 0xB00 + 0x20) == 1 && byteAt(fighterMemory, kWords + 0xB00 + 0x21) == 0 &&
+              byteAt(fighterMemory, kWords + 0xB00) == 1,
+          "flags: gum_gum_storm only for Luffy and the fighter based on him");
+    const Entry* uso = Find(fighters, Kind::Character, "a:uso");
+    Check(uso != nullptr && uso->id == 0x21 && uso->Flag("pack_b_per_costume") == 1 && uso->Flag("gum_gum_storm") == 0,
+          "entries: the fighter based on uso carries pack_b_per_costume from its base");
 }
 
 // ---- phase 4 step 7: table patches on registry ids ----

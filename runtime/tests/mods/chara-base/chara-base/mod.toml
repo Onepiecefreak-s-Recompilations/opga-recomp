@@ -1,0 +1,6 @@
+[mod]
+id = "chara-base"
+name = "Character base"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 1): two hidden fighters, one based on Luffy and one on Usopp, that play as their bases (table rows and quirk flags from the base)."
