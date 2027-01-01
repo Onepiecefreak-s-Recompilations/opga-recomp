@@ -4913,19 +4913,6 @@ gameTest('stage-select-list: select.stages (fixture stage-select-list) empties f
 // OPGA_INPUT_SCRIPT (anchored too). The fixture's pictures are written by the case (solid PNGs).
 const STAGE_PAGE_LINE = /^\[mods\] stage pages: page (\d+) of (\d+): cells (.*)$/gm;
 const pageLines = (out) => [...out.matchAll(STAGE_PAGE_LINE)].map((m) => ({ page: Number(m[1]), pages: Number(m[2]), cells: m[3] }));
-// Mean R, G, B of a box of a capture.
-function boxMean(file, [fx0, fy0, fx1, fy1]) {
-  const png = readPng(file);
-  const x0 = Math.floor(png.width * fx0), x1 = Math.ceil(png.width * fx1), y0 = Math.floor(png.height * fy0), y1 = Math.ceil(png.height * fy1);
-  const sum = [0, 0, 0];
-  let n = 0;
-  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-    const i = (y * png.width + x) * png.channels;
-    for (let c = 0; c < 3; c++) sum[c] += png.pixels[i + c];
-    n++;
-  }
-  return sum.map((s) => s / n);
-}
 // The icon box shrunk to its middle (the icon's own pixels, not the frame around it).
 const iconCore = (i) => { const [x0, y0, x1, y1] = stageCell(i); const dx = (x1 - x0) * 0.25, dy = (y1 - y0) * 0.25; return [x0 + dx, y0 + dy, x1 - dx, y1 - dy]; };
 // The window point of the indicator's "> R" arrow (1280 x 960, the picture fills the window).
@@ -4933,41 +4920,74 @@ const NEXT_ARROW = [Math.round(1280 * 0.95), Math.round(960 * 0.91)];
 
 // P191: the captures wait for the page change. Each mod run captures 0.5 s after the game logs page 1 (R) and 0.5 s after
 // it logs page 0 (L), not at fixed times after the anchor (under load R came after a 1.5 s capture); L comes at +5 s, and
-// a run whose L was logged before its page-1 capture ended is run once more. The stage cursor on cell 0 animates: its
-// ring's red and blue arms turn around it and reach into cells 1 and 2 at a different phase in every capture (they
-// covered up to a third of a box). So the cells near it (0-2) are measured robustly: a colour by the median of the box,
-// a difference by the mean of the smallest 60 % of the per-pixel differences; the other cells by the plain mean. A page
-// that did not change still differs everywhere (page 1's empty cells against the vanilla icons, magenta against fsm_a).
+// a run whose L was logged before its page-1 capture ended is run once more.
+// P217: the stage cursor on cell 0 animates: its ring (centre 0.0723 / 0.614 of the capture, radius to 0.06 of its width)
+// stays, but two red and two blue arms outside it (out to 0.108) turn and swing, at no period a set of captures could
+// match, and reach into cells 1, 2 and 3. So cells 0-3 are compared without the arms: in each capture the angles
+// (3-degree sectors, two more on each side) where arm-coloured pixels lie outside the ring are found, and the pixels at
+// those angles from the ring's outer band to past the arm tips (0.056 to 0.114 of the width) are left out in both
+// captures; the rest is compared by the plain mean, as the other cells are. On the verifier's captures and 45 no-mod
+// captures at every phase of the arms the largest masked difference of two equal pages was 0.9 (unmasked up to 26), at
+// least 24 % of a cell stayed; a whole dim vanilla icon in cell 1 measures 19.3, half of cell 0 or 2 replaced 34-37, a
+// stale page-1 cell 1 18.7. The limit is 5, and a cell of which less than 15 % is left fails.
 const PAGES_PAD = '+0.5:R:0.1;+5:L:0.1';
-const NEAR_CURSOR = [0, 1, 2];
-// Median R, G, B of a box of a capture.
-function boxMedian(file, [fx0, fy0, fx1, fy1]) {
-  const png = readPng(file);
-  const x0 = Math.floor(png.width * fx0), x1 = Math.ceil(png.width * fx1), y0 = Math.floor(png.height * fy0), y1 = Math.ceil(png.height * fy1);
-  const ch = [[], [], []];
-  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+const PAGES_LIMIT = 5, PAGES_SHARE = 0.15;
+const NEAR_RING = [0, 1, 2, 3];
+const RING = { cx: 0.0723, cy: 0.614, armFrom: 0.063, armTo: 0.108, maskFrom: 0.056, maskTo: 0.114, sectors: 120, spread: 2, minPixels: 3 };
+const armColour = (r, g, b) => (r > 130 && g < 75 && b < 50 && r > 2.5 * g + 20) || (b > 120 && r < 64 && b > g + 30);
+const ringSector = (x, y, cx, cy) => Math.floor(((Math.atan2(y - cy, x - cx) + Math.PI) / (2 * Math.PI)) * RING.sectors) % RING.sectors;
+// The sectors of a capture (decoded PNG) that hold an arm.
+function armSectors(png) {
+  const cx = RING.cx * png.width, cy = RING.cy * png.height, r0 = RING.armFrom * png.width, r1 = RING.armTo * png.width;
+  const count = new Array(RING.sectors).fill(0);
+  for (let y = Math.max(0, Math.floor(cy - r1)); y < Math.min(png.height, cy + r1); y++) for (let x = Math.max(0, Math.floor(cx - r1)); x < Math.min(png.width, cx + r1); x++) {
+    const r = Math.hypot(x - cx, y - cy);
+    if (r < r0 || r > r1) continue;
     const i = (y * png.width + x) * png.channels;
-    for (let c = 0; c < 3; c++) ch[c].push(png.pixels[i + c]);
+    if (armColour(png.pixels[i], png.pixels[i + 1], png.pixels[i + 2])) count[ringSector(x, y, cx, cy)]++;
   }
-  return ch.map((v) => v.sort((a, b) => a - b)[v.length >> 1]);
+  const arm = new Array(RING.sectors).fill(false);
+  for (let k = 0; k < RING.sectors; k++) if (count[k] >= RING.minPixels) for (let d = -RING.spread; d <= RING.spread; d++) arm[(k + d + RING.sectors) % RING.sectors] = true;
+  return arm;
 }
-// The mean of the smallest `keep` share of the per-pixel differences (mean over the channels) of two captures over a box.
-function boxDifferenceTrimmed(a, b, [fx0, fy0, fx1, fy1], keep = 0.6) {
+// Calls fn(x, y) for every pixel of the box that no arm of the given captures covers; returns the share of the box.
+function forUnmasked(pngs, [fx0, fy0, fx1, fy1], fn) {
+  const p = pngs[0], arms = pngs.map(armSectors);
+  const cx = RING.cx * p.width, cy = RING.cy * p.height, m0 = RING.maskFrom * p.width, m1 = RING.maskTo * p.width;
+  const x0 = Math.floor(p.width * fx0), x1 = Math.ceil(p.width * fx1), y0 = Math.floor(p.height * fy0), y1 = Math.ceil(p.height * fy1);
+  let n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const r = Math.hypot(x - cx, y - cy);
+    if (r >= m0 && r <= m1) { const k = ringSector(x, y, cx, cy); if (arms.some((a) => a[k])) continue; }
+    fn(x, y);
+    n++;
+  }
+  return n / ((x1 - x0) * (y1 - y0));
+}
+// Mean R, G, B of a box of a capture, without the arms.
+function ringFreeMean(file, box) {
+  const png = readPng(file);
+  const sum = [0, 0, 0];
+  let n = 0;
+  forUnmasked([png], box, (x, y) => { const i = (y * png.width + x) * png.channels; for (let c = 0; c < 3; c++) sum[c] += png.pixels[i + c]; n++; });
+  return sum.map((v) => (n ? v / n : 0));
+}
+// The difference of two captures over cell c ({ diff, share }; null if the sizes differ): cells 0-3 without the arms of
+// either capture, the others whole.
+function cellDifference(a, b, c) {
+  if (!NEAR_RING.includes(c)) { const d = boxDifference(a, b, stageCell(c)); return d === null ? null : { diff: d, share: 1 }; }
   const pa = readPng(a), pb = readPng(b);
   if (pa.width !== pb.width || pa.height !== pb.height) return null;
-  const x0 = Math.floor(pa.width * fx0), x1 = Math.ceil(pa.width * fx1), y0 = Math.floor(pa.height * fy0), y1 = Math.ceil(pa.height * fy1);
-  const d = [];
-  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+  let sum = 0, n = 0;
+  const share = forUnmasked([pa, pb], stageCell(c), (x, y) => {
     const ia = (y * pa.width + x) * pa.channels, ib = (y * pb.width + x) * pb.channels;
-    let s = 0;
-    for (let c = 0; c < 3; c++) s += Math.abs(pa.pixels[ia + c] - pb.pixels[ib + c]);
-    d.push(s / 3);
-  }
-  d.sort((p, q) => p - q);
-  const n = Math.max(1, Math.floor(d.length * keep));
-  return d.slice(0, n).reduce((t, v) => t + v, 0) / n;
+    for (let k = 0; k < 3; k++) sum += Math.abs(pa.pixels[ia + k] - pb.pixels[ib + k]);
+    n++;
+  });
+  return { diff: n ? sum / (3 * n) : 0, share };
 }
-const cellDifference = (a, b, c) => (NEAR_CURSOR.includes(c) ? boxDifferenceTrimmed(a, b, stageCell(c)) : boxDifference(a, b, stageCell(c)));
+const cellFails = (d) => d === null || d.diff > PAGES_LIMIT || d.share < PAGES_SHARE;
+const fmtCell = (d) => (d === null ? 'size differs' : `${d.diff.toFixed(1)}${d.share < 1 ? ` (${(100 * d.share).toFixed(0)} % compared)` : ''}`);
 // The output index of the first page-`page` line after the first page-1 line (-1: none).
 function pageLineAfterR(out, page) {
   const all = [...out.matchAll(STAGE_PAGE_LINE)];
@@ -5039,23 +5059,24 @@ gameTest('stage-pages: R opens the runtime page of the fixture stage-pages (cell
     const fmt = (v) => v.map((c) => c.toFixed(0)).join('/');
     const magenta = (m) => m[0] > 2 * m[1] + 20 && m[2] > 2 * m[1] + 20;
     for (const [i, f] of files.entries()) {
-      const dock = boxMedian(f[0], iconCore(0)), loft = boxMedian(f[0], iconCore(1)), back = boxMedian(f[1], iconCore(0));
+      const dock = ringFreeMean(f[0], iconCore(0)), loft = ringFreeMean(f[0], iconCore(1)), back = ringFreeMean(f[1], iconCore(0));
       if (i === 0) console.log(`      page 1: cell 0 mean ${fmt(dock)}, cell 1 mean ${fmt(loft)}; after L cell 0 mean ${fmt(back)}`);
       if (!magenta(dock)) p.push(`run ${i + 1}: cell 0 is not the magenta icon (${fmt(dock)})`);
       if (!(loft[1] > loft[0] + 5 && loft[1] > loft[2] + 5 && loft[1] < dock[0])) p.push(`run ${i + 1}: cell 1 is not the dark green icon (${fmt(loft)})`);
       if (magenta(back)) p.push(`run ${i + 1}: after L cell 0 is still the magenta icon (${fmt(back)})`);
     }
-    const clicked = boxMedian(pointerFile, iconCore(0));
+    const clicked = ringFreeMean(pointerFile, iconCore(0));
     console.log(`      pointer run, after the click: cell 0 mean ${fmt(clicked)}`);
     if (!magenta(clicked)) p.push(`pointer run: after the click cell 0 is not the magenta icon (${fmt(clicked)})`);
-    const between = [1, 2].map((k) => [0, 1].map((c) => cellDifference(files[0][0], files[k][0], c)));
-    console.log(`      page 1, run 1 vs runs 2 / 3 at cells 0 / 1 (trimmed): ${between.map((r) => r.map((d) => d?.toFixed(1)).join(' / ')).join(', ')}`);
-    if (between.flat().some((d) => d === null || d > 10)) p.push('the mod runs disagree at cells 0 / 1 of page 1');
-    // Back on the vanilla page: every cell of the icon band as without the mod (the cursor on fsm_a in both; cells 0-2
-    // trimmed). Page 1 would fail here: its cells 2-21 are empty.
+    // The three runs' page 1, every cell (0-3 without the cursor's arms).
+    const between = [1, 2].map((k) => Array.from({ length: 22 }, (_, c) => cellDifference(files[0][0], files[k][0], c)));
+    console.log(`      page 1, run 1 vs runs 2 / 3 at cells 0-3: ${between.map((r) => r.slice(0, 4).map(fmtCell).join(' / ')).join(', ')}`);
+    for (const [k, row] of between.entries()) for (let c = 0; c < 22; c++) if (cellFails(row[c])) p.push(`page 1: run ${k + 2} differs from run 1 at cell ${c} by ${fmtCell(row[c])}`);
+    // Back on the vanilla page: every cell of the icon band as without the mod (the cursor on fsm_a in both; cells 0-3
+    // without the arms). Page 1 would fail here: its cells 2-21 are empty.
     const vsOff = files.map((f) => Array.from({ length: 22 }, (_, c) => cellDifference(f[1], offFile, c)));
-    console.log(`      vanilla page after L, run 1 vs no mod, worst cell: ${Math.max(...vsOff[0]).toFixed(1)}`);
-    for (const [r, row] of vsOff.entries()) for (let c = 0; c < 22; c++) if (row[c] === null || row[c] > 10) p.push(`run ${r + 1}: after L, cell ${c} differs from the no-mod page by ${row[c]?.toFixed(1)}`);
+    console.log(`      vanilla page after L, run 1 vs no mod: cells 0-3 ${vsOff[0].slice(0, 4).map(fmtCell).join(' / ')}; worst cell ${Math.max(...vsOff[0].map((d) => d?.diff ?? Infinity)).toFixed(1)}`);
+    for (const [r, row] of vsOff.entries()) for (let c = 0; c < 22; c++) if (cellFails(row[c])) p.push(`run ${r + 1}: after L, cell ${c} differs from the no-mod page by ${fmtCell(row[c])}`);
     const indicator = boxDifference(files[0][0], offFile, [0.70, 0.885, 0.98, 0.935]);
     console.log(`      indicator box, run 1 page 1 vs no mod: ${indicator?.toFixed(1)}`);
   }
