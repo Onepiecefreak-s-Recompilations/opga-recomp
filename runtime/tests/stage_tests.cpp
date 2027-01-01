@@ -187,7 +187,7 @@ std::string RowString(const tables::BufferMemory& memory, uint32_t address, uint
 
 void TestContent() {
     const fs::path root = test::RunTempDir("opga_stage_tests") / "content";
-    fs::remove_all(root);
+    test::RemoveTree(root);
     const fs::path mod = root / "m";
     WriteText(mod / "content/stages/docks/stage.toml",
               "[stage]\nbase = \"vanilla:arb_a\"\nname = \"@lang:stage.docks\"\nhelp = \"plain help\"\nicon = \"icon.png\"\n"
@@ -345,7 +345,7 @@ void TestContent() {
               docksRow->music == "vanilla:bgm_tours" && docksRow->spawnPoints == 2 && docksRow->providers == "p (x)" &&
               docksRow->names == "name `@lang:stage.docks`, help `plain help`, icon `icon.png`",
           "report: the docks row");
-    fs::remove_all(root);
+    test::RemoveTree(root);
 }
 
 // ---- H6: the routes ----

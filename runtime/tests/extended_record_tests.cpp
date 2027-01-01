@@ -525,7 +525,7 @@ void StoreCommit() {
     Check(!ss::Commit(folder, image, {0x1111, 0x2218}, {"probe"}, std::nullopt, interrupted, error), "the interrupted commit fails");
     Check(ReadText(folder / "probe.toml") == oldMod && ReadText(folder / "store.toml") == oldStore,
           "an interrupted commit leaves the old files");
-    fs::remove_all(root);
+    test::RemoveTree(root);
 }
 
 void StoreLive() {
@@ -590,8 +590,8 @@ void StoreLive() {
     store.Snapshot({});
     store.CardWrite(Event(0, data, 0));
     Check(!fs::exists(empty / "USA"), "with no mods no ModSaves file is written");
-    fs::remove_all(root);
-    fs::remove_all(empty);
+    test::RemoveTree(root);
+    test::RemoveTree(empty);
     store.Reset();
 }
 
@@ -641,7 +641,7 @@ void LoadRoundTrip() {
     Check(block && Memory::Read32(er::RowAddress(block->live, er::Array::Progress, kCharacter) + 0x14) == 77,
           "a mod that is off loads nothing");
     Check(ReadText(file) == text, "its file is unchanged");
-    fs::remove_all(root);
+    test::RemoveTree(root);
     store.Reset();
 }
 

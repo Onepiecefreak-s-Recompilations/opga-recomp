@@ -4,12 +4,19 @@
 // every checkout, so two worktrees running ctest at the same time clear and write each other's files. RunTempDir
 // names the folder "<stem>-<pid>-<clock>", the same for every call in one process, and removes every folder it named
 // when the process exits normally.
+//
+// RemoveTree removes a test folder without throwing. On Windows a file that another process still holds open (Defender
+// or the search indexer scanning what a test just wrote) is only marked for deletion, and until that handle closes
+// remove_all of its folder fails with "directory not empty"; the throwing overload then ends the test (P188: 7 of 3,200
+// runs of opga_extended_record_tests 16 at a time). RemoveTree retries for up to about a second and then leaves the
+// rest to RunTempDir's cleanup at exit.
 
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -41,6 +48,15 @@ inline std::filesystem::path RunTempDir(const std::string& stem) {
     const std::filesystem::path path = std::filesystem::temp_directory_path() / (stem + "-" + suffix);
     if (std::find(cleanup.paths.begin(), cleanup.paths.end(), path) == cleanup.paths.end()) cleanup.paths.push_back(path);
     return path;
+}
+
+inline void RemoveTree(const std::filesystem::path& path) {
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+        if (!ec) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
 }
 
 } // namespace test

@@ -1,6 +1,8 @@
 // The files of a set's cache (runtime/include/mods/cache_file.h).
 #include "mods/cache_file.h"
 
+#include "mods/file_replace.h"
+
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -40,7 +42,7 @@ bool WriteAtomically(const fs::path& path, const void* data, size_t size) {
         if (!file) return false;
     }
     std::error_code ec;
-    fs::rename(temp, path, ec);
+    files::RenameOver(temp, path, ec);
     if (ec) {
         fs::remove(temp, ec);
         return false;

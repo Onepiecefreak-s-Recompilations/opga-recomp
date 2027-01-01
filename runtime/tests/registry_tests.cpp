@@ -305,7 +305,7 @@ void TestHookFields() {
 
 void TestContentFiles() {
     const fs::path root = test::RunTempDir("opga_registry_tests") / "content";
-    fs::remove_all(root);
+    test::RemoveTree(root);
     WriteText(root / "content/characters/probe/character.toml",
               "[character]\nbase = \"vanilla:luf\"\nsave_fallback = \"vanilla:luf\"\nvisible = true\ncode = \"prb\"\n\n"
               "[flags]\nthird_super = false\nduck_race_mount = 4\n\n[stats]\nlevel = 5\n");
@@ -346,7 +346,7 @@ void TestContentFiles() {
               Has(report, "content/characters/notes.txt: not a .toml file", ReportLine::Level::Warning) &&
               Has(report, "the entry is 'mod-a:gear-luffy' (its id), not the folder name 'renamed'", ReportLine::Level::Note),
           "content: the refusals of the file shapes" + Dump(report));
-    fs::remove_all(root);
+    test::RemoveTree(root);
 }
 
 // ---- adds, edits, flags ----
@@ -526,7 +526,7 @@ void TestMap() {
               Has(rebuilt.report, "the id map is refused: USA/ModSaves/ids.toml:", ReportLine::Level::Error),
           "map: a refused map is rebuilt with a report error" + Dump(rebuilt.report));
     const fs::path dir = test::RunTempDir("opga_registry_tests") / "map";
-    fs::remove_all(dir);
+    test::RemoveTree(dir);
     const fs::path file = dir / "USA" / "ModSaves" / "ids.toml";
     std::string error;
     WriteText(file, "[broken\n");
@@ -536,8 +536,8 @@ void TestMap() {
               !fs::exists(fs::path(file).concat(".tmp")),
           "map: the new map is in place, the refused one kept as ids.toml.bad, no .tmp left");
     Check(WriteIdMap(file, built.mapText, false, error) && ReadFile(fs::path(file).concat(".bad")).size() == 8,
-          "map: a second write replaces the map and leaves the .bad alone");
-    fs::remove_all(dir);
+          "map: a second write replaces the map and leaves the .bad alone: " + error);
+    test::RemoveTree(dir);
 }
 
 // ---- the tables ----

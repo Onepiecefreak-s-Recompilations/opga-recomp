@@ -1,6 +1,8 @@
 // The mod save store (runtime/include/mods/save_store.h; docs/mod-system-phase4.md G14 and step 5).
 #include "mods/save_store.h"
 
+#include "mods/file_replace.h"
+
 #include <toml.hpp>
 
 #include <algorithm>
@@ -399,7 +401,7 @@ bool Commit(const fs::path& folder, const Image& image, const Stamp& stamp, cons
         return false;
     }
     for (const auto& [temp, file] : renames) {
-        fs::rename(temp, file, ec);
+        files::RenameOver(temp, file, ec);
         if (ec) {
             fs::remove(temp, ec);
             error = "cannot rename " + temp.string() + " to " + file.string() + ": " + ec.message();

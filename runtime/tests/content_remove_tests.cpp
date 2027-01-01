@@ -100,7 +100,7 @@ void ParseCases() {
 
 void CollectCases() {
     const fs::path root = test::RunTempDir("opga-content-remove-tests");
-    fs::remove_all(root);
+    test::RemoveTree(root);
     fs::create_directories(root / "a" / "content");
     fs::create_directories(root / "b");
     std::ofstream(root / "a" / "content" / "remove.toml") << "menu_entries = [\"top.treasure\"]\n";
@@ -109,7 +109,7 @@ void CollectCases() {
     const auto b = content::CollectRemove(root / "b", "b", report);
     Check(a.mod == "a" && a.menuEntries == std::vector<std::string>{"top.treasure"}, "collect: content/remove.toml read");
     Check(b.mod == "b" && b.menuEntries.empty() && report.empty(), "collect: a mod without the file hides nothing");
-    fs::remove_all(root);
+    test::RemoveTree(root);
 }
 
 void MergeCases() {

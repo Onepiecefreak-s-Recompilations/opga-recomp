@@ -2,6 +2,8 @@
 // system phase 4 step 3, docs/mod-system-phase4.md G10 / G11).
 #include "mods/registry.h"
 
+#include "mods/file_replace.h"
+
 #include <toml.hpp>
 
 #include <algorithm>
@@ -1097,7 +1099,7 @@ bool WriteIdMap(const fs::path& file, const std::string& text, bool keepBad, std
     if (keepBad && fs::exists(file, ec)) {
         const fs::path bad = fs::path(file).concat(".bad");
         fs::remove(bad, ec);
-        fs::rename(file, bad, ec);
+        files::RenameOver(file, bad, ec);
         if (ec) {
             error = "cannot keep the refused map as " + bad.string() + ": " + ec.message();
             return false;
@@ -1116,7 +1118,7 @@ bool WriteIdMap(const fs::path& file, const std::string& text, bool keepBad, std
             return false;
         }
     }
-    fs::rename(temp, file, ec);
+    files::RenameOver(temp, file, ec);
     if (ec) {
         fs::remove(temp, ec);
         error = "cannot rename " + temp.string() + " to " + file.string() + ": " + ec.message();

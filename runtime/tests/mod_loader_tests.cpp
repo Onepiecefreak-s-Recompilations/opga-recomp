@@ -125,7 +125,7 @@ int g_caseCounter = 0;
 // A fresh, empty mods root for one test.
 fs::path NewRoot(const char* name) {
     const fs::path root = g_base / (std::to_string(++g_caseCounter) + "-" + name);
-    fs::remove_all(root);
+    test::RemoveTree(root);
     fs::create_directories(root);
     return root;
 }
@@ -643,7 +643,7 @@ void SetCache() {
     AddMod(root, "a", Manifest("a", "1.2.0"));
     AddMod(root, "b", Manifest("b", "0.1.0-beta"));
     const fs::path cache = g_base / "set-cache" / "Cache" / "mods";
-    fs::remove_all(cache.parent_path());
+    test::RemoveTree(cache.parent_path());
 
     const mods::Plan none = Load(root, {});
     const mods::SetCacheResult empty = mods::UpdateSetCache(cache, none, mods::SetHash(none));
@@ -684,7 +684,7 @@ void SetCache() {
     mods::UpdateSetCache(cache, onlyA, hashA);
     Check(fs::exists(cache / hashA) && fs::exists(cache / hash) && fs::exists(old1) && !fs::exists(old2),
           "set cache: a new set keeps the previous one and the most recent other");
-    fs::remove_all(cache.parent_path());
+    test::RemoveTree(cache.parent_path());
 }
 
 void Report() {
@@ -723,7 +723,7 @@ void Report() {
           "report: file overrides");
 
     const fs::path logs = g_base / "report-logs" / "Logs";
-    fs::remove_all(logs.parent_path());
+    test::RemoveTree(logs.parent_path());
     Check(mods::WriteReport(result, logs) && result.reportPath == logs / mods::kReportFileName &&
               fs::is_regular_file(result.reportPath),
           "report: written to Logs/mods-report.md");
@@ -737,7 +737,7 @@ void Report() {
     Check(Has(empty, "- Set hash: none (no user mod is on)") && Has(empty, "No mod in the mods folder.") &&
               Has(empty, "- Result: no user mod is enabled") && Has(empty, "No user mod is on.") && nothing.AllEnabledLoaded(),
           "report: nothing enabled");
-    fs::remove_all(logs.parent_path());
+    test::RemoveTree(logs.parent_path());
 }
 
 // ---- the report's Mod RAM section (phase 3 steps 1 and 2) ----
