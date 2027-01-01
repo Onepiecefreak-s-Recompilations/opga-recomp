@@ -1,0 +1,12 @@
+[mod]
+id = "stage-gimmick-new"
+name = "Script: a new gimmick type"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 6, R4d): a hidden stage based on Baratie A whose setup files carry one added object type (0xF80, a copy of the pack's 0x101) and one added object of it (a copy of the 0x101 record with flag 0x80000, its camera-hit block and a node name), written by tools/objreg.mjs; the script gives the new type init / exit / update."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

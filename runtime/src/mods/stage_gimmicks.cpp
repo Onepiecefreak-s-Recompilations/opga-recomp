@@ -259,7 +259,8 @@ void OnLoad(const stage_slots::Call& call) {
         std::fprintf(stderr, "[gimmicks] %s (%s): %s type 0x%X row 0x%08X (list %u): %s thunk 0x%08X (%s)\n",
                      r.stage.c_str(), Hex(call.id).c_str(), r.gimmick.c_str(), r.type, r.row, r.list,
                      kCallbackNames[r.callback], r.thunk,
-                     r.was ? ("replaces the stage's " + Hex8(r.was)).c_str() : "the type had none");
+                     r.was ? ("replaces the stage's " + Hex8(r.was)).c_str()
+                           : (IsNewType(r.type) ? "a new type of the pack" : "the type had none"));
     }
     std::fflush(stderr);
 }
@@ -619,7 +620,8 @@ std::vector<Registered> Register(tables::GuestMemory& memory, const std::string&
                                      "gimmick " + e.gimmick.key + " on " + stage + ": its " + kCallbackNames[c] +
                                          " of type " + Hex(e.gimmick.type) +
                                          (next.was[c] ? " replaces the stage's " + Hex8(next.was[c]) + " (vanilla() runs it)"
-                                                      : " is added (the type had none)")});
+                                                      : IsNewType(e.gimmick.type) ? " is added (a new type of the pack)"
+                                                                                  : " is added (the type had none)")});
                 }
             }
             e.live = next;

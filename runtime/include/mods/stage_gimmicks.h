@@ -65,6 +65,16 @@ inline constexpr uint32_t kTypeIdOffset = 0x08;
 inline constexpr uint32_t kCallbackOffset = 0x50;  // + 4 * callback
 inline constexpr uint32_t kStageManPtr = 0x803F85B0;
 
+// New gimmick types (phase 5 step 6, RQ7; Ghidra opga read-only, 2027-01-01): a mod that adds a type record to a stage
+// pack's .obj_typ (tools/objreg.mjs) gives it an id of 0xF80-0xFFF. No .obj_typ of the 64 stage packs (stage ids end at
+// 0xF24), no built-in row (tables.toml item.type_records: 0x1000-0x1245), no common / shared row (0x203C-0x203E) and
+// no tested constant uses that block, and ids below 0x1000 take the stage banks (RebaseResourceIndices 8012629C, cmplwi
+// 0x1000 at 801262B8), so a copy of a stage type keeps its models. Items keep 0x1300-0x1FFF (phase 9). The runtime only
+// names it in the log and report; any id works as long as the pack has its row.
+inline constexpr uint32_t kNewTypeFirst = 0xF80;
+inline constexpr uint32_t kNewTypeLast = 0xFFF;
+inline constexpr bool IsNewType(uint32_t type) { return type >= kNewTypeFirst && type <= kNewTypeLast; }
+
 enum Callback : uint32_t { Init = 0, Exit = 1, Update = 2, Draw = 3 };
 const char* CallbackName(uint32_t callback);  // "init", "exit", "update", "draw"
 const char* PointName(uint32_t callback);     // "gimmick.init" ... "gimmick.draw"

@@ -1,0 +1,6 @@
+# The gimmick of stage-gimmick-new:yard (mods/stage_gimmicks.h; docs/mod-system-phase5.md step 6). Type 0xF80 is not in
+# the game: the composed brt_a.obj_typ adds it (a copy of 0x101), the composed brt_a.obj_reg one object of it. Its
+# callbacks are the providers of scripts/main.luau.
+[[gimmick]]
+name = "beacon"
+type = 0xF80

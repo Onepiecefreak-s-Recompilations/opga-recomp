@@ -1,0 +1,10 @@
+# A hidden test stage (0x40 on a fresh map; docs/mod-system-phase5.md step 6, the R4d check): Baratie A's hook record
+# and files under the canonical names, with composed setup files. files.main is a copy of brt_a's pack whose
+# brt_a.obj_typ and brt_a.obj_reg are replaced (setup.pack.toml) by files tools/mods-check.mjs writes before the run
+# with tools/objreg.mjs: the pack's type 0x101 copied as 0xF80 (the new-type block of RQ7), and the first 0x101 record
+# copied as a record of 0xF80 with flag 0x80000, its camera-hit block and a node name on effect 0. The sound bank is a
+# plain copy. The gimmick of the new type is in gimmicks.toml, its callbacks in scripts/main.luau.
+[stage]
+base = "vanilla:brt_a"
+files.main = { from = "vanilla:brt_a", edits = "setup.pack.toml" }
+files.sound = { from = "vanilla:brt_a" }
