@@ -476,6 +476,58 @@ Goal: a modder writes a support's `.spd` as text (L11), as `tools/chara-status.m
   equal.
 - Fast tier, no translate, no game case (an offline tool).
 
+As built (2027-01-01, branch `mod-p9-s3`):
+
+- `tools/spd.mjs` (`--check [--dir]`, `--to-toml <source> [<out>]`, `--from-toml <in> <out.spd>`, `--dump <source>`,
+  `--selftest`; `--apf` as chara-status): spd.py's layout tables, parser and canonical writer (the +0x1958 offsets
+  recomputed, one 0x20-byte name slot per effect node name, a longer name the next multiple of 0x20); the model is
+  spd.py's, and `--dump` (added) prints spd.py `--dump`'s JSON with the same keys and values, so the two can be
+  compared.
+  Sources: a `.spd`, a `.pac` (its type 0x28 entry), `support/<code>.pac` or `vanilla:<code>` (the support registry's
+  codes, which are the pack stems: `vanilla:xck` is `chk.spd`), `#<entry>` for a pack of two (`vanilla:kjg#kjg1`; plain
+  `vanilla:kjg` is refused with the two names); read from `oga2.apf` through `tools/fsm.mjs`, TOML through
+  `tools/objreg.mjs`'s `parseToml`.
+- The TOML table is `[spd]`, not `[support]`: the file is the modder's source (the plan's "`support.toml`", any name),
+  and `[support]` is already the registry content file `content/supports/<id>/support.toml` (`base = ...`) that the
+  runtime reads; a `.spd` TOML can never be taken for one. Rows `[[state]]` (with the arrays `transitions`, `steps`,
+  `reactions`, `effect_cmds`, `cue_cmds` of inline tables), `[[effect]]` (`node` = the name, `""` none), `[[cue]]`,
+  `[[attack]]`, `[[launch]]`; names are spd.py's but for the attack records, which take design 12.2.3 hits.toml's
+  (`class`, `reaction`, `hit_type`, `flags`, `power`, `hit_stun`, `guard_stun`, `knockback`, `contact_effect`,
+  `attack_no`, `parts` (a short list is filled with -1), `ext_flags`, `unused_44`, `reaction_time`, `flags2`) instead of
+  spd.py's `cls` / `w0c` / `damage` / 62-byte `rest`.
+- The `from` form: a row is `row = <n>` (default the row before + 1) and may start `from = <n>` (a copy of row n); a
+  state array element i is slot i and `{}` keeps a slot; with `from = "<source>"` in `[spd]` every field, row and slot
+  not given is the base's, so the unread fields are copied (L11's rule holds for every field, read or not). Without
+  `from` the visible `[spd]` fields are required and rows start from zeros; a new state row's `b0e` is its
+  `step_count` (as in all 176 vanilla blocks). Counts not given are the base's raised to the rows and slots written
+  (an added state raises `state_count`, a third step `step_count`); `attack_records` / `launch_entries` set the open
+  lists' lengths, otherwise the base's raised by an added row at the end (a gap is refused); `launch_count` (+0x08) is
+  the number of `[[launch]]` rows, so the key is refused. Refusals: the layout limits (8 states, 4 transitions, 8 steps
+  and reactions, 6 + 6 commands, 8 effect records, 8 cues, node names of 0x20 bytes or more; also a count past them), a
+  `node` on an effect whose anchor is not 2 / 4 / 5 or whose row is past `effect_count`, a string as `hit_type` (with
+  the pointer to step 9) or as a sound id, unknown keys and tables, a row given twice, out-of-range values.
+- The form writes `rt_*` (run time, 0 in every file) and the reserved bytes (the pads, `b0a`, `b0b`, `b11`,
+  `pad18`, transition `b0`, effect `rt_links` / `f14` / `pad2e` / `pad54`, cue `rt_links` / `pad10` / `pad28` /
+  `pad2e`) only when they are not zero (none in the 56 files; lossless instead of refusing), and rows and slots past a
+  count only when not zero (none either). Field notes (offset, reader) are on the first row of each kind.
+- Checks: headless `spd-tool` (new, no fixture): `--check` 56 entries identical, 56 through TOML, spd.py's line
+  (`identical 56 different 0`) and the vault census (54 distinct files: 176 states, 69 effect records, 230 cues, 96
+  attack records; 56 entries: 184 / 71 / 242 / 100); `--selftest` 1,819 field edits in the `from` form (every field,
+  list element, slot field and name of the synthetic file, states 0 and 7 of it, and of `vanilla:prl` / `vanilla:abt`)
+  each change exactly their bytes, 398 of them (the header, the nodes and row / slot 0 of each kind) also through the
+  whole TOML form, an added attack record / state / launch entry equal to the expected insertion, an added node with
+  a 37-character effect node name (spd.py's own test), `from` alone identical, 21 refusals; without the disc it runs
+  on the synthetic file (961 edits). When `programs/ModResearch/r10d/spd.py` and `py` are there, the case runs spd.py
+  once: its parse of the 56 entries and of the selftest's 6 written files equals the port's (the `--dump` model) and it
+  writes those files back byte for byte. The cross-check that spd.py's output equals the port's on the game's files is
+  this run (56 / 56 entries, 6 / 6 written files); no game bytes are committed.
+- Times: `--check` 0.2 s, `--selftest` 1.7 s, the `spd-tool` case 2.7 s (with the spd.py run); translate 7.6 s
+  (the worktree's build predated phase 6, so it was rebuilt: build 68.6 s; no runtime, table or site file changed),
+  check-tables 1.1 s, check-sites 0.9 s (377 / 377), `ctest -R '^opga_'` 4.6 s (51 / 51), `mods-check` headless 9.0 s
+  (48 / 48), m1 gate 0.9 s (FINISHED).
+
+- Damaged files (P202 verifier): a `.spd` cut between 0x1974 bytes and its launch block is refused with "the file is N bytes ... the .spd is truncated", and an offset table at 0x1958 that does not match the layout with its own message; every cut inside the node-name block after the launch entries is refused as truncated too (the file must reach the end of its last name slot, and a name that starts or runs past the end says so); the selftest cuts vanilla:prl and vanilla:abt (which has names) at 33 lengths and breaks the offset table once, and a cut at every length of all 56 vanilla files (439,200 cuts) is refused, each with a message that says the .spd is truncated.
+
 ### Step 4: the status side block and extended hit types
 
 Goal: an extended status is set, ticks, ends and blocks like a vanilla one, from a force and from an extended hit

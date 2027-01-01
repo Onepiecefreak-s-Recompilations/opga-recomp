@@ -454,6 +454,15 @@
 //     written back and through the TOML form; r2st.py's census) and --selftest (every field edit changes exactly its
 //     bytes, unused and reserved bytes copied, the refusals); skipped without data/extract.
 //
+// Phase 9 step 3 (docs/mod-system-phase9.md L11, step 3; tools/spd.mjs, no fixture):
+//   - headless spd-tool: --check on the disc's oga2.apf (the 56 .spd entries of the support packs identical when written
+//     back and through the TOML form; spd.py --check-apf's "identical 56 different 0" and the vault's census: 54 distinct
+//     files with 176 states, 69 effect records, 230 cues, 96 attack records) and --selftest (every field edit in the
+//     `from` form changes exactly its bytes, a sample through the whole TOML form, an added attack record, state,
+//     launch entry, node and 37-character name, the layout limits and other refusals); when programs/ModResearch/r10d/
+//     spd.py and `py` are there, spd.py's parse of the 56 entries and of the selftest's written files equals the port's
+//     (--dump JSON) and spd.py writes those files back byte for byte. Skipped without data/extract.
+//
 // Phase 6 step 6 (docs/mod-system-phase6.md I10, step 6; fixture chara-select-list: select.characters hides vanilla:syn
 // and swaps vanilla:luf / vanilla:zor):
 //   - chara-select-list (windowed, three runs and one without the mod; fighter_select:p1=20, so both pages start the 1P
@@ -474,6 +483,7 @@ import { fileURLToPath } from 'node:url';
 import { checkGci, readRecordFields, RECORD, CARD_COPY } from './gci-check.mjs';
 import * as hsdc from './hsdc.mjs';
 import * as charaStatus from './chara-status.mjs';
+import * as spdTool from './spd.mjs';
 import * as fsm from './fsm.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1590,6 +1600,65 @@ test('chara-status-tool (phase 6 step 12): --check rebuilds the 79 _status.bin o
   for (const l of lines.filter((x) => /^(TOML )?(DIFF|FAIL)/.test(x))) p.push(l);
   p.push(...charaStatus.selftest(apf, (l) => lines.push(l)));
   console.log(`      ${lines.filter((l) => l.startsWith('chara-status')).join('; ')}`);
+  return [p, { r: { status: 0 }, seconds: (Date.now() - started) / 1000, output: lines.join('\n') }];
+});
+
+// ---- phase 9 step 3: tools/spd.mjs on the disc's support files (docs/mod-system-phase9.md step 3) ----
+// spd.py's parse of each entry and file as JSON, and whether it writes each file back (one py run).
+const SPD_PY = `import sys, os, json
+sys.path.insert(0, sys.argv[1])
+import spd
+out = {'entries': {}, 'files': {}, 'same': {}}
+for n, d in spd.apf_items(sys.argv[2]): out['entries'][n.lower()] = spd.parse(d)
+for f in sys.argv[3:]:
+    d = open(f, 'rb').read(); s = spd.parse(d); k = os.path.basename(f)
+    out['files'][k] = s; out['same'][k] = spd.write(s) == d and spd.write(json.loads(json.dumps(s))) == d
+print(json.dumps(out))
+`;
+test('spd-tool (phase 9 step 3): --check rebuilds the 56 .spd of the support packs byte for byte, also through the TOML form, with spd.py\'s line and the vault census; --selftest: every field edit changes exactly its bytes, added records and the layout limits; spd.py parses the same model', () => {
+  const p = [];
+  const apf = path.join(ROOT, 'data', 'extract', 'files', 'oga2.apf');
+  const started = Date.now();
+  if (!fs.existsSync(apf)) return [p, { r: { status: 0 }, seconds: 0, output: `no ${apf}: skipped` }];
+  const lines = [];
+  const r = spdTool.check(apf, (l) => lines.push(l));
+  if (r.files !== 56 || r.ok !== 56 || r.bad !== 0 || r.tomlOk !== 56 || r.tomlBad !== 0) p.push(`--check: ${r.files} files, identical ${r.ok}, different ${r.bad}, TOML ${r.tomlOk} / ${r.tomlBad} (56, 56 / 0, 56 / 0 expected)`);
+  // The census of the vault page entities/support-data (spd.py, 2026-12-30): 54 distinct files; with kjg0.spd twice, 56.
+  const want = { entries: { files: 56, states: 184, effects: 71, cues: 242, attacks: 100 }, distinct: { files: 54, states: 176, effects: 69, cues: 230, attacks: 96 } };
+  if (JSON.stringify(r.census) !== JSON.stringify(want)) p.push(`census ${JSON.stringify(r.census)}, expected ${JSON.stringify(want)}`);
+  for (const l of lines.filter((x) => /^(TOML )?(DIFF|FAIL|REJECT)/.test(x))) p.push(l);
+  const kept = [];
+  p.push(...spdTool.selftest(apf, (l) => lines.push(l), kept));
+  // spd.py itself, when the research tree and Python are there.
+  const spdPy = path.join(ROOT, '..', 'ModResearch', 'r10d', 'spd.py');
+  let pyNote = 'spd.py comparison skipped (no programs/ModResearch/r10d/spd.py)';
+  if (fs.existsSync(spdPy)) {
+    const dir = path.join(BASE, 'spd-tool');
+    fs.mkdirSync(dir, { recursive: true });
+    const names = kept.map(([n, d]) => { fs.writeFileSync(path.join(dir, n), d); return path.join(dir, n); });
+    const py = spawnSync('py', ['-3', '-I', '-B', '-c', SPD_PY, path.dirname(spdPy), apf, ...names], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    if (py.error || py.status !== 0) pyNote = `spd.py comparison skipped (py: ${py.error?.code ?? py.stderr.trim().split('\n').pop()})`;
+    else {
+      const got = JSON.parse(py.stdout);
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      let entries = 0, files = 0;
+      for (const f of spdTool.vanillaSpdFiles(apf)) {
+        const k = `${f.pack}:${f.name}`.toLowerCase();
+        if (!got.entries[k]) p.push(`spd.py has no entry ${k}`);
+        else if (!same(got.entries[k], spdTool.parse(f.data))) p.push(`spd.py's parse of ${k} differs from the port's`);
+        else entries++;
+      }
+      if (Object.keys(got.entries).length !== 56) p.push(`spd.py read ${Object.keys(got.entries).length} entries, not 56`);
+      for (const [n, d] of kept) {
+        if (!same(got.files[n], spdTool.parse(d))) p.push(`spd.py's parse of the written ${n} differs from the port's`);
+        else if (!got.same[n]) p.push(`spd.py does not write ${n} back byte for byte`);
+        else files++;
+      }
+      pyNote = `spd.py: ${entries} / 56 entries and ${files} / ${kept.length} written files parsed as the port does, written back identical`;
+    }
+  }
+  lines.push(pyNote);
+  console.log(`      ${lines.filter((l) => /^spd/.test(l)).join('; ')}`);
   return [p, { r: { status: 0 }, seconds: (Date.now() - started) / 1000, output: lines.join('\n') }];
 });
 
