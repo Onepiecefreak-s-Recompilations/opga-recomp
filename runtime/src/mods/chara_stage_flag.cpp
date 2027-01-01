@@ -6,7 +6,7 @@
 #include <cstring>
 
 namespace mods::chara_stage {
-// Named, not anonymous: the unity build puts this file next to others of namespace mods::chara_stage.
+// Named, not anonymous: the named namespace keeps these helpers from clashing with any file of the same unity chunk.
 namespace flag_bytes {
 
 uint32_t Be32(const uint8_t* p) { return uint32_t{p[0]} << 24 | uint32_t{p[1]} << 16 | uint32_t{p[2]} << 8 | p[3]; }
