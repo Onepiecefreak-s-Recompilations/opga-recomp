@@ -1026,6 +1026,31 @@ row now `yes`); `docs/test-entry.md`):
     is not checked by a case (the character select may be suspended, not destroyed, for the stage select:
     `SuspendForStageSelect` 801C138C).
 
+Note (P219, 2027-01-01): **the portrait follows the picked costume.** When the costume picker takes an extended fighter's
+list (more or other costumes than its owned slots), the cursor's item +0xB4 is a row of the picker's window, so
+`AfterUpdateGrid`'s "picture = item" showed picture 4 on every row past the fifth. `AfterUpdateGrid` now asks
+`costume_picker::RowPicture(work, side, id, row)`, which answers the picture of the costume on that row of a taken list
+(nullopt otherwise: the row is the costume): costume k < 5 picture k of the pack, an added costume with
+`files.select_picture` 0x10 + index - 5 of the fighter's pack group (`PortraitOf` now fits and serves that record in
+group 0x48 + i too: `PortraitGroup`, the pictures module maps the pack group back to the fighter), else its base's slot.
+The picker's own portrait writes stay for vanilla fighters only. Logged on each change: `[mods] chara pages: P1 portrait of
+chara-costumes:c5 (row 4): group 0x48 picture 0x10`. Also (the P179 verifier's finding): `PadTrigger` reads the
+Tournament mode through the settings block copy at work +0x39F68, as the game does (`SetSettingsBlock` 801C0608 stores the
+same pointer at +0x39F68 and +0x39F6C, so behaviour is unchanged; not re-read in Ghidra by this change).
+- **Fixture** `chara-costumes` (in `runtime/tests/mods/chara-pages`, enabled only by the new case): c0-c4 slots 0-4 of
+  `chara-pages:one` (bases `vanilla:zor/0`-`4`), c5 / c6 indexes 5 / 6 with solid yellow / blue select pictures written
+  at test time.
+- **Checks** (2027-01-01, `programs/Recomp-p5` on `mod-p6-int`; no translate, sites unchanged): build 21.5 s (20.7 s the
+  rebuild); ctest `^opga_` 50/50 4.7 s; check-tables 482/482, 0 unlisted, 0 open runtime literals 1.0 s; check-sites 366/366
+  0.8 s; m1 gate FINISHED 0.9 s; `mods-check` headless 47/47 6.5 s.
+  - game `chara-pages-costumes` (windowed, 72.5 s: three runs of about 21 s): rows 0-4, 1-5, 2-6 of 7; portraits c0 0x0, c1
+    0x1, c2 0x2, c3 0x3, c4 0x4, c5 0x10, c6 0x11, c5 0x10 on each run; the portrait box 110,395 of 115,563 pixels yellow at
+    c5 (both times), 110,364 blue at c6, none elsewhere; step differences 36-241; runs within 2.3. A first try captured
+    0.8 s after each press and caught one run's cross fade half way (27,021 yellow); the case now waits 1.2 s. Each run
+    logs c0 twice (the first picture written again after the game's own graph write): the case drops repeats.
+  - touched: `chara-pages` 63.8 s, `costume-picker` 60.0 s (windowed); `chara-pages-pick` 49.6 s, `costume-pick` 48.3 s,
+    `chara-select-pick` 46.7 s (headless).
+
 ### Step 8: the Command Chart of a new fighter
 
 Goal: the chart of an extended fighter shows its own names and command rows.

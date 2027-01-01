@@ -37,7 +37,9 @@
 //     load is done, 801C04D0-801C0510). A wrap of OnCostumePacLoaded sends the pack's entries to that group
 //     (TexMan::LoadGroup(entry, &word): low half the group, high half 0) for a load the runtime started, and runs the
 //     game's body otherwise. In the costume list (UpdateGrid state 2; the game's own write at 801B7460 needs
-//     TexMan::IsOpened(id + 0xD)) the portrait graph gets the group and costume k's picture k with the game's cross fade;
+//     TexMan::IsOpened(id + 0xD)) the portrait graph gets the group and costume k's picture k with the game's cross fade
+//     (when the costume picker took the list, the picture of the costume on the cursor's row: costume_picker::RowPicture,
+//     P219; logged "[mods] chara pages: P1 portrait of <costume> (row r): group 0x48 picture 0x10");
 //     ReleaseResources 801B9984 (which closes groups 0xD-0x24 only) closes the runtime's groups first.
 //   - A on a runtime cell goes through the game's HandleDecide 801B59AC (value >= 0x20 is a fighter by the split quirk of
 //     801B5A28): ChooseCharacter(cursor, value). A locked cell (value -1) gives sound 6, as a locked vanilla cell.

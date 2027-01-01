@@ -48,10 +48,13 @@
 //   LoadCostumePac 801BA25C(work, id, side)     select.costume_pac: an id from 0x18 goes to the runtime pages (step 7,
 //                                               mods/chara_pages.h: an extended fighter's pack in its own group 0x48 + i,
 //                                               another id loads nothing); UpdateGrid's handler ends with the pages'
-//                                               portrait of an extended fighter's costume list (chara_pages::AfterUpdateGrid).
+//                                               portrait of an extended fighter's costume list (chara_pages::AfterUpdateGrid),
+//                                               which asks RowPicture for the picture of the costume on the cursor's row
+//                                               when the picker took that list (P219).
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace mods::costume_picker {
@@ -98,5 +101,17 @@ bool Differs(const std::vector<uint32_t>& offered, const std::vector<uint32_t>& 
 // Before the Hook Hub freezes (mods::Boot): the runtime-tier handlers above and the pictures module of the
 // TexMan::Get runtime tier (mods/texman_runtime.h).
 void Attach();
+
+// The portrait of the costume on row `row` of `side`'s open list when the picker took that list (the character select
+// `work`, `fighter` the side's block +4), for the runtime pages' portrait of an extended fighter (mods/chara_pages.h
+// AfterUpdateGrid, P219): the row is then a row of the window, not the costume. `picture` is the index in the fighter's
+// portrait group (0xD + id, or an extended fighter's pack group 0x48 + i): costume k < 5 picture k, an added costume with
+// files.select_picture 0x10 + index - 5 (a record served by TexMan::Get), else its base's slot. nullopt when the picker
+// has not taken the list (the row is the costume) or the row is past the window.
+struct RowPick {
+    uint32_t picture = 0;
+    std::string costume;  // its string id
+};
+std::optional<RowPick> RowPicture(uint32_t work, uint32_t side, uint32_t fighter, uint32_t row);
 
 }  // namespace mods::costume_picker

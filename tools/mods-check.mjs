@@ -1531,6 +1531,10 @@ test('stage-pages (phase 5 step 9): visible = true gives the fixture\'s two stag
   return [p, res];
 });
 
+// P219 (game case chara-pages-costumes, windowed, three runs): chara-costumes gives chara-pages:one seven costumes, so the
+// costume picker takes its list; DOWN x6 and UP: the "chara pages: P1 portrait of" lines c0-c4 pictures 0-4, c5 0x10,
+// c6 0x11, c5 0x10, and the captures' portrait box (clear of labels and cursor) yellow / blue for c5 / c6 only, changing at
+// every step and alike on the three runs.
 // Phase 6 step 7 (docs/mod-system-phase6.md I10): the character select's runtime pages (fixture chara-pages; its PNGs
 // are written by the case: solid faces 40 x 47, a solid name picture).
 const CHARA_PAGES_FACES = { one: [255, 0, 255, 255], two: [0, 255, 0, 255] };
@@ -4034,6 +4038,75 @@ gameTest('chara-pages-pick: on the runtime page, chara-pages:one (0x20) picked w
   if (!probe.p1.requests.some((r) => new RegExp(`^0x20 chara/x20(_e|_w|s)?_${n}p_a\\.pac$`).test(r))) p.push(`no request of chara/x20_${n}p_a.pac (${probe.p1.requests.join(', ')})`);
   if (!res.seen) p.push('no battle.end (ko:p2@frames=300)');
   return [p, res];
+});
+
+// P219: chara-costumes gives chara-pages:one seven costumes (c0-c4 its slots, Zolo's costumes 0-4; c5 / c6 past them
+// with solid yellow / blue select pictures), so the costume picker takes its list. Z, UP x2, A opens the list (the
+// pack loads); DOWN x6 walks c1-c4, then scrolls to c5 and c6; UP goes back to c5 on row 3. A capture 1.2 s after each
+// step (the cross fade is over; at 0.8 s one run caught it half way): the portrait follows the costume on the cursor's
+// row (the runtime pages' portrait of an extended fighter).
+const CHARA_COSTUMES_PAD = '+4.5:Z:0.1;+5.2:UP:0.1;+5.6:UP:0.1;+6.2:A:0.15;+8.5:DOWN:0.1;+10:DOWN:0.1;+11.5:DOWN:0.1;+13:DOWN:0.1;+14.5:DOWN:0.1;+16:DOWN:0.1;+17.5:UP:0.1';
+const CHARA_COSTUMES_TIMES = [8.2, 9.7, 11.2, 12.7, 14.2, 15.7, 17.2, 18.7];
+// The costume and picture each capture shows.
+const CHARA_COSTUMES_WANT = [['c0', '0x0'], ['c1', '0x1'], ['c2', '0x2'], ['c3', '0x3'], ['c4', '0x4'], ['c5', '0x10'], ['c6', '0x11'], ['c5', '0x10']];
+// The portrait box clear of the labels and the cursor (above "Costume", and left of the label column below it).
+const CHARA_PORTRAIT_BOXES = [[0.01, 0.17, 0.31, 0.31], [0.01, 0.39, 0.15, 0.72]];
+const CHARA_COSTUME_ROWS = /^\[mods\] select\.costume_list: P1 chara-pages:one rows (\d+)-(\d+) of (\d+): (.*)$/gm;
+const CHARA_COSTUME_PORTRAIT = /^\[mods\] chara pages: P1 portrait of chara-costumes:(\S+) \(row (\d+)\): group 0x48 picture (0x[0-9A-F]+)$/gm;
+function portraitCount(file, test) {
+  return CHARA_PORTRAIT_BOXES.reduce((t, b) => { const c = boxCount(file, b, test); return { n: t.n + c.n, all: t.all + c.all }; }, { n: 0, all: 0 });
+}
+function portraitDiff(a, b) {
+  return CHARA_PORTRAIT_BOXES.reduce((t, box) => t + boxMeanDiff(a, b, box), 0) / CHARA_PORTRAIT_BOXES.length;
+}
+
+gameTest('chara-pages-costumes: chara-pages:one with seven costumes (chara-costumes) on the runtime page: the picker takes its list, and the portrait follows the costume on the cursor\'s row through DOWN x6 (c1-c4, the scroll to c5 and c6) and UP (c5), the same on three runs (P219)', async () => {
+  const p = [];
+  const root = makeGameRoot('chara-pages-costumes', 'chara-pages', ['chara-pages', 'chara-costumes'], { skipLogos: true, skipMovie: true });
+  writeCharaPagesPictures(root.mods);
+  const pictures = path.join(root.mods, 'chara-costumes', 'content', 'costumes', 'pictures');
+  fs.mkdirSync(pictures, { recursive: true });
+  fs.writeFileSync(path.join(pictures, 'c5.png'), solidPng(256, 256, [255, 255, 0, 255]));
+  fs.writeFileSync(path.join(pictures, 'c6.png'), solidPng(256, 256, [0, 0, 255, 255]));
+  writeDirectConfig(root.userData, ['chara-pages', 'chara-costumes']);
+  const runs = [];
+  for (let i = 0; i < 3; i++) {
+    runs.push(await runGameTwice(root.userData, { headless: false, until: DIRECT_SELECT, shots: { prefix: `characostumes_${i}_`, times: CHARA_COSTUMES_TIMES },
+      pad: CHARA_COSTUMES_PAD, killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'fighter_select' } }));
+  }
+  const yellow = (r, g, b) => r >= 170 && g >= 170 && b <= 80;
+  const blue = (r, g, b) => b >= 170 && r <= 80 && g <= 80;
+  const files = [];
+  for (const [i, res] of runs.entries()) {
+    gameCommon(res, p);
+    if (!res.seen) { p.push(`run ${i + 1}: the character select was not entered`); continue; }
+    const rows = [...res.output.matchAll(CHARA_COSTUME_ROWS)];
+    // Consecutive repeats dropped (the first picture is written again when the game's own write moved the graph).
+    const portraits = [...res.output.matchAll(CHARA_COSTUME_PORTRAIT)].map((m) => `${m[1]}:${m[3]}`).filter((v, k, all) => k === 0 || v !== all[k - 1]);
+    const want = CHARA_COSTUMES_WANT.map(([c, pic]) => `${c}:${pic}`);
+    console.log(`      run ${i + 1}: rows ${rows.map((m) => `${m[1]}-${m[2]} of ${m[3]}`).join(', ') || '-'}; portraits ${portraits.join(' ') || '-'}; ${res.seconds.toFixed(1)} s`);
+    if (!rows.length || rows[0][1] !== '0' || rows[0][3] !== '7') p.push(`run ${i + 1}: the picker did not take chara-pages:one's list (rows 0-4 of 7 expected)`);
+    if (rows.at(-1)?.[1] !== '2' || rows.at(-1)?.[2] !== '6') p.push(`run ${i + 1}: the window is not on rows 2-6 after DOWN x6`);
+    if (portraits.join(' ') !== want.join(' ')) p.push(`run ${i + 1}: portraits ${portraits.join(' ')} (${want.join(' ')} expected)`);
+    const shots = CHARA_COSTUMES_TIMES.map((t) => res.captured.find((f) => f.endsWith(`characostumes_${i}_${t}.png`)));
+    if (shots.some((f) => !f)) { p.push(`run ${i + 1}: a capture is missing`); continue; }
+    files.push(shots);
+    const y = shots.map((f) => portraitCount(f, yellow)), b = shots.map((f) => portraitCount(f, blue));
+    const steps = shots.slice(1).map((f, k) => portraitDiff(shots[k], f));
+    console.log(`      run ${i + 1}: yellow ${y.map((c) => c.n).join('/')} blue ${b.map((c) => c.n).join('/')} of ${y[0].all}; step differences ${steps.map((v) => v.toFixed(1)).join(' / ')}`);
+    for (const [k, [c]] of CHARA_COSTUMES_WANT.entries()) {
+      const wantYellow = c === 'c5', wantBlue = c === 'c6';
+      if (wantYellow !== (y[k].n > y[k].all * 0.5)) p.push(`run ${i + 1}, capture ${k} (${c}): yellow ${y[k].n} of ${y[k].all}`);
+      if (wantBlue !== (b[k].n > b[k].all * 0.5)) p.push(`run ${i + 1}, capture ${k} (${c}): blue ${b[k].n} of ${b[k].all}`);
+    }
+    for (const [k, v] of steps.entries()) if (v < 3) p.push(`run ${i + 1}: the portrait did not change from capture ${k} to ${k + 1} (${v.toFixed(1)})`);
+  }
+  if (files.length === 3) {
+    const between = [1, 2].map((r) => files[0].map((f, k) => portraitDiff(f, files[r][k])));
+    console.log(`      run 1 vs runs 2 / 3, worst capture: ${between.map((row) => Math.max(...row).toFixed(1)).join(' / ')}`);
+    if (between.flat().some((v) => v > 10)) p.push('the runs disagree in the portrait box');
+  }
+  return [p, { ...runs[0], seconds: runs.reduce((s, r) => s + r.seconds, 0) }];
 });
 
 gameTest('chara-pages-locked: A on the locked chara-pages:two (0x21, cell 1 of the runtime page) is refused as on a locked vanilla fighter: no costume list, no pack load within 4 s', async () => {

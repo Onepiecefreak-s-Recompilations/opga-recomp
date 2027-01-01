@@ -1,0 +1,9 @@
+# Index 5 of chara-pages:one (phase 6 P219): past the slots, its portrait its own select_picture (a solid yellow
+# PNG tools/mods-check.mjs writes at test time) at picture 0x10 of the fighter's pack group.
+[costume]
+id = "c5"
+character = "chara-pages:one"
+base = "vanilla:zor/0"
+
+[files]
+select_picture = "pictures/c5.png"

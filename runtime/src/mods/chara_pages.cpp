@@ -7,6 +7,7 @@
 #include "guest_abi/cpu_context.h"
 #include "memory.h"
 #include "mods/chara_content.h"
+#include "mods/costume_picker.h"
 #include "mods/hook_hub.h"
 #include "mods/mod_ram.h"
 #include "mods/points/guest.h"
@@ -45,6 +46,9 @@ namespace {
 constexpr uint32_t kWorkSize = 0x39F78, kCursorCount = 0xE0, kHumans = 0xE4, kCursorTasks = 0xF0, kGraphTasks = 0xF8;
 constexpr uint32_t kFaces = 0x21CC, kCellCount = 0x31F80, kRows = 0x31F84, kCells = 0x31F88, kNamePlates = 0x31E18;
 constexpr uint32_t kPending = 0x32718, kHandle = 0x32720, kBlock = 0x39F6C, kStateFunction = 0x39F74;
+// The settings block pointer the game reads the mode through (+0x39F68; SetSettingsBlock 801C0608 stores the same pointer
+// at +0x39F68 and +0x39F6C).
+constexpr uint32_t kModeBlock = 0x39F68;
 constexpr uint32_t kSide = 0x64, kFighter = 4, kMode = 0x7F4, kTournament = 2;
 constexpr uint32_t kItemSize = 0x2C, kSpriteSize = 0xB4, kSpriteIndex = 0x10, kSpriteColour = 0x34;
 constexpr uint32_t kNoDraw = 0x2000000;  // KSSprite::Draw 801C5CE4 skips the sprite (801C5D04)
@@ -322,7 +326,7 @@ uint32_t GraphOf(uint32_t work, uint32_t side) {
 uint32_t PadTrigger(uint32_t work) {
     const uint32_t humans = R32(work + kHumans);
     uint32_t trigger = R32(kPads + kPadTrigger);
-    const uint32_t block = R32(work + kBlock);
+    const uint32_t block = R32(work + kModeBlock);
     const bool tournament = block != 0 && Memory::Contains(block + kMode, 4) && R32(block + kMode) == kTournament;
     if (humans >= 2 || tournament) trigger |= R32(kPads + kPadStride + kPadTrigger);
     return trigger;
@@ -567,10 +571,16 @@ void AfterUpdateGrid(uint32_t cursor) {
     const uint32_t plate = work + kNamePlates + kSpriteSize * side + kSpriteIndex;
     if (R32(graph + kGraphNameHidden) == 0 && R32(plate) == id + static_cast<uint32_t>(kGameNameBase)) W32(plate, NameIndexFor(s, *f, side));
     if (R32(work + kPending + 4 * side) != 0 || !s.loaded.contains(id) || !GroupOpen(group)) return;
-    const uint32_t index = R32(cursor + kCursorSelected);
+    uint32_t index = R32(cursor + kCursorSelected);
+    if (index > 0xFE) return;
+    // The cursor's item is costume k's row; when the costume picker took the list (more or other costumes than the
+    // game's, mods/costume_picker.h) it is a row of the picker's window, and the picture is that row's costume's (P219).
+    const std::optional<costume_picker::RowPick> pick = costume_picker::RowPicture(work, side, id, index);
+    if (pick) index = pick->picture;
     if (index > 0xFE) return;
     if (s.portraitGroup[side] == group && s.portraitIndex[side] == index && R32(graph + kGraphGroup) == static_cast<uint32_t>(group)) return;
-    // Costume k's picture k of the pack, with the game's cross fade (as UpdateGrid 801B7450-801B7548 writes it).
+    // The costume's picture in the pack (costume k's picture k), with the game's cross fade (as UpdateGrid
+    // 801B7450-801B7548 writes it).
     W32(graph + kGraphId, id);
     W32(graph + kGraphGroup, static_cast<uint32_t>(group));
     W32(graph + kGraphIndex, index);
@@ -578,6 +588,10 @@ void AfterUpdateGrid(uint32_t cursor) {
     W32(graph + kGraphFade2, 0);
     W32(graph + kGraphUpdate, kCrossFade);
     if (s.portraitGroup[side] != group) Once("the costume list of " + f->stringId + " shows group " + Hex(static_cast<uint32_t>(group)));
+    if (pick) {
+        std::fprintf(stderr, "[mods] chara pages: P%u portrait of %s (row %u): group %s picture %s\n", side + 1, pick->costume.c_str(),
+                     R32(cursor + kCursorSelected), Hex(static_cast<uint32_t>(group)).c_str(), Hex(index).c_str());
+    }
     s.portraitGroup[side] = group;
     s.portraitIndex[side] = index;
 }

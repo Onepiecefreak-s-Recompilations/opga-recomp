@@ -137,10 +137,19 @@ struct Side {
 std::array<Side, 2> g_sides;
 
 // Pictures: the labels of rows (group 5, kLabelBase + 5 side + row) and the added costumes' select pictures (group 0xD +
-// id, PortraitIndex). Read by the module of the TexMan::Get runtime tier (mods/texman_runtime.h) on the game thread.
+// id, or an extended fighter's pack group 0x48 + i; PortraitIndex). Read by the module of the TexMan::Get runtime tier
+// (mods/texman_runtime.h) on the game thread.
 std::array<uint32_t, 10> g_labelRecords{};
 std::map<std::pair<uint32_t, uint32_t>, uint32_t> g_portraits;  // (fighter, costume index) -> record (0: none)
+std::map<int32_t, uint32_t> g_packFighters;                     // an extended fighter's pack group -> the fighter
 std::atomic<bool> g_pictures{false};
+
+// The group of a fighter's portraits: 0xD + id for a vanilla fighter, the runtime pages' pack group of an extended one
+// (chara_pages::PackGroup: 0x48 + i); -1 for none.
+int32_t PortraitGroup(uint32_t fighter) {
+    if (fighter < kFirstExtendedId) return static_cast<int32_t>(kPortraitGroup + fighter);
+    return chara_pages::PackGroup(fighter);
+}
 
 uint32_t PictureFallback(int32_t group, int32_t index, uint32_t /*caller*/) {
     if (!g_pictures.load(std::memory_order_acquire) || index < 0) return 0;
@@ -148,11 +157,16 @@ uint32_t PictureFallback(int32_t group, int32_t index, uint32_t /*caller*/) {
         if (index < static_cast<int32_t>(kLabelBase) || index >= static_cast<int32_t>(kLabelBase + g_labelRecords.size())) return 0;
         return g_labelRecords[static_cast<size_t>(index) - kLabelBase];
     }
-    if (group < static_cast<int32_t>(kPortraitGroup) || group >= static_cast<int32_t>(kPortraitGroup + kFirstExtendedId) ||
-        index < static_cast<int32_t>(kPortraitBase)) {
+    if (index < static_cast<int32_t>(kPortraitBase)) return 0;
+    uint32_t fighter = 0;
+    if (group >= static_cast<int32_t>(kPortraitGroup) && group < static_cast<int32_t>(kPortraitGroup + kFirstExtendedId)) {
+        fighter = static_cast<uint32_t>(group) - kPortraitGroup;
+    } else if (const auto pack = g_packFighters.find(group); pack != g_packFighters.end()) {
+        fighter = pack->second;
+    } else {
         return 0;
     }
-    const auto found = g_portraits.find({static_cast<uint32_t>(group) - kPortraitGroup, static_cast<uint32_t>(index) - kPortraitBase + kRows});
+    const auto found = g_portraits.find({fighter, static_cast<uint32_t>(index) - kPortraitBase + kRows});
     return found == g_portraits.end() ? 0 : found->second;
 }
 
@@ -168,11 +182,12 @@ uint32_t BaseSlot(const costumes::Costume& c) {
     return 0;
 }
 
-// The portrait index of a costume in group 0xD + id.
+// The portrait index of a costume in its fighter's portrait group (PortraitGroup).
 uint32_t PortraitOf(const costumes::Costume& c) {
     if (c.index < kRows) return c.index;
     const std::optional<uint32_t> index = PortraitIndex(c.index);
-    if (index && c.fighter < kFirstExtendedId) {
+    const int32_t group = PortraitGroup(c.fighter);
+    if (index && group >= 0) {
         const auto key = std::make_pair(c.fighter, c.index);
         auto found = g_portraits.find(key);
         if (found == g_portraits.end()) {
@@ -182,7 +197,7 @@ uint32_t PortraitOf(const costumes::Costume& c) {
                 if (const auto image = stage_pages::ReadPng(role.host)) {
                     stage_pages::Image fitted = *image;
                     // The size of the pack's own pictures (record +0x10 / +0x12), when the game has one.
-                    const uint32_t game = text::GameRecord(static_cast<int32_t>(kPortraitGroup + c.fighter), 0);
+                    const uint32_t game = text::GameRecord(group, 0);
                     if (game != 0 && Memory::Contains(game + 0x10, 4)) {
                         const uint32_t w = Memory::Read16(game + 0x10), h = Memory::Read16(game + 0x12);
                         if (w >= 4 && h >= 4 && w <= 1024 && h <= 1024 && (w != fitted.width || h != fitted.height)) {
@@ -191,7 +206,7 @@ uint32_t PortraitOf(const costumes::Costume& c) {
                     }
                     record = stage_pages::WritePictureRecord(fitted, "runtime:costume-picker", "select picture of " + c.stringId);
                     Once("select.costume_list: " + c.stringId + " select_picture " + std::to_string(fitted.width) + " x " +
-                         std::to_string(fitted.height) + " at group " + Hex(kPortraitGroup + c.fighter) + " index " + Hex(*index) +
+                         std::to_string(fitted.height) + " at group " + Hex(static_cast<uint32_t>(group)) + " index " + Hex(*index) +
                          (record == 0 ? " (no record)" : ""));
                 } else {
                     Once("select.costume_list: " + c.stringId + ": the select_picture could not be read; its base's portrait is shown");
@@ -199,6 +214,7 @@ uint32_t PortraitOf(const costumes::Costume& c) {
                 break;
             }
             found = g_portraits.emplace(key, record).first;
+            if (c.fighter >= kFirstExtendedId) g_packFighters[group] = c.fighter;
             g_pictures.store(true, std::memory_order_release);
         }
         if (found->second != 0) return *index;
@@ -586,6 +602,16 @@ void LoadCostumePacEntry(CpuContext* cpu) {
 }
 
 }  // namespace
+
+std::optional<RowPick> RowPicture(uint32_t work, uint32_t side, uint32_t fighter, uint32_t row) {
+    if (side > 1) return std::nullopt;
+    const Side& s = g_sides[side];
+    if (!s.engaged || s.work != work || s.fighter != fighter || row >= s.window.rows || s.window.top + row >= s.list.size()) {
+        return std::nullopt;
+    }
+    const costumes::Costume& c = *s.list[s.window.top + row];
+    return RowPick{PortraitOf(c), c.stringId};
+}
 
 void Attach() {
     HookHub::AttachRuntime(site::game_KSCharSelect__ShowCostumeList, &ShowCostumeListEntry, "runtime:costume-picker rows");

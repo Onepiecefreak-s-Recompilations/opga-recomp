@@ -1,0 +1,6 @@
+# Slot 4 of chara-pages:one (phase 6 P219): Zolo's costume 4 (base), so its portrait is picture 4 of the fighter's
+# costume pack (char_sel_x20.pac, served with Zolo's bytes).
+[costume]
+id = "c4"
+character = "chara-pages:one"
+base = "vanilla:zor/4"
