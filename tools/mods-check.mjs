@@ -382,6 +382,10 @@
 //     the entry's item line shows the page (cell 0 empty, state 4; cells 4 / 6 swapped); the icon band (y 0.55-0.80)
 //     1 s after the anchor, per cell, differs from a no-mod run at cells 0, 4 and 6 only and agrees between the three mod
 //     runs; the pointer adapter (mouse-menus) lists the cells it can point at without cell 0.
+//   - stage-select-decide (P196; headless, no mod and fixture stage-pages): fighter_select:stage=0xB / 0xA, the picks by
+//     the pad, A on the stage select: 0xB (unlocked on a new save) gives result 6 stage 0xB mode 0 and the battle on 0xB;
+//     0xA (locked on a new save) is refused by the entry (its log line; stage mode 2, RANDOM) and A starts a battle on a
+//     vanilla stage; no unmapped guest touch in any of the four runs.
 //
 // Phase 5 step 9 (docs/mod-system-phase5.md H11, step 9; fixture stage-pages: 0x40 open, base fsm_a, and 0x41 locked,
 // base fsm_b, both visible; their PNGs written by the case):
@@ -4766,6 +4770,52 @@ gameTest('stage-select-entry: OPGA_TEST_ENTER=stage_select reaches the stage sel
   if (/\[mods\] select\.stages:/.test(out)) p.push('select.stages arranged a page without a mod');
   return [p, res];
 });
+
+// P196: fighter_select with a fixed stage, then the game's own picks (A on Luffy, his costume and support; the CPU's
+// cursor on Crocodile the same) and A on the stage select. stage=0xB (unlocked on a new save) puts the cursor on its cell
+// and the battle is on 0xB. stage=0xA is locked on a new save (PrjRecord InitDefaults 80076610), so the stage select
+// lists no cell for it: the entry starts it on RANDOM (stage mode 2) and logs why, and A starts a battle on a drawn
+// stage; before the fix StateSetupCursor 801C9FE4 stored -1 as the cursor and StateInput's GetStageState call
+// (801936BC > PrjRecord::GetStageState 800758FC) read through a float, unmapped. Without a mod and with one
+// (stage-pages, which adds a runtime page to the same stage select); no unmapped guest touch in any run.
+const DECIDE_PAD = '+5.5:A:0.15;+6.5:A:0.15;+7.5:A:0.15;+8.7:A:0.15;+9.7:A:0.15;+10.7:A:0.15;+14:A:0.15';
+const DECIDE_REFUSED = /^\[test-entry\] fighter_select: stage 0xA has state 2 on this save \(the stage select lists no cell for it\); stage mode 2, the cursor starts on RANDOM$/m;
+gameTest('stage-select-decide: fighter_select:stage=0xB / 0xA, the picks by the pad, A on the stage select starts the battle (0xB on its cell; the locked 0xA on RANDOM), without and with a mod, no unmapped touch', async () => {
+  const p = [];
+  const runs = [];
+  for (const fixture of [null, 'stage-pages']) {
+    const root = makeGameRoot(`stage-select-decide-${fixture ? 'mod' : 'off'}`, fixture, fixture ? [fixture] : [], { skipLogos: true, skipMovie: true });
+    if (fixture) writeStagePagesPictures(root.mods);
+    writeDirectConfig(root.userData, fixture ? [fixture] : []);
+    for (const stage of ['0xB', '0xA']) {
+      const label = `${fixture ?? 'no mod'}, stage=${stage}`;
+      const env = { OPGA_TEST_ENTER: `fighter_select:stage=${stage}`, OPGA_TEST_FORCE: 'ko:p2@frames=300', OPGA_TEST_BATTLE_PROBE: '1',
+        OPGA_TEST_STAGE_PROBE: String(STAGE_PROBE_FRAMES) };
+      const res = await runGameTwice(root.userData, { headless: true, until: BATTLE_OVER, afterMs: 1000, pad: DECIDE_PAD, killMs: 120000, extraEnv: env });
+      runs.push(res);
+      gameCommon(res, p);
+      const out = res.output;
+      const result = out.match(/^\[test-entry\] fighter_select: result 6, stage (0x[0-9A-F]+) mode (\d+), settings/m);
+      const probe = stageProbe(out);
+      const touch = out.match(/WARNING unmapped guest touch.*$/m)?.[0];
+      const refused = DECIDE_REFUSED.test(out);
+      console.log(`      ${label}: ${refused ? 'refused (RANDOM); ' : ''}result 6 stage ${result?.[1] ?? '-'} mode ${result?.[2] ?? '-'}; parameter +0x10 ${probe.param ?? '-'}, StageMan +4 ${probe.stage ?? '-'}; ${touch ?? 'no unmapped touch'}; ${res.seconds.toFixed(1)} s`);
+      if (touch) p.push(`${label}: ${touch}`);
+      if (!res.seen) p.push(`${label}: no battle.end (ko:p2@frames=300)`);
+      if (stage === '0xB') {
+        if (refused || /fighter_select: stage 0x[0-9A-F]+ has state/.test(out)) p.push(`${label}: the entry refused an unlocked stage`);
+        if (!result || result[1] !== '0xB' || result[2] !== '0') p.push(`${label}: the battle is not stage 0xB mode 0 (${result?.[0] ?? 'no result 6 line'})`);
+        if (probe.param !== '0xB' || probe.stage !== '0xB') p.push(`${label}: battle parameter +0x10 ${probe.param}, StageMan +4 ${probe.stage} (0xB expected)`);
+      } else {
+        if (!refused) p.push(`${label}: no "fighter_select: stage 0xA has state 2 on this save ..." line`);
+        if (!result || result[2] !== '2') p.push(`${label}: the battle is not of stage mode 2 (${result?.[0] ?? 'no result 6 line'})`);
+        if (probe.param === null || probe.param !== probe.stage || parseInt(probe.param, 16) >= 0x14) p.push(`${label}: battle parameter +0x10 ${probe.param}, StageMan +4 ${probe.stage} (one vanilla stage expected)`);
+      }
+    }
+  }
+  return [p, { ...runs[0], seconds: runs.reduce((s, r) => s + r.seconds, 0) }];
+});
+
 
 gameTest('stage-select-list: select.stages (fixture stage-select-list) empties fsm_a\'s cell and swaps arp_a / lgt_b on the vanilla page; the icon band differs from the no-mod page at those three cells only, the same on three runs; the pointer adapter skips the empty cell', async () => {
   const p = [];

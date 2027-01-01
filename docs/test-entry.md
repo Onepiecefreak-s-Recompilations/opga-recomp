@@ -24,7 +24,10 @@ the game's damage call.
 
 Keys of `versus`, `fighter_select` and `stage_select`: `p1`, `p2` (character ids), `p1cpu`, `p2cpu` (0 human, 1-4), `p1support`,
 `p2support`, `p1costume`, `p2costume`, `wins` (1-3), `time` (60, 99, 0 none, 10, 30), `stage` (an id, decimal or `0x..`; the stage
-mode becomes 0, fixed), `stage_mode` (0 fixed, 2 random, 3 random each round), `items`, `gauge`. `training` takes the keys of the fighters (`p1`, `p2`, `p1cpu`, `p2cpu`, the supports and costumes); wins, time and stage are
+mode becomes 0, fixed; for `fighter_select` and `stage_select` a vanilla stage the save has locked, state 2 or more from
+`GetStageState` 801936BC, is refused: the stage select lists no cell for it and its `StateSetupCursor` 801C9FE4 would
+put the cursor on item -1 (P196), so the stage mode becomes 2 and the log says `<scene>: stage 0x.. has state .. on this
+save ...`; a new save locks 1, 2, 5, 6, 9, 0xA, 0xD-0x11 and 0x13), `stage_mode` (0 fixed, 2 random, 3 random each round), `items`, `gauge`. `training` takes the keys of the fighters (`p1`, `p2`, `p1cpu`, `p2cpu`, the supports and costumes); wins, time and stage are
 Training's own. A Training round has no end: a deadly hit leaves 1 HP (`ko:p2` gives `hp taken 0 -> max - 1`). The defaults are the block the menus
 wrote on the old battle route (recorded with `dump`): Luffy against the CPU's Crocodile (level 1, support 0x12), one win,
 60 s, random stage.
@@ -108,6 +111,7 @@ subscribes only its own part.
 | hidden-select | `fighter_select`, captures 4 and 4.6 s after the scene change | Proceed! at 78 s | about 8 s a run |
 | record-crew | `captain_select:reset=1`, `+0.3:A:0.2`, headless | card question, title, RIGHT x5 | about 5 s |
 | stage-select-entry | `stage_select`, `+0.5:A:0.2` (A on RANDOM), `ko:p2@frames=300`, headless | (new in phase 5 step 8) | about 38 s |
+| stage-select-decide | `fighter_select:stage=0xB` and `fighter_select:stage=0xA` (the locked stage: RANDOM), without a mod and with the fixture `stage-pages`, the picks and A on the stage select by the pad (`+5.5` to `+10.7`, `+14`), `ko:p2@frames=300`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new for P196) | about 40 s a run, four runs |
 | stage-select-list | `stage_select` (three runs with the fixture `stage-select-list`, one without), a capture 1 s after the anchor, windowed | (new in phase 5 step 8) | about 7 s a run |
 | stage-pages, stage-pages-pick, stage-pages-locked | `stage_select:stage=0` (the cursor on cell 0) with the fixture `stage-pages`: `+0.5:R:0.1` opens the runtime page, `+2:L:0.1` the vanilla page again, captures at 1.5 / 3 s, windowed; one pointer run with `OPGA_PAD_ISOLATE=0` and `OPGA_INPUT_SCRIPT=+1:MOVE_1216_874;+1.4:MOUSE_LEFT:0.15` (the indicator's "> R"); headless `+1.5:A:0.2` on cell 0 (`ko:p2@frames=300`, `OPGA_TEST_STAGE_PROBE`) and `+1:DOWN:0.1;+1.8:A:0.2` on the locked cell 1 | (new in phase 5 step 9) | about 9 s a windowed run, 38 s / 13 s headless |
 | stage-base, stage-base-drm | `versus:stage=0x40` / `0xA` / `0x41`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s a run |

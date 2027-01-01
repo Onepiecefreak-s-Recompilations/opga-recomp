@@ -297,6 +297,35 @@ std::string SettingsText(uint32_t root) {
     return text.empty() ? " (all zero)" : text;
 }
 
+// P196 (Ghidra opga, read-only, 2027-01-01): a fixed stage (+0xE8 = 0) the stage select does not list. BuildStageList
+// 801C95CC writes each cell's stage id to item +0 (work +0x1864 + 0x2C i) only when the better of the two records
+// (GetStageState 801936BC, which asks PrjRecord::GetStageState 800758FC of both) gives state 0 or 1; a locked stage's cell
+// holds -1. StateSetupCursor 801C9FE4 then looks the fixed stage up (801C4BEC, -1 when no item has it) and stores the
+// result at work +0x22C0 unchecked (801CA0A0), and StateInput 801C9CCC reads item -1 (work +0x1838, a float: 0x40A2E199
+// was seen) and hands it to 801936BC as a stage id at 801C9E08: 800758FC reads record +0x1548 + 4 id, unmapped. The
+// game's own route should not get there (inferred: its fixed stage is the one last picked on this stage select), but a fresh
+// save locks stage 0xA (InitDefaults 80076610: mask 0xBE666 over the 20 stages, state 2 for 1, 2, 5, 6, 9, 0xA, 0xD-0x11,
+// 0x13). So the entry asks 801936BC as the stage select will (the records are the ones the autoload scene, the first
+// menu scene, whose end the entry turns, loaded or made) and, for a stage it would not list, starts the stage select on
+// RANDOM (stage mode 2), as the runtime's stage pages do for an extended one. The current record word
+// (r13-0x77B0, 0x803F85F0), which 801936BC leaves on record 0, is put back.
+constexpr uint32_t kStageStateQuery = 0x801936BC;
+constexpr uint32_t kCurrentRecord = 0x803F85F0;
+constexpr uint32_t kVanillaStages = 0x14;
+
+void RefuseUnlistedStage(CpuContext& cpu, uint32_t root, const char* name) {
+    const uint32_t s = root + kSettings;
+    const uint32_t stage = Memory::Read32(s + 0xE4);
+    if (Memory::Read32(s + 0xE8) != 0 || stage >= kVanillaStages) return;  // extended ids: mods/stage_pages.cpp
+    const uint32_t current = Memory::Read32(kCurrentRecord);
+    const uint32_t state = OpgaGuest::Call(cpu, kStageStateQuery, {stage});
+    Memory::Write32(kCurrentRecord, current);
+    if (state <= 1) return;
+    Memory::Write32(s + 0xE8, 2);
+    Line(std::string(name) + ": stage " + Hex(stage) + " has state " + std::to_string(state) +
+         " on this save (the stage select lists no cell for it); stage mode 2, the cursor starts on RANDOM");
+}
+
 // Appends {type, sub, 0} to the root's ring at the write index (the way the router's cases do).
 void QueueScene(uint32_t root, uint32_t type, uint32_t sub) {
     const uint32_t write = Memory::Read32(root + 8) & 7u;
@@ -315,10 +344,12 @@ void BeforeResult(scene::Result& end) {
         return;
     }
     if (g_entered) {
-        // stage_select: the battle the stage select started (the Grand Battle menu's destructor 801ADA80 reported result
-        // 6 with the block the stage select wrote: +0xE4 stage, +0xE8 mode).
-        if (g_entry.target == Target::StageSelect && end.root == g_root && end.result == kResultVersus) {
-            Line("stage_select: result 6, stage " + Hex(Memory::Read32(end.root + kSettings + 0xE4)) + " mode " +
+        // stage_select and fighter_select: the battle the stage select started (the Grand Battle menu's destructor
+        // 801ADA80 reported result 6 with the block the stage select wrote: +0xE4 stage, +0xE8 mode).
+        if ((g_entry.target == Target::StageSelect || g_entry.target == Target::FighterSelect) && end.root == g_root &&
+            end.result == kResultVersus) {
+            Line(std::string(g_entry.target == Target::FighterSelect ? "fighter_select" : "stage_select") + ": result 6, stage " +
+                 Hex(Memory::Read32(end.root + kSettings + 0xE4)) + " mode " +
                  std::to_string(Memory::Read32(end.root + kSettings + 0xE8)) + ", settings" + SettingsText(end.root));
         }
         return;
@@ -340,6 +371,7 @@ void BeforeResult(scene::Result& end) {
     case Target::FighterSelect:
     case Target::StageSelect:
         WriteVersusSettings(end.root, g_entry);
+        RefuseUnlistedStage(*end.cpu, end.root, g_entry.target == Target::FighterSelect ? "fighter_select" : "stage_select");
         QueueScene(end.root, 3, 8);
         end.result = kResultNothing;
         Line(std::string(g_entry.target == Target::FighterSelect ? "fighter_select" : "stage_select") + ": result " +
