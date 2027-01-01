@@ -797,6 +797,123 @@ void StageSwitches() {
     points::stage::SetRouter({});
 }
 
+// Phase 5 step 10 (docs/mod-system-phase5.md H12, H13): stage.random_pool on PickStage 80071848, the round draw's flag on
+// Battle::PickNextStage 800524B0 and training.stage after KSBattleMenu::ApplyExitSettings 801ADA80.
+void StagePool() {
+    constexpr uint32_t kRoot = 0x80200000u, kEntry = kRoot + 0x70, kBlock = 0x80210000u, kTask = 0x80220000u;
+    constexpr uint32_t kBattle = 0x80230000u;
+    const std::vector<points::stage::CatalogStage> catalog = {
+        {0x0, "vanilla:fsm_a", true, true, true}, {0x1, "vanilla:fsm_b", true, true, true}, {0xC, "vanilla:mrj_a", true, true, true},
+        {0x40, "t:docks", false, false, true}, {0x41, "t:drum", false, true, true}};
+    const auto pick = [&](uint32_t mode) {
+        Memory::Write32(kEntry + 0x7D0, mode);
+        Memory::Write32(kEntry + 0x7CC, 0x7);
+        g_bodyHooks[0x80071848u] = [](CpuContext* cpu) { cpu->gpr[3] = 0x77; };
+        CpuContext cpu = NewCpu();
+        cpu.gpr[3] = kRoot;
+        cpu.gpr[4] = kEntry;
+        Call(0x80071848u, cpu);
+        return cpu.gpr[3];
+    };
+    const auto bodyRan = [] { return std::find(g_log.begin(), g_log.end(), "body 80071848") != g_log.end(); };
+
+    // No subscriber and no visible added stage: the game's draw.
+    Boot(nullptr);
+    points::stage::SetCatalog([&] {
+        auto c = catalog;
+        c[4].visible = false;
+        return c;
+    });
+    Check(pick(2) == 0x77 && bodyRan(), "random_pool: without a subscriber or a visible added stage PickStage runs as it is");
+    // A visible added stage joins the pool: rand 0 << 3 takes n 0 of fsm_a, fsm_b, mrj_a (open: GetStageState 0) and t:drum.
+    points::stage::SetCatalog([&] { return catalog; });
+    g_log.clear();
+    g_guestResults[0x800758FCu] = 0;
+    g_guestResults[0x80226D54u] = 3u << 3;
+    Memory::Write32(kRoot + 0x1998, 0);
+    Check(pick(3) == 0x41 && !bodyRan() && Memory::Read32(kRoot + 0x1998) == 0x1003u,
+          "random_pool: a visible open added stage is drawn after the vanilla bits (n 3 of 4), the bag word refilled less none");
+    Check(pick(0) == 0x77, "random_pool: mode 0 (fixed) runs the game's code");
+    g_guestResults[0x800758FCu] = 2;  // everything locked: an empty pool
+    g_log.clear();
+    Check(pick(2) == 0x77 && bodyRan(), "random_pool: an empty pool runs the game's own draw");
+
+    // A subscriber removes every vanilla stage and adds the hidden t:docks.
+    Boot([](OwnerId owner) {
+        points::stage::random_pool.Subscribe(owner, [](points::stage::Pool& ctx, points::stage::PoolList::Edit& edit) {
+            std::vector<std::string> ids;
+            for (const auto& item : edit.Items()) ids.push_back(item.id);
+            for (const std::string& id : ids) {
+                if (id.rfind("vanilla:", 0) == 0) edit.Remove(id);
+            }
+            edit.Add("t:docks", 0xFFFFFFFFu);
+            edit.Add("vanilla:db0", 0xFFFFFFFFu);  // no stage a draw can take: dropped with a note
+            Check(ctx.mode == 2 && ctx.root == kRoot, "random_pool: the context has the mode and the root");
+        });
+    });
+    points::stage::SetCatalog([&] { return catalog; });
+    g_guestResults[0x800758FCu] = 0;
+    g_guestResults[0x80226D54u] = 0;
+    Memory::Write32(kRoot + 0x1990, 0xFFFFFu);
+    bool onlyAdded = true;
+    for (int i = 0; i < 4; ++i) {
+        const uint32_t stage = pick(2);
+        onlyAdded = onlyAdded && (stage == 0x40 || stage == 0x41);
+    }
+    Check(onlyAdded && Memory::Read32(kRoot + 0x1990) == 0, "random_pool: a pool of added stages only draws them; the game's word is ANDed to 0");
+    const auto report = HookHub::Report();
+    Check(std::any_of(report.begin(), report.end(), [](const std::string& l) { return l.find("'vanilla:db0' is no stage a draw can take") != std::string::npos; }),
+          "random_pool: an id no draw can take is dropped with a note");
+
+    // stage.round_drawn: flag 0x800 for an extended id; a vanilla id and "none" (0x14) are the game's.
+    const auto roundDraw = [&](uint32_t drawn) {
+        Memory::Write32(0x803F8590u, kBattle);
+        Memory::Write32(kBattle, 0x1);
+        g_bodyHooks[0x800524B0u] = [drawn](CpuContext*) { Memory::Write32(kBattle + 0x7AC, drawn); };
+        CpuContext cpu = NewCpu();
+        Call(0x800524B0u, cpu);
+        return Memory::Read32(kBattle);
+    };
+    Check(roundDraw(0x41) == 0x801u && roundDraw(0x14) == 0x1u && roundDraw(0x5) == 0x1u,
+          "round_drawn: flag 0x800 is set for an extended id only (the game sets it for 0-0x13)");
+
+    // training.stage: after the base the answer goes into the block and both root copies.
+    const auto exitSettings = [&](uint32_t request) {
+        g_bodyHooks[0x801ADA80u] = [request](CpuContext* cpu) {
+            const uint32_t block = cpu->gpr[3];
+            Memory::Write32(block, request);
+            Memory::Write32(block + 0xE4, request == 10 ? 0xC : 0x3);
+            for (const uint32_t at : {0x8BCu, 0x9C0u}) {
+                Memory::Write32(kRoot + at, request);
+                Memory::Write32(kRoot + at + 0xE4, Memory::Read32(block + 0xE4));
+            }
+        };
+        g_guestResults[0x802587C8u] = kTask;
+        Memory::Write32(kTask + 0x14, kRoot);
+        CpuContext cpu = NewCpu();
+        cpu.gpr[3] = kBlock;
+        Call(0x801ADA80u, cpu);
+        return Memory::Read32(kBlock + 0xE4);
+    };
+    uint32_t answer = 0x40;
+    Boot([&answer](OwnerId owner) {
+        points::stage::training_stage.Subscribe(owner, [&answer](points::stage::Training& ctx, uint32_t stage) {
+            return ctx.vanilla == 0xC && stage == 0xC ? answer : stage;
+        });
+    });
+    points::stage::SetCatalog([&] { return catalog; });
+    Check(exitSettings(10) == 0x40 && Memory::Read32(kRoot + 0x8BC + 0xE4) == 0x40 && Memory::Read32(kRoot + 0x9C0 + 0xE4) == 0x40,
+          "training.stage: the answer is in the block and both root copies");
+    Check(exitSettings(6) == 0x3 && Memory::Read32(kRoot + 0x8BC + 0xE4) == 0x3, "training.stage: another request is left alone");
+    answer = 0x30;
+    Check(exitSettings(10) == 0xC && points::stage::TrainingStage(0xC) == 0xC, "training.stage: an id with no hook record keeps 0xC");
+    answer = 0x41;
+    Check(points::stage::TrainingStage(0xC) == 0x41, "training.stage: TrainingStage (the test entry) runs the filter");
+    Boot(nullptr);
+    Check(exitSettings(10) == 0xC && points::stage::TrainingStage(0xC) == 0xC, "training.stage: no subscriber, stage 0xC");
+    points::stage::SetCatalog({});
+}
+
 }  // namespace
 
 int main() {
@@ -813,6 +930,7 @@ int main() {
         GfxAndInput();
         ModelOutlineMod();
         StageSwitches();
+        StagePool();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "FAIL: exception: %s (log: %s)\n", error.what(), Joined().c_str());
         return 1;

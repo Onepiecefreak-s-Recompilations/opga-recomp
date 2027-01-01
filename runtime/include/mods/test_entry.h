@@ -22,6 +22,11 @@
 //       captain_select  the main menu; its anchor is set once the top menu takes input, so a pad press "+0.3:A" opens
 //                       the Grand Adventure captain select by the game's own input. With reset=1 the runtime then
 //                       decides on RESET once the captain list stopped (KSCapSel work +0x53C = 5, the latched A).
+//       training        Training (phase 5 step 10): the block KSBattleMenu::ApplyExitSettings 801ADA80 leaves for request
+//                       10 (+0 = 10, one win, no time limit, the CPU at level 1, stage 0xC mode 0), with the stage the
+//                       filter training.stage answers, copied to root +0x8BC and +0x9C0 as ReportBattleResult(3, 10)
+//                       does; the router gets result 10 (the case of 6: SetupMenuBattle makes series type 3, battle type
+//                       0). Keys p1, p2, p1cpu, p2cpu, p1support, p2support, p1costume, p2costume; anchor as versus.
 //       dump            changes nothing; logs the settings block each time the router gets a Grand Battle result
 //                       (6-10), to record what the menus write.
 //     Keys of versus / fighter_select / stage_select (the defaults are the mods-check battle route's: Luffy against the CPU's

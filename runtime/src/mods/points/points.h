@@ -20,7 +20,8 @@
 //                    battle.ko, battle.end (phase 3 step 8)
 //   fighter    A.9   fighter.hit_reaction
 //   ai         A.12  ai.level (8005A3F4; phase 3 step 8)
-//   stage      A.13  stage.music (8004E428, 800A7364; phase 3 step 8)
+//   stage      A.13  stage.music (8004E428, 800A7364; phase 3 step 8), stage.light_color, stage.damage_ignore (phase 5
+//                    step 2), stage.random_pool (80071848), training.stage (801ADA80; phase 5 step 10)
 //   adventure  A.14  adventure.map.idle, adventure.map.area_entered, adventure.map.exit, adventure.credits.scroll,
 //                    adventure.credits.scroll_end, adventure.credits.end
 //   gfx        A.16  gfx.outline, the action gfx.clear_color

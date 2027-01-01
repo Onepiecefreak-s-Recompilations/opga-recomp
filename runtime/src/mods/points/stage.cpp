@@ -1,26 +1,38 @@
 // Group stage (mods/points/stage.h): stage.music on Battle::StartStageBgm 8004E428 and BattleSound::PlayStream
 // 800A7364, and its script binding; stage.light_color on Battle::GetStageLightColor 8004BEA8 and stage.damage_ignore on
-// StageObjHit::IsDamageIgnoredByStage 800F8280 (phase 5 step 2, runtime-tier wraps with the base-id default of H6).
+// StageObjHit::IsDamageIgnoredByStage 800F8280 (phase 5 step 2, runtime-tier wraps with the base-id default of H6); stage.random_pool on
+// PrjRoot::PickStage 80071848, the round draw on Battle::PickNextStage 800524B0 and training.stage on
+// KSBattleMenu::ApplyExitSettings 801ADA80 (phase 5 step 10, runtime-tier wraps; the draw is mods/stage_pool.h).
 #include "mods/points/stage.h"
 
 #include "guest_abi/cpu_context.h"
 #include "memory.h"
 #include "mods/points/points.h"
+#include "mods/points/guest.h"
 #include "mods/script_bindings.h"
 #include "mods/sites.h"
+#include "mods/stage_pool.h"
 
+#include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdio>
 
 OPGA_SITE(game_Battle__StartStageBgm)      // 8004E428
 OPGA_SITE(game_BattleSound__PlayStream)    // 800A7364
 OPGA_SITE(game_Battle__GetStageLightColor)  // 8004BEA8
 OPGA_SITE(game_StageObjHit__IsDamageIgnoredByStage)  // 800F8280
+OPGA_SITE(game_PrjRoot__PickStage)                  // 80071848
+OPGA_SITE(game_Battle__PickNextStage)               // 800524B0
+OPGA_SITE(game_KSBattleMenu__ApplyExitSettings)     // 801ADA80
 
 namespace mods::points::stage {
 
 FilterPoint<Music, uint32_t> music("stage.music");
 ProviderPoint<std::string, LightColor, uint32_t> light_color("stage.light_color");
 ProviderPoint<std::string, DamageIgnore, bool> damage_ignore("stage.damage_ignore");
+PoolList random_pool("stage.random_pool");
+FilterPoint<Training, uint32_t> training_stage("training.stage");
 
 namespace {
 
@@ -239,7 +251,192 @@ void BindScripts() {
     b::Register(std::move(binding));
 }
 
+
+// ---- phase 5 step 10: random pools, round draws and the Training stage (H12, H13) ----
+
+constexpr uint32_t kGetStageState = 0x800758FC;   // PrjRecord::GetStageState(id): 0 / 1 open (PrjRecord::IsStateOpen 80076F0C)
+constexpr uint32_t kRand = 0x80226D54;            // rand(): seed 0x803F8488, (seed >> 16) & 0x7FFF
+constexpr uint32_t kFindByPriority = 0x802587C8;  // Task::FindByPriority(0x10): the root task, work at +0x14
+constexpr uint32_t kBattlePtr = 0x803F8590;       // r13-0x7810: Battle::PickNextStage's object (+0 flags, +0x7AC stage)
+constexpr uint32_t kTrainingRequest = 10, kTrainingStage = 0xC;
+constexpr const char* kVanillaCodes[0x14] = {"fsm_a", "fsm_b", "brt_a", "brt_b", "arp_a", "arp_b", "lgt_a",
+                                             "lgt_b", "drm_a", "drm_b", "arb_a", "arb_b", "mrj_a", "mrj_b",
+                                             "sky_a", "sky_b", "mxm_a", "mxm_b", "sfx_a", "sfx_b"};
+
+Catalog& TheCatalog() {
+    static Catalog catalog;
+    return catalog;
+}
+
+std::vector<CatalogStage> Stages() {
+    if (TheCatalog()) return TheCatalog()();
+    std::vector<CatalogStage> out;
+    for (uint32_t id = 0; id < 0x14; ++id) out.push_back({id, std::string("vanilla:") + kVanillaCodes[id], true, true, true});
+    return out;
+}
+
+std::string Hex(uint32_t v) {
+    char text[16];
+    std::snprintf(text, sizeof(text), "0x%X", v);
+    return text;
+}
+
+bool HasRecord(uint32_t id) {
+    if (id <= 0x21) return true;
+    for (const CatalogStage& s : Stages()) {
+        if (s.id == id) return s.record;
+    }
+    return false;
+}
+
+// The runtime bags of RANDOM (0) and VARIOUS (1): the extended ids not drawn since the last refill. The game's words
+// at root +0x1990 / +0x1998 hold the vanilla part; like them, the bags last from battle to battle.
+std::array<stage_pool::Bags, 2> g_poolBags;
+
+// PrjRoot::PickStage(root, entry): entry +0x7D0 the mode, +0x7CC the stage.
+void PickStageEntry(CpuContext* cpu) {
+    const SiteEntry next = HookHub::Next(site::game_PrjRoot__PickStage);
+    const uint32_t root = cpu->gpr[3], entry = cpu->gpr[4];
+    uint32_t mode = 0;
+    if (!Memory::TryRead32(entry + 0x7D0, mode) || (mode != 2 && mode != 3) || !Memory::Contains(root + 0x1990, 0xC)) {
+        next(cpu);
+        return;
+    }
+    const std::vector<CatalogStage> catalog = Stages();
+    const bool visibleAdded = std::any_of(catalog.begin(), catalog.end(),
+                                          [](const CatalogStage& s) { return !s.vanilla && s.visible && s.record; });
+    if (random_pool.SubscriberCount() == 0 && !visibleAdded) {
+        next(cpu);
+        return;
+    }
+    const CpuContext saved = *cpu;
+    const auto open = [&](uint32_t id) { return ::mods::points::detail::CallGuest(saved, kGetStageState, {id}) <= 1u; };
+    std::vector<PoolList::Item> items;
+    for (const CatalogStage& s : catalog) {
+        if (s.vanilla && s.id < 0x14 && open(s.id)) items.push_back({s.stringId, s.id});
+    }
+    for (const CatalogStage& s : catalog) {
+        if (!s.vanilla && s.visible && s.record && open(s.id)) items.push_back({s.stringId, s.id});
+    }
+    Pool ctx{static_cast<int32_t>(mode), root};
+    random_pool.Apply(ctx, items);
+    // Every item by its string id (a script's add carries no id of its own).
+    uint32_t vanillaSet = 0;
+    std::vector<uint32_t> extendedSet;
+    for (const PoolList::Item& item : items) {
+        const auto found = std::find_if(catalog.begin(), catalog.end(), [&](const CatalogStage& s) { return s.stringId == item.id; });
+        if (found == catalog.end() || !found->record || (found->vanilla && found->id >= 0x14)) {
+            HookHub::Note("list stage.random_pool: '" + item.id + "' is no stage a draw can take (the vanilla stages 0-0x13 " +
+                          "and the added stages; ignored)");
+            continue;
+        }
+        if (found->vanilla) vanillaSet |= 1u << found->id;
+        else if (std::find(extendedSet.begin(), extendedSet.end(), found->id) == extendedSet.end()) extendedSet.push_back(found->id);
+    }
+    const uint32_t bagWord = root + (mode == 2 ? 0x1990u : 0x1998u);
+    stage_pool::Bags& runtimeBag = g_poolBags[mode == 2 ? 0 : 1];
+    stage_pool::Bags bags{Memory::Read32(bagWord), runtimeBag.extended};
+    const std::optional<stage_pool::Draw> draw =
+        stage_pool::DrawStage(bags, vanillaSet, extendedSet, [&] { return ::mods::points::detail::CallGuest(saved, kRand); });
+    *cpu = saved;
+    if (!draw) {
+        HookHub::Note("list stage.random_pool: the pool is empty; the game's own draw runs");
+        next(cpu);
+        return;
+    }
+    Memory::Write32(bagWord, bags.vanilla);
+    runtimeBag.extended = bags.extended;
+    cpu->gpr[3] = draw->stage;
+    std::string rest;
+    for (const uint32_t id : bags.extended) rest += " " + Hex(id);
+    std::fprintf(stderr, "[mods] stage.random_pool: mode %u draws %s (n %u of %u%s; pool %zu vanilla 0x%05X, %zu added; bag left 0x%05X%s)\n",
+                 mode, Hex(draw->stage).c_str(), draw->index, draw->count, draw->refilled ? ", refilled" : "",
+                 static_cast<size_t>(std::popcount(vanillaSet)), vanillaSet, extendedSet.size(), bags.vanilla, rest.c_str());
+    std::fflush(stderr);
+}
+
+// Battle::PickNextStage(): flag 0x800 (the stage changes, label 8) for an extended id too.
+void PickNextStageEntry(CpuContext* cpu) {
+    HookHub::Next(site::game_Battle__PickNextStage)(cpu);
+    uint32_t battle = 0, stage = 0, flags = 0;
+    if (!Memory::TryRead32(kBattlePtr, battle) || battle == 0 || !Memory::TryRead32(battle + 0x7AC, stage) ||
+        !Memory::TryRead32(battle, flags)) {
+        return;
+    }
+    if (stage < 0x40 || stage > 0x7F) return;
+    Memory::Write32(battle, flags | 0x800u);
+    std::fprintf(stderr, "[mods] stage.round_drawn: %s, battle flag 0x800 set\n", Hex(stage).c_str());
+    std::fflush(stderr);
+}
+
+// KSBattleMenu::ApplyExitSettings(block): training.stage after the base, into the block and both root copies.
+void ExitSettingsEntry(CpuContext* cpu) {
+    const CpuContext entry = *cpu;
+    const uint32_t block = entry.gpr[3];
+    HookHub::Next(site::game_KSBattleMenu__ApplyExitSettings)(cpu);
+    if (training_stage.SubscriberCount() == 0 || !Memory::Contains(block, 0xEC) || Memory::Read32(block) != kTrainingRequest ||
+        Memory::Read32(block + 0xE4) != kTrainingStage) {
+        return;
+    }
+    const uint32_t stage = TrainingStage(kTrainingStage);
+    if (stage == kTrainingStage) return;
+    Memory::Write32(block + 0xE4, stage);
+    // ReportBattleResult(3, 10, block) copied the block to root +0x8BC and +0x9C0 inside the base.
+    const uint32_t task = ::mods::points::detail::CallGuest(entry, kFindByPriority, {0x10});
+    uint32_t root = 0;
+    if (task != 0) Memory::TryRead32(task + 0x14, root);
+    std::string copies;
+    for (const uint32_t at : {0x8BCu, 0x9C0u}) {
+        if (root == 0 || !Memory::Contains(root + at, 0xEC) || Memory::Read32(root + at) != kTrainingRequest ||
+            Memory::Read32(root + at + 0xE4) != kTrainingStage) {
+            continue;
+        }
+        Memory::Write32(root + at + 0xE4, stage);
+        copies += " +" + Hex(at);
+    }
+    std::fprintf(stderr, "[mods] training.stage: %s (block +0xE4; root copies%s)\n", Hex(stage).c_str(),
+                 copies.empty() ? " none" : copies.c_str());
+    std::fflush(stderr);
+}
+
+void BindPoolScripts() {
+    namespace b = ::mods::scripts::bindings;
+    // list:add("<mod>:<name>") (any value): the adapter resolves every item by its string id.
+    const std::function<std::optional<uint32_t>(const b::Value&, std::string*)> adder =
+        [](const b::Value&, std::string*) -> std::optional<uint32_t> { return 0xFFFFFFFFu; };
+    b::Register(b::List(random_pool, {b::ReadOnly("mode", &Pool::mode)}, adder));
+    b::Binding training = b::Filter(training_stage, {b::ReadOnly("vanilla", &Training::vanilla)});
+    training.check = b::IntegerRange(0, 0x7F, "a stage id (0-0x21 or an added stage)");
+    training.fromString = [](const std::string& mod, const std::string& text, b::Value& out, std::string* why) {
+        const std::string key = text.find(':') == std::string::npos ? mod + ":" + text : text;
+        for (const CatalogStage& s : Stages()) {
+            if (s.stringId == key) {
+                out = static_cast<int64_t>(s.id);
+                return true;
+            }
+        }
+        if (why) *why = "'" + key + "', which is no stage of the stage registry";
+        return false;
+    };
+    b::Register(std::move(training));
+}
+
 }  // namespace
+
+void SetCatalog(Catalog catalog) { TheCatalog() = std::move(catalog); }
+
+uint32_t TrainingStage(uint32_t vanilla) {
+    if (training_stage.SubscriberCount() == 0) return vanilla;
+    Training ctx{static_cast<int32_t>(vanilla)};
+    const uint32_t answer = training_stage.Apply(ctx, vanilla);
+    if (answer == vanilla) return vanilla;
+    if (!HasRecord(answer)) {
+        HookHub::Note("filter training.stage: " + Hex(answer) + " is no stage with a hook record (0-0x21 or an added stage); " +
+                      "Training keeps " + Hex(vanilla));
+        return vanilla;
+    }
+    return answer;
+}
 
 void SetCueResolver(CueResolver resolver) { Resolver() = std::move(resolver); }
 
@@ -277,4 +474,11 @@ void mods::points::BindStage() {
     HookHub::AttachRuntime(site::game_StageObjHit__IsDamageIgnoredByStage, &stage::DamageIgnoreEntry,
                            "runtime:stage-base damage_ignore");
     stage::BindSwitchScripts();
+    // Phase 5 step 10 (H12, H13): always attached (the registries are planned after the freeze); with no subscriber and
+    // no visible extended stage each runs the base body as it is.
+    HookHub::AttachRuntime(site::game_PrjRoot__PickStage, &stage::PickStageEntry, "runtime:stage-pool random_pool");
+    HookHub::AttachRuntime(site::game_Battle__PickNextStage, &stage::PickNextStageEntry, "runtime:stage-pool round_drawn");
+    HookHub::AttachRuntime(site::game_KSBattleMenu__ApplyExitSettings, &stage::ExitSettingsEntry,
+                           "runtime:stage-pool training_stage");
+    stage::BindPoolScripts();
 }

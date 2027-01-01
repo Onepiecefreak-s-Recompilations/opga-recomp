@@ -50,6 +50,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace mods::points::stage {
 
@@ -94,6 +95,59 @@ void SetRouter(Router router);
 // sets the sound service's MusicStream; unset, a string result is refused.
 using CueResolver = std::function<std::optional<uint32_t>(const std::string& mod, std::string_view text, std::string* why)>;
 void SetCueResolver(CueResolver resolver);
+
+// ---- Phase 5 step 10 (docs/mod-system-phase5.md H12, H13): random pools, round draws and the Training stage ----
+//
+//   stage.random_pool  list      PrjRoot::PickStage 80071848(root, entry) in modes 2 (RANDOM, bag root +0x1990) and 3
+//                                (VARIOUS, bag root +0x1998); entry +0x7D0 the mode, +0x7CC the stage. Entries are the
+//                                stages a draw may take: ids "vanilla:<code>" / "<mod>:<name>", entry = the stage id
+//                                (the adapter resolves every item by its string id). Before the subscribers the list holds
+//                                the open vanilla stages 0-0x13 (GetStageState 800758FC state 0 or 1, as the game) and
+//                                the visible, open extended stages in registry order. Adds take any stage of the stage
+//                                registry with a hook record (ids 0-0x13 and the added stages, hidden ones too); other ids
+//                                are dropped with a note. The draw is mods/stage_pool.h (the game's bag rule over its
+//                                word and a runtime bag, one rand() call). With no subscriber and no visible extended
+//                                stage the base runs as it is; so does a pool left empty (a note). The only callers are
+//                                BuildBattleParam 80070BB0 (every battle's first stage: Versus, Training, Arena, the
+//                                Tournament's matches) and PickRoundStage 80070B04 (Versus VARIOUS between rounds), so
+//                                the Tournament's VARIOUS draws from the same bag once per match.
+//   stage.round_drawn  internal  Battle::PickNextStage 800524B0: stores PickRoundStage's stage at *(0x803F8590) +0x7AC
+//                                (800524C8) and sets flag 0x800 of its word 0 only below 0x14 (800524D0); after the
+//                                base the runtime sets the flag for an extended id (0x40-0x7F) too.
+//   training.stage     filter    KSBattleMenu::ApplyExitSettings 801ADA80(block = the menu work, r30 = r3): for request
+//                                10 (Training; cmpwi r31,0xA at 801ADB84) the base writes +0xE4 = 0xC (li r5,0xC
+//                                801ADE9C, stw 801ADEB8), +0xE8 = 0 and reports ReportBattleResult 80072138(3, 10, block)
+//                                at 801ADED8, which copies 0x104 bytes to root +0x8BC and 0x220 to root +0x9C0. After the
+//                                base the filter gets 0xC; its answer goes to the block and both root copies (+0xE4). An
+//                                answer that is no stage with a hook record (0-0x21 or an added stage) keeps 0xC (a
+//                                note). Scripts return an id or a string id ("<mod>:<name>", a bare name of their mod).
+struct Pool {
+    int32_t mode;     // 2 RANDOM, 3 VARIOUS
+    uint32_t root;    // PrjRoot work
+};
+using PoolList = ListPoint<Pool, uint32_t>;
+extern PoolList random_pool;  // "stage.random_pool"
+
+struct Training {
+    int32_t vanilla;  // 0xC
+};
+extern FilterPoint<Training, uint32_t> training_stage;  // "training.stage"
+
+// The stage registry as the pool and the filter need it; mods::Boot sets it from the live registries (unset: only the
+// vanilla ids 0-0x13, and no string id resolves).
+struct CatalogStage {
+    uint32_t id = 0;
+    std::string stringId;
+    bool vanilla = true;
+    bool visible = true;
+    bool record = false;  // has a hook record (ids 0-0x21, every added stage)
+};
+using Catalog = std::function<std::vector<CatalogStage>()>;
+void SetCatalog(Catalog catalog);
+
+// training.stage for the test entry's Training block (mods/test_entry.h `training`): the filter's answer for `vanilla`
+// with the adapter's check (an unknown answer keeps `vanilla`).
+uint32_t TrainingStage(uint32_t vanilla);
 
 namespace detail {
 // Tests only: whether StartStageBgm is running (the scope of the filter).

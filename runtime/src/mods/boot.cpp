@@ -267,6 +267,14 @@ void PlanStages(BootResult& result) {
         const stages::SwitchRoute route = stages::RouteFor(registry::Live(), id, provided);
         return points::stage::Route{route.key, route.baseId, route.stringId};
     });
+    // Phase 5 step 10 (H12, H13): the stages stage.random_pool and training.stage may name.
+    points::stage::SetCatalog([] {
+        std::vector<points::stage::CatalogStage> out;
+        for (const registry::Entry& entry : registry::Live().Of(registry::Kind::Stage).entries) {
+            out.push_back({entry.id, entry.stringId, entry.Vanilla(), entry.visible, entry.Vanilla() ? entry.id <= 0x21 : true});
+        }
+        return out;
+    });
     result.stages = stages::Rows(stages::Live(), &points::stage::ProvidersOf);
     for (const stages::Stage& stage : stages::Live().stages) {
         // A text id names a string of the mod's lang/ files (the text service loaded them before).

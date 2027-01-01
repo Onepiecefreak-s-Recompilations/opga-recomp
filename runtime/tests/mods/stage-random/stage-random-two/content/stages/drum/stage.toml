@@ -1,0 +1,3 @@
+# A hidden test stage (0x41 after stage-random:docks): Drum A's hook record, files and quirk flags.
+[stage]
+base = "vanilla:drm_a"
