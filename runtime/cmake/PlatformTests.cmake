@@ -360,6 +360,17 @@ target_compile_features(opga_status_tests PRIVATE cxx_std_20)
 add_test(NAME opga_status_tests COMMAND opga_status_tests)
 set_tests_properties(opga_status_tests PROPERTIES TIMEOUT 60)
 
+# The runtime HUD layer's pure part (runtime/include/mods/status_hud.h; docs/mod-system-phase9.md L6 and step 14): the
+# look.icon keys (adds, edits, the default name, refusals), the icon plan by string id and the layout of the icons.
+add_executable(opga_status_hud_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/status_hud_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/status_hud.cpp")
+target_include_directories(opga_status_hud_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_status_hud_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_status_hud_tests PRIVATE cxx_std_20)
+add_test(NAME opga_status_hud_tests COMMAND opga_status_hud_tests)
+set_tests_properties(opga_status_hud_tests PROPERTIES TIMEOUT 60)
+
 # Reskinned stages (runtime/src/mods/stage_content.cpp, docs/mod-system-phase5.md step 2): the vanilla stage file names
 # against main.dol (OPGA_TEST_DISC_DOL; skipped without it), the canonical names, every stage.toml key and its refusals,
 # the stage refusals of the registry (no base, db0-db7), the rows written into relocated copies on a buffer, the music

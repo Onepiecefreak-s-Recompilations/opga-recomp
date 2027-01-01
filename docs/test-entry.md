@@ -180,6 +180,15 @@ at (x, y, z) object <obj> hit row <obj +0x198> (row 0 of item.hit_types) desc ty
 the return address: OnHitReceived 8003C4D4, OnAttackContact 8003E14C, TryAbsorbObject 8003D9C0). Steps 12 and 15 put the
 item points on the same two sites.
 
+`OPGA_TEST_HUD_PROBE=1` (`mods/points/hud.h`, phase 9 step 14) logs the runtime HUD layer's placements from its
+`battle.tick` reader (the game thread, so also headless; nothing is read while no icon is planned and no
+`status.icon` / `item_effect.icon` provider holds a key): `[status-hud] shown: P1 1 -> 0 at 184` when a fighter
+window's word (HUD block `*(0x803F8590) + 0x1F4 + 8 + 0x90 p` + 0x44, set by SlideBars 800B079C: 0 in pause and at the
+end of a round) changes, and `[status-hud] icon: P2 status-add:soaked (0x20) order 2 at (0.870, 0.205) size 0.035
+picture icons/drop.png at 31` (centre and side as fractions of the game's picture; a content icon named from its folder)
+or `[status-hud] icons: P2 none at 184` when a fighter's placed icons change. The frame count is the fight frames of
+the status probe (ticks with battle parameter +0x180 bit 0).
+
 ## What mods-check uses
 
 | Case | Entry | Before (pad route) | After |
@@ -208,6 +217,7 @@ item points on the same two sites.
 | effect-side, effect-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with the fixture `effect-add`: `item_effect:effect-add:haste:p1@frames=60;item_effect:effect-add:edge:p2@frames=60;item_effect:1:p2@frames=200;item_effect:effect-add:edge:p2@frames=400;item_effect:effect-add:wall:p1@frames=700;ko:p2@frames=800`, and a second run `versus:p1=0,p1cpu=4,p2=0,p2cpu=0,stage=0xA` (`item_effect:effect-add:haste:p1@frames=60;item_effect:0:p1:600@frames=60;ko:p2@frames=700`) for the acts_as answers of a moving fighter; effect-identity `item_effect:2:p1@frames=60;item_effect:0:p2@frames=60;item_effect:3:p1@frames=800;ko:p2@frames=1000` with `effect-add` and without a mod; `OPGA_TEST_STATUS_PROBE`, headless | (new in phase 9 step 5) | about 38-43 s a run |
 | force-status, force-effect, force-item | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (no mod; force-status also with `status-add` for the string ids, and the P224 refusals `status:0x13`, `release:p1:7`, `frames=60:120`, `frames=60x`) with `status:0:p2@frames=60;hit:2:p1@frames=60`, `item_effect:2:p1@frames=60;item_effect:0:p2:120@frames=60` and the meat / sword / barrel spawns with `pickup:p1` and `release:p1:1`, `OPGA_TEST_STATUS_PROBE` (and `OPGA_TEST_ITEM_PROBE`), headless | (new in phase 9 step 1) | about 38-45 s a run |
 | status-side | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with `status-add`: `status:status-add:soaked:p2@frames=60;hit:status-add:venom:p1@frames=60;status:0:p2@frames=120;ko:p2@frames=700`, then `...,wins=2` with `status:status-add:soaked:p2:0@frames=60;ko:p2@frames=200`, `OPGA_TEST_STATUS_PROBE`, `OPGA_TEST_BATTLE_PROBE=1`, headless | (new in phase 9 step 4) | about 38 s and 44 s |
+| status-icons-lines, status-icons | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (status-icons `p2=1`) with the fixtures `status-add`, `effect-add` and `hud-icons` (its PNGs written by the check): `status:status-add:soaked:p2@frames=30;item_effect:effect-add:haste:p1@frames=30`, status-icons-lines also `status:1:p2@frames=60;item_effect:0:p1:300@frames=90;ko:p2@frames=700` with the pad script `+3:START:0.2;+6:START:0.2` (pause and back), `OPGA_TEST_HUD_PROBE=1`; status-icons-lines headless, status-icons windowed (three runs and one without forces, a capture 1.5 s after the round runs) | (new in phase 9 step 14) | about 39 s; about 15 s a run |
 | status-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA`, `hit:1:p2@frames=60;hit:2:p1@frames=60;hit:6:p2@frames=400;ko:p2@frames=1000` with `status-add` and with no mod, equal status probe lines (addresses aside, mirror words on their status bits), headless | (new in phase 9 step 4) | about 43 s a run |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, captures 1, 1.5 and 2 s after the round runs (before arb_a's tornado, which spawns 3-9 s into the round; P186), windowed | (new in phase 5) | about 17 s a run |

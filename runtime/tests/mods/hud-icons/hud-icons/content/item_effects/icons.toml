@@ -1,0 +1,10 @@
+# Icons of the runtime HUD layer (step 14): an added item effect of effect-add and the vanilla sword (the game draws no
+# item-effect icon, RQ11).
+
+[[item_effect]]
+edit = "effect-add:haste"
+look = { icon = "icons/haste.png" }
+
+[[item_effect]]
+edit = "vanilla:sword"
+look = { icon = "icons/sword.png" }

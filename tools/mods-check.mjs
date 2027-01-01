@@ -439,6 +439,9 @@
 // release: and the status and item probes), described where they are defined.
 // Phase 9 step 5 (docs/mod-system-phase9.md L3; fixture effect-add): effect-side and effect-identity (headless, the same
 // entry with item_effect: forces of the side slots and the status probe), described where they are defined.
+// Phase 9 step 14 (docs/mod-system-phase9.md L6; fixtures status-add, effect-add, hud-icons, whose PNGs this script
+// writes): the headless hud-icons case (the report's icon notes), the game cases status-icons-lines (headless,
+// OPGA_TEST_HUD_PROBE) and status-icons (windowed, captures of the icons), described where they are defined.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -1389,6 +1392,44 @@ test('registries-status (phase 9 step 2): statuses 0x20-0x22 with their hit type
   // Step 6 widens the item count (80126040); until then the words stay vanilla.
   if (/\| `0x80126040` \|/.test(res.report)) p.push('the item count 80126040 differs from the vanilla immediate');
   if (fs.existsSync(path.join(userData, 'USA'))) p.push('--mods-check wrote USA/ModSaves');
+  return [p, res];
+});
+
+// ---- phase 9 step 14: the runtime HUD layer's icons (mods/status_hud.h, mods/points/hud.h; fixture hud-icons) ----
+
+// The icons of the fixture hud-icons, written when it is copied (no picture in the repository): 32 x 32 solid colours
+// that a capture finds in the HUD (haste magenta, drop blue, poison yellow, sword green).
+const HUD_ICONS = { 'drop.png': [0, 90, 255, 255], 'haste.png': [255, 0, 255, 255], 'poison.png': [255, 230, 0, 255], 'sword.png': [0, 230, 60, 255] };
+function writeHudIcons(mods) {
+  const dir = path.join(mods, 'hud-icons', 'icons');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, rgba] of Object.entries(HUD_ICONS)) fs.writeFileSync(path.join(dir, name), solidPng(32, 32, rgba));
+}
+
+test('hud-icons (phase 9 step 14): look.icon of status-add:soaked, effect-add:haste, vanilla:poison and vanilla:sword (fixture hud-icons, its PNGs written here) planned with a note each and no error; without the PNGs each icon is refused with one error', () => {
+  const p = [];
+  const enabled = ['status-add', 'effect-add', 'hud-icons'];
+  const { userData, mods } = makeRoot('hud-icons', enabled, enabled);
+  writeHudIcons(mods);
+  const res = run(userData);
+  common(res, 0, p);
+  for (const id of enabled) expectRow(res.report, id, 'on', p);
+  for (const part of ['status icon status-add:soaked: icons/drop.png (look.icon, the runtime HUD layer, phase 9 step 14)',
+    'status icon vanilla:poison: icons/poison.png (look.icon', 'item_effect icon effect-add:haste: icons/haste.png (look.icon',
+    'item_effect icon vanilla:sword: icons/sword.png (look.icon']) {
+    if (!reportLine(res.report, 'note', 'hud-icons', part) && !res.report.includes(part)) p.push(`no note "${part}"`);
+  }
+  const bad = res.report.split('\n').filter((l) => /^- \*\*(error|warning)\*\* /.test(l));
+  if (bad.length) p.push(`errors or warnings: ${bad.join(' / ')}`);
+  // Without the PNGs: one error per icon, the mod still on.
+  const missing = makeRoot('hud-icons-missing', enabled, enabled);
+  const r2 = run(missing.userData);
+  common(r2, 0, p);
+  for (const sid of ['status-add:soaked', 'vanilla:poison', 'effect-add:haste', 'vanilla:sword']) {
+    if (!reportLine(r2.report, 'error', 'hud-icons', `look.icon of ${sid}: 'icons/`)) p.push(`missing PNGs: no error for ${sid}`);
+  }
+  expectRow(r2.report, 'hud-icons', 'on', p);
+  res.seconds += r2.seconds;
   return [p, res];
 });
 
@@ -4750,6 +4791,151 @@ gameTest('effect-identity: item_effect:2:p1 and :0:p2 at fight frame 60, :3:p1 a
   console.log(`      ${a.length} / ${b.length} effect / +0x230 / snapshot lines${a.length === b.length && a.every((l, i) => l === b[i]) ? ', equal' : ''}`);
   withMod.seconds += without.seconds;
   return [p, withMod];
+});
+
+// ---- phase 9 step 14: the runtime HUD layer for icons (mods/points/hud.h; fixtures status-add, effect-add, hud-icons) ----
+
+// A direct Versus root with the three fixtures and the icons written.
+function hudRoot(name) {
+  const enabled = ['status-add', 'effect-add', 'hud-icons'];
+  const { userData, mods } = makeGameRoot(name, null, enabled, { skipLogos: true, skipMovie: true });
+  for (const f of enabled) fs.cpSync(path.join(FIXTURES, f), mods, { recursive: true });
+  writeHudIcons(mods);
+  writeDirectConfig(userData, enabled);
+  return { userData, mods };
+}
+const HUD_ICON_LINE = /^\[status-hud\] icon: (?<who>P\d) (?<name>[\w-]+:[\w-]+) \((?<id>0x[0-9A-F]+)\)(?: order (?<order>\d+))? at \((?<x>[0-9.]+), (?<y>[0-9.]+)\) size (?<size>[0-9.]+) picture (?<picture>\S+) at (?<at>\d+)$/gm;
+const HUD_NONE = /^\[status-hud\] icons: (?<who>P\d) none at (?<at>\d+)$/gm;
+const HUD_SHOWN = /^\[status-hud\] shown: (?<who>P\d) (?<from>\d+) -> (?<to>\d+) at (?<at>\d+)$/gm;
+
+gameTest('status-icons-lines: with status-add, effect-add and hud-icons (versus:p1=0,p2=0,p2cpu=0,stage=0xA, headless, OPGA_TEST_HUD_PROBE): soaked on P2 and haste on P1 at fight frame 30 are placed at (0.870, 0.205) and (0.130, 0.205); vanilla poison on P2 at 60 follows soaked by order (0.830); the vanilla sword on P1 at 90 comes before haste (by id); the pause slides the windows out (shown 1 -> 0, no icons) and back; the KO ends them', async () => {
+  const p = [];
+  const { userData } = hudRoot('status-icons-lines');
+  const force = 'status:status-add:soaked:p2@frames=30;item_effect:effect-add:haste:p1@frames=30;status:1:p2@frames=60;item_effect:0:p1:300@frames=90;ko:p2@frames=700';
+  const env = { OPGA_TEST_ENTER: FORCE_ENTER, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_HUD_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '+3:START:0.2;+6:START:0.2', killMs: 150000, extraEnv: env });
+  fs.writeFileSync(path.join(GAME_BASE, 'status-icons-lines', 'output.txt'), res.output);
+  forceLinesCommon(res, p);
+  const out = res.output;
+  const icons = probeLines(out, HUD_ICON_LINE), none = probeLines(out, HUD_NONE), shown = probeLines(out, HUD_SHOWN);
+  for (const l of [...icons, ...none, ...shown].sort((a, b) => a.at - b.at)) console.log(`        ${l.who} ${l.name ?? (l.from !== undefined ? `shown ${l.from}->${l.to}` : 'none')} ${l.x ?? ''} ${l.picture ?? ''} at ${l.at}`);
+  const first = (who, name, from = 0) => icons.find((l) => l.who === who && l.name === name && l.at >= from);
+  const soaked = first('P2', 'status-add:soaked'), haste = first('P1', 'effect-add:haste');
+  if (!soaked || soaked.x !== '0.870' || soaked.y !== '0.205' || soaked.size !== '0.035' || soaked.picture !== 'icons/drop.png' || soaked.order !== '2' || !near(soaked.at, 31, 1)) {
+    p.push(`P2 soaked: ${soaked ? `order ${soaked.order} at (${soaked.x}, ${soaked.y}) size ${soaked.size} ${soaked.picture} at ${soaked.at}` : 'no icon line'} (order 2 at (0.870, 0.205) size 0.035 icons/drop.png at 31 expected)`);
+  }
+  if (!haste || haste.x !== '0.130' || haste.picture !== 'icons/haste.png' || haste.id !== '0x10' || !near(haste.at, 31, 1)) {
+    p.push(`P1 haste: ${haste ? `(${haste.x}, ${haste.y}) ${haste.picture} at ${haste.at}` : 'no icon line'} ((0.130, 0.205) icons/haste.png at 31 expected)`);
+  }
+  const poison = first('P2', 'vanilla:poison');
+  if (!poison || poison.x !== '0.830' || poison.order !== '3' || poison.picture !== 'icons/poison.png' || !near(poison.at, 61, 1)) {
+    p.push(`P2 poison: ${poison ? `order ${poison.order} at ${poison.x} at ${poison.at}` : 'no icon line'} (order 3 at 0.830 at 61: after soaked by order)`);
+  }
+  const sword = first('P1', 'vanilla:sword');
+  const haste2 = sword && icons.find((l) => l.who === 'P1' && l.name === 'effect-add:haste' && l.at === sword.at);
+  if (!sword || sword.x !== '0.130' || sword.picture !== 'icons/sword.png' || !near(sword.at, 91, 1) || !haste2 || haste2.x !== '0.170') {
+    p.push(`P1 sword / haste at the sword's set: ${sword ? `sword ${sword.x} at ${sword.at}, haste ${haste2?.x}` : 'no sword line'} (sword 0.130, haste 0.170 at 91 expected)`);
+  }
+  // Pause (START at +3 s) slides both windows out; the second START slides them back and the icons come back.
+  const out1 = shown.find((l) => l.who === 'P1' && l.from === '1' && l.to === '0'), out2 = shown.find((l) => l.who === 'P2' && l.from === '1' && l.to === '0');
+  if (!out1 || !out2) p.push('no "shown: P1 1 -> 0" / "shown: P2 1 -> 0" line (the pause)');
+  else {
+    const gone = none.find((l) => l.who === 'P1' && l.at >= out1.at);
+    if (!gone || gone.at !== out1.at) p.push(`P1 icons ${gone ? `gone at ${gone.at}` : 'not gone'} (with the window at ${out1.at})`);
+    const back = shown.find((l) => l.who === 'P1' && l.from === '0' && l.to === '1' && l.at >= out1.at);
+    const again = back && icons.find((l) => l.who === 'P1' && l.at >= back.at);
+    if (!back || !again) p.push(`P1 window ${back ? `back at ${back.at}` : 'not back'}, icons ${again ? `again at ${again.at}` : 'not again'}`);
+  }
+  // The KO: the windows slide out at the end of the round and no icon is left.
+  const lastNone = (who) => none.filter((l) => l.who === who).pop();
+  const lastIcon = (who) => icons.filter((l) => l.who === who).pop();
+  for (const who of ['P1', 'P2']) {
+    if (!lastNone(who) || (lastIcon(who) && lastIcon(who).at > lastNone(who).at)) p.push(`${who}: icons still placed at the end`);
+  }
+  if (/\[status-hud\] the icon .* does not load/.test(out)) p.push('an icon did not load');
+  return [p, res];
+});
+function forceLinesCommon(res, p) {
+  gameCommon(res, p);
+  if (!res.seen) p.push('no battle.end');
+  if (!/^\[status-hud\] armed: OPGA_TEST_HUD_PROBE=1$/m.test(res.output)) p.push('no "[status-hud] armed" line');
+  const refused = [...res.output.matchAll(/^\[test-entry\] (unknown action.*|force: .*(?:\(ignored\)|skipped))$/gm)].map((m) => m[1]);
+  if (refused.length) p.push(`a force was refused or skipped (${refused[0]})`);
+}
+
+// The icon boxes of the 1280 x 960 capture: the window's client area (the game's picture, 4:3, no bars) sits at the
+// bottom centre of the captured window rectangle (8 px side and bottom frame); centre and half side in pixels.
+function hudIconBox(file, fx, fy) {
+  const png = readPng(file);
+  const left = (png.width - 1280) / 2, top = png.height - 960 - left;
+  return { png, cx: Math.round(left + fx * 1280), cy: Math.round(top + fy * 960), half: 10 };
+}
+// Pixels near a colour in the inner box of an icon (each channel within 60).
+function hudIconCount(file, fx, fy, [r, g, b]) {
+  const { png, cx, cy, half } = hudIconBox(file, fx, fy);
+  let n = 0;
+  for (let y = cy - half; y <= cy + half; y++) {
+    for (let x = cx - half; x <= cx + half; x++) {
+      const i = (y * png.width + x) * png.channels;
+      if (Math.abs(png.pixels[i] - r) <= 60 && Math.abs(png.pixels[i + 1] - g) <= 60 && Math.abs(png.pixels[i + 2] - b) <= 60) n++;
+    }
+  }
+  return n;
+}
+// The mean channel difference of two captures in an icon box.
+function hudIconDiff(a, b, fx, fy) {
+  const A = hudIconBox(a, fx, fy), B = readPng(b);
+  if (A.png.width !== B.width || A.png.height !== B.height) return null;
+  let sum = 0, n = 0;
+  for (let y = A.cy - A.half; y <= A.cy + A.half; y++) {
+    for (let x = A.cx - A.half; x <= A.cx + A.half; x++) {
+      const i = (y * B.width + x) * B.channels;
+      for (let c = 0; c < 3; c++) { sum += Math.abs(A.png.pixels[i + c] - B.pixels[i + c]); n++; }
+    }
+  }
+  return sum / n;
+}
+
+gameTest('status-icons: soaked on P2 and haste on P1 at fight frame 30 (status-add, effect-add, hud-icons; versus:p1=0,p2=1,p2cpu=0,stage=0xA, windowed): 1.5 s after the round runs the blue drop is at (0.870, 0.205) and the magenta haste at (0.130, 0.205) on three runs that agree; a run without the forces has neither', async () => {
+  const p = [];
+  const { userData } = hudRoot('status-icons');
+  const enter = 'versus:p1=0,p2=1,p2cpu=0,stage=0xA';
+  const options = (prefix, force) => ({ headless: false, until: ROUND_RUNS, shots: { prefix, times: [1.5] }, pad: '', killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: enter, OPGA_TEST_HUD_PROBE: '1', ...(force ? { OPGA_TEST_FORCE: force } : {}) } });
+  const force = 'status:status-add:soaked:p2@frames=30;item_effect:effect-add:haste:p1@frames=30';
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push([`run ${i + 1}`, await runGameTwice(userData, options(`status_icons_${i}_`, force)), `status_icons_${i}_`]);
+  runs.push(['no forces', await runGameTwice(userData, options('status_icons_base_', '')), 'status_icons_base_']);
+  const DROP = [0, 90, 255], HASTE = [255, 0, 255], SIDE = 21 * 21;
+  const files = [];
+  for (const [label, res, prefix] of runs) {
+    gameCommon(res, p);
+    const file = res.captured.find((f) => f.endsWith(`${prefix}1.5.png`));
+    files.push(file);
+    if (!res.seen || !file) { p.push(`${label}: no capture 1.5 s after the round runs`); continue; }
+    const drop = hudIconCount(file, 0.87, 0.205, DROP), haste = hudIconCount(file, 0.13, 0.205, HASTE);
+    console.log(`      ${label}: drop ${drop} / ${SIDE}, haste ${haste} / ${SIDE} pixels in the icon boxes; ${file}; ${res.seconds.toFixed(1)} s`);
+    if (label === 'no forces') {
+      if (drop > 20 || haste > 20) p.push(`no forces: ${drop} drop / ${haste} haste pixels in the icon boxes`);
+      if (/^\[status-hud\] icon: /m.test(res.output)) p.push('no forces: an icon line');
+    } else {
+      if (drop < 0.8 * SIDE) p.push(`${label}: only ${drop} drop pixels at (0.870, 0.205)`);
+      if (haste < 0.8 * SIDE) p.push(`${label}: only ${haste} haste pixels at (0.130, 0.205)`);
+      if (/\[status-hud\] the icon .* does not load/.test(res.output)) p.push(`${label}: an icon did not load`);
+    }
+  }
+  // The region compare: runs 2 and 3 against run 1 in both boxes.
+  if (files[0]) {
+    for (const k of [1, 2]) {
+      if (!files[k]) continue;
+      for (const [fx, what] of [[0.87, 'drop'], [0.13, 'haste']]) {
+        const d = hudIconDiff(files[0], files[k], fx, 0.205);
+        console.log(`      run ${k + 1} vs run 1, ${what} box: ${d?.toFixed(1)}`);
+        if (d === null || d > 12) p.push(`run ${k + 1} differs from run 1 in the ${what} box (${d?.toFixed(1)})`);
+      }
+    }
+  }
+  return [p, { ...runs[0][1], seconds: runs.reduce((t, r) => t + r[1].seconds, 0) }];
 });
 
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----

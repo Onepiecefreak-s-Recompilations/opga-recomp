@@ -312,6 +312,17 @@ const Rules& LiveRules() { return g_rules; }
 
 bool Holds(uint32_t id) { return g_rules.SlotOf(id) >= 0; }
 
+std::vector<std::pair<uint32_t, uint8_t>> ActiveSide(uint32_t cp) {
+    std::vector<std::pair<uint32_t, uint8_t>> out;
+    if (!g_rules.live || !ValidCp(cp) || BlockOf(cp, false) == 0) return out;
+    const Block block = BlockFor(cp, false);
+    for (size_t slot = 0; slot < g_rules.side.size(); ++slot) {
+        const Slot s = block.Side(static_cast<int>(slot));
+        if (s.active != 0) out.emplace_back(g_rules.side[slot], s.order);
+    }
+    return out;
+}
+
 std::string SlotsText(uint32_t cp) {
     if (g_rules.side.empty() || BlockOf(cp, false) == 0) return std::string();
     Block b = BlockFor(cp, false);

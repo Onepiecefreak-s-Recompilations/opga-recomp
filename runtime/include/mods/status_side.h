@@ -178,5 +178,8 @@ const Rules& LiveRules();
 bool Holds(uint32_t id);
 // The active side slots of a CHARAPARAM: "status-add:soaked (0x20) dur 300 elapsed 0 order 2, ..." (empty: none).
 std::string SlotsText(uint32_t cp);
+// Phase 9 step 14 (mods/points/hud.h): the active side slots of a CHARAPARAM as {id, order}, in slot order (empty: none,
+// or no block).
+std::vector<std::pair<uint32_t, uint8_t>> ActiveSide(uint32_t cp);
 
 }  // namespace mods::status_side

@@ -29,6 +29,8 @@
 //   gfx        A.16  gfx.outline, the action gfx.clear_color
 //   heap       A.17  heap.alloc_failed (802BC2C4, 802BBEE4)
 //   fighter    A.17  fighter.param_reset (800936B4, 8009333C; phase 9 step 1, mods/points/fighter_param.h)
+//   hud        A.10  status.icon, item_effect.icon (providers, no site: the runtime HUD layer's battle.tick reader;
+//                    phase 9 step 14, mods/points/hud.h; attached by mods::Boot, not by BindAll)
 
 namespace mods::points {
 

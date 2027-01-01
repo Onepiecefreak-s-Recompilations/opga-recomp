@@ -1,0 +1,10 @@
+# Icons of the runtime HUD layer (docs/mod-system-phase9.md L6, step 14): an added status of status-add and a vanilla
+# status, as edits that give only look.icon (a PNG relative to this mod's folder; tools/mods-check.mjs writes it).
+
+[[status]]
+edit = "status-add:soaked"
+look = { icon = "icons/drop.png" }
+
+[[status]]
+edit = "vanilla:poison"
+look = { icon = "icons/poison.png" }

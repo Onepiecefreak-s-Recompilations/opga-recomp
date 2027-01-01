@@ -54,6 +54,8 @@
 #include "mods/thunks.h"
 #include "mods/status_content.h"  // phase 9 step 2
 #include "mods/status_side.h"     // phase 9 step 4
+#include "mods/status_hud.h"      // phase 9 step 14
+#include "mods/points/hud.h"      // phase 9 step 14
 #include "mods/item_content.h"    // phase 9 step 2
 #include "fiber_manager.h"
 #include "memory.h"
@@ -212,9 +214,11 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
     // in load order against the vanilla registries before any id is handed out.
     std::vector<statuses::Declaration> statusDeclarations;
     std::vector<items::Declaration> itemDeclarations;
+    std::vector<status_hud::IconDecl> iconDeclarations;  // phase 9 step 14: look.icon (mods/status_hud.h)
     for (const PlannedMod* mod : result.Ordered()) {
         if (mod->kind != FoundMod::Kind::Folder) continue;
         for (statuses::Declaration& d : statuses::CollectContent(mod->path, mod->id, result.plan.report)) statusDeclarations.push_back(std::move(d));
+        for (status_hud::IconDecl& d : status_hud::CollectIcons(mod->path, mod->id, result.plan.report)) iconDeclarations.push_back(std::move(d));
         for (items::Declaration& d : items::CollectContent(mod->path, mod->id, result.plan.report)) itemDeclarations.push_back(std::move(d));
     }
     if (!statusDeclarations.empty() || !itemDeclarations.empty()) {
@@ -310,6 +314,10 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
     // report's "Statuses and items" rows (the steps that run them read statuses::Live() / items::Live()).
     statuses::Live() = statuses::BuildPlan(registry::Live(), statusDeclarations, result.plan.report);
     status_side::Plan(statuses::Live());  // phase 9 step 4: the side block's rules (mods/status_side.h)
+    // Phase 9 step 14 (mods/points/hud.h): the content icons of the runtime HUD layer, over the live plan.
+    points::hud::Configure(status_hud::PlanIcons(iconDeclarations, [](registry::Kind kind, const std::string& stringId) {
+        return statuses::Live().Find(kind, stringId) != nullptr;
+    }, result.plan.report));
     items::Live() = items::BuildPlan(registry::Live(), statuses::Live(), itemDeclarations, result.plan.report);
     result.statusItems = statuses::Rows(statuses::Live());
     for (StatusItemRow& row : items::Rows(items::Live())) result.statusItems.push_back(std::move(row));
@@ -707,6 +715,8 @@ void Boot(const BootOptions& options) {
     // Phase 9 step 4 (mods/status_side.h): the status side block's six wraps and its fighter.param_reset subscriber,
     // always (the plan comes after the freeze; with no live rule each wrap is the base body), before the status probe.
     status_side::Attach();
+    // Phase 9 step 14 (mods/points/hud.h): the runtime HUD layer's reader on battle.tick (reads nothing without an icon).
+    points::hud::Attach();
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);

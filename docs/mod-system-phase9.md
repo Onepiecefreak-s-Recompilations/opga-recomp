@@ -1093,6 +1093,76 @@ Goal: status and item-effect icons beside the fighter windows (L6).
   - `pause-item` (the overlay and the pause menu), `stage-pages` (the shared overlay).
 - Fast tier, no translate; game cases `status-icons`, `status-icons-lines`, `pause-item`, `stage-pages`.
 
+As built (2027-01-02, branch `mod-p9-s14`, on step 5 with step 4 merged):
+
+- **RQ11 settled: the game draws no status and no item-effect icon.** Ghidra `opga` (read-only): `BtlWndChrMan::Draw`
+  `800AF9C4` reads the player's HUD block through work +0x1718 (800AFBE8; `BtlWndChrMan::Create` 800AFFBC stores the
+  block pointer `hud + 8 + 0x90 p` there, a pointer, not a copy), and its loop 800AFC0C-800AFC74 (`lha r5,0x3c(r30)`
+  800AFC6C, `cmpwi r5,0x1f` / `beq` skip 800AFC14, `SpriteDef::SetupFlat` group 0xC 800AFC4C) draws the **win marks**:
+  the list at block +0x3C that `BtlWndMan::SetWinMark` 800B05A8 fills with pictures 0x1F-0x26 (0x1F the empty slot, not
+  drawn; `Create` fills `GetWinsNeeded` slots with 0x1F), at X 0.4 + 0.03 i / 0.6 - 0.03 i, Y 0.15 (0x803FA2C4-
+  0x803FA2D4, tables: vanilla). `SetItemEffectIcon` 800B0520 writes block +0x34 + 2 slot (0x27-0x2A on, 0xFFFF off): the
+  four halfwords end right before the win marks and no BtlWnd function reads +0x24-+0x3B (the only halfword loads at
+  those offsets in 800AE000-800B3500 are 800AFC6C and SetItemEffectIcon's own 800B0590). The four "item anchors"
+  (sub-parts 14-17 of the chr work, anchor 1 at (40, 424) visible / (40, 464) hidden, 0x803FA230 / 0x803FA238, tables:
+  vanilla) move every frame but no draw uses their matrices. Seen in a windowed run (no mod,
+  `versus:p1=0,p2=1,p2cpu=0,stage=0xA`, `item_effect:0:p1`, `:2:p2` at fight frame 30, `:1:p1`, `:3:p2` at 150, captures
+  1.5 s and 3.5 s after the round runs, `build/logs/mods-check/rq11_items_*.png` against `rq11_none_*.png`): the
+  fighters show the item particles (the shield's green ring, the jewel's glow) and the HUD is pixel for pixel the run
+  without forces except the animated background dust; nothing new in the bottom band (42 of 54,400 sampled pixels differ
+  at 3.5 s, background). So L6's "keep the game's icons" case does not arise: the layer draws every icon a mod gives,
+  vanilla slots and statuses included, and the vault's contested note is settled for "draws none".
+- **Files.** `runtime/include/mods/status_hud.h`, `runtime/src/mods/status_hud.cpp` (pure: `look.icon` of the content
+  files, the icon plan, the layout; unit `opga_status_hud_tests`, `runtime/tests/status_hud_tests.cpp`, PNGs written by
+  the test), `runtime/src/mods/points/hud.{h,cpp}` (the providers `status.icon` / `item_effect.icon`, the battle.tick
+  reader owned by `runtime:status-hud`, the published frame, `OPGA_TEST_HUD_PROBE`),
+  `runtime/src/mods/status_hud_overlay.cpp` (the drawing), `mods::Boot` (collect the icons beside the status content,
+  `points::hud::Configure` after `statuses::BuildPlan`, `points::hud::Attach` before the freeze), `settings_overlay.cpp`
+  Draw (one call after the stage pages' indicator), `status_side::ActiveSide(cp)` (a read-only accessor in step 4's
+  files), fixture `hud-icons`, three mods-check cases, `docs/test-entry.md`, `runtime/tests/mods/README.md`. No site, no
+  table row, no translate.
+- **Content.** `look = { icon = "<png>" }` on a `[status]` / `[item_effect]` table (adds and edits; the path is relative
+  to the mod's folder and may not leave it; a missing file or a non-PNG is one report error and no icon; a later mod's
+  icon for the same entry wins, with a note). `status_hud.cpp` reads the key itself from the same files, so step 13's
+  parsing of the other `look` keys in `status_content.cpp` is untouched; the report's row still lists `look (step 13)`
+  and each icon adds a note `status icon status-add:soaked: icons/drop.png (look.icon, the runtime HUD layer, phase 9
+  step 14)`.
+- **Providers.** `status.icon` / `item_effect.icon` (`ProviderPoint<std::string, IconCtx, std::string>`, keyed by string
+  id, context player / id / string id, the answer a PNG path, empty for none; default the planned `look.icon`). They are
+  hub points for runtime and bundled owners; the Luau binding is not built (scripts cannot give icons yet; step 17 lists
+  it).
+- **Reader and visibility.** Each battle.tick, while the round runs (battle parameter +0x180 bit 0) and a fighter's
+  window shows (the word at HUD block + 0x44, HUD = `*(0x803F8590) + 0x1F4`: `SlideBars` 800B079C stores its argument at
+  hud + 0x4C / + 0xDC for P1 / P2, so it is 0 from the moment the bars start to slide out, in pause and at the end of a
+  round, and 1 from the moment they start back), the active statuses (vanilla slots with their order bytes, side slots)
+  and item effects (vanilla slots 0-9, extended side slots) with a picture are placed and published; the overlay draws
+  the last frame while it is at most 200 ms old and the F10 bar or a prompt is not open. The icons do not follow the 500
+  ms slide (they go and come at its start). With no icon planned and no provider key nothing is read.
+- **Layout.** A row under the skill gauges, right of the support portrait: centre y 0.205, x 0.13 + 0.04 i (P1) / 0.87 -
+  0.04 i (P2, the game mirrors P2's window), side 0.035 of the picture's height; statuses by order byte (L2, ties by
+  id), then item effects by id. RQ11's constants are the win marks' and are not used.
+- **Step 5's decision 2** (the HUD icon of a vanilla slot an extended effect acts as): not drawn. An extended effect
+  shows its own `look.icon`; the vanilla slot it acts as stays off in memory, so the layer shows no icon for it.
+- **TQ4.** A PNG becomes an ImGui texture through `aurora::gfx::png::load_png_file` and `aurora_imgui_add_texture` on
+  the drawing thread, made on first use and cached by path (a file that does not load as RGBA is said once and skipped);
+  drawn with `AddImage` into the foreground list over the present viewport, as `stage_pages_overlay.cpp` places its
+  indicator. Game-side sprites were not needed.
+- **Fixture.** `hud-icons` (instead of step 13's `status-look`, which is not on this branch): edits with only
+  `look.icon` of `status-add:soaked`, `vanilla:poison`, `effect-add:haste` and `vanilla:sword`; `tools/mods-check.mjs`
+  writes the four 32 x 32 PNGs (blue, yellow, magenta, green) when it copies the fixture.
+- **Seen in the runs** (`status-icons-lines`, headless, `versus:p1=0,p2=0,p2cpu=0,stage=0xA`): soaked on P2 at (0.870,
+  0.205) order 2 and haste on P1 at (0.130, 0.205) from 31; poison on P2 at 61 with order 3 at 0.830; the sword on P1 at
+  91 at 0.130 with haste moved to 0.170; START at +3 s: both windows `shown 1 -> 0` at 184 and no icons, back at 372
+  with the same four icons; soaked gone at 519 (poison moves to 0.870), P2's poison at 549, the sword at 578, the last
+  P1 icon with the round's end at 938. Windowed `status-icons`: the drop and haste boxes full (441 / 441 pixels) on
+  three runs, identical (mean difference 0.0), none in the run without forces.
+- **Checks** (2027-01-02, `programs/Recomp-p9b`): merge of step 4: translate 8.8 s, build 29.7 s, `status-side` 83.5 s,
+  `effect-side` 78.9 s (both pass); step 14: build 27.7 s (incremental 7-20 s), `ctest -R '^opga_'` 54 / 54 (4.6 s,
+  `opga_status_hud_tests` new), check-tables 482 / 482 (1.1 s), check-sites 394 / 394 (0.9 s), m1 gate FINISHED (0.9 s),
+  `mods-check` headless 50 / 50 (12.5 s, `hud-icons` new); game `status-icons-lines` 39.2 s, windowed `status-icons` 61
+  s (four runs of 15-16 s), windowed `pause-item` 74 s and `stage-pages` 52 s (both pass); the RQ11 runs 18.2 s and 17.6
+  s. No translate for step 14 (no site), no `dotnet test`.
+
 ### Step 15: spawning and appear lists
 
 Goal: mods put items into the stages' lists, change when and what the spawner drops and spawn items and hazards from

@@ -11,6 +11,7 @@
 #include "mods_page.h"
 #include "mouse_pointer.h"
 #include "mods/stage_pages.h"
+#include "mods/points/hud.h"  // phase 9 step 14: the status and item-effect icons
 #include "audio_categories.h"
 #include "hle/audio/ax_dsp.h"
 #include "runtime_config.h"
@@ -1236,6 +1237,8 @@ void Draw() noexcept {
     PersistDisplayModeIfChanged();
     mods::stage_pages::DrawIndicator(g_topBarVisible || g_exitPromptOpen || controller_mapping_wizard::IsActive() ||
                                      StartupScreenVisible());
+    mods::points::hud::DrawOverlay(g_topBarVisible || g_exitPromptOpen || controller_mapping_wizard::IsActive() ||
+                                   StartupScreenVisible());
     MousePointer::Draw(g_topBarVisible || g_exitPromptOpen || controller_mapping_wizard::IsActive() ||
                        StartupScreenVisible());
     UpdateCursorAutoHide();

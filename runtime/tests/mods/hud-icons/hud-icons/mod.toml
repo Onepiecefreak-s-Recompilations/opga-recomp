@@ -1,0 +1,10 @@
+[mod]
+id = "hud-icons"
+name = "HUD icons"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 14): look.icon for an added status, an added item effect and two vanilla entries, drawn by the runtime HUD layer. The PNGs under icons/ are written by tools/mods-check.mjs when it copies this fixture."
+
+[dependencies]
+"status-add" = "^1.0"
+"effect-add" = "^1.0"
