@@ -499,6 +499,28 @@ target_compile_features(opga_stage_slots_tests PRIVATE cxx_std_20)
 add_test(NAME opga_stage_slots_tests COMMAND opga_stage_slots_tests)
 set_tests_properties(opga_stage_slots_tests PROPERTIES TIMEOUT 60)
 
+# Gimmicks (runtime/src/mods/stage_gimmicks.cpp, docs/mod-system-phase5.md step 5) on fake guest memory with the real
+# thunk pool, hub and stage slot writer: the gimmick files, the checks, one thunk per provided callback, the slot 0
+# thunk of a gimmick stage, the registration after the base's Load (its words saved, the report notes), the search order
+# of SetCallbacks 801252F4, the dispatch (object fields, vanilla(), init's answer, a null word, another stage), the
+# bindings.
+add_executable(opga_stage_gimmicks_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/stage_gimmicks_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/stage_gimmicks.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/stage_slots.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/thunks.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/hook_hub.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/script_bindings.cpp")
+target_include_directories(opga_stage_gimmicks_tests PRIVATE
+    "${MKW_TEST_RUNTIME_DIR}/include"
+    "${MKW_TEST_RUNTIME_DIR}/src"
+    "${MKW_TEST_RUNTIME_DIR}/tests")
+target_include_directories(opga_stage_gimmicks_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_stage_gimmicks_tests PRIVATE cxx_std_20)
+add_test(NAME opga_stage_gimmicks_tests COMMAND opga_stage_gimmicks_tests)
+set_tests_properties(opga_stage_gimmicks_tests PROPERTIES TIMEOUT 60)
+
 # The hook point groups of the bundled mods (runtime/src/mods/points/*.cpp) and the bundled mod model-outline turned on
 # and off, against a fake registry and guest call on real guest memory (docs/mod-system-phase0.md step 9).
 set(MKW_MOD_POINT_SOURCES)

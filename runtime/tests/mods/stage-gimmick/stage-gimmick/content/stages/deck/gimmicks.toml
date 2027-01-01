@@ -1,0 +1,13 @@
+# The gimmicks of stage-gimmick:deck (mods/stage_gimmicks.h; docs/mod-system-phase5.md step 5). Their callbacks are the
+# providers of scripts/main.luau.
+
+# Baratie's type 0x114: StageObjBrt::RegisterObjectTypes 800E3610 gives it init 800E1D10, exit 800E1C94, update 800E13B8
+# and no draw. The script replaces all three (calling vanilla()) and adds a draw.
+[[gimmick]]
+name = "wheel"
+type = 0x114
+
+# Type 0x101 of brt_a_0.pac's .obj_typ: no callbacks in the game. The script adds init, exit and update.
+[[gimmick]]
+name = "lamp"
+type = 0x101

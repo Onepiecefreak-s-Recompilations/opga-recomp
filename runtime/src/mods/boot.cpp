@@ -30,6 +30,7 @@
 #include "mods/tables.h"
 #include "mods/tables_layout.h"
 #include "mods/stage_content.h"
+#include "mods/stage_gimmicks.h"
 #include "mods/stage_probe.h"
 #include "mods/stage_slots.h"
 #include "mods/test_entry.h"
@@ -417,6 +418,21 @@ void PlanStageSlots(BootResult& result) {
     }
 }
 
+// Phase 5 step 5 (mods/stage_gimmicks.h H9): the gimmick files of the folder mods, checked against the live stage
+// registry and the providers (after the freeze; the thunks are taken by FillTableCopies).
+void PlanGimmicks(BootResult& result) {
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind == FoundMod::Kind::Folder) stage_gimmicks::CollectMod(mod->path, mod->id, result.plan.report);
+    }
+    for (ReportLine& line : stage_gimmicks::Check(&StageIdOf)) result.plan.report.push_back(std::move(line));
+    for (const stage_gimmicks::Gimmick& gimmick : stage_gimmicks::Declared()) {
+        std::string stages;
+        for (const std::string& stage : gimmick.stages) stages += (stages.empty() ? "" : ", ") + stage;
+        std::fprintf(stderr, "[mods] gimmick %s: type 0x%X on %s (%s)\n", gimmick.key.c_str(), gimmick.type, stages.c_str(),
+                     gimmick.shown.c_str());
+    }
+}
+
 }  // namespace
 
 void Boot(const BootOptions& options) {
@@ -432,6 +448,7 @@ void Boot(const BootOptions& options) {
     extended_record::Attach();
     points::BindAll();
     stage_slots::Bind();  // phase 5 step 3: stage.load ... stage.draw (mods/stage_slots.h)
+    stage_gimmicks::Bind();  // phase 5 step 5: gimmick.init ... gimmick.draw (mods/stage_gimmicks.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -473,6 +490,8 @@ void Boot(const BootOptions& options) {
     points::battle::SubscribeBattleProbe();
     test_entry::Arm();  // OPGA_TEST_ENTER / OPGA_TEST_FORCE (tests only, mods/test_entry.h)
     stage_probe::Arm();  // OPGA_TEST_STAGE_PROBE (tests only, mods/stage_probe.h)
+    stage_gimmicks::ArmProbe();  // OPGA_TEST_GIMMICK_PROBE (tests only, mods/stage_gimmicks.h)
+    stage_gimmicks::SetReportSink([](ReportLine line) { RecordRuntimeLine(std::move(line)); });
     // Phase 3 step 7: a menu list whose subscribers (scripts) leave no entry to show is a report warning.
     points::menu::SetWarningSink([](const std::string& text) { RecordRuntimeLine({ReportLine::Level::Warning, "", text}); });
     thunks::test::Arm();
@@ -489,6 +508,7 @@ void Boot(const BootOptions& options) {
     // Phase 5 step 2: the stage keys of the added stages (their music is a table patch row).
     PlanStages(result);
     PlanStageSlots(result);
+    PlanGimmicks(result);
     PlanTablePatches(result);
     // Phase 4 step 5: the extended record's routed keys and entries from the live registries, its region in mod RAM,
     // and the mod save store of USA/ModSaves (none under --mods-check, which runs no game).
@@ -697,6 +717,14 @@ void FillTableCopies() {
     // Phase 5 step 3 (mods/stage_slots.h, docs/mod-system-phase5.md H7): a thunk in each provided slot of the stage.hooks
     // copy, before the first guest instruction. No provider: nothing is written.
     if (const tables::TableCopy* hooks = tables::FindCopy("stage.hooks"); hooks != nullptr) {
+        // Phase 5 step 5 (mods/stage_gimmicks.h): the gimmick thunks and the slot 0 listener first, so every stage with a
+        // gimmick gets its slot 0 thunk from the writer below.
+        std::vector<std::string> gimmickProblems;
+        for (const stage_gimmicks::Installed& at : stage_gimmicks::Install(&StageIdOf, gimmickProblems)) {
+            std::fprintf(stderr, "[mods] gimmick thunk: %s %s 0x%08X\n", stage_gimmicks::PointName(at.callback),
+                         at.gimmick.c_str(), at.thunk);
+        }
+        for (const std::string& problem : gimmickProblems) lines.push_back({ReportLine::Level::Warning, "", problem});
         const stage_slots::InstallResult slots =
             stage_slots::Install(memory, hooks->copy, hooks->capacity, hooks->stride, &StageIdOf);
         for (const stage_slots::Installed& at : slots.installed) {
@@ -707,9 +735,9 @@ void FillTableCopies() {
         std::fprintf(stderr, "[mods] stage slots: %zu thunk(s) written into the stage.hooks copy\n", slots.installed.size());
         for (const std::string& problem : slots.problems) lines.push_back({ReportLine::Level::Warning, "", problem});
         if (!slots.installed.empty()) ReadModRam(result);
-    } else if (!stage_slots::Plan(&StageIdOf).empty()) {
-        lines.push_back({ReportLine::Level::Error, "", "stage slot providers need the relocated stage.hooks table (this "
-                                                        "build keeps the tables in place); none is installed"});
+    } else if (!stage_slots::Plan(&StageIdOf).empty() || !stage_gimmicks::Declared().empty()) {
+        lines.push_back({ReportLine::Level::Error, "", "stage slot providers and gimmicks need the relocated stage.hooks "
+                                                        "table (this build keeps the tables in place); none is installed"});
     }
     AddBootLines(result, std::move(lines));
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());

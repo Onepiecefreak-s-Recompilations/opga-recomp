@@ -50,6 +50,11 @@ hook record), the vanilla records with the same 18 slots, the five `stage.files`
 (`Battle::GetStageLightColor` 8004BEA8), `StageObjType::GetSideValue` 80124774(4), the words `HitStage::SetSetupTable`
 80131BE0 and `SetFaceHitCallback` 80131BD0 stored (0x80347E58 / 0x80347E60) and the stage quirk flags set for the id.
 
+`OPGA_TEST_GIMMICK_PROBE=<type>[,<type>...]` (`mods/stage_gimmicks.h`, phase 5 step 5) logs, at fight frame 60 (the
+`versus` anchor), one `[gimmick-probe] stage <id> type <t>: row <address> (list <n>) init .. exit .. update .. draw ..`
+line per type: the row `StageObjType::SetCallbacks` 801252F4 would write (the first row with the id in its three lists)
+and its four callback words, or `no row`.
+
 ## What mods-check uses
 
 | Case | Entry | Before (pad route) | After |
@@ -62,6 +67,7 @@ hook record), the vanilla records with the same 18 slots, the five `stage.files`
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, a capture 3 s after the round runs, windowed | (new in phase 5) | about 17 s a run |
 | stage-script, stage-script-vanilla, stage-slots-identity | `versus:stage=0x40` with `ko:p2@frames=600` until the stage's Exit (`[stage-slots] exit of ...`, which follows `battle.end` without a pad press); `versus:stage=0` / `1` with `ko:p2@frames=120`; the identity run ends at the `OPGA_TEST_TABLE_PROBE=rows:stage.hooks:0-0x22` lines after the DOL load; headless | (new in phase 5 step 3) | 38 s, 29 s a run, 0.4 s |
+| stage-gimmick | `versus:stage=0x40` (base brt_a) with `ko:p2@frames=600` until the stage's Exit, `OPGA_TEST_GIMMICK_PROBE=0x114,0x101`; then no mod on `versus:stage=2` until the probe lines; headless | (new in phase 5 step 5) | 38 s, 16 s |
 
 The guard cases (`guard-registry`, `guard-battle`) keep the full route on purpose: they look for table reads the map
 missed, and the menus on the way are part of what they read.

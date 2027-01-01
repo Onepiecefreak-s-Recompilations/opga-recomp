@@ -1,0 +1,12 @@
+[mod]
+id = "stage-gimmick"
+name = "Script: gimmick callbacks"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 5): a hidden stage based on Baratie A whose object type 0x114 gets a script init / exit / update that call vanilla() (the stage's own callbacks) and a draw, and whose pack type 0x101 (no callbacks) gets a script init / exit / update."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

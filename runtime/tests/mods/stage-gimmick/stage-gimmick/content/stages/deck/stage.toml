@@ -1,0 +1,4 @@
+# A hidden test stage (0x40 on a fresh map): Baratie A's hook record, files and quirk flags. Its gimmicks are in
+# gimmicks.toml, their callbacks in scripts/main.luau.
+[stage]
+base = "vanilla:brt_a"

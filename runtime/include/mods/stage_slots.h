@@ -73,6 +73,13 @@ SlotPoint& Point(uint32_t slot);
 // The script bindings (mods::Boot, after points::BindAll).
 void Bind();
 
+// Phase 5 step 5 (mods/stage_gimmicks.h H9): what runs right after a stage's slot 0 Load returned, inside the slot 0
+// thunk (the gimmick registration), and the stages that need that thunk without a stage.load provider (their Plan row
+// names kLoadListenerOwner). Set before Install (mods::Boot's FillTableCopies); an empty list clears it.
+inline constexpr const char* kLoadListenerOwner = "runtime:stage-gimmicks";
+using LoadListener = std::function<void(const Call& call)>;
+void SetLoadListener(std::vector<std::string> stages, LoadListener listener);
+
 // A stage string id -> its id in the live stage registry (nullopt: no such entry).
 using Resolver = std::function<std::optional<uint32_t>(const std::string& stage)>;
 

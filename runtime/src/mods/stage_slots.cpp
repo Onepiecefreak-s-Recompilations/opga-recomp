@@ -31,6 +31,8 @@ struct State {
     std::map<uint32_t, StageState> stages;
     std::vector<uint32_t> thunks;  // taken by Install
     std::vector<uint32_t> nullWarned;
+    std::vector<std::string> loadStages;  // SetLoadListener (phase 5 step 5)
+    LoadListener loadListener;
 };
 
 State& Live() {
@@ -112,6 +114,17 @@ void Dispatch(const Installed& at, CpuContext* cpu) {
         }
         RunGame(at, entry, cpu);
     });
+    if (at.slot == Load) {
+        // Phase 5 step 5: the gimmick registration, after the base's Load registered its own types.
+        LoadListener listener;
+        {
+            std::lock_guard<std::mutex> lock(state.mutex);
+            if (std::find(state.loadStages.begin(), state.loadStages.end(), at.stage) != state.loadStages.end()) {
+                listener = state.loadListener;
+            }
+        }
+        if (listener) listener(call);
+    }
     if (at.slot == Exit) {
         // The stage's unload: one line with what its thunks saw since the boot.
         std::string text;
@@ -156,7 +169,27 @@ std::vector<Planned> Plan(const Resolver& resolve) {
             rows.push_back(std::move(row));
         }
     }
+    // Phase 5 step 5: a stage with gimmicks and no stage.load provider still gets the slot 0 thunk (the listener runs
+    // after the game's Load). Its unknown key is reported by the gimmick plan, so no problem here.
+    std::vector<std::string> loadStages;
+    {
+        std::lock_guard<std::mutex> lock(Live().mutex);
+        loadStages = Live().loadStages;
+    }
+    for (const std::string& key : loadStages) {
+        if (g_points[Load].Provided(key)) continue;
+        const std::optional<uint32_t> id = resolve ? resolve(key) : std::nullopt;
+        if (id) rows.push_back({key, Load, kLoadListenerOwner, id, {}});
+    }
     return rows;
+}
+
+void SetLoadListener(std::vector<std::string> stages, LoadListener listener) {
+    std::sort(stages.begin(), stages.end());
+    stages.erase(std::unique(stages.begin(), stages.end()), stages.end());
+    std::lock_guard<std::mutex> lock(Live().mutex);
+    Live().loadStages = std::move(stages);
+    Live().loadListener = Live().loadStages.empty() ? LoadListener{} : std::move(listener);
 }
 
 InstallResult Install(tables::GuestMemory& memory, uint32_t copy, uint32_t rows, uint32_t stride, const Resolver& resolve) {
@@ -248,6 +281,8 @@ void ResetForTests() {
         state.thunks.clear();
         state.stages.clear();
         state.nullWarned.clear();
+        state.loadStages.clear();
+        state.loadListener = {};
     }
     for (const uint32_t thunk : taken) thunks::Release(thunk);
 }

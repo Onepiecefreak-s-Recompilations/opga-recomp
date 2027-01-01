@@ -3533,12 +3533,94 @@ gameTest('stage-slots-identity: with no stage provider nothing is written, every
   gameCommon(res, p);
   if (!/^\[mods\] stage slots: 0 thunk\(s\) written into the stage\.hooks copy$/m.test(res.output)) p.push('no "[mods] stage slots: 0 thunk(s) written" line');
   if (/^\[mods\] thunk \d+ 0x[0-9A-F]{8} for runtime:stage-slots /m.test(res.output)) p.push('a thunk of runtime:stage-slots was taken');
+  if (/ for runtime:stage-gimmicks /.test(res.output) || /^\[gimmicks\] /m.test(res.output)) p.push('a gimmick thunk was taken or registered (phase 5 step 5)');
   const rows = hookRows(res.output);
   const differ = [];
   for (let r = 0; r <= 0x21; r++) if (!rows[r] || rows[r].copy !== rows[r].dol) differ.push(`0x${r.toString(16)}`);
   console.log(`      rows 0-0x21: ${0x22 - differ.length} of 34 equal the DOL${differ.length ? ` (differ: ${differ.join(' ')})` : ''}; ${res.seconds.toFixed(1)} s`);
   if (differ.length) p.push(`stage.hooks rows ${differ.join(' ')} differ from the DOL`);
   return [p, res];
+});
+
+// ---- phase 5 step 5: gimmick callbacks on existing types (docs/mod-system-phase5.md H9; mods/stage_gimmicks.h) ----
+// Fixture stage-gimmick: stage-gimmick:deck (0x40, base vanilla:brt_a) with gimmicks on brt_a's pack types; the script's
+// update calls vanilla() and counts per object against the stage's Update frame. Direct entry versus:stage=<id>, headless.
+const gimmickLines = (out) => out.split(/\r?\n/).filter((l) => l.startsWith('[mod:stage-gimmick] ')).map((l) => l.slice('[mod:stage-gimmick] '.length));
+async function stageGimmickRun(name, stage, { fixture = 'stage-gimmick', until, frames = 600, afterMs = 1000, types = '' } = {}) {
+  const enabled = fixture ? ['stage-gimmick'] : [];
+  const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, enabled);
+  const env = { OPGA_TEST_ENTER: `versus:stage=${stage}`, OPGA_TEST_FORCE: `ko:p2@frames=${frames}`, OPGA_TEST_BATTLE_PROBE: '1' };
+  if (types) env.OPGA_TEST_GIMMICK_PROBE = types;
+  return runGameTwice(userData, { headless: true, until, afterMs, pad: '', killMs: 120000, extraEnv: env });
+}
+
+gameTest('stage-gimmick: on stage-gimmick:deck (0x40, base brt_a) the script\'s init / exit / update of type 0x114 replace brt_a\'s (vanilla() runs them) and a draw is added, type 0x101 (no callbacks) gets init / exit / update; each object is updated once a frame; without the mod brt_a\'s rows keep the game\'s words', async () => {
+  const p = [];
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const res = await stageGimmickRun('stage-gimmick', '0x40', { until: /^\[stage-slots\] exit of stage-gimmick:deck /m, types: '0x114,0x101' });
+  fs.writeFileSync(path.join(SHOTS, 'stage-gimmick.txt'), res.output);  // the whole output, for a reader of the result
+  gameCommon(res, p);
+  const out = res.output, lines = gimmickLines(out);
+  if (!/^\[mod:stage-gimmick\] loaded: gimmick\.init true, gimmick\.exit true, gimmick\.update true, gimmick\.draw true$/m.test(out)) p.push('no load line of stage-gimmick');
+  for (const [key, type, line] of [['wheel', '0x114', 6], ['lamp', '0x101', 11]]) {
+    if (!out.includes(`[mods] gimmick stage-gimmick:${key}: type ${type} on stage-gimmick:deck (content/stages/deck/gimmicks.toml:${line})`)) p.push(`no "[mods] gimmick stage-gimmick:${key}" line`);
+  }
+  if (!/^\[mods\] stage slot: stage\.load stage-gimmick:deck \(0x40\) slot 0 by runtime:stage-gimmicks: thunk 0x[0-9A-F]{8} in record 0x[0-9A-F]{8} \(was 0x8006636C\)$/m.test(out)) p.push('no slot 0 thunk of runtime:stage-gimmicks in record 0x40 (was brt_a\'s Load 0x8006636C)');
+  // The registration after brt_a's Load: 0x114's words brt_a's, 0x101's none.
+  const reg = {};
+  for (const m of out.matchAll(/^\[gimmicks\] stage-gimmick:deck \(0x40\): stage-gimmick:(\w+) type (0x[0-9A-F]+) row (0x[0-9A-F]{8}) \(list (\d)\): (\w+) thunk (0x[0-9A-F]{8}) \((.*)\)$/gm)) {
+    reg[`${m[1]} ${m[5]}`] = { type: m[2], row: m[3], list: m[4], thunk: m[6], was: m[7] };
+  }
+  const want = { 'wheel init': "replaces the stage's 0x800E1D10", 'wheel exit': "replaces the stage's 0x800E1C94",
+    'wheel update': "replaces the stage's 0x800E13B8", 'wheel draw': 'the type had none', 'lamp init': 'the type had none',
+    'lamp exit': 'the type had none', 'lamp update': 'the type had none' };
+  for (const [k, was] of Object.entries(want)) if (reg[k]?.was !== was || reg[k]?.list !== '1') p.push(`registration ${k}: ${reg[k] ? `${reg[k].was} (list ${reg[k].list})` : 'missing'}, not "${was}" (list 1)`);
+  if (Object.keys(reg).length !== 7) p.push(`${Object.keys(reg).length} registration lines, not 7 (one Load)`);
+  // The rows at fight frame 60 hold the thunks.
+  const probe = (o, type) => o.match(new RegExp(`^\\[gimmick-probe\\] stage (0x[0-9A-F]+) type ${type}: row (0x[0-9A-F]{8}) \\(list (\\d)\\) init (0x[0-9A-F]{8}) exit (0x[0-9A-F]{8}) update (0x[0-9A-F]{8}) draw (0x[0-9A-F]{8})$`, 'm'));
+  const w = probe(out, '0x114'), l = probe(out, '0x101');
+  if (!w || w[1] !== '0x40' || w[4] !== reg['wheel init']?.thunk || w[5] !== reg['wheel exit']?.thunk || w[6] !== reg['wheel update']?.thunk || w[7] !== reg['wheel draw']?.thunk) p.push(`the 0x114 row at fight frame 60: ${w?.[0] ?? 'no probe line'} (the four thunks)`);
+  if (!l || l[4] !== reg['lamp init']?.thunk || l[5] !== reg['lamp exit']?.thunk || l[6] !== reg['lamp update']?.thunk || l[7] !== '0x00000000') p.push(`the 0x101 row at fight frame 60: ${l?.[0] ?? 'no probe line'} (three thunks, draw 0)`);
+  // Each object once a frame: updates = object-frames within 2 (the first updates run before the stage's Init, when its
+  // Update count is still 0); the script's counts equal the runtime's; vanilla() ran for every call.
+  const summary = {};
+  for (const m of out.matchAll(/^\[mod:stage-gimmick\] summary stage-gimmick:(\w+): (\d+) object\(s\), (\d+) update\(s\), (\d+) object-frame\(s\), (\d+) draw\(s\)$/gm)) {
+    summary[m[1]] = { objects: Number(m[2]), updates: Number(m[3]), span: Number(m[4]), draws: Number(m[5]) };
+  }
+  const runtime = {};
+  for (const m of out.matchAll(/^\[gimmicks\] exit of stage-gimmick:(\w+) object 0x[0-9A-F]{8} \(type 0x[0-9A-F]+\): init (\d+)\/(\d+), exit (\d+)\/(\d+), update (\d+)\/(\d+), draw (\d+)\/(\d+) \(calls \/ vanilla\), (\d+) object\(s\) updated$/gm)) {
+    runtime[m[1]] = m.slice(2, 11).map(Number);
+  }
+  const stageExit = out.match(/^\[stage-slots\] exit of stage-gimmick:deck \(0x40\): .* update (\d+)\/(\d+), draw (\d+)\/(\d+) \(calls \/ vanilla\)$/m);
+  for (const key of ['wheel', 'lamp']) {
+    const s = summary[key], r = runtime[key];
+    console.log(`      ${key}: ${s ? `${s.objects} object(s), ${s.updates} update(s) over ${s.span} object-frame(s), ${s.draws} draw(s)` : 'no summary'}; runtime ${r ? `init ${r[0]}/${r[1]} exit ${r[2]}/${r[3]} update ${r[4]}/${r[5]} draw ${r[6]}/${r[7]}` : 'no exit line'}`);
+    if (!s || s.objects < 1) { p.push(`${key}: no object was updated`); continue; }
+    if (Math.abs(s.updates - s.span) > 2 * s.objects) p.push(`${key}: ${s.updates} updates over ${s.span} object-frames (not once a frame)`);
+    if (!r) { p.push(`${key}: no "[gimmicks] exit of stage-gimmick:${key}" line (exit did not run)`); continue; }
+    if (r[0] < s.objects || r[0] !== r[1] || r[2] < 1 || r[2] !== r[3] || r[4] !== r[5] || r[6] !== r[7]) p.push(`${key}: calls and vanilla() differ (${r.join(' ')})`);
+    if (r[4] !== s.updates || r[8] !== s.objects) p.push(`${key}: the runtime saw ${r[4]} updates of ${r[8]} object(s), the script ${s.updates} of ${s.objects}`);
+  }
+  if (summary.wheel && runtime.wheel && (summary.wheel.draws < 100 || runtime.wheel[6] !== summary.wheel.draws)) p.push(`wheel: ${summary.wheel.draws} draw(s) (runtime ${runtime.wheel[6]})`);
+  if (summary.lamp && summary.lamp.draws !== 0) p.push('lamp: a draw ran (no provider)');
+  if (!stageExit) p.push('no "[stage-slots] exit of stage-gimmick:deck" line');
+  const inits = lines.filter((x) => /^init stage-gimmick:(wheel|lamp) /.test(x));
+  if (inits.some((x) => / -> 0$/.test(x)) || inits.length < 2) p.push(`init lines: ${inits.join('; ') || 'none'} (each object's init answers non-zero)`);
+  const exitAt = out.indexOf('[mod:stage-gimmick] exit stage-gimmick:wheel ');
+  if (exitAt < 0 || exitAt < out.search(BATTLE_OVER)) p.push('the wheel\'s exit did not run after battle.end');
+  const row = scriptRow(res.report, 'stage-gimmick');
+  if (!row || row[5] !== 'running') p.push(`the Scripts row of stage-gimmick is ${row?.[5] ?? 'missing'}`);
+  // Without the mod: brt_a (2) keeps the game's words in both rows, and no gimmick thunk is taken.
+  const plain = await stageGimmickRun('stage-gimmick-none', '2', { fixture: null, frames: 120, afterMs: 300, types: '0x114,0x101',
+    until: /^\[gimmick-probe\] stage 0x2 type 0x101: /m });
+  gameCommon(plain, p);
+  const pw = probe(plain.output, '0x114'), pl = probe(plain.output, '0x101');
+  console.log(`      no mod, brt_a: ${pw?.[0] ?? 'no 0x114 probe line'}; ${pl?.[0] ?? 'no 0x101 probe line'}; ${plain.seconds.toFixed(1)} s`);
+  if (!pw || pw[4] !== '0x800E1D10' || pw[5] !== '0x800E1C94' || pw[6] !== '0x800E13B8' || pw[7] !== '0x00000000') p.push('no mod: the 0x114 row of brt_a does not hold the game\'s 800E1D10 / 800E1C94 / 800E13B8 / 0');
+  if (!pl || pl[4] !== '0x00000000' || pl[5] !== '0x00000000' || pl[6] !== '0x00000000' || pl[7] !== '0x00000000') p.push('no mod: the 0x101 row of brt_a is not all 0');
+  if (/for runtime:stage-gimmicks /.test(plain.output) || /^\[gimmicks\] /m.test(plain.output)) p.push('no mod: a gimmick thunk was taken or registered');
+  return [p, { ...res, seconds: res.seconds + plain.seconds }];
 });
 
 gameTest('guard-fresh-save: the guard build boots, reaches the title and writes the quick-start save without a guard miss', async () => {

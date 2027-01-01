@@ -423,10 +423,10 @@ report's "Stages" section; `stage=<mod>:<name>` in `mods/test_entry.cpp`; tests 
     check-sites 337/337 0.9 s; m1 gate FINISHED 0.9 s; `mods-check` headless 40/40 4.7 s (`stages` new).
   - game `stage-reskin` (38.6 s, headless): `[test-entry] stage stage-reskin:docks = 0x40`, the four row lines, the
     loader requests `0x40 0 stage/x40_0.pac` and `0x40 3 stage/x40_9.pac`, `[mods] oga2.apf:/stage/x40_0.pac from
-    stage-reskin` and the same for `x40_9.pac`, the derived pack 1,233,783 bytes (arb_a_0.pac 1,213,047) with 2 entry
-    operations, 0x41's file refused with its row back at `stage/fsm_a_0.pac`, stage.music track 0x80BF and AX slot 0
-    playing 0x80BF (never arb_a's 0x808F), light 255 255 255 255 (arb_a's), the hook slots arb_a's, `ko:p2@frames=600`
-    and `battle.end`.
+    stage-reskin` and the same for `x40_9.pac`, the derived pack 1,260,215 bytes (FNV-1a 64 C847C87A79CA27FE;
+    arb_a_0.pac 1,213,047) with 2 entry operations, 0x41's file refused with its row back at `stage/fsm_a_0.pac`,
+    stage.music track 0x80BF and AX slot 0 playing 0x80BF (never arb_a's 0x808F), light 255 255 255 255 (arb_a's), the
+    hook slots arb_a's, `ko:p2@frames=600` and `battle.end`.
   - game `stage-reskin-look` (70.3 s, windowed, four runs of 17-18 s; `p2cpu=0`, both fighters idle): magenta pixels in
     the floor box (x 10-90 %, y 55-95 % of the capture) 3 s after the round runs: 326,277, 323,812 and 325,183 of
     416,238 on the three reskin runs (within 0.8 %), 0 on arb_a (0xA). A first try with only `arb_field.gmf` painted
@@ -556,6 +556,88 @@ Goal: a mod registers callbacks for a type the stage pack carries, and its scrip
     `vanilla()` and counts): the count equals frames x objects of that type within one frame; `exit` at the battle
     end; without the mod the type's callbacks are the vanilla words (probe of the type row +0x50..+0x5C).
 - Fast tier, no translate; game cases: `stage-gimmick`, `stage-script`.
+
+As built (`runtime/include/mods/stage_gimmicks.h`, `runtime/src/mods/stage_gimmicks.cpp`, `stage_gimmicks_guest.cpp`;
+a slot 0 listener in `mods/stage_slots.{h,cpp}` (`SetLoadListener`, a few lines in `Plan`, `Dispatch` and
+`ResetForTests`, so the step 4 merge meets them there); wired in `mods/boot.cpp`: `stage_gimmicks::Bind` after
+`stage_slots::Bind`, `ArmProbe` and the report sink before the freeze, `PlanGimmicks` after `PlanStageSlots`,
+`Install` in `FillTableCopies` before `stage_slots::Install`; fixture `runtime/tests/mods/stage-gimmick`; game case
+`stage-gimmick`, and `stage-slots-identity` now also asserts that no gimmick thunk is taken; test
+`opga_stage_gimmicks_tests` (new); `OPGA_TEST_GIMMICK_PROBE` in `docs/test-entry.md`):
+
+- **RQ5 (Ghidra `opga`, read-only).** `SetCallbacks` 801252F4(r3 type, r4 init, r5 exit, r6 update, r7 draw) returns
+  for 0xFFFF (801252F4-801252FC). It searches three arrays of 0xD0-byte rows, each a pointer and a count (r13
+  0x803FFDA0): `0x803F8728` / `0x803F872C`, then `0x803F8720` / `0x803F8724`, then `0x803F8718` / `0x803F871C`. Only the
+  third pointer is tested for null (801253EC). It takes the first row whose +0x08 equals the type (`lwz r0,8(r10)` /
+  `cmplw` at 80125340 / 801253B4 / 80125430), with no variant test, and skips the later lists once one has the type.
+  It writes each non-null argument (`stw` 80125478 / 80125484 / 80125490 / 8012549C). `CloneToList` 8012504C matches
+  the id and the variant (+0x68) and copies row +8..+0xCF to object +0x18, so a variant that is not the first row of
+  its id never gets callbacks from `SetCallbacks`. An object copies its callbacks once, in `Create`: a registration
+  after an object exists does not reach it. Record overrides +0x74 / +0x78 / +0x7C / +0x8C and a category entry
+  (record +0x6C, `GetCategoryEntry` 801248A4) replace them. The callbacks, at object +0x60 / +0x64 / +0x68 / +0x6C:
+  - init(obj, record) in `StageObj::Setup` 800D1330 (bctrl 800D1D04). A null word is skipped. A result of 0 prints
+    "user not initialize", destroys the object and makes Setup return 0.
+  - exit(obj) in `StageObj::Deactivate` 800D0FB4 (bctrl 800D10E4). It runs once per Setup (the set-up bit 0x40000000 of
+    obj +0 is cleared first), from `StageObj::Exit` 800D0CCC and `DeactivateIfRespawnable` 800CEB9C.
+  - update(obj) in `StageObj::Update` 800CF630 (bctrl 800CFF50, or 800D05A0 when obj +0x24 & 0x20000). It is skipped
+    for a destroyed object (obj +0 bit 31) and when obj +0 has 0x20000 or 0x800.
+  - draw(obj) in `StageObj::Draw` 800CF090 (bctrl 800CF308).
+  - None of the four uses a result except init.
+  - Object fields the context reads: +0x00 flags, +0x18 the type id (Setup 800D1E58), +0xE0 / +0xE4 / +0xE8 the
+    position (Setup `stfs` 800D1488 from record +0xA0; valid while obj +0x194 is 0), and +0x350 the state word.
+- **RQ6.** Eleven functions register types, each called from its stage's slot 0 Load. No call anywhere passes a draw:
+  - fsm `800F450C` (init only);
+  - brt `800E3610` (0x114 init 800E1D10 / exit 800E1C94 / update 800E13B8; 0x117 init);
+  - arp `800DE638`, lgt `80109D8C`, drm `800EA5F8`, mrj `8010BE48` (its first three calls pass 0xFFFF and do nothing),
+    sky `80116B14`, mxm `8010E91C`, sfx `801130DC`, sp_dnt `800E6624` (exit only), sp_rac `801E2734`.
+  - **arb_a / arb_b register nothing**: their Load 800B57C4 calls only the lone `blr` 800D72FC. So the fixture's stage
+    is based on brt_a, not arb_a as planned: 0x114 has callbacks of the game to replace, and 0x101 is a pack type
+    without any.
+  - No record of the 34 stage-table `.obj_reg` files has flag 0x80000 (a census of the 64 extracted packs). The objects
+    of a battle come from the stage's own code at load (in the run, one object each of 0x114 and 0x101, set up at stage
+    frame 0, before the round).
+- **Files.** `content/stages/<name>/gimmicks.toml` (the stage `<mod>:<name>`) or `content/gimmicks/*.toml` with
+  `stages = [...]`, `[[gimmick]] name` / `type`. The key is `"<mod>:<name>"`. A callback gets a thunk only when a
+  provider holds the key on that point, so H9's "the callbacks it has" are the providers and the file has no
+  `callbacks` or `script` key; an unknown key is a warning. The report gets warnings from `Check` after the freeze for:
+  - a stage that no registry entry names;
+  - two gimmicks with one type on one stage (the later is dropped there);
+  - a gimmick without a provider;
+  - a provider whose key no gimmick declares.
+  The C++ API of A.13 `stage.gimmick` is `Declare` plus providers on `InitHook()` / `CallHook()`.
+- **Registration.** Every stage with a usable gimmick gets the slot 0 thunk (owner `runtime:stage-gimmicks` in the
+  slot's Plan row when no `stage.load` provider holds the stage). After the game's Load returned, the runtime does
+  what `SetCallbacks` does: it takes the first row by id in the three lists, saves the stage's words and writes the
+  thunks of the provided callbacks. It logs `[gimmicks] <stage> (<id>): <key> type .. row .. (list n): <cb> thunk ..
+  (replaces the stage's 0x..| the type had none)` at each Load. The first registration of each (gimmick, stage,
+  callback) is a report note through `RecordRuntimeLine`; a type without a row is a warning.
+- **Thunks.** One thunk per (gimmick, provided callback), named `gimmick.<cb> <key> (type ..; <owner>)`. `vanilla()`
+  runs the saved word with the game's registers (`guest_call.h`). A null word does nothing (init: 1, as Setup goes on).
+  init returns the provider's integer or vanilla's answer. If StageMan +4 is not the id the gimmick was registered for
+  (a row of lists 2 / 3 keeps its words across loads), the thunk runs only the saved word. Each exit logs
+  `[gimmicks] exit of <key> object ..: init a/b, exit .., update .., draw .. (calls / vanilla), n object(s) updated`.
+  Script fields: `gimmick`, `stage`, `type`, `object`, `flags`, `x`, `y`, `z`, `state`, and `record` (init).
+- **Checks** (2027-01-01, in `programs/Recomp`; no translate needed):
+  - check-tables 466/466, 0 runtime literals open (1 s; the header first named the relocated `item.type_records` address
+    and was reworded); check-sites 337/337 (1 s); m1 gate FINISHED (1 s).
+  - build 21-24 s. ctest: the 44 `opga_` tests pass (5 s; `opga_stage_gimmicks_tests` new). The whole ctest list
+    shows 319/333, and the other 14 are `*_NOT_BUILT` GoogleTest placeholders of targets outside the default build
+    (wpad, io, input, gx cache, ...), which this step does not touch.
+  - `mods-check` headless 40/40 (5 s).
+  - game `stage-gimmick` (54 s, headless, two runs):
+    - slot 0 thunk of `runtime:stage-gimmicks` in record 0x40 (was brt_a's Load 8006636C);
+    - seven registrations in list 1: 0x114 init / exit / update replace 800E1D10 / 800E1C94 / 800E13B8 and its draw is
+      added; 0x101 init / exit / update are added;
+    - the probe at fight frame 60 shows the thunks in both rows;
+    - wheel: 1 object, 1,677 updates over 1,675 object-frames, 1,402 draws, init 1/1 (the game's answer 1), exit 1/1,
+      update 1677/1677 calls / vanilla; lamp: the same counts without draw;
+    - the exits run after `battle.end`, before the stage's Exit;
+    - no mod on `versus:stage=2` (16 s): 0x114 holds 800E1D10 / 800E1C94 / 800E13B8 / 0, 0x101 all 0, and no gimmick
+      thunk is taken.
+  - The updates exceed the object-frames by 2 because the first updates run before the stage's Init, while its
+    Update count is still 0. So "frames x objects within one frame" is checked as within two frames per object.
+  - routes this step touches: `stage-script` 38 s, `stage-slots-identity` 0.4 s (with the new no-gimmick assertion),
+    `stage-base` 77 s, `fresh-save` 12 s (golden `ed95981b...`, two runs agree).
 
 ### Step 6: setup files (`objreg.mjs`) and a new gimmick type (R4d)
 
