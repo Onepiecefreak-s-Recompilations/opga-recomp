@@ -67,6 +67,30 @@ sequence state +0x404 to 1 and the attacker +0x400, and `Battle::UpdateSecretAtt
 StartSecretAttack(0): dataload 0x80392960, flags 0x11, state 0x0 -> 0x1, attacker 0x0`. The fight frames go on counting
 during the scene, so a `ko:` after it needs a later frame (`esoteric:p1@frames=120;ko:p2@frames=1500`).
 
+Phase 9 step 1 (`mods/test_forces.h`, docs/mod-system-phase9.md L12) adds actions that force a status, a hit type, an item
+effect, an item spawn, a pick-up and a release through the game's own calls. Each acts once per round, with the conditions
+above; `test_entry.cpp` hands them to `mods/test_forces.cpp`, whose actions of a tick run before its knock-outs:
+
+| Action | Call |
+|--|--|
+| `status:<id>:p<n>[:<frames>]` | `CharaStatus::Set` 800921F0(cp, id, frames), frames 300 by default |
+| `hit:<hit type>:p<n>` | `CharaDamage::ApplyStatusEffect` 8003B178(fighter, hit type): an attack's word 2 with its stat scaling (`GetDamageStatFactor`(player, 6)) |
+| `item_effect:<slot>:p<n>[:<frames>]` | `SetStatusForDuration` 8009276C(cp, slot, frames); without frames `SetStatusDefaultDuration` 80092824 (900) |
+| `item:<type>[:p<n>[:<dx>]]` | the `SpawnItem` 800BCD80 sequence (`StageObjDesc::Clear` 8010F318, `SetType` 8010F148(desc, type, -1, -1, -1), `SetPosition` 8010EE34, `GetRotationForWrite` 8010ED34 with yaw 0, `StageObj::Create` 800D1F70) at the fighter's body position (Chara +0x200 -> Hit +0x178) plus dx along x; P1 and dx 0 by default (on the fighter: a touch item is touched); the object is kept for the next two actions |
+| `pickup:p<n>` | `CharaAction::PickUpItem` 8002EEA8(fighter, *(obj +0x194) +0x2E8, *(obj +0x194) +0x10) with the last forced object: the object's hit-container entry and its Hit, as `OnEffectCommand` passes them (80029148) |
+| `release:p<n>:<mode>` | `CharaAction::ReleaseHeldItem` 8002E2DC(fighter, mode), modes 0-5 (entities/battle-items "Use") |
+
+The frames, dx and mode go before the `@`: `item_effect:0:p2:120@frames=60`. `<id>`, `<hit type>`, `<slot>` and
+`<type>` take a number or a string id of the registries `status`, `item_effect`, `item` / `hazard` (a hit type by its
+status's string id, the entry's `hit_type`), resolved when the action first acts; before phase 9 step 2 adds those kinds
+a string logs `force: status:<id>:p2: '<id>' is a string id and the registries have no status kind yet (phase 9 step 2);
+skipped` and the action never acts. Each action logs one line, for example `[test-entry] force: status:0:p2 P2 (frames 60,
+fight frame 60, round 0): CharaStatus::Set(cp 0x809E7060, 0x0, 300): statuses 0x0 dur 300 elapsed 0 order 2`, `force:
+item:0x1000:p1:1.5 P1 (...) at (x, y, z): object <obj> type 0x1000 category 0x2 hit <obj +0x194> hit row <obj +0x198>`,
+`force: pickup:p1 P1 (...): PickUpItem(...) object <obj> type 0x1000 = 1; held 0x0 -> <entry>`, `force: release:p1:1 P1
+(...): ReleaseHeldItem(<fighter>, 1) = 1; held <entry> -> <entry>` (the game clears +0x10D4 a frame later, in
+`UpdatePreAction`).
+
 `OPGA_PAD_SCRIPT` presses written `+seconds:BUTTON:duration` count from the anchor (`hle/opga/pad_script.h`); plain times
 still count from the first PADRead. `OPGA_INPUT_SCRIPT` (host keyboard and mouse events, `hle/opga/pad.cpp`) takes `+seconds`
 the same way (phase 5 step 9); the keyboard and mouse reach the game only without `OPGA_PAD_ISOLATE=1`, which the game cases
@@ -117,6 +141,27 @@ N: P1 x y z, P2 x y z` at each of the fight frames (the same anchor): the world 
 (Chara `*(0x803F7E18 + 4i)`, body `*(Chara +0x1F0 +0x10)`, position +0x178 / +0x17C / +0x180). Either switch alone
 subscribes only its own part.
 
+`OPGA_TEST_STATUS_PROBE=<frames>[,...]` (`mods/status_probe.h`, phase 9 step 1) logs `[status-probe] ...` lines from the
+fight anchor: per fighter `fighter: P1 <Chara> cp <cp> hp <taken>/<max>` and a line for each change since the last tick of
+the 19 status slots (`status: P2 set 0 dur 300 order 2 elapsed 1 at 61`, `status: P2 end 0 dur 300 elapsed 300 at
+361`), the order bytes +0x104 (`order: P2 0:2 at 61`), the 10 item-effect slots (`effect: P1 slot 2 on 899 at 61`,
+`effect: P1 slot 2 off at 960`), the mirror words +0x228 / +0x22C / +0x230 (`mirror: P2 +0x22C 0x20000000 -> 0x22000000
+at 61`) and HP taken (`hp: P2 taken 0 -> 13 at 80`), a `snapshot at <n>: ...` line per fighter at each listed frame, and
+`reset: P<n> create|reset cp <cp>` for each `fighter.param_reset` (`CharaParam::Create` 800936B4 / `Reset` 8009333C). The
+probe reads at the start of each battle tick, before that tick's forces (`mods::Boot` arms it before the test entry): a
+force at fight frame N shows at N + 1, and the game has already run one frame of it (elapsed 1, an item effect's 900
+frames read as 899). `status_probe::AddExtra` lets phase 9 steps 4 and 5 add their side slots to the same lines.
+
+`OPGA_TEST_ITEM_PROBE=<frames>[,...]` (`mods/item_probe.h`) logs `[item-probe] ...` lines: at the anchor the type table
+(r13-0x7678, count r13-0x7674), the region words of the bounds 80126040 / 80124800 and the end site 801260A0, and the
+relocated copies `item.type_records` / `item.hit_types`; each tick the held object of each fighter (`held: P1 object
+<obj> type 0x1000 (entry <e>) at 521`: fighter +0x10D4 is the object's hit-container entry, the object its +0x60) and the
+coins (+0x64B8); and the events of two runtime-tier wraps: `StageObj::Create` 800D1F70 (`create: type 0x1000 category 0x2
+at (x, y, z) object <obj> hit row <obj +0x198> (row 0 of item.hit_types) desc type 0x1000 at 500`) and
+`CharaDamage::ApplyItemEffect` 8003BD20 (`touch: P1 type 0x1013 object <obj> via OnHitReceived at 301`; the caller from
+the return address: OnHitReceived 8003C4D4, OnAttackContact 8003E14C, TryAbsorbObject 8003D9C0). Steps 12 and 15 put the
+item points on the same two sites.
+
 ## What mods-check uses
 
 | Case | Entry | Before (pad route) | After |
@@ -142,6 +187,7 @@ subscribes only its own part.
 | chara-look | `versus:p1=chara-files:red,p2=1,p2cpu=0,stage=0xA` (three runs) and `versus:p1=0,...`, a capture 2 s after the round runs, windowed | (new in phase 6 step 2) | about 15 s a run |
 | chart-own | `versus:p1=chart-own:own,p2=1,p2cpu=0,stage=0xA` (three runs), then `p1=0`, `p1=chart-own:pack`, `p1=1`, with `DIRECT_CHART_PAD`, a capture 4.5 s after the pause opens, windowed | (new in phase 6 step 8) | about 20 s a run |
 | chart-base | `versus:p1=chart-own:plain,p2=1,p2cpu=0,stage=0xA` with `DIRECT_CHART_PAD` until the chart's first name lookup, headless | (new in phase 6 step 8) | about 21 s |
+| force-status, force-effect, force-item | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (no mod) with `status:0:p2@frames=60;hit:2:p1@frames=60`, `item_effect:2:p1@frames=60;item_effect:0:p2:120@frames=60` and the meat / sword / barrel spawns with `pickup:p1` and `release:p1:1`, `OPGA_TEST_STATUS_PROBE` (and `OPGA_TEST_ITEM_PROBE`), headless | (new in phase 9 step 1) | about 38-45 s a run |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, captures 1, 1.5 and 2 s after the round runs (before arb_a's tornado, which spawns 3-9 s into the round; P186), windowed | (new in phase 5) | about 17 s a run |
 | stage-random, stage-various, stage-training, stage-pool-identity | `versus:stage_mode=2` / `versus:stage_mode=3,wins=2` (fixture `stage-random`), `training` (fixture `stage-training`) and both without a mod, `ko:p2@frames=300` (Training: until the KO line), `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5 step 10) | 33 s, 46 s, 19 s, 50 s |

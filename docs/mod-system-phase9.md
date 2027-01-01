@@ -419,6 +419,42 @@ running Versus or Training round, and read what happened from probe lines.
 - Fast tier with translate (two new wraps); game cases `force-status`, `force-effect`, `force-item`, `battle`,
   `fresh-save`.
 
+As built (2027-01-01, branch `mod-p9-s1`):
+
+- The six actions live in `mods/test_forces.{h,cpp}` (not in `test_entry.cpp`): `test_entry.cpp` hands each action it
+  does not know to `test_forces::Parse` and runs `test_forces::Tick` from its `battle.tick` handler before the knock-outs
+  (three small hunks), so step 9's `support:` and the phase 6 work in `test_entry.cpp` stay apart. The frames, dx and
+  mode go before the `@` (`item_effect:0:p2:120@frames=60`); the plan's `item_effect:0:p2@frames=60:120` was a typo (the
+  condition's number is read with `strtoll`, so `:120` there is dropped). The player token `p1` / `p2` splits a string id
+  with colons from the rest. Without the step 2 kinds a string id logs `... is a string id and the registries have no
+  status kind yet (phase 9 step 2); skipped` and never acts; a hit type by string id reads the status entry's
+  `hit_type` field (step 2 names it so or changes `Resolve`).
+- RQ1a: `PickUpItem` 8002EEA8 is `(fighter, entry, hit)`. `OnAttackContact` passes the contact's target hit-container
+  entry (+0x14) and its Hit (+0x18) at 8003E17C; `OnEffectCommand` (80029148) passes `StageObj::GetStatusArea2E8` 800CD014
+  (obj +0x194 -> +0x2E8) and `GetHitObject` 800CD030 (obj +0x194 -> +0x10); the force uses the latter form. Fighter
+  +0x10D4 is that **entry**, not the object (the object is entry +0x60); obj +0x194 is the hit block, +0x198 the
+  `FindInfo` row. `ReleaseHeldItem` returns 0 without a grab link of kind 3 and does not clear +0x10D4 (seen: `held
+  <entry> -> <entry>`, the item probe shows `none` one frame later).
+- RQ7 (seen in a run): a touch item spawned on an idle fighter applies through `OnHitReceived` (`touch: P1 type 0x1013 ...
+  via OnHitReceived at 301`, the same for the sword): the item's hit touching the fighter; `OnAttackContact` needs the
+  fighter's own attack.
+- The probes are armed in `mods::Boot` before the test entry, so their `battle.tick` reads come before the forces of the
+  same tick: a force at fight frame N shows `at N + 1`, after one game frame of it (`set ... elapsed 1`, an item effect's
+  900 frames read as 899, its end at 60 + 900 = 960). `fighter.param_reset` (`mods/points/fighter_param.{h,cpp}`, in
+  `points::BindAll`, test sites 80 / 81 of `mod_points_harness.h`, unit check `FighterParam` in `opga_mod_points_tests`)
+  has the status probe as its only subscriber in this step (`reset: P1 create|reset cp ...`). The item probe's two wraps
+  are runtime-tier handlers (`HookHub::AttachRuntime`, `runtime:item-probe`) attached only with the switch.
+- Seen in the runs (no mod, `versus:p1=0,p2=0,p2cpu=0,stage=0xA`): `status:0:p2@frames=60` burns P2 from 61 to 361 (end
+  elapsed 300), 15 ticks of 13 HP (max 2600) at 80, 100, ..., 360, mirror +0x22C 0x2000000 on at 61 and off at 361;
+  `hit:2:p1` gives status 1 for 600 frames (61-661); the first status set on a fresh CHARAPARAM gets order byte 2, not 1;
+  `item_effect:2:p1` 900 frames (61-960, +0x230 bit 4 with it), `item_effect:0:p2:120` 61-180 (bit 1); the meat 0x1013 heals
+  195 -> 65 (5 % of 2600), the sword sets slot 0 for 900 frames, the barrel 0x1000 (category 2) has hit row 0 of the
+  relocated `item.hit_types` copy, is held from 521 and dropped at 561. Both fighters' +0x22C carry 0x20000000 from fight
+  frame 1.
+- Checks: translate (four new wraps), check-tables (0 bad), check-sites (381 ok), build, `ctest -R '^opga_'` (51 passed),
+  headless mods-check (47/47), the m1 gate; game cases `force-status` (39 s), `force-effect` (45 s), `force-item` (41
+  s), `battle` (70 s), `fresh-save` (11 s). `force-status` also forces `status:nomod:none:p2` and asserts the skip line.
+
 ### Step 2: the four registries and their content files
 
 Goal: mods can add, edit and hide statuses, item effects, items and hazards; the registries exist with checked

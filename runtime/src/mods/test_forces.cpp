@@ -1,0 +1,349 @@
+// The phase 9 actions of OPGA_TEST_FORCE (mods/test_forces.h; docs/test-entry.md, docs/mod-system-phase9.md step 1). Tests
+// only: mods/test_entry.cpp hands them over; without them nothing here runs.
+//
+// Game facts (Ghidra opga, read-only, 2027-01-01; vault entities/status-effects, entities/battle-items):
+// - CharaStatus::Set 800921F0(cp, id, s16 frames): ids 0-0x13, others return (800921F8, 80092200); active +0x6C + 8 id,
+//   duration +0x6E (halfword), the order byte +0x104 + id.
+// - CharaDamage::ApplyStatusEffect 8003B178(fighter, hit type): reads fighter +0x234 (bit 0x20000000: burning first),
+//   +0x1E8 and +8; the frames are scaled by CharaParam::GetDamageStatFactor 80094750(*(fighter +8), 6) (8003B35C).
+// - CharaParam::SetStatusForDuration 8009276C(cp, slot, s16 frames) / SetStatusDefaultDuration 80092824(cp, slot) (900):
+//   slots 0-3 and 9 clear 0-3 and 9 first, 4-8 are set without a timer, others return.
+// - StageItemDrop::SpawnItem 800BCD80: desc (0x588 bytes) on its stack at r1+8; Clear 8010F318(desc) (800BCEA4), SetType
+//   8010F148(desc, type, -1, -1, -1) (800BCEBC), SetPosition 8010EE34(desc, &pos) (800BCEC8: desc +0xA0, +4 |= 2,
+//   +0xC |= 0x40), GetRotationForWrite 8010ED34(desc) (800BCED0: returns desc +0xAC; the yaw is stored at +4, 800BCED4),
+//   StageObj::Create 800D1F70(desc) (800BCEDC; returns the object, or 0). Nothing else of the desc is written.
+// - Fighter body: *(Chara +0x200) is the body Hit (Chara +0x280, set by 80058A68 from SetupFighter), its position
+//   Hit +0x178 / +0x17C / +0x180 (Hit::GetPosition 8006C6C8).
+// - CharaAction::PickUpItem 8002EEA8(fighter, entry, hit) -> 1 / 0: returns 0 for a null argument, a held object (fighter
+//   +0x10D4 != 0) or a refused grab (HitContMan::GrabTarget 80052E3C); on success fighter +0x10D4 = entry (8002EF14),
+//   +0x2C |= 0x100 | 0x800000. OnEffectCommand (bl at 80029148) passes StageObj::GetStatusArea2E8 800CD014 (obj +0x194
+//   -> +0x2E8) and StageObj::GetHitObject 800CD030 (obj +0x194 -> +0x10).
+// - CharaAction::ReleaseHeldItem 8002E2DC(fighter, mode) -> 0 without a grab link of kind 3 (HasGrabLink 80053144,
+//   8002E308), 1 with +0x10D4 = 0 (nothing done); it does not clear +0x10D4 (UpdatePreAction 8003582C does).
+#include "mods/test_forces.h"
+
+#include "hle/opga/guest_call.h"
+#include "memory.h"
+#include "mods/registry.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace mods::test_forces {
+
+namespace {
+
+constexpr uint32_t kFighters = 0x803F7E18;
+constexpr uint32_t kStatusSet = 0x800921F0, kApplyStatusEffect = 0x8003B178;
+constexpr uint32_t kSetStatusForDuration = 0x8009276C, kSetStatusDefaultDuration = 0x80092824;
+constexpr uint32_t kDescClear = 0x8010F318, kDescSetType = 0x8010F148, kDescSetPosition = 0x8010EE34;
+constexpr uint32_t kDescRotation = 0x8010ED34, kObjCreate = 0x800D1F70;
+constexpr uint32_t kPickUpItem = 0x8002EEA8, kReleaseHeldItem = 0x8002E2DC;
+constexpr uint32_t kDescSize = 0x588;
+constexpr uint32_t kHeld = 0x10D4;
+
+enum class Kind { Status, Hit, ItemEffect, Item, Pickup, Release };
+
+struct Action {
+    Kind kind = Kind::Status;
+    std::string text;         // the action as written
+    std::string id;           // <id>, <hit type>, <slot>, <type> as written (number or string id)
+    int player = 0;
+    bool hasNumber = false;   // frames (status, item_effect), dx (item), mode (release) given
+    double number = 0;
+    std::string condition;
+    int64_t value = 0;
+    int32_t doneRound = -1;
+    bool dead = false;        // a string id that does not resolve: never acts
+    std::optional<uint32_t> resolved;
+};
+
+std::vector<Action> g_actions;
+uint32_t g_lastObject = 0, g_lastType = 0;
+
+void Line(const std::string& text) {
+    std::fprintf(stderr, "[test-entry] %s\n", text.c_str());
+    std::fflush(stderr);
+}
+
+std::string Hex(uint32_t v) {
+    char b[16];
+    std::snprintf(b, sizeof(b), "0x%X", v);
+    return b;
+}
+
+std::string FloatText(float f) {
+    char b[32];
+    std::snprintf(b, sizeof(b), "%.3f", f);
+    return b;
+}
+
+float ReadFloat(uint32_t at) {
+    const uint32_t bits = Memory::Read32(at);
+    float f;
+    std::memcpy(&f, &bits, 4);
+    return f;
+}
+
+void WriteFloat(uint32_t at, float f) {
+    uint32_t bits;
+    std::memcpy(&bits, &f, 4);
+    Memory::Write32(at, bits);
+}
+
+std::vector<std::string> Split(const std::string& text) {
+    std::vector<std::string> parts;
+    size_t pos = 0;
+    while (true) {
+        const size_t colon = text.find(':', pos);
+        parts.push_back(text.substr(pos, colon == std::string::npos ? std::string::npos : colon - pos));
+        if (colon == std::string::npos) break;
+        pos = colon + 1;
+    }
+    return parts;
+}
+
+bool IsPlayer(const std::string& token) { return token == "p1" || token == "p2"; }
+
+std::optional<uint32_t> Number(const std::string& text) {
+    if (text.empty()) return std::nullopt;
+    char* stop = nullptr;
+    const unsigned long v = std::strtoul(text.c_str(), &stop, 0);
+    if (stop == nullptr || *stop != '\0') return std::nullopt;
+    return static_cast<uint32_t>(v);
+}
+
+// <id> in the kinds' live registries (a number stays as it is). Hit types: the status entry's hit_type field.
+std::optional<uint32_t> Resolve(const Action& a) {
+    if (const auto n = Number(a.id)) return n;
+    std::vector<const char*> kinds;
+    switch (a.kind) {
+    case Kind::Status: case Kind::Hit: kinds = {"status"}; break;
+    case Kind::ItemEffect: kinds = {"item_effect"}; break;
+    case Kind::Item: kinds = {"item", "hazard"}; break;
+    default: return std::nullopt;
+    }
+    bool anyKind = false;
+    for (const char* name : kinds) {
+        const auto kind = registry::KindFromName(name);
+        if (!kind) continue;
+        anyKind = true;
+        const registry::Entry* entry = registry::Live().Of(*kind).Find(a.id);
+        if (entry == nullptr) continue;
+        if (a.kind != Kind::Hit) {
+            Line("force: " + a.text + ": " + a.id + " = " + Hex(entry->id));
+            return entry->id;
+        }
+        if (entry->flags.count("hit_type") == 0) {
+            Line("force: " + a.text + ": status " + a.id + " has no hit type; skipped");
+            return std::nullopt;
+        }
+        Line("force: " + a.text + ": " + a.id + " hit type " + Hex(entry->Flag("hit_type")));
+        return entry->Flag("hit_type");
+    }
+    if (!anyKind) {
+        Line("force: " + a.text + ": '" + a.id + "' is a string id and the registries have no " + kinds[0] +
+             " kind yet (phase 9 step 2); skipped");
+    } else {
+        Line("force: " + a.text + ": '" + a.id + "' is no entry of the " + kinds[0] + " registry; skipped");
+    }
+    return std::nullopt;
+}
+
+std::string StatusSlots(uint32_t cp) {
+    std::string text;
+    for (uint32_t i = 0; i < 0x13; ++i) {
+        const uint32_t at = cp + 0x6C + 8 * i;
+        if (Memory::Read16(at) == 0) continue;
+        text += (text.empty() ? "" : ", ") + Hex(i) + " dur " + std::to_string(static_cast<int16_t>(Memory::Read16(at + 2))) +
+                " elapsed " + std::to_string(static_cast<int16_t>(Memory::Read16(at + 4))) + " order " +
+                std::to_string(Memory::Read8(cp + 0x104 + i));
+    }
+    return text.empty() ? "none" : text;
+}
+
+std::string EffectSlots(uint32_t cp) {
+    std::string text;
+    for (uint32_t i = 0; i < 10; ++i) {
+        const uint32_t at = cp + 0x1C + 8 * i;
+        if (Memory::Read32(at) == 0) continue;
+        text += (text.empty() ? "" : ", ") + std::to_string(i) + " left " + std::to_string(static_cast<int16_t>(Memory::Read16(at + 4)));
+    }
+    return text.empty() ? "none" : text;
+}
+
+// A call context with room for the spawn's desc and position between its r1 and the caller's r1: the callees build
+// their frames below it (OpgaGuest::Call leaves kCallGap more).
+constexpr uint32_t kScratch = 0x1000, kDescAt = 0x100, kPosAt = 0x800;
+
+void SpawnItem(const CpuContext& cpu, const Action& a, uint32_t type, uint32_t fighter, const std::string& head) {
+    CpuContext c = cpu;
+    c.gpr[1] = (cpu.gpr[1] - kScratch) & ~0xFu;
+    Memory::Write32(c.gpr[1], cpu.gpr[1]);  // back chain
+    const uint32_t desc = c.gpr[1] + kDescAt, pos = c.gpr[1] + kPosAt;
+    const uint32_t body = Memory::Read32(fighter + 0x200);
+    if (body == 0 || !Memory::Contains(body + 0x178, 12)) {
+        Line(head + ": the fighter has no body hit; skipped");
+        return;
+    }
+    const float dx = a.hasNumber ? static_cast<float>(a.number) : 0.0f;
+    const float x = ReadFloat(body + 0x178) + dx, y = ReadFloat(body + 0x17C), z = ReadFloat(body + 0x180);
+    OpgaGuest::Call(c, kDescClear, {desc});
+    OpgaGuest::Call(c, kDescSetType, {desc, type, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu});
+    WriteFloat(pos, x);
+    WriteFloat(pos + 4, y);
+    WriteFloat(pos + 8, z);
+    OpgaGuest::Call(c, kDescSetPosition, {desc, pos});
+    const uint32_t rotation = OpgaGuest::Call(c, kDescRotation, {desc});
+    if (rotation != 0) WriteFloat(rotation + 4, 0.0f);
+    const uint32_t obj = OpgaGuest::Call(c, kObjCreate, {desc});
+    std::string what = head + " at (" + FloatText(x) + ", " + FloatText(y) + ", " + FloatText(z) + "): ";
+    if (obj == 0 || !Memory::Contains(obj + 0x198, 4)) {
+        Line(what + "StageObj::Create returned " + Hex(obj));
+        return;
+    }
+    g_lastObject = obj;
+    g_lastType = Memory::Read32(obj + 0x18);
+    Line(what + "object " + Hex(obj) + " type " + Hex(g_lastType) + " category " + Hex(Memory::Read32(obj + 0x1C)) +
+         " hit " + Hex(Memory::Read32(obj + 0x194)) + " hit row " + Hex(Memory::Read32(obj + 0x198)));
+}
+
+void Act(const CpuContext& cpu, Action& a, uint32_t fighter, uint32_t cp, const std::string& head) {
+    switch (a.kind) {
+    case Kind::Status: {
+        const uint32_t frames = a.hasNumber ? static_cast<uint32_t>(static_cast<int32_t>(a.number)) : 300u;
+        OpgaGuest::Call(cpu, kStatusSet, {cp, *a.resolved, frames & 0xFFFFu});
+        Line(head + ": CharaStatus::Set(cp " + Hex(cp) + ", " + Hex(*a.resolved) + ", " + std::to_string(static_cast<int16_t>(frames)) +
+             "): statuses " + StatusSlots(cp));
+        break;
+    }
+    case Kind::Hit: {
+        const std::string before = StatusSlots(cp);
+        OpgaGuest::Call(cpu, kApplyStatusEffect, {fighter, *a.resolved});
+        Line(head + ": ApplyStatusEffect(" + Hex(fighter) + ", " + Hex(*a.resolved) + "): statuses " + before + " -> " +
+             StatusSlots(cp));
+        break;
+    }
+    case Kind::ItemEffect: {
+        if (a.hasNumber) {
+            const uint32_t frames = static_cast<uint32_t>(static_cast<int32_t>(a.number)) & 0xFFFFu;
+            OpgaGuest::Call(cpu, kSetStatusForDuration, {cp, *a.resolved, frames});
+            Line(head + ": SetStatusForDuration(cp " + Hex(cp) + ", " + Hex(*a.resolved) + ", " + std::to_string(frames) +
+                 "): effects " + EffectSlots(cp));
+        } else {
+            OpgaGuest::Call(cpu, kSetStatusDefaultDuration, {cp, *a.resolved});
+            Line(head + ": SetStatusDefaultDuration(cp " + Hex(cp) + ", " + Hex(*a.resolved) + "): effects " + EffectSlots(cp));
+        }
+        break;
+    }
+    case Kind::Item: SpawnItem(cpu, a, *a.resolved, fighter, head); break;
+    case Kind::Pickup: {
+        const uint32_t obj = g_lastObject;
+        if (obj == 0 || !Memory::Contains(obj + 0x198, 4) || Memory::Read32(obj + 0x18) != g_lastType) {
+            Line(head + ": no forced object (last " + Hex(obj) + " type " + Hex(g_lastType) + "); skipped");
+            break;
+        }
+        const uint32_t hit = Memory::Read32(obj + 0x194);
+        if (hit == 0 || !Memory::Contains(hit + 0x2E8, 4)) {
+            Line(head + ": object " + Hex(obj) + " has no hit block; skipped");
+            break;
+        }
+        const uint32_t held = Memory::Read32(fighter + kHeld);
+        const uint32_t r = OpgaGuest::Call(cpu, kPickUpItem, {fighter, hit + 0x2E8, hit + 0x10});
+        Line(head + ": PickUpItem(" + Hex(fighter) + ", " + Hex(hit + 0x2E8) + ", " + Hex(hit + 0x10) + ") object " + Hex(obj) +
+             " type " + Hex(g_lastType) + " = " + std::to_string(r) + "; held " + Hex(held) + " -> " +
+             Hex(Memory::Read32(fighter + kHeld)));
+        break;
+    }
+    case Kind::Release: {
+        const uint32_t mode = static_cast<uint32_t>(static_cast<int32_t>(a.number));
+        const uint32_t held = Memory::Read32(fighter + kHeld);
+        const uint32_t r = OpgaGuest::Call(cpu, kReleaseHeldItem, {fighter, mode});
+        Line(head + ": ReleaseHeldItem(" + Hex(fighter) + ", " + std::to_string(mode) + ") = " + std::to_string(r) + "; held " +
+             Hex(held) + " -> " + Hex(Memory::Read32(fighter + kHeld)));
+        break;
+    }
+    }
+}
+
+}  // namespace
+
+bool Parse(const std::string& action, const std::string& condition, int64_t value) {
+    const std::vector<std::string> t = Split(action);
+    Action a;
+    const std::string& name = t[0];
+    if (name == "status") a.kind = Kind::Status;
+    else if (name == "hit") a.kind = Kind::Hit;
+    else if (name == "item_effect") a.kind = Kind::ItemEffect;
+    else if (name == "item") a.kind = Kind::Item;
+    else if (name == "pickup") a.kind = Kind::Pickup;
+    else if (name == "release") a.kind = Kind::Release;
+    else return false;
+    a.text = action;
+    a.condition = condition;
+    a.value = value;
+    auto refuse = [&](const std::string& why) {
+        Line("force: " + action + ": " + why + " (ignored)");
+        return true;
+    };
+    if (condition != "frames" && condition != "p1hits" && condition != "p2hits") {
+        return refuse("unknown condition '" + condition + "'");
+    }
+    // The player token splits the id (which may hold ':' as a string id does) from the rest.
+    size_t p = 1;
+    while (p < t.size() && !IsPlayer(t[p])) ++p;
+    std::string rest;
+    if (a.kind == Kind::Pickup || a.kind == Kind::Release) {
+        if (p != 1 || p >= t.size()) return refuse("expected " + name + ":p<n>" + (a.kind == Kind::Release ? ":<mode>" : ""));
+    } else {
+        for (size_t i = 1; i < p; ++i) a.id += (i > 1 ? ":" : "") + t[i];
+        if (a.id.empty()) return refuse("no id");
+        if (p >= t.size() && a.kind != Kind::Item) return refuse("no player (p1 / p2)");
+    }
+    if (p < t.size()) {
+        a.player = t[p] == "p2" ? 1 : 0;
+        for (size_t i = p + 1; i < t.size(); ++i) rest += (i > p + 1 ? ":" : "") + t[i];
+    }
+    if (!rest.empty()) {
+        if (a.kind == Kind::Hit || a.kind == Kind::Pickup) return refuse("unexpected '" + rest + "'");
+        char* stop = nullptr;
+        a.number = a.kind == Kind::Item ? std::strtod(rest.c_str(), &stop) : static_cast<double>(std::strtol(rest.c_str(), &stop, 0));
+        if (stop == nullptr || *stop != '\0') return refuse("'" + rest + "' is no number");
+        a.hasNumber = true;
+    }
+    if (a.kind == Kind::Release && (!a.hasNumber || a.number < 0 || a.number > 5)) return refuse("release needs a mode 0-5");
+    g_actions.push_back(a);
+    return true;
+}
+
+bool Any() { return !g_actions.empty(); }
+
+void Tick(const CpuContext& cpu, const Clock& clock) {
+    for (Action& a : g_actions) {
+        if (a.dead || a.doneRound == clock.round) continue;
+        const int64_t now = a.condition == "frames" ? clock.fightFrames : clock.hits[a.condition == "p1hits" ? 0 : 1];
+        if (now < a.value) continue;
+        const uint32_t fighter = Memory::Read32(kFighters + 4u * static_cast<uint32_t>(a.player));
+        if (!fighter || (Memory::Read32(fighter + 0x38) & 5u) != 5u) continue;
+        const uint32_t cp = Memory::Read32(fighter + 0x1E8);
+        if (!cp || !Memory::Contains(cp, 0x138)) continue;
+        if (a.kind != Kind::Pickup && a.kind != Kind::Release && !a.resolved) {
+            a.resolved = Resolve(a);
+            if (!a.resolved) {
+                a.dead = true;
+                continue;
+            }
+        }
+        a.doneRound = clock.round;
+        const std::string head = "force: " + a.text + " P" + std::to_string(a.player + 1) + " (" + a.condition + " " +
+                                 std::to_string(now) + ", fight frame " + std::to_string(clock.fightFrames) + ", round " +
+                                 std::to_string(clock.round) + ")";
+        Act(cpu, a, fighter, cp, head);
+    }
+}
+
+}  // namespace mods::test_forces

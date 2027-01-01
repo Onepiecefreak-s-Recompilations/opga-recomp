@@ -48,6 +48,8 @@
 #include "mods/points/costume.h"  // phase 6 step 3
 #include "mods/stage_slots.h"
 #include "mods/test_entry.h"
+#include "mods/status_probe.h"      // phase 9 step 1
+#include "mods/item_probe.h"        // phase 9 step 1
 #include "mods/thunks.h"
 #include "mods/status_content.h"  // phase 9 step 2
 #include "mods/item_content.h"    // phase 9 step 2
@@ -735,6 +737,10 @@ void Boot(const BootOptions& options) {
     content::SubscribeHiddenEntries(result.hiddenEntries);
     content::SubscribeMenuProbe();
     points::battle::SubscribeBattleProbe();
+    // Phase 9 step 1: the status and item probes before the test entry, so their battle.tick reads come before the
+    // forces of the same tick (docs/test-entry.md).
+    status_probe::Arm();  // OPGA_TEST_STATUS_PROBE (tests only, mods/status_probe.h)
+    item_probe::Arm();    // OPGA_TEST_ITEM_PROBE (tests only, mods/item_probe.h)
     test_entry::Arm();  // OPGA_TEST_ENTER / OPGA_TEST_FORCE (tests only, mods/test_entry.h)
     stage_probe::Arm();  // OPGA_TEST_STAGE_PROBE (tests only, mods/stage_probe.h)
     chara_probe::Arm();  // OPGA_TEST_CHARA_PROBE (tests only, mods/chara_probe.h; phase 6 step 1)

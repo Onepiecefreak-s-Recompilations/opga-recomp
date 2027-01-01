@@ -1,0 +1,36 @@
+#pragma once
+
+// Item probe (tests only; docs/test-entry.md, docs/mod-system-phase9.md step 1):
+//
+//   OPGA_TEST_ITEM_PROBE=<frames>[,<frames>...]
+//     At the fight anchor (the first battle.tick with the round running, as OPGA_TEST_ENTER=versus):
+//       "type table <addr> count <n> (stage <n - 0x75 words>)"  the heap type table r13-0x7678 / count r13-0x7674
+//                                                              that StageObjType::LoadStageTable 80126014 built;
+//       "words: 80126040 <w> 80124800 <w> 801260A0 <w>"       the region words of the bound rows (LoadStageTable's
+//                                                              addi count, GetTypeCount) and of the end site (the
+//                                                              hit-type rows), vanilla 0x75, 0xE1, 0xE1;
+//       "copy: <name> <addr> rows <n> capacity <n>"           the relocated item.type_records / item.hit_types.
+//     At each tick, per fighter (Chara *(0x803F7E18 + 4i)):
+//       "held: P1 object <obj> type <t> (entry <e>) at <n>" / "held: P1 none at <n>"  fighter +0x10D4 is the held
+//                                                              object's hit-container entry (PickUpItem 8002EEA8 stores
+//                                                              it at 8002EF14); the object is entry +0x60;
+//       "coins: P1 <old> -> <new> at <n>"                       fighter +0x64B8 (s32).
+//     Events of two runtime-tier wraps ("runtime:item-probe"):
+//       StageObj::Create 800D1F70(desc): "create: type <obj +0x18> category <obj +0x1C> at (x, y, z) object <obj> hit
+//         row <obj +0x198>[ (row <k> of item.hit_types)] desc type <desc +0> at <n|setup>", position desc +0xA0;
+//         "create: desc type <t> failed at <n>" when Create returned 0;
+//       CharaDamage::ApplyItemEffect 8003BD20(fighter, object, type): "touch: P<n> type <t> object <obj> via <caller> at
+//         <n>", the caller from the return address: OnHitReceived (8003C4D4), OnAttackContact (8003E14C),
+//         TryAbsorbObject (8003D9C0), else the address.
+//     At each listed fight frame: "snapshot at <n>: P1 held <obj|none> coins <c>; P2 ...".
+//     A fight frame N is the number of battle.ticks with the round running so far; the create and touch lines of the
+//     game's update after tick N say "at N".
+//
+// Each line starts with "[item-probe] ". Without the switch nothing subscribes and the two sites stay unattached.
+
+namespace mods::item_probe {
+
+// Reads the switch and subscribes (before the Hook Hub freezes, mods::Boot). Does nothing without it.
+void Arm();
+
+}  // namespace mods::item_probe

@@ -129,9 +129,12 @@ extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
     X(76, 0x80098B44u, "game.CharaParam::PickWinVoiceAdvSpecial", game_CharaParam__PickWinVoiceAdvSpecial) \
     X(77, 0x80098CE0u, "game.CharaParam::PickWinVoiceAdv", game_CharaParam__PickWinVoiceAdv) \
     X(78, 0x80098F8Cu, "game.CharaParam::PickIntroVoice", game_CharaParam__PickIntroVoice) \
-    X(79, 0x80099468u, "game.CharaParam::PickWinVoice", game_CharaParam__PickWinVoice)
+    X(79, 0x80099468u, "game.CharaParam::PickWinVoice", game_CharaParam__PickWinVoice) \
+    /* phase 9 step 1: fighter.param_reset */ \
+    X(80, 0x800936B4u, "game.CharaParam::Create", game_CharaParam__Create) \
+    X(81, 0x8009333Cu, "game.CharaParam::Reset", game_CharaParam__Reset)
 
-constexpr size_t kSiteCount = 80;
+constexpr size_t kSiteCount = 82;
 
 namespace mods::detail {
 SiteEntry opga_site_slots[kSiteCount] = {};

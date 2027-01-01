@@ -126,6 +126,20 @@ thread    = "game"
 users     = ["runtime:costumes"]
 vault     = "references/character-ids"
 
+# Phase 9 step 1 (docs/mod-system-phase9.md): the item probe's runtime-tier observers (mods/item_probe.h); steps 12 and 15
+# put the item.touch / spawning points on these sites later.
+[[site]]
+address   = 0x8003BD20
+name      = "game.CharaDamage::ApplyItemEffect"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_probe.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-probe"]
+vault     = "entities/battle-items"
+
 [[site]]
 address   = 0x8003EA30
 name      = "game.CharaDamage::DamageMain"
@@ -209,6 +223,32 @@ effects   = "full"
 thread    = "game"
 users     = ["runtime:scripts"]
 vault     = "entities/battle-flow-and-hud"
+
+# Phase 9 step 1: the internal event fighter.param_reset (mods/points/fighter_param.h), the lifetime of the side blocks
+# of steps 4 and 5.
+[[site]]
+address   = 0x8009333C
+name      = "game.CharaParam::Reset"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/fighter_param.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status-probe"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x800936B4
+name      = "game.CharaParam::Create"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/fighter_param.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status-probe"]
+vault     = "entities/status-effects"
 
 [[site]]
 address   = 0x80095AE0
@@ -1042,6 +1082,19 @@ effects   = "full"
 thread    = "game"
 users     = ["runtime:scripts"]
 vault     = "entities/battle-flow-and-hud"
+
+# Phase 9 step 1: the item probe's create line (mods/item_probe.h).
+[[site]]
+address   = 0x800D1F70
+name      = "game.StageObj::Create"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_probe.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-probe"]
+vault     = "entities/battle-items"
 
 [[site]]
 address   = 0x800F8280
