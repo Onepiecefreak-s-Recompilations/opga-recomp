@@ -11,8 +11,9 @@
 //   4 letter (80040140); the request holds the path at +0xC (0x40 bytes), as the stage loader's does.
 // - Chara::UpdateLoad asks letter 2 (c), 0 (a), then 1 (b) or 3 (d) for fighter +0x94.
 // - GetCharaSoundIdOffset 800AD41C(id, variant) = u16 0x80302568[6 id + 2 variant] (tables: vanilla,
-//   the game reads the copy); GetCharaTableEntry 800AD438(id, variant) = 0x80302448[0xC id + 4 variant], variant 0
-//   when that word is -1 (the voice bank word; tables: vanilla).
+//   the game reads the copy).
+// - GetCharaTableEntry 800AD438(id, variant) = 0x80302448[0xC id + 4 variant] (tables: vanilla), variant 0
+//   when that word is -1 (the voice bank word).
 #include "mods/chara_probe.h"
 
 #include "hle/opga/guest_call.h"
