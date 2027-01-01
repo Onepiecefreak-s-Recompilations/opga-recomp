@@ -1,8 +1,13 @@
 # Mod system phase 5: stages
 
-Status: plan (2027-01-01). Started after phase 4 completed (design `docs/mod-system-design.md` 17.8). The decisions
-below are taken (the user asked that the phases run back to back); see "Decisions taken". Each step gets an "As built"
-note when it is committed.
+Status: complete (2027-01-01); as built in design `docs/mod-system-design.md` 17.9. Started after phase 4 completed
+(design 17.8). Commits: plan `4da1284`; the phase-tier rule `2a12d07` and the 17.8 count fix `3b82a0b`; the test fixes
+`7c18f44` / `01a02ae`; step 1 `e49c437` (merged in `c863eb8` with the test fixes), step 2 `59b2d15`, step 3 `3d7723f`
+(merge `ae7d271`), step 4 `d34df71` (merge `c89ba5b`), step 5 `bb693d3`, step 6 `0a037ad` (merge `a5e53ff`), step 7
+`b88c97d` (merge `7519a37`), step 8 `2da9a34`, step 9 `c1f578d`, step 10 `43e2631` (merge `4704211`), step 11 the
+docs commit "Docs: mod system phase 5 as built; design 17.9" and the phase tier (ledger P170). The decisions below
+were taken (the user asked that the phases run back to back); see "Decisions taken". Each step has its "As built"
+note.
 
 Phase 5 of `docs/mod-system-design.md` 18.1 adds the following on branch `feature/mod-system`, one commit per verified
 step, on top of phase 4:
@@ -1196,6 +1201,32 @@ fixtures `runtime/tests/mods/stage-random` (two mods) and `stage-training`; the 
   (`OPGA_MODS_CHECK_ONLY` per case; not `mods-check all`), and `mods-check guard` (plus `guard-stage`: the guard build
   with the step 2 and step 3 fixtures on `versus:stage=0x40`, 0 misses). Credits, cli, controls, m3 and m10 only if a
   step changed what they cover. The whole suite runs once at the end of the mod system work, not per phase.
+
+As built (design `docs/mod-system-design.md` 17.9, the new section, and the fixes of the body the steps contradicted:
+12.3's example `stage.toml` (a required `base`, `files.sound` for `extra`, no `[logic]` table), its slot table (slot 8
+`stage.collision_update`, the arguments of slots 11-15 and 17 with StageMan in r7 / the last argument, `stage.slot16`),
+the `.obj_reg` creation rule (objects are created at stage load; flag 0x80000 does not mean "at round start"), the R4b /
+R4d text, A.4 `select.stages`, A.13 (`stage.collision_update`, `stage.gimmick`'s providers, the two switches' swaps:
+battle parameter +0x10 for the light colour, StageMan +4 for the damage-ignore case), 12.1 item 5, 18.1 (phase 5 done)
+and 18.2 (R4b and R4d settled); `README.md` (the stage content, the tools, the test switches and entries, the tiers),
+`STATUS.md` (the phase 5 section, "Next: phase 6"), `CONTRIBUTING.md` (the stage code and its checks, the phase tier);
+`tools/mods-check.mjs` gets the `guard-stage` case):
+
+- **Not in this step:** the shared vault's phase 5 entry on `projects/opga.md` and the slot-thunk pattern are filed by
+  the orchestrator, not by this step's worker; the OPGA vault pages of RQ1-RQ11 were filed by their steps.
+- **The phase tier** (2027-01-01, main checkout, after the docs commit; the user's rule: no whole-suite run per phase,
+  only what phase 5 touched). Not run: credits, cli, controls, m3 and m10 (phase 5 changed nothing they cover) and
+  `mods-check all`.
+
+| Check | What | Result | Time |
+|--|--|--|--|
+| `dotnet test translator/Translator.sln` | the translator tests phase 5 touched (`TablesFlagsTests`, `TablesManifestTests`) | pending | |
+| translate, build, ctest | `tools/build.ps1 -Stage translate`, `build/all.ps1 build`, `ctest -R '^opga_'` | pending | |
+| check-tables, check-sites, m1 gate | `node tools/check-tables.mjs`, `node tools/check-sites.mjs`, `node tools/m1-gate.mjs` | pending | |
+| `mods-check` headless | every headless case (`stages`, `hsdc`, `objreg`, `stage-pages` among them) | pending | |
+| game cases phase 5 added | `stage-base`, `stage-base-drm`, `stage-reskin`, `stage-reskin-look`, `stage-collision`, `stage-script`, `stage-script-vanilla`, `stage-slots-identity`, `stage-hazard`, `stage-gimmick`, `stage-gimmick-new`, `stage-random`, `stage-various`, `stage-training`, `stage-pool-identity`, `stage-select-entry`, `stage-select-list`, `stage-pages`, `stage-pages-pick`, `stage-pages-locked` | pending | |
+| cases of the areas phase 5 touched | `battle`, `table-relocated`, `table-relocated-battle`, `table-registry`, `registry-probe`, `hidden-select`, `quirk-edit`, `quirk-chart`, `archive`, `pack`, `fresh-save`, `record-crew`, `scripts-api`, `scripts-menu`, `pause-item` | pending | |
+| the guard | `tools/build.ps1 -TableGuard -Stage translate` / `configure` / `compile`, `node tools/mods-check.mjs guard` (`guard-fresh-save`, `guard-registry`, `guard-battle`, `guard-stage`) | pending | |
 
 ## Uncertainties
 

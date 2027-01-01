@@ -73,7 +73,7 @@ two Xbox pads; window sizes between 854x480 and 1920x1017, and from run 3804 on 
 | I5 | From the logs, not reported: long stretches at 14-49 FPS | software part fixed in 1.0.4; a new player log is needed | Run 3804: 300 seconds below 50 FPS, all but a few before t=673. It is the only log that starts with `frame_interpolation_fps=120` (at `resolution_multiplier=4`). Likely cause (inferred, the log does not name it): the GPU was asked for more than it can do, and the recompilation did not back off; see "Slow stretches with frame interpolation" below. 4x alone is not too much for this PC: the five runs at 4x without interpolation, all but two in a larger window, hold 60 | a player log of a build with the `[opga] slow` line shows 60 FPS with interpolation on, or names what the slow seconds wait for |
 | I6 | Request 1: keyboard, mouse and controller mapping, port choice | done, released in 1.2.0 | F10 > Controls maps every control for the keyboard, mouse and gamepads and moves devices between ports; the game's prompts show the mapped buttons. Found on the way: in 1.1.0 a gamepad on port 1 did nothing. See "Controls" below | the player confirms on 1.2.0 |
 | I7 | Request 3: skippable credits | done in 1.0.3 | A click of the left mouse button ends them; see "Skipping the credits" below. Since 2026-12-23 also the pad button mapped to the same control as the left mouse button (A by default) | the player confirms on 1.2.0 |
-| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`; since phase 1, 2026-12-31, folder mods in `mods/` with `[mods] enabled` and F10 > Mods; since phase 2, the same day, archive entries, pack edits, table patches and hidden menu entries; since phase 3, 2027-01-01, Luau scripts, options, text and sound services; since phase 4, the same day, hidden fighters, stages and supports with extended ids, the id map and the mod save store beside a card that stays vanilla), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
+| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`; since phase 1, 2026-12-31, folder mods in `mods/` with `[mods] enabled` and F10 > Mods; since phase 2, the same day, archive entries, pack edits, table patches and hidden menu entries; since phase 3, 2027-01-01, Luau scripts, options, text and sound services; since phase 4, the same day, hidden fighters, stages and supports with extended ids, the id map and the mod save store beside a card that stays vanilla; since phase 5, the same day, playable mod stages: reskins, scripted hook slots, gimmicks, stage select pages, pools and the Training stage), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
 
 **Freezes while shaders are built (I2, 2026-12-22).** A copy of the screen into a texture waits until every shader its
 pass uses is built (`requireReadyPipelines`: a skipped draw would stay missing in the copy). At the start of a battle the
@@ -846,7 +846,41 @@ added entries stay hidden until phases 5-9. What exists now:
   `mods-check all` 73/73 (17.6 min), `mods-check guard` 4/4, credits 25/25, cli-check 9/9, controls 3837/3885 (the 48
   prompt lines of the baseline); the dev memory card unchanged.
 
-Next: phase 5 of the design (18.1), stages.
+### Mod system, phase 5: stages (2027-01-01, branch `feature/mod-system`)
+
+Plan and as-built notes per step: `docs/mod-system-phase5.md`; design `docs/mod-system-design.md` (17.9 lists where
+the build differs). Commits `4da1284` (plan), `2a12d07` (the phase-tier rule), `e49c437` merged in `c863eb8` with the
+test fixes `7c18f44` / `01a02ae` (the extended stage plays as its base), `59b2d15` (reskin content), `3d7723f` +
+`ae7d271` (slot providers 0-5), `d34df71` + `c89ba5b` (slot providers 6-17), `bb693d3` (gimmick callbacks),
+`0a037ad` + `a5e53ff` (`tools/objreg.mjs`, new gimmick types), `b88c97d` + `7519a37` (`tools/hsdc.mjs`, a generated
+collision), `2da9a34` (`stage_select` entry, `select.stages`), `c1f578d` (runtime stage select pages), `43e2631` +
+`4704211` (pools and Training), then the step 11 docs commit. What exists now:
+
+- **Mod stages** (`content/stages/<name>/stage.toml`, `mods/stage_content.cpp`): a stage needs a `base` (ids 0-0x21) and
+  may set `visible`, `name`, `help`, `icon`, `name_picture`, `music`, `files.main` / `sound` / `preview` (a pack, or a
+  copy of a pack with entry edits) and `[stage.spawn_points]`. Its files are served as `stage/x<id>_0.pac`,
+  `stage/x<id>_9.pac` and `buff/stage/x<id>.pac` of the composed `oga2.apf`; the report has a "Stages" section.
+- **The base's behaviour for the new id**: 40 quirk rows for the stage modules' own id tests (check-tables 466/466; the
+  `face_hit` flag, the relocated `stage.side_cases` table), and the base-keyed providers `stage.light_color` /
+  `stage.damage_ignore`.
+- **Stage hook slots** (`mods/stage_slots.cpp`): providers `stage.<slot>` for all 18 slots keyed by stage string id,
+  written as thunks into the relocated `stage.hooks` record (no codegen); scripts bind slots 0-5 and 9-17, slot 8 is
+  `stage.collision_update` (the part's per-frame update). `vanilla()` runs outside a script's time budget.
+- **Gimmicks** (`mods/stage_gimmicks.cpp`): `gimmicks.toml` types with `gimmick.init` / `exit` / `update` / `draw`
+  providers, registered after the stage's Load; new object types take ids 0xF80-0xFFF.
+- **Tools** `tools/hsdc.mjs` (collision: 47 files byte for byte, OBJ export and build), `tools/objreg.mjs` (setup files:
+  128 files byte for byte, TOML form) and `tools/fsm.mjs` (the `oga2.apf` read side); R4b and R4d settled.
+- **Stage select**: `select.stages` hides and moves vanilla cells; visible mod stages are on runtime pages (L / R, an
+  indicator, icons and names through runtime-owned texture indexes); `stage.random_pool` draws them for RANDOM /
+  VARIOUS; `stage.round_drawn`; `training.stage` moves Training to a mod stage.
+- **Checks.** New ctest programs `opga_stage_tests`, `opga_stage_slots_tests`, `opga_stage_gimmicks_tests`,
+  `opga_stage_pages_tests`, `opga_stage_pool_tests`; headless cases `stages`, `hsdc`, `objreg`, `stage-pages`; 20 game
+  cases (`stage-base` ... `stage-pool-identity`) and `guard-stage`; test entries `versus:stage=<mod>:<name>`,
+  `stage_select`, `training` and the probes `OPGA_TEST_STAGE_PROBE`, `OPGA_TEST_FIGHTER_PROBE`,
+  `OPGA_TEST_GIMMICK_PROBE` (`docs/test-entry.md`). Each step ran the fast tier; the **phase tier** ran once at step 11
+  (ledger P170; user rule 2027-01-01: no whole-suite run per phase): see `docs/mod-system-phase5.md` step 11.
+
+Next: phase 6 of the design (18.1), characters.
 
 ## Current blocker
 

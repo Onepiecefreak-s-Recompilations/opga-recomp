@@ -1,8 +1,8 @@
 # Mod system: design
 
-Status: phases 0-4 are built: phase 0 (the substrate, 18.1), phase 1 (the frame), phase 2 (data) (2026-12-31), phase 3
-(scripts and services) and phase 4 (saves and ids) (2027-01-01), branch `feature/mod-system`; where they differ from the
-sections below, 17.4, 17.5, 17.6, 17.7 and 17.8 list it. Phases 5-9 are design only. The reverse-engineering research
+Status: phases 0-5 are built: phase 0 (the substrate, 18.1), phase 1 (the frame), phase 2 (data) (2026-12-31), phase 3
+(scripts and services), phase 4 (saves and ids) and phase 5 (stages) (2027-01-01), branch `feature/mod-system`; where
+they differ from the sections below, 17.4, 17.5, 17.6, 17.7, 17.8 and 17.9 list it. Phases 6-9 are design only. The reverse-engineering research
 is closed (18.2): its results are in the body, in `projects/opga/tables.toml` and in the hook catalogue of Appendix A;
 the checks it leaves for the implementation are listed in 18.2. It answers STATUS item I8 ("optional launcher with
 settings and mods") for the mod half.
@@ -1632,6 +1632,12 @@ What mods get:
    *(vault: entities/character-select, entities/stage-select)*. Hidden vanilla entries show as empty cells so the
    vanilla page layout stays intact.
 
+   As built in phase 5 for the stage select (17.9 items 11, 12): `select.stages` removes and moves cells of the vanilla
+   page (a removed cell is empty with state 4, so the grid's wrap is unchanged); visible added stages fill runtime
+   pages of 20 cells with RANDOM / VARIOUS kept, L / R switch pages, the runtime draws the page indicator, and the
+   icons and names are runtime-owned indexes of texture group 8 served through `TexMan::Get`. The character select's
+   pages are phase 6.
+
 6. **Mod manager**: a Mods page in the F10 overlay (enable, order, options, conflicts, errors, "restart needed").
    This is runtime UI, not a game screen.
 
@@ -2123,18 +2129,22 @@ and 17 collision callbacks and queries, 11-16 contact, push, fighter and floor h
 entities/stage-select, entities/function-map, entities/battle-flow-and-hud, references/stage-collision)*.
 
 ```toml
+# content/stages/docks/stage.toml: the stage east-blue-docks:docks (as built in phase 5, 17.9 item 4)
 [stage]
-id = "east-blue-docks"
-base = "vanilla:arb_0"           # optional: its 18 hook functions as defaults (collision, setup: own files)
+base = "vanilla:arb_a"           # required: its 18 hook functions, rows and quirk flags (one of ids 0-0x21)
+visible = true                   # on a runtime page of the stage select and in the RANDOM / VARIOUS pools
 name = "@lang:stage.docks"
+help = "@lang:stage.docks_help"
 icon = "icon.png"                # select icon, made into the group-8 style picture
-music = "east-blue-docks:theme"  # sound cue
-files = { main = "stage/docks_0.pac", extra = "stage/docks_9.pac", preview = "stage/docks_preview.pac" }
-
-[logic]                          # optional; each slot defaults to the base's function
-update = "script"                # provider stage.update keyed by this stage
-handle_event = "script"
+name_picture = "name.png"        # optional; else the text service draws `name`
+music = "east-blue-docks:theme"  # sound cue, stream id or "vanilla:<bgm>"
+files.main = { from = "vanilla:arb_a", edits = "floor.pack.toml" }   # or a pack path in the mod
+files.sound = "stage/docks_9.pac"
+files.preview = { from = "vanilla:arb_a" }
 ```
+
+Slots are replaced by providers, not by keys of `stage.toml`: a script calls `opga.hook.provide("stage.update",
+"east-blue-docks:docks", fn)` (17.9 items 6-7).
 
 Three levels:
 
@@ -2145,9 +2155,16 @@ Three levels:
    id (`Stage::HasWater` `8005FE34`, vault: entities/stage-select). Needs only files; works first.
 2. **Scripted stage**: any of the 18 slots in StageMan's copy of the record is replaced by a thunk (9.5) that calls
    the mod's `stage.<slot>` provider, with `vanilla()` calling the base's function. Typical: Update and
-   HandleEvent (round start 5, reset 6) for hazards, Draw for effects.
+   HandleEvent (a Versus round sends 1, 2 at load, 3, 6 at the round start, 7, and 4 after the KO; 17.9 item 7)
+   for hazards, Draw for effects.
 3. **Gimmicks**: new gimmick types registered through `801252F4(type, init, exit, update, draw)` (vault: entities/function-map) with thunks; placed by
    the stage's data or by script.
+
+As built in phase 5 (17.9 items 2-14): a reskin needs a `base` (a stage without one is refused), its files are served
+under canonical names (`stage/x<id>_0.pac`, `_9.pac`, `buff/stage/x<id>.pac`), the base's stage-id tests are quirk rows
+(40 of them, not only the five this section knew), slots are thunks written into the relocated `stage.hooks` record,
+gimmicks are declared in `gimmicks.toml` and placed by the stage's data only (script spawning is still design), and new
+object types take ids 0xF80-0xFFF.
 
 **Collision and setup data (R4).** A stage pack carries its own collision, so a new stage needs no base collision
 *(vault: references/stage-collision)*:
@@ -2162,8 +2179,9 @@ Three levels:
   with a `collision.hsd` produced by a tool `hsdc` from a mesh (OBJ / glTF with a material and kind per face): it
   computes normals, centroids, the cell grid (default 48 x 48 of 1.0 from -24, free per part), per-cell floor and wall
   lists and corner heights, and sets cell method 4 or 5. Leave +0x104 at 0 (bit 31 marks a file as relocated).
-  Fields R4 did not trace are copied from a vanilla file, and a run of a generated `_hit.hsd` is later
-  (implementation check, R4b).
+  Fields R4 did not trace are copied from a vanilla file. As built in phase 5 (17.9 item 10): `hsdc` is the offline
+  tool `tools/hsdc.mjs` (OBJ only), the mod ships the built file in a `files.main` pack edit, and a stage on a
+  generated `_hit.hsd` collides like vanilla (R4b settled, `stage-collision`).
 - Materials (face +0xF, vault: references/stage-collision): `GetAttributeRecursive` `80136CB0` answers 0x16 where no floor is; 1, 2 and 0x12 are water
   (`Stage::IsBodyInWater` `8005FEFC`, `CharaAction::RingOutMain` `8002BFD0`); 0-0x14 pick sounds and effects in the
   stage's own 0x4EC0-byte `<stage>_reac.bin` (`SurfaceFx::PlaySurfaceEvent` `80127458`). A mod schema
@@ -2183,33 +2201,38 @@ Three levels:
   +0x08 / +0x0C, transform +0xA0, model slot +0x9C, up to 8 effect records of 0x5C at +0x128 and 8 sound cues of
   0x30 at +0x408 with counts +0x92 / +0x93), then a tail in a fixed order: +0x24 data blocks, 0x34-byte camera-hit
   volumes (+0x28), names (+0x2C, older packs only), 0x20-byte effect node names (effect +0x28 for anchor modes 2,
-  4, 5, which `Stage::RelocateObjectRecords` `8005FC14` relocates two effects per 0xB8-byte pass). Records with
-  flag 0x80000 are created at round start (`Stage::BeginRound` `8005D9B4`); the others are templates for stage code
-  (`StageObjDesc::LoadPreset` `8010F258`). `.obj_typ`: a count and 0xD0-byte type records that
+  4, 5, which `Stage::RelocateObjectRecords` `8005FC14` relocates two effects per 0xB8-byte pass). Records without
+  flag 0x10000 are created at stage load (`Stage::Update` `80062ABC` state 9, `StageObj::Create` at `80062F70`; `Create`
+  clears 0x80000 on them); `Stage::BeginRound` `8005D9B4` creates only records with 0x10000 | 0x80000, and nothing in
+  round 1 (17.9 item 8, phase 5 step 6; the reading "flag 0x80000 = created at round start" was wrong); the others are
+  templates for stage code (`StageObjDesc::LoadPreset` `8010F258`). `.obj_typ`: a count and 0xD0-byte type records that
   `StageObjType::LoadStageTable` `80126014` puts before the 117 built-in types (id +0x08, category +0x0C, flags
   +0x10 / +0x14, model keys +0x18 / +0x1C, motion keys +0x3C / +0x40, rebased by `RebaseResourceIndices`
   `8012629C`; callbacks are 0 in the file). A record must find its type record (+0x00, index +0x72, variant +0x94)
   in the pack's `.obj_typ` or the built-in table. Fields with no reader found (listed on the vault page) are copied
-  from the base stage, also those R4c would have traced; a run of a composed file is later (implementation check,
-  R4d).
+  from the base stage, also those R4c would have traced. As built in phase 5 (17.9 item 9): the writer is the offline
+  tool `tools/objreg.mjs` (a port of `objreg.py` with a TOML form), the mod ships the produced entries in a pack edit,
+  and a composed file with an added type (ids 0xF80-0xFFF) and object loads and creates like vanilla (R4d settled,
+  `stage-gimmick-new`).
 - Sub-part indices are used by the stage's own code (`HitStage::SetPartEnabled` `80131D1C`, vault: references/stage-collision), so a reskin that keeps
   its base's hook functions must keep the base's sub-part count and order *inferred*.
 
 Slots 6-17 (filled per stage in `8032A0F0`; StageMan +0x38 ... +0x64, vault: references/stage-collision,
-entities/function-map). A scripted stage replaces a slot with a thunk calling the `stage.<slot>` provider:
+entities/function-map). A scripted stage replaces a slot with a thunk calling the `stage.<slot>` provider (contracts as
+built in phase 5, RQ4; results and script fields in 17.9 item 7):
 
 | Slot | Provider | Called from | Contract |
 |---|---|---|---|
-| 6, 7, 8 | `stage.collision_alloc`, `stage.collision_free`, `stage.collision_line_filter` | `Stage::Update` `80062ABC` installs them in load state 9 into the root part (+0xC8, +0xCC, +0xD0) (vault: references/stage-collision) | 6 is called once with the part and an allocator |
+| 6, 7, 8 | `stage.collision_alloc`, `stage.collision_free`, `stage.collision_update` (C++ only) | `Stage::Update` `80062ABC` installs them in load state 9 into the root part (+0xC8, +0xCC, +0xD0) (vault: references/stage-collision) | 6 once (part, `HitStage::AllocCallback` `8013B000`); 7 (part, `FreeCallback` `8013AFE0`) from `HitStage::Destroy` `8013A7D8`; 8 (root part) every frame from `HitStage::Update` `8013A4CC`: the part's update callback, not a line filter (phase 5 step 4) |
 | 9 | `stage.ground_query` | part +0xD4 (`SetGroundQueryFunc` `80132000`) (vault: references/stage-collision) | (part, query, result) -> height; result +0x1A kind, +0x1C material; `vanilla()` = `GroundTestRecursive` `801370C4` |
 | 10 | `stage.line_query` | part +0xD8 (`SetLineQueryFunc` `80131FD8`) (vault: references/stage-collision) | walls and segments; `vanilla()` = `LineTestRecursive` `801325A0` |
-| 11 | `stage.attack_contact` | `HitContMan::ProcessAttackCallbacks` `80056500`, per attack volume per frame (vault: references/stage-collision) | (entry, owner, volume, attack, work, previous) -> new value (grass cutting, breakables) |
-| 12 | `stage.body_contact` | same, per body per frame (vault: references/stage-collision) | (entry, owner, 0, 0, work, 0) (snow, clouds) |
-| 13 | `stage.push` | `Stage::ApplyForcesHook` `80060094` (vault: references/stage-collision) | before the stage push forces (wind, currents) |
-| 14 | `stage.fighter_late` | `Stage::CallHook58` `8005D8D4` from `Chara::LateUpdate` `80022A74` (vault: references/stage-collision) | no arguments |
-| 15 | `stage.over_floor` | `Stage::IsPositionOverFloor` `8005FE80` (vault: references/stage-collision) | (stage, position) -> bool; default: material is not 0x16 |
-| 16 | none | no reader found (vault: references/stage-collision) | reserved |
-| 17 | `stage.material_at` | part +0xE4 (`SetAttributeQueryFunc` `80131FB0`) (vault: references/stage-collision) | (x, z, part, flag) -> material; `vanilla()` = `GetAttributeRecursive` |
+| 11 | `stage.attack_contact` | `HitContMan::ProcessAttackCallbacks` `80056500`, per attack volume per frame (vault: references/stage-collision) | (node, body, hit part, attack, StageMan, previous) -> new value stored at contact +0x1C (grass cutting, breakables); r7 is StageMan; null: the stored value stays |
+| 12 | `stage.body_contact` | same, per body per frame (vault: references/stage-collision) | (node, body, 0, 0, StageMan, 0), result ignored (snow, clouds) |
+| 13 | `stage.push` | `Stage::ApplyForcesHook` `80060094` (vault: references/stage-collision) | (node, body, StageMan) before the stage push forces (wind, currents); scripts write `push_x/y/z`, added to HitMove +0xB8 |
+| 14 | `stage.fighter_late` | `Stage::CallHook58` `8005D8D4` from `Chara::LateUpdate` `80022A74` (at `80022AE0`) (vault: references/stage-collision) | (Chara +0x1F0 node, StageMan) -> an item node the fighter picks up (`PickUpItem` `8002EEA8`) or 0 (the "no arguments" reading was wrong) |
+| 15 | `stage.over_floor` | `Stage::IsPositionOverFloor` `8005FE80` (vault: references/stage-collision) | (StageMan, position) -> bool; default: material is not 0x16 |
+| 16 | `stage.slot16` | no reader found (vault: references/stage-collision) | bound, never called |
+| 17 | `stage.material_at` | part +0xE4 (`SetAttributeQueryFunc` `80131FB0`) (vault: references/stage-collision) | (part, mode; f1 x, f2 z) -> material (u16); `vanilla()` = `GetAttributeRecursive` |
 
 **Enemy groups and spawn points (R5ad).** A stage that hosts Rumble Battles or helpers needs its 10 spawn points
 (relocated `0x80339940` + 0xC8 x id, read by `ChooseEnemySpawnPoint` `8006173C`): position, y rotation in radians
@@ -3690,6 +3713,193 @@ entries. The pickers, file roles and side blocks that make them playable are the
     registries and the `registry` / `record` / `save.read` / `save.write` script namespaces beyond `opga.save`. Not
     covered by a run: a manual Dolphin load of a `card-dropin` GCI (Q8) and a screenshot of the Mods page's id lines.
 
+### 17.9 Phase 5 as built
+
+Phase 5 was built on branch `feature/mod-system` in the steps of `docs/mod-system-phase5.md` (2027-01-01; plan
+`4da1284`, the phase-tier rule `2a12d07`; the extended stage plays as its base `e49c437` merged in `c863eb8` with the
+test fixes `7c18f44` / `01a02ae`, reskin content `59b2d15`, slot providers 0-5 `3d7723f` + `ae7d271` and 6-17
+`d34df71` + `c89ba5b`, gimmick callbacks `bb693d3`, `tools/objreg.mjs` and a new gimmick type `0a037ad` + `a5e53ff`,
+`tools/hsdc.mjs` and a generated collision `b88c97d` + `7519a37`, the `stage_select` entry and `select.stages`
+`2da9a34`, the runtime stage select pages `c1f578d`, pools and Training `43e2631` + `4704211`; each step's "As built"
+note there). Where the result differs from sections 8.3 "Stages", 12.1 item 5, 12.3 and Appendix A.4 / A.13 / A.17
+above, this list wins (decisions H1-H14 of the phase-5 plan, then what the steps found). Phase 5 makes extended stages
+playable: a mod stage has its own id, files, music, name and icon, runs its base's hook record with any slot replaced
+by a script or C++ provider, may carry gimmicks and new object types, and is picked on a runtime page of the stage
+select, from the RANDOM / VARIOUS pools or as the Training stage.
+
+1. **No memory fitting** (phase 3 F15 holds). Stage packs, thunks, runtime pictures and pages take what they need.
+2. **A stage is its base under a new id** (H1; step 1). Phase 4 already filled an added stage's table rows and its
+   `stage.hooks` record from its base. A `base` is one of the 34 stages with a hook record (ids 0-0x21); a stage
+   without a base and one based on `db0`-`db7` (0x22-0x29) are refused by `registry::Build` (a report error naming the
+   key). `PrjRoot::PickStage` `80071848` returns a fixed stage (mode 0) unchanged, so `versus:stage=0x40` reaches
+   battle parameter +0x10 and StageMan +4 as it is. A Versus battle asks the stage file loader for slot 0 and then
+   slot 3 (the `_9.pac` sound bank).
+3. **The stage modules' own id tests became quirk rows** (H5; step 1, RQ1). The census (every `lwz rX,4(rY)` on the
+   function's StageMan, `*(0x803F85B0)` or `Stage::GetInstance` `80064758`, followed to a compare with 0-0x29) found
+   that the stage modules test their own ids in their slot functions (the a / b pair of a stage shares one module),
+   not only the five tests the plan named: **40 rows** in the `tables.toml` section "stages: StageMan +4 tests read
+   through this", 17 `eq` (among them `80062BD8` `as:0x5` and `80066474` `as:0x3`), 22 `tree` (the `face_hit` tree at
+   `80062BF8`-`80062C28`, a new registry field with the vanilla ids 8-0xA, 0xC, 0xD, 0x10, 0x11) and one `split` at
+   `801247A4`. `StageObjType::GetSideValue` `80124774` (`cmplwi 0x13` before a switch through the 20 words at
+   `0x80347C54`) read outside memory for an extended Drum stage; its words are the relocated table
+   `stage.side_cases` (site `801247B4`) with the `split` quirk `side_case` (ranges `[[0, 0x14], [0x40, -1]]`). Kept as
+   code: the three `cmpwi 0x27` tests of `db5` (`80062F8C`, `800633C0`, `800602CC`; db5 is no base),
+   `SurfaceFx::PlaySurfaceEvent` `80127664` (an extended stage gets fsm_a's surface answer) and
+   `StageArp::OnCollisionHit` `800B6054`. After step 1: check-tables 466/466 (81 tables, 68 relocated, 180 quirks), 159
+   quirk rows rewritten and 21 kept (271 instructions), 65 flag tables, 9 split tables; the tables region grew to
+   `0x81800000` +0xF33A0.
+4. **Stage content** (H2-H4; step 2; `mods/stage_content.{h,cpp}`). `content/stages/<name>/stage.toml` `[stage]` takes
+   `base`, `save_fallback`, `visible`, `[flags]` (phase 4), and `name` / `help` (`@lang:` text ids), `icon` (a PNG),
+   `name_picture` (a PNG up to 512 x 128, step 9), `music` (a stream id, `"vanilla:<bgm>"` or a cue id), `files.main` /
+   `files.sound` / `files.preview` (a pack path in the mod, or `{ from = "vanilla:<code>" | "<path>", edits =
+   "<file>.pack.toml" }`) and `[stage.spawn_points] points` (up to 10, `pos`, `yaw`, `groups` 0-5). Design 12.3's
+   `extra` is `sound`. A key the stage does not set keeps the base's file; a refused key keeps the base's row; other
+   keys of `[stage]` are warnings. **Canonical names** (H2): the runtime writes `stage/x<id>_0.pac` (slot 0),
+   `stage/x<id>_9.pac` (slot 3) and the code `x<id>` (lower-case hex; preview `buff/stage/x<id>.pac`) into the
+   `stage.files` / `stage.code` copies for the keys the stage sets; `ComposeApf` step 3d serves the mod's pack, or a
+   derived pack (the source as the layers above left it, with the edits file's phase 2 entry edits applied, cached in
+   `Cache/mods/<set>/packs/`), under that name; `ConfirmStageFiles` writes every row the composition did not serve
+   back to the base's bytes before any stage loads. `vanilla:<code>` names a stage's own slot 0 / slot 3 pack (the sp
+   stages' packs are not named after their codes) or `buff/stage/<code>.pac` (ids 0-0x13: the sp stages have no
+   preview). RQ2: `StageUnpac::LoadStagePack` `8012C080` finds entries by type only, so a renamed pack loads, and the
+   open goes through the composed `oga2.apf` lookup. `music` is a `stage.music` row keyed `"<mod>:<name>"` (the
+   phase 4 step 7 table patch path, before the mod's own `patches/`). Spawn points are written into the
+   `stage.enemy_spawn_points` row (ten 0x14-byte points; x, y, z, yaw as f32, the group mask); the clamp `800626DC`
+   still keeps extended ids out of the spawner (phase 8). The report has a "Stages" section.
+5. **Base-keyed switches** (H6; step 2; `mods/points/stage.{h,cpp}`, two `wrap` rows). `stage.light_color`
+   (`Battle::GetStageLightColor` `8004BEA8`, 0xRRGGBBAA, scripts `{ r, g, b, a }`) and `stage.damage_ignore`
+   (`StageObjHit::IsDamageIgnoredByStage` `800F8280`, a boolean) are providers keyed by string id (`"vanilla:arb_a"`,
+   `"<mod>:<name>"`) on runtime-tier handlers (`runtime:stage-base`, always attached); an extended stage without a
+   provider runs its base's case. **Differs from H6:** RQ3 found that only the light colour reads battle parameter
+   +0x10 (`BattleParam::GetStageId` `8005A67C` at `8004BEBC`); the damage-ignore test reads `Stage::GetStageId`
+   `80060078` (StageMan +4) at `800F82A0`. So the light colour wrap swaps battle parameter +0x10 and the damage-ignore
+   wrap StageMan +4 to the base id for the length of the base call. Not checked in a game run: a script provider of
+   either switch.
+6. **Slot thunks in the relocated record** (H7; steps 3-4; `mods/stage_slots.{h,cpp}`, `stage_slots_guest.cpp`). At the
+   end of `FillTableCopies`, before the table patches and the first guest instruction, `stage_slots::Install` writes
+   one thunk (owner `runtime:stage-slots`, named `stage.<slot> <stage> (<mod>; record <id> slot <n>, was <word>)`) over
+   each provided slot of the stage's record in the `stage.hooks` copy; `Stage::ChangeStage` / `Init` copy it into
+   StageMan +0x1C with the rest, so no wrap site and no codegen. With no stage provider no thunk is written and the
+   copy's records equal the DOL's (`stage-slots-identity`). Providers key vanilla stages too (`vanilla:fsm_a`).
+   `vanilla()` runs the saved word through `guest_call.h` with the call's registers, or the game's default for a null
+   word (item 7). Each Exit logs the per-slot calls and `vanilla()` counts. **Script host fix:** `Vm::OutsideBudget`
+   runs `vanilla()` outside the running call's time budget (the game's own Update inside `stage.update` had tripped
+   the 100 ms per-call limit); this holds for every provider point.
+7. **The 18 slots** (H8; RQ4, Ghidra `opga`). Points are `ProviderPoint<std::string, Call, R>` keyed by the stage's
+   string id, exclusive per (stage, slot). Slots 0-5: `stage.load` (StageMan, unpack work), `stage.init`,
+   `stage.handle_event` (StageMan, event), `stage.exit`, `stage.update`, `stage.draw` (StageMan; scripts get `frame`,
+   the stage's Update calls since its Init); none of the 34 records has a null word there. `stage.load` / `init` /
+   `exit` must call `vanilla()` (`Binding::vanillaRequired`): a script that returns without it stops its mod's scripts
+   and the game's function runs. In a Versus round the events are 1, 2 (load), 3, 6 (round start), 7, 4 (after the
+   KO), each once (event 5 of `Stage::BeginRound` `8005D9B4` is sent only before Init). Slots 6-17 as the 12.3 table
+   now says:
+   `stage.collision_alloc`, `stage.collision_free` and **`stage.collision_update`** (slot 8 is the root part's update
+   callback that `HitStage::Update` `8013A4CC` calls every frame, not a line filter) are C++ only; `stage.ground_query`
+   (f1 the floor y; writable `kind` / `material` written back to result +0x1A / +0x1C), `stage.line_query` (0 / 1;
+   writable `hit_x/y/z`, `material`), `stage.attack_contact` (u32 stored at contact +0x1C; **r7 is StageMan**),
+   `stage.body_contact`, `stage.push` (writable `push_x/y/z` added to HitMove +0xB8 after the chain),
+   `stage.fighter_late` (0 or an item node in guest RAM), `stage.over_floor` (bool), **`stage.slot16`** (bound, no
+   reader in `main.dol`) and `stage.material_at` (0-0xFFFF). H8's result tables became a number / boolean result with
+   writable fields (a script record holds integers only). Null defaults: 9 `GroundTestRecursive` `801370C4`, 10
+   `LineTestRecursive` `801325A0`, 17 `GetAttributeRecursive` `80136CB0`, 15 `GetGroundAttribute` `80136F2C` != 0x16,
+   11 the previous stored value (the game skips the call and keeps it), 14 returns 0, 6-8 / 12 / 13 / 16 nothing. The
+   thunk writes r3 or f1 (`detail::CallGame` returns both).
+8. **Gimmicks** (H9; step 5; `mods/stage_gimmicks.{h,cpp}`). `content/stages/<name>/gimmicks.toml` (or
+   `content/gimmicks/*.toml` with `stages = [...]`) declares `[[gimmick]] name`, `type`; the key is `"<mod>:<name>"`,
+   and its callbacks are the providers of `gimmick.init` (returns the init answer) / `gimmick.exit` /
+   `gimmick.update` / `gimmick.draw` (the C++ form of A.13 `stage.gimmick`: `Declare` plus `InitHook()` /
+   `CallHook()`). Every stage with a usable gimmick gets the slot 0 thunk (owner `runtime:stage-gimmicks` when no
+   `stage.load` provider holds it): after the game's Load returned, the runtime takes the first row of the type in the
+   three lists of `StageObjType::SetCallbacks` `801252F4`, saves the stage's words and writes the thunks of the
+   provided callbacks, so a mod replaces the stage's own callbacks (the report says so) and the types exist before
+   the objects are created. Script fields `gimmick`, `stage`, `type`, `object`, `flags`, `x`, `y`, `z`, `state`,
+   `record`. RQ5 / RQ6: an object copies its callbacks once, in `Create`; init(obj, record) in `StageObj::Setup`
+   `800D1330` (0 destroys the object), exit in `StageObj::Deactivate` `800D0FB4`, update in `StageObj::Update`
+   `800CF630`, draw in `StageObj::Draw` `800CF090`; eleven functions register types, none passes a draw, and
+   **arb_a / arb_b register nothing**. **Objects are created at stage load** (correction of 12.3 and the vault):
+   `Stage::Update` state 9 creates every `.obj_reg` record without flag 0x10000 (`StageObj::Create` at `80062F70`) and
+   `Create` clears 0x80000; `BeginRound` `8005D9B4` creates only records with 0x10000 | 0x80000 and returns at once
+   while Stage +8 has 0x40000 (set by state 10, cleared only by `ResetAfterRoundTask` `8005E170`), so it creates
+   nothing in round 1. **Not built:** spawning an object from a script.
+9. **New gimmick types and `tools/objreg.mjs`** (step 6; R4d settled). The tool ports `objreg.py` (`--dump`, `--typ`,
+   `--to-toml` / `--from-toml` with named fields over a `raw` record and `from = <n>` copies, `--check [<pack>...]`
+   over the stage packs of `oga2.apf` through `tools/fsm.mjs`, `--selftest`); all 128 files of the 64 packs rebuild
+   byte for byte, directly and through TOML. **New gimmick types take 0xF80-0xFFF** (RQ7: the 64 packs hold 1,105 type
+   ids up to 0xF24, the built-in rows 0x1000-0x1245, the common and shared lists 0x203C-0x203E, and no compare in the
+   text is a type id there; below 0x1000 is needed because `RebaseResourceIndices` `8012629C` gives an id below 0x1000
+   the stage banks). Items keep 0x1300-0x1FFF for phase 9. A new type needs the `.obj_typ` count raised and a record
+   whose id, nth +0x72 and variant +0x94 find a row (`CloneToList` `8012504C` has no not-found path). A composed
+   `.obj_typ` / `.obj_reg` with an added type and object (a new node name, a camera-hit block, the tail moved) loads,
+   creates and runs the mod's callbacks (`stage-gimmick-new`); fields with no traced reader stay base-record copies
+   (the R4c leftovers).
+10. **`tools/hsdc.mjs`** (step 7; R4b settled; with `tools/fsm.mjs`, the FSM_v1.2 read side). `read` / `write` port
+    `hsd.py` (47 files rebuild byte for byte, 17 of the older layout refused); `--export` writes an OBJ with `o
+    part<n>` and `g k<kind>_m<material>` groups; `--build` takes an OBJ of triangles and quads with `--like <vanilla
+    hsd>` for the grid and untraced header fields. Build rules derived from the 47 files: list A floors (kinds 1, 4)
+    and list B walls (2, 5) whose xz footprint meets the cell grown by 5 % of its size; method 4 with a floor, 5
+    without; header +0x40 / +0x44 the highest / lowest corner height. No model-node bindings, 0x4C records or dome
+    indexes are built (only arp_a / arp_b have them). A pack whose `_hit.hsd` was built from an OBJ (a `files.main`
+    pack edit) collides as the vanilla file does: fighters stand at its height and ring out where it has no floor.
+11. **The vanilla stage select page** (H11; step 8; `select.stages` in `mods/points/menu.{h,cpp}`, one `wrap` row on
+    `BuildStageList` `801C95CC`). The list's entries are the 20 stage cells in place order (`vanilla:<code>`); RANDOM
+    and VARIOUS stay at places 10 / 11. A removed stage leaves its own cell empty (value -1, state **4**, icon flag
+    0x2000000: state 0 in the middle of the grid would shift the left / right wrap of `ListMoveHorizontal` `801C3B58`),
+    a move swaps cells, adds are refused with a note (extended stages come on runtime pages). A fixed stage that left
+    the page starts the cursor on RANDOM. RQ9: the stage select reads no L / R.
+12. **Runtime pages** (H11; step 9; `mods/stage_pages.{h,cpp}`, `stage_pages_layout.cpp`,
+    `runtime/src/stage_pages_overlay.cpp`; one `wrap` row on `KSMenuObj::HelpSetText` `801C4C90`). Visible added stages
+    (**`visible = true` is honoured for stages**; a visible stage gets its base's default state, so one on fsm_b starts
+    locked) fill pages of 20 cells in registry order, RANDOM / VARIOUS kept. L / R (menu bits 0x100000 / 0x200000)
+    while the list is idle switch the ring vanilla -> 1 .. n -> vanilla; the vanilla page's words are saved and put
+    back; a runtime cell gets value = id (open) or -1 (locked / "?"), empty cells state 4; then the game's own refresh
+    of name, help and preview runs and `Sound::Play(0, 2)`. Pictures (RQ10): the cells keep texture group 8 and a
+    runtime-tier handler on `TexMan::Get` serves the runtime-owned indexes 0xAF-0xEE (icon of 0x40-0x7F, from `icon`
+    box-filtered to 48 x 56, else the base's icon) and 0x6F-0xAE (the name picture the game already asks for as 0x2F
+    + id, from `name_picture`, else the text service picture of `name`, else transparent); `HelpSetText` n >= 0x17
+    becomes the blank entry 0x16 (the help table has no room for an extended id). A page indicator `L <  Stages k / n
+    > R` is drawn by the runtime; mouse-menus' stage select view adds it as items 22 / 23. With no visible added stage
+    every handler runs the layer under it. **Not built:** the help line of an extended stage (blank), the text
+    service's `name` picture on the direct entry (the pause font is not loaded there).
+13. **Pools** (H12; step 10; `mods/stage_pool.{h,cpp}`, `wrap` rows on `PickStage` `80071848` and
+    `Battle::PickNextStage` `800524B0`). `stage.random_pool` is a list (context `mode`, 2 RANDOM / 3 VARIOUS) of the
+    open vanilla stages, then the visible open added ones; `list:add("<mod>:<name>", any)` may add any stage with a
+    hook record, hidden ones too. The draw is the game's rule (RQ11: AND with the open set, refill when empty, n =
+    ((rand() >> 3) & 0xFFF) % count, the n-th set bit) over the game's word and a runtime bag of added ids, one
+    `rand()` call; without added stages it is the game's draw bit for bit. The Tournament's VARIOUS takes one stage per
+    match from the same bag and never draws between rounds. **Not wrapped:** `StartNextSeriesGame` `80070308` (no
+    menu reaches it; its `[[unmapped]]` row keeps the hook name). `stage.round_drawn` sets battle flag 0x800 for an
+    extended id after the base body.
+14. **Training** (H13; step 10). `training.stage` is a filter (field `vanilla`, 0xC) on a runtime-tier handler after
+    the base body of `ApplyExitSettings` `801ADA80`, for request 10 only: it writes the answer into the block and both
+    root copies (+0x8BC, +0x9C0). An answer without a hook record keeps 0xC; scripts return an id or a string id.
+15. **Test switches and entries** (H14; `docs/test-entry.md`). `versus:stage=<mod>:<name>`, the entries
+    `stage_select` (the game runs its own character select exit after the runtime writes `HandleDecide` `801B59AC`'s
+    words; RQ8) and `training`; `OPGA_TEST_STAGE_PROBE=<frames>` (loader requests, hook record, files, light colour,
+    side value, setup and face-hit words, quirk flags), `OPGA_TEST_FIGHTER_PROBE=<frames>[,...]` (fighter positions)
+    and `OPGA_TEST_GIMMICK_PROBE=<type>[,...]` (a type's row and callback words); the force line ends with the battle's
+    stage; `OPGA_INPUT_SCRIPT` takes anchored `+s` times, and `OpgaPad::SetScriptAnchor` now starts the clock first
+    (the anchor had read -0.00 s without a pad script).
+16. **Checks and their tiers.** New ctest programs `opga_stage_tests`, `opga_stage_slots_tests`,
+    `opga_stage_gimmicks_tests`, `opga_stage_pages_tests`, `opga_stage_pool_tests`; new headless `mods-check` cases
+    `stages`, `hsdc`, `objreg`, `stage-pages`; game cases `stage-base`, `stage-base-drm`, `stage-reskin`,
+    `stage-reskin-look`, `stage-collision`, `stage-script`, `stage-script-vanilla`, `stage-slots-identity`,
+    `stage-hazard`, `stage-gimmick`, `stage-gimmick-new`, `stage-random`, `stage-various`, `stage-training`,
+    `stage-pool-identity`, `stage-select-entry`, `stage-select-list`, `stage-pages`, `stage-pages-pick`,
+    `stage-pages-locked`, and `guard-stage` (the guard build on the reskin and slot fixtures). Each step ran the fast
+    tier with the game cases on its routes. **The phase tier replaces the full tier per phase** (user, 2027-01-01):
+    the docs step runs the fast tier once more, every game case the phase added, the existing cases of the areas it
+    touched and `mods-check guard`, not `mods-check all`, credits, cli, controls or the m3 / m10 gates unless a step
+    changed what they cover; the whole suite runs once at the end of the mod system work. Phase 5's run: ledger P170,
+    `docs/mod-system-phase5.md` step 11.
+17. **Not built, still design.** Stages without a base (a Load that allocates a stage work in mod code), objects
+    spawned by script (`StageObj::Create` `800D1F70` with a runtime-built record), `special_game.stage`,
+    `stage.enemy_groups` and `enemy_group` content (phase 8, H13), the `stage.materials` schema, 12.3's `[logic]`
+    table (slots are bound by `opga.hook.provide("stage.<slot>", "<mod>:<name>", ...)` in a script or a C++
+    provider), the `opga.stage` namespace of 10.3, the help line of an extended stage, a wrap of
+    `StartNextSeriesGame`. Not covered by a run: a script provider of `stage.light_color` / `stage.damage_ignore`,
+    Training's reset after a KO (a Training round has no end), the menu route of `training.stage` (unit test only) and
+    the pointer-driven stage select cases of `tools/mouse-menus-check.mjs` (they need the developer's card).
+
 ## 18. Implementation plan
 
 ### 18.1 Phases
@@ -3701,7 +3911,7 @@ entries. The pickers, file roles and side blocks that make them playable are the
 | **2. Data** | composed `oga2.apf` / AFS / nxd, pack entry edits, table schemas for documented tables, remove (hide) for menu entries. Done 2026-12-31, as built in 17.6 | R1 |
 | **3. Scripts and services** | Luau host, thunk pool, mod RAM, text service, sound service, options, first user hook points (battle, menu lists, stage music, AI level). Done 2027-01-01, as built in 17.7 | R6 (settled; the macOS run R6f is a check in 18.2) |
 | **4. Saves and ids** | registries with extended ids, `tables.toml` and table relocation in the translator, widened bounds, quirk flags, the extended record, mod save store (including the owned bits of extended costumes as store fields, 12.2.8), sanitising. Done 2027-01-01, as built in 17.8 | R5 |
-| **5. Stages** | reskinned stages, scripted stage slots, gimmicks, stage select pages | R4 for new collision |
+| **5. Stages** | reskinned stages, scripted stage slots, gimmicks, stage select pages. Done 2027-01-01, as built in 17.9 | R4 for new collision (R4b, R4d settled in phase 5) |
 | **6. Characters** | fighters with their own ids and optional bases, file roles, voice sets, AI providers, command chart, character select pages; costumes for any fighter with the `costume.*` hook points, the five-slot row readers (`fighter.model`, `fighter.head_offset`, `fighter.part_records`, `fighter.costume_branch`) and the scrolling pickers (12.2.8) | R2, R3, R5 |
 | **7. Grand Adventure** | event rows, dialogue, conditions, rewards; then campaigns | R8 |
 | **8. Modes and extras** | special games, arena, tournament, cards, treasure | schemas as documented |
@@ -3736,9 +3946,9 @@ trimmed** (left out by the user; what the design needs from it is a check below)
 | R3d | runtime check of composer-set model fields: composed object flags draw with the GX state `LMDisp::SetRenderState` `802D1E30` / `LibObj::DrawNode` `802C1620` predict, and an n-bone skin entry (`LMSkin::TransformAccumulate` `802DB708`) skins like its two-bone equivalent (vault: references/model-formats) | n-bone groups and composed flags in the model composer (12.2.2) | dropped: trimmed |
 | R4 | stage geometry and collision data, hook slots 9-17 | new stages (12.3) | settled |
 | R4a | stage setup and object-type files: `.obj_reg` object records (0x588 bytes from +0x780, sub-blocks by kind byte +0x136 in `Stage::RelocateObjectRecords` `8005FC14`), appear entries, return points, `.obj_typ` (vault: references/stage-collision) | a full `.obj_reg` writer (12.3) | settled |
-| R4b | collision fields R4 did not trace (cell +0x02 / +0x0C / flags, face flag 0x80 and kind 4, per-vertex records, the method `HitBody::SnapToGround` `8012E520` asks for) and a runtime check of a generated `_hit.hsd` (vault: references/stage-collision) | the `hsdc` collision tool (12.3) | dropped: trimmed |
+| R4b | collision fields R4 did not trace (cell +0x02 / +0x0C / flags, face flag 0x80 and kind 4, per-vertex records, the method `HitBody::SnapToGround` `8012E520` asks for) and a runtime check of a generated `_hit.hsd` (vault: references/stage-collision) | the `hsdc` collision tool (12.3) | settled (phase 5 step 7: `tools/hsdc.mjs`, 17.9 item 10) |
 | R4c | readers of the stage setup fields R4a left open: `.obj_reg` header +0x10, +0x138, +0x140, +0x560, floats +0x680-+0x76F, word 1, appear entry +0x00 / +0x10, record +0x73, effect +0x0D / +0x0F / +0x44, cue flag 0x40, camera-hit +0x24 / +0x25, the +0x24 blocks of types 0xA9 / 0x29B (init callbacks from `StageObjType::SetCallbacks` `801252F4`), `.obj_typ` +0x74 / +0x88, the record-count bound (vault: references/stage-setup-files) | named fields instead of base-stage copies in the `.obj_reg` writer (12.3) | dropped: trimmed |
-| R4d | runtime check of a composed `.obj_reg` / `.obj_typ` (added object and type record, new node name and camera-hit block, moved tail) through `Stage::RelocateObjectRecords` `8005FC14` and `Stage::BeginRound` `8005D9B4` (vault: references/stage-setup-files) | the stage composer (12.3) | dropped: trimmed |
+| R4d | runtime check of a composed `.obj_reg` / `.obj_typ` (added object and type record, new node name and camera-hit block, moved tail) through `Stage::RelocateObjectRecords` `8005FC14` and `Stage::BeginRound` `8005D9B4` (vault: references/stage-setup-files) | the stage composer (12.3) | settled (phase 5 step 6: `tools/objreg.mjs`, new types 0xF80-0xFFF, 17.9 item 9) |
 | R5 | **id-site audit** into `projects/opga/tables.toml`: every per-id table (address, stride, rows) with every instruction that forms its address and how (lis / addi, SDA offset, loaded pointer); every compare or loop end against 0x18, 0x14, 0x36, 5; every hard-coded test of one id; every per-id array and id field of the save record; the width of each id field | extended tables (8.3) | settled (as R1a-f / R5a-ah) |
 | R6 | pointer range checks against MEM1 in SDK and game code; heap free path | mod RAM (11.3) | settled |
 | R6a | thunk pool placement: confirm no guest code reads bytes at, masks or converts a callback pointer it calls (OSCreateThread entry, alarm / DVD / CARD / AR callbacks, task tables); outcome: none does, the pool sits inside mod RAM at `0x81FFC000` (9.5; vault: entities/main-dol-layout) | thunk pool placement (9.5, 11.3) | settled |
@@ -3805,11 +4015,12 @@ or a short code check when the system is built; until then the fallback named in
 - **R3d**: composed object flags draw with the GX state `LMDisp::SetRenderState` `802D1E30` predicts, and an n-bone
   skin entry skins like its two-bone equivalent; until then the composer writes no n-bone group (12.2.2; vault:
   references/model-formats).
-- **R4b**: a stage pack with a generated `_hit.hsd` (the cell and face fields R4 did not trace copied from a vanilla
-  file) collides like vanilla (12.3; vault: references/stage-collision).
-- **R4d**, with the **R4c** leftovers: a composed `.obj_reg` / `.obj_typ` with an added object, type record, node
-  name and camera-hit block relocates and creates like vanilla; fields with no traced reader stay base-stage copies
-  (12.3; vault: references/stage-setup-files).
+- **R4b** (settled in phase 5 step 7, 17.9 item 10): a stage pack with a `_hit.hsd` built by `tools/hsdc.mjs`
+  collides like vanilla (`stage-collision`; 12.3; vault: references/stage-collision).
+- **R4d**, with the **R4c** leftovers (settled in phase 5 step 6, 17.9 item 9): a composed `.obj_reg` / `.obj_typ`
+  with an added object, type record, node name and camera-hit block relocates and creates like vanilla
+  (`stage-gimmick-new`); fields with no traced reader stay base-stage copies (12.3; vault:
+  references/stage-setup-files).
 - **R2e** leftovers: the meaning of the damage-work flag bits behind `ext_flags` / `flags2`; until then `hits.toml`
   writes them as numbers copied from the base move (12.2.3; vault: references/moveset-files).
 - **R10c**: which binding of particle bank 0x6A wins (the stage's file against player 2's second fighter bank) and
@@ -3975,7 +4186,7 @@ The text service owns `menu.texture` keys 0xB:0x110-0x1FF.
 | Hook point | Kind | Guest function | Vault | Added |
 |---|---|---|---|---|
 | `select.characters` | list | KSCharSelect `801C13B4`; the vanilla page is built by `KSCharSelect::BuildCellList` `801BD518` from the two grids, extended fighters go on runtime pages (12.1) | entities/character-select | first; entry 2026-12-30 (R5h) |
-| `select.stages` | list | KSStageSelect `801CA8C8`; the vanilla page is built by `KSStageSelect::BuildStageList` `801C95CC` (values 0x14 / 0x15 RANDOM / VARIOUS), extended stages go on runtime pages (12.1) | entities/stage-select | first; entry 2026-12-30 (R5h) |
+| `select.stages` | list | KSStageSelect `801CA8C8`; the vanilla page is built by `KSStageSelect::BuildStageList` `801C95CC` (values 0x14 / 0x15 RANDOM / VARIOUS), extended stages go on runtime pages (12.1). As built in phase 5 (17.9 items 11, 12): the 20 stage cells in place order, remove (the cell stays, state 4) and move; adds are refused, visible added stages are on the runtime pages (L / R) | entities/stage-select | first; entry 2026-12-30 (R5h) |
 | `select.supports` | list | the support cells of the character select (`UpdateAllSupportList` `801B8208` and the other loops to 0x36 over its 0xB4-byte cells) and the All Support list (`KSSupportList::BuildTypePages` `801BB834`: ids 0-0x32 into 6 pages x 28 cells of 0x2C); the vanilla loops stay at 0x36, extended supports go on runtime pages | references/character-ids | 2026-12-30 (R5h) |
 | `select.captains` | list | the captain select's six items (`KSCapSel::StateSetupList` `801926C8`: item value 5 = RESET, the {captain, state} pairs at record +0x1630) and its captain-to-fighter tree (`UpdateCaptainInfo` `80190FE0`); extended captains on a runtime page, their state from the extended record. The page's other readers of position 5 (RESET) are the same list (R5y): `KSCapSel::SetupSprites` `80190424` (picture 0x1E at position 5, 0x19 + position otherwise), `HandleInput` `801915CC` and `StateShowCaptain` `80192188` (position, item and label value 5); the handler runs their base bodies on the vanilla page only | entities/adventure-captain-select, entities/grand-adventure | 2026-12-30 (R5h, R5y) |
 
@@ -4173,8 +4384,8 @@ which the runtime prints with `OPGA_TRACE_AI=1`.
 | Hook point | Kind | Guest function | Vault | Added |
 |---|---|---|---|---|
 | `stage.<slot>`: `stage.load` / `stage.init` / `stage.handle_event` / `stage.exit` / `stage.update` / `stage.draw` | provider (key: stage) | hook table `8032A0F0`, StageMan `0x803F85B0` +0x1C (thunks): slots 0-5 of the record; slots 6-17 are the next row (12.3) | entities/function-map | first |
-| `stage.collision_alloc` / `stage.collision_free` / `stage.collision_line_filter` / `stage.ground_query` / `stage.line_query` / `stage.attack_contact` / `stage.body_contact` / `stage.push` / `stage.fighter_late` / `stage.over_floor` / `stage.material_at` | provider (key: stage) | slots 6-17 of the hook record, through thunks like `stage.<slot>` (contracts in the 12.3 table): 6-8 installed into the root collision part by `Stage::Update` `80062ABC`, 9 / 10 / 17 queries of the part (`SetGroundQueryFunc` `80132000`, `SetAttributeQueryFunc` `80131FB0`), 11 / 12 from `HitContMan::ProcessAttackCallbacks` `80056500`, 13 `Stage::ApplyForcesHook` `80060094`, 14 `Stage::CallHook58` `8005D8D4`, 15 `Stage::IsPositionOverFloor` `8005FE80`; slot 16 has no reader | references/stage-collision | 2026-12-30 (P99: R4) |
-| `stage.gimmick` | API (thunks) | `801252F4` | entities/function-map | first |
+| `stage.collision_alloc` / `stage.collision_free` / `stage.collision_update` / `stage.ground_query` / `stage.line_query` / `stage.attack_contact` / `stage.body_contact` / `stage.push` / `stage.fighter_late` / `stage.over_floor` / `stage.material_at` | provider (key: stage) | slots 6-17 of the hook record, through thunks like `stage.<slot>` (contracts in the 12.3 table): 6-8 installed into the root collision part by `Stage::Update` `80062ABC`, 9 / 10 / 17 queries of the part (`SetGroundQueryFunc` `80132000`, `SetAttributeQueryFunc` `80131FB0`), 11 / 12 from `HitContMan::ProcessAttackCallbacks` `80056500`, 13 `Stage::ApplyForcesHook` `80060094`, 14 `Stage::CallHook58` `8005D8D4`, 15 `Stage::IsPositionOverFloor` `8005FE80`; slot 16 has no reader (`stage.slot16`, bound, never called); slot 8 is the root part's update callback (`HitStage::Update` `8013A4CC`; `stage.collision_line_filter` before phase 5 step 4) | references/stage-collision | 2026-12-30 (P99: R4) |
+| `stage.gimmick` | API (thunks) | `801252F4`; as built (17.9 item 8) the providers `gimmick.init` / `gimmick.exit` / `gimmick.update` / `gimmick.draw` keyed by `"<mod>:<name>"` of a `gimmicks.toml` entry, registered after the stage's slot 0 Load | entities/function-map | first |
 | `stage.music` | filter | `8004E428`; as built with `BattleSound::PlayStream` `800A7364` (17.7 item 18) | entities/battle-flow-and-hud | first |
 | `training.stage` | filter | `801ADA80` | entities/training-mode | first |
 | `stage.light_color` | provider (key: stage) | `Battle::GetStageLightColor` `8004BEA8` (jump table on the stage id, `cmplwi 0x20` at `8004BEC0`, white otherwise) | entities/stage-select | 2026-12-30 (R5h) |
@@ -4190,6 +4401,13 @@ As built in phase 3 (17.7 items 18 and 20): `stage.music` is a scope flag set by
 a filter of the track (r4) of `BattleSound::PlayStream` `800A7364` inside it, so the track the game plays changes and
 battle work +0x490 keeps the game's pick. It takes an `oga_bgm.afs` stream id 0x8000-0x9FFF or a music cue id and is
 bound for scripts.
+
+As built in phase 5 (17.9 items 5-8, 13, 14): the slot points are keyed by the stage's string id (`"vanilla:fsm_a"`,
+`"<mod>:<name>"`) and written as thunks into the relocated `stage.hooks` record; slots 6-8 are C++ only.
+`stage.light_color` swaps battle parameter +0x10 to the base id for the base call, `stage.damage_ignore` StageMan +4
+(`IsDamageIgnoredByStage` reads `Stage::GetStageId` `80060078`, not the parameter). `stage.random_pool` wraps
+`PickStage` only: `StartNextSeriesGame` is not wrapped (no menu reaches it). `training.stage` runs for request 10 and
+writes the block and both root copies. `stage.enemy_groups` is phase 8.
 
 ### A.14 `adventure`: Grand Adventure, its map, its ending and the credits
 

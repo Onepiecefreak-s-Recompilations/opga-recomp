@@ -23,9 +23,10 @@ Project rules that every change follows:
 - Run `node tools/check-sites.mjs` after touching an HLE provider or a hook site: every `OPGA_PLATFORM` line and Hook
   Hub binding needs its row in `projects/opga/sites.toml`, and every row its code (`docs/mod-system-phase0.md`
   section C).
-- Run `node tools/mods-check.mjs all` after touching the mod loader, the report, `[mods]` / `[paths] mods_root`
-  handling, the mod `files/` or texture layers or the F10 Mods page (`runtime/src/mods/`, `runtime/src/mods_page.cpp`,
-  `hle/storage/dvd.cpp`; `docs/mod-system-design.md` 17.5), and after touching the archive, pack, bank, table or menu
+- Run `node tools/mods-check.mjs` (the headless cases) and the game cases of what you touched after touching the mod
+  loader, the report, `[mods]` / `[paths] mods_root` handling, the mod `files/` or texture layers or the F10 Mods page
+  (`runtime/src/mods/`, `runtime/src/mods_page.cpp`, `hle/storage/dvd.cpp`; `docs/mod-system-design.md` 17.5), and
+  after touching the archive, pack, bank, table or menu
   code of the mod system (`composed_file`, `fsm_writer`, `archive_compose`, `afs_writer`, `pack_edit`, `cache_file`,
   `bank_compose`, `tables` and `runtime/src/mods/schemas/`, `content_remove`, `hidden_content`,
   `runtime/src/mods/points/menu.cpp`; design 17.6), and after touching the scripts and services of phase 3 (design
@@ -34,8 +35,8 @@ Project rules that every change follows:
   `text_service` / `text_points`, `adx_encoder`, `sound_service` / `sound_play` and `hle/opga/sound_pop.cpp`. It runs
   `--mods-check` and the game on temporary user data folders (`OPGA_TEST_USER_DATA_DIR`); never point a check at your
   own `UserData`. `OPGA_MODS_CHECK_ONLY=<case>` runs one game case while you work (the script cases are `scripts-title`,
-  `scripts-api`, `scripts-menu`, `battle`, `pause-item`, `sound-menu` and `sound-battle`); run `all` before you commit.
-  A new or moved hook site also needs `node tools/check-sites.mjs`.
+  `scripts-api`, `scripts-menu`, `battle`, `pause-item`, `sound-menu` and `sound-battle`); `all` runs with the full
+  tier (below). A new or moved hook site also needs `node tools/check-sites.mjs`.
 - The same holds for the ids and saves of phase 4 (design 17.8): `projects/opga/tables.toml`, the translator's
   `Translator.Core/Tables/`, the registries (`registry`, `runtime/src/mods/registries/`), the relocated tables
   (`tables_relocation`, `tables_layout`), the extended record, the mod save store and the sanitiser
@@ -45,11 +46,23 @@ Project rules that every change follows:
   GCI it writes. A game check enters the scene it tests directly (`OPGA_TEST_ENTER`, `OPGA_TEST_FORCE`,
   `docs/test-entry.md`) instead of walking the menus, and the unit tests write to a temp folder of their own per run
   (`runtime/tests/test_temp_dir.h`).
-- Checks come in two tiers. Each change runs the fast tier: build, ctest, `dotnet test` when the translator changed,
+- The stages of phase 5 (design 17.9): the stage content and composition (`stage_content`, step 3d of
+  `archive_compose`), the stage hook slots (`stage_slots`), gimmicks (`stage_gimmicks`), the stage select pages
+  (`stage_pages`, `stage_pages_overlay`, the `select.stages` adapter in `points/menu.cpp`), the pools and Training
+  (`stage_pool`, `points/stage.cpp`) and the probes (`stage_probe`). Their game cases are the `stage-*` cases of
+  `tools/mods-check.mjs` (`OPGA_MODS_CHECK_ONLY=stage-reskin` and so on); each enters the battle or the stage select
+  directly (`versus:stage=<id>` or `<mod>:<name>`, `stage_select`, `training`) with a probe (`OPGA_TEST_STAGE_PROBE`,
+  `OPGA_TEST_FIGHTER_PROBE`, `OPGA_TEST_GIMMICK_PROBE`; `docs/test-entry.md`). A change to `tools/hsdc.mjs`,
+  `tools/objreg.mjs` or `tools/fsm.mjs` runs the headless `hsdc` and `objreg` cases (every vanilla file rebuilt byte
+  for byte, and their `--selftest`). A new stage quirk row also needs check-tables and the translate stage; a change
+  to which tables the game reads runs `mods-check guard` (with `guard-stage`).
+- Checks come in tiers. Each change runs the fast tier: build, ctest, `dotnet test` when the translator changed,
   check-tables, check-sites, `node tools/m1-gate.mjs`, the headless `mods-check` cases and the game cases on what it
-  touches. A finished phase of the mod system, and a release, runs the full tier once: also `mods-check all`,
-  `mods-check guard` (after `tools/build.ps1 -TableGuard`), `credits-check`, `cli-check`, `controls-check` and the m3
-  / m10 gates.
+  touches. A finished phase of the mod system runs the phase tier once: the fast tier, every game case the phase
+  added, the existing cases of the areas it touched and `mods-check guard` (after `tools/build.ps1 -TableGuard` with
+  explicit stages, `-Stage translate`, then `configure` and `compile`: without `-Stage` it also runs map and rebind and
+  rewrites committed files). A release, and the end of the mod system work, runs the full tier once: also
+  `mods-check all`, `credits-check`, `cli-check`, `controls-check` and the m3 / m10 gates.
 - A change to what scripts can see or do (a new binding, API call, capability, or a new rule of the sandbox or the
   budget) comes with a fixture in `runtime/tests/mods/` and its row in `runtime/tests/mods/README.md` (what the check
   expects), a case in `tools/mods-check.mjs`, and a test in `runtime/tests/script_api_tests.cpp` or

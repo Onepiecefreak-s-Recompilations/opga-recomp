@@ -150,8 +150,8 @@ one run. A `Config.toml` of an earlier version keeps its choices: the runtime mo
 `cheats_menu`, `mouse_menus`, `auto_load_save`, `skip_logos`, `skip_opening_movie`, `adventure_auto_save`, `[video]`
 `model_outline`) to `[mods]` / `[mods.<id>]` the first time it reads the file.
 
-**Your own mods** (phases 1 to 4 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5 to
-17.8). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
+**Your own mods** (phases 1 to 5 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5 to
+17.9). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
 `[paths] mods_root` in `Config.toml` moves the folder (relative to `Config.toml`). `enabled = ["id", ...]` under
 `[mods]` lists the mods that are on, in load order (a later mod wins); a mod it does not list is new and off. So far a
 mod can replace or add whole disc files (`files/`, by disc path), entries of `oga2.apf` (`files/oga2.apf/<path>`),
@@ -180,9 +180,9 @@ voices), a disc track or a game sound id. Examples: the fixtures in `runtime/tes
 
 **Content ids and mod saves** (phase 4; design 17.8). A mod can add fighters, stages and supports
 (`content/characters/<name>/character.toml` with `[character] base = "vanilla:luf"`, the same under `stages/` and
-`supports/`) and edit the flags of any entry (`content/characters/zor.toml` with `edit = "vanilla:zor"`). Added entries
-are hidden for now: they get their own ids and rows in the game's tables, but no menu shows them until the later phases
-of the design. Their ids (characters 0x20-0x3F, then 0x60-0x7F; stages and supports 0x40-0x7F) are kept by name in
+`supports/`) and edit the flags of any entry (`content/characters/zor.toml` with `edit = "vanilla:zor"`). Added
+fighters and supports are hidden for now: they get their own ids and rows in the game's tables, but no menu shows them
+until the later phases of the design; stages can be shown since phase 5 (below). Their ids (characters 0x20-0x3F, then 0x60-0x7F; stages and supports 0x40-0x7F) are kept by name in
 `USA/ModSaves/ids.toml`, so they stay the same across starts; a removed mod's ids stay reserved for it, and deleting a
 line of that file frees one. Table patches can name them (`"<mod>:<name>"` as a row key). The memory card stays a
 vanilla card: before every save the runtime writes a vanilla value into each save field that holds a mod id and keeps
@@ -190,6 +190,27 @@ the real value, with the mods' own progress and `opga.save` values, in `USA/ModS
 back, and a value no vanilla game writes (a hand-edited or foreign card) is repaired to a vanilla value. **Moving
 saves:** the GCI in `USA/Card A/` alone is a complete vanilla save (Dolphin and a real console read it); copy
 `USA/ModSaves/` with it to keep the mods' progress.
+
+**Stages** (phase 5; design 17.9). `content/stages/<name>/stage.toml` adds the stage `<mod>:<name>`: `base` (required:
+one of the 34 stages with a hook record, ids 0-0x21 such as `vanilla:arb_a`; its hook functions, table rows and quirk
+flags are the defaults), `visible = true` (shown on a runtime page of the stage select and drawn by RANDOM / VARIOUS),
+`name` / `help` (`@lang:` ids), `icon` and `name_picture` (PNG), `music` (a stream id, `"vanilla:<bgm>"` or a cue) and
+`files.main` / `files.sound` / `files.preview`: a pack of the mod, or `{ from = "vanilla:arb_a", edits =
+"floor.pack.toml" }` for a copy of a pack with entry edits (a new texture over the base's collision and setup). The
+runtime serves them as `stage/x<id>_0.pac`, `stage/x<id>_9.pac` and `buff/stage/x<id>.pac` of the composed `oga2.apf`.
+`[stage.spawn_points] points` (up to 10) is stored for the enemy groups of a later phase. Scripts replace any of the
+stage's 18 hook slots with `opga.hook.provide("stage.update", "<mod>:<name>", fn)` (`stage.load`, `init`,
+`handle_event`, `exit`, `update`, `draw`, and the collision, contact, push and floor slots 9-17; slots 6-8 are C++
+only), with `vanilla()` the base's function; vanilla stages take providers too (`"vanilla:fsm_a"`).
+`content/stages/<name>/gimmicks.toml` gives object types of the stage pack script callbacks (`gimmick.init` / `exit` /
+`update` / `draw`); new object types take ids 0xF80-0xFFF. `stage.light_color`, `stage.damage_ignore`,
+`stage.random_pool` (the RANDOM / VARIOUS pools), `select.stages` (hide or move cells of the vanilla page) and
+`training.stage` (the Training stage) complete it. On the stage select **L / R** switch between the vanilla page and the
+pages of visible mod stages. Two offline tools build the files a new stage needs: `node tools/hsdc.mjs` (a collision
+`_hit.hsd` from an OBJ mesh, and back) and `node tools/objreg.mjs` (the `.obj_reg` / `.obj_typ` setup files to TOML and
+back); both read the packs of the disc's `oga2.apf` themselves (`tools/fsm.mjs`). Examples: the fixtures `stage-reskin`,
+`stage-script`, `stage-hazard`, `stage-gimmick`, `stage-gimmick-new`, `stage-collision`, `stage-pages`, `stage-random`
+and `stage-training` in `runtime/tests/mods/`.
 
 **F10 > Mods** turns bundled and installed mods on and off, sets the bundled mods' options, your mods' options and the
 load order, and opens the mods folder; changes apply at the next start, options at once. Every start writes
@@ -298,27 +319,31 @@ on the fixtures of `runtime/tests/mods/` (the script fixtures included); `game` 
 whole file, textures, `oga2.apf` entries, an AFS entry, a pack edit, a bank slot, a table patch, hidden menu entries,
 mod RAM and the thunk pool, scripts at the title and in the menus, a Versus battle with a battle script, a scripted
 pause item, mod sounds at the title and in a battle, the relocated tables and quirk flags, hidden registry entries, the
-extended record and the mod save store, a card written with mod entries that must stay vanilla) and checks the log, the
-report and captures of the window (`OPGA_MODS_CHECK_ONLY=<case>` runs one of them); `page` drives F10 > Mods (with the
-options of a user mod) and checks the `Config.toml` it writes; `all` runs every case. The test switches the game cases
-use (`OPGA_TEST_MODRAM`, `OPGA_TEST_THUNKS`, `OPGA_TEST_BATTLE_PROBE`, `OPGA_TEST_TEXT_DUMP`, `OPGA_TRACE_AI`,
-`OPGA_TRACE_SOUND_GROUPS`) are listed in design 17.7 item 24, those of phase 4 (`OPGA_TEST_TABLE_PROBE`,
-`OPGA_TEST_QUIRK_PROBE`, `OPGA_TEST_RECORD_PROBE`, `OPGA_TEST_RECORD_INJECT`, `OPGA_TEST_RECORD_DUMP`,
-`OPGA_TEST_CARD_WRITE_FAIL`, `OPGA_TRACE_RECORD`) in 17.8 item 22. A game case starts at the scene it tests instead of
-walking the menus: `OPGA_TEST_ENTER=versus` (or `fighter_select`, `main_menu`, `captain_select`) enters it through the
-game's own scene router and `OPGA_TEST_FORCE=ko:p2@p1hits=5` ends the round (`docs/test-entry.md`). Each run uses a user
-data folder of its own through `OPGA_TEST_USER_DATA_DIR` (test runs only), so `build/native/UserData` and its memory
-card are never touched.
+extended record and the mod save store, a card written with mod entries that must stay vanilla, mod stages: reskins,
+slot scripts, hazards, gimmicks and new object types, a generated collision, the stage select pages, pools and Training)
+and checks the log, the report and captures of the window (`OPGA_MODS_CHECK_ONLY=<case>` runs one of them); `page`
+drives F10 > Mods (with the options of a user mod) and checks the `Config.toml` it writes; `all` runs every case. The
+test switches the game cases use (`OPGA_TEST_MODRAM`, `OPGA_TEST_THUNKS`, `OPGA_TEST_BATTLE_PROBE`,
+`OPGA_TEST_TEXT_DUMP`, `OPGA_TRACE_AI`, `OPGA_TRACE_SOUND_GROUPS`) are listed in design 17.7 item 24, those of phase 4
+(`OPGA_TEST_TABLE_PROBE`, `OPGA_TEST_QUIRK_PROBE`, `OPGA_TEST_RECORD_PROBE`, `OPGA_TEST_RECORD_INJECT`,
+`OPGA_TEST_RECORD_DUMP`, `OPGA_TEST_CARD_WRITE_FAIL`, `OPGA_TRACE_RECORD`) in 17.8 item 22, those of phase 5
+(`OPGA_TEST_STAGE_PROBE`, `OPGA_TEST_FIGHTER_PROBE`, `OPGA_TEST_GIMMICK_PROBE`) in 17.9 item 15. A game case starts at
+the scene it tests instead of walking the menus: `OPGA_TEST_ENTER=versus` (or `versus:stage=<mod>:<name>`,
+`fighter_select`, `stage_select`, `training`, `main_menu`, `captain_select`) enters it through the game's own scene
+router and `OPGA_TEST_FORCE=ko:p2@p1hits=5` ends the round (`docs/test-entry.md`). Each run uses a user data folder of
+its own through `OPGA_TEST_USER_DATA_DIR` (test runs only), so `build/native/UserData` and its memory card are never
+touched.
 
 The relocation map `projects/opga/tables.toml` (the per-id tables, bounds and id tests the translator rewrites for
 extended ids) has `node tools/check-tables.mjs`, which checks every row against `main.dol` in about a second.
 `node tools/gci-check.mjs <file>` checks a memory-card save against the vanilla rules (size, header, checksum, every id
 field and state in its vanilla range) and writes nothing. `tools/build.ps1 -TableGuard` builds a developer variant into
 `build/guard` that tests every load and store the map could have missed; `node tools/mods-check.mjs guard` runs it.
-Checks come in two tiers: a change runs the **fast tier** (build, ctest, `dotnet test` when the translator changed,
+Checks come in tiers: a change runs the **fast tier** (build, ctest, `dotnet test` when the translator changed,
 check-tables, check-sites, the m1 gate, the headless `mods-check` cases and the game cases it touches); a finished
-phase of the mod system, and a release, runs the **full tier** (also `mods-check all` and `guard`, the credits, cli
-and controls checks and the m3 / m10 gates).
+phase of the mod system runs the **phase tier** once (the fast tier, every game case the phase added, the existing
+cases of the areas it touched and `mods-check guard`); a release, and the end of the mod system work, runs the **full
+tier** (also `mods-check all`, the credits, cli and controls checks and the m3 / m10 gates).
 
 ### Layout
 
@@ -334,7 +359,7 @@ and controls checks and the m3 / m10 gates).
 | `projects/opga/rebind_overrides.tsv` | manual SDK address overrides (`MKWADDR<TAB>OPGAADDR\|unbound<TAB>note`) |
 | `projects/opga/rebind_report.md` | generated: mapped / unbound / TODO runtime addresses |
 | `projects/mkwii-reference/MAP.txt` | reference SDK symbol map, used only to rebind the runtime's SDK addresses |
-| `tools/` | build, run, map, rebind, status and milestone gate scripts (developer checkout) |
+| `tools/` | build, run, map, rebind, status and milestone gate scripts (developer checkout); the mod checks and the modder tools `hsdc.mjs` (stage collision), `objreg.mjs` (stage setup files), `gci-check.mjs` |
 | `launcher/` | the player setup and launcher: GameCube disc check, local build with a bundled toolchain, install, launch |
 | `docs/` | design notes ([reference-study.md](docs/reference-study.md)) and the README banner |
 | `generated/`, `build/` | outputs, never committed: they contain translated game code |
