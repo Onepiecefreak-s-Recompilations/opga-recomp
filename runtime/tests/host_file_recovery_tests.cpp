@@ -12,6 +12,8 @@
 #include <stdexcept>
 #include <string>
 
+#include "test_temp_dir.h"
+
 namespace {
 DWORD g_failure = 0;
 bool g_failRestore = false;
@@ -94,7 +96,7 @@ void CheckPartialFailure(const std::filesystem::path& directory, DWORD error, bo
         Require(Read(target) == "original contents", "original contents were not retained or restored");
         Require(!std::filesystem::exists(g_backup), "restored file left a duplicate backup");
     }
-    std::filesystem::remove_all(directory);
+    test::RemoveTree(directory);
 }
 }
 
@@ -131,7 +133,7 @@ int main() {
         Require(Read(target) == "new contents" && Read(g_backup) == "published contents",
                 "backup cleanup failure lost published or original contents");
         g_failBackupCleanup = false;
-        std::filesystem::remove_all(root);
+        test::RemoveTree(root);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         std::error_code ignored;

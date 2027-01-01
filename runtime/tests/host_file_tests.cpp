@@ -51,6 +51,8 @@ int TestFsync(int descriptor) {
 #include <thread>
 #include <vector>
 
+#include "test_temp_dir.h"
+
 #ifdef _WIN32
 #include <sddl.h>
 #endif
@@ -252,7 +254,7 @@ int main() {
         const auto directory = root / "directory";
         std::filesystem::create_directory(directory);
         Require(!RuntimeHostFile::WriteAtomically(directory, "not a file"), "atomic publication replaced a directory");
-        std::filesystem::remove_all(root);
+        test::RemoveTree(root);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         std::error_code ignored;
