@@ -184,6 +184,29 @@ std::vector<CharacterRow> Rows(const Plan& plan);
 // The extended record's default state of `id` from [unlock] default; nullopt: the registry's rule.
 std::optional<uint32_t> DefaultState(uint32_t id);
 
+// Per-character stage textures (P190). StageUnpac::UnpackStageTextures 8012ACCC (the handler of stage pack entries of
+// type 0x23) loads a per-character chunk (entry key 2 = 1; only stage/sfx_a_0.pac has them: stg_sfx<code>.tpl, 24,
+// the pirate flags) into stage texture group 9 slot 6 + player when strstr(chunk name, GetCharaCode(player's id)) finds
+// the code (8012AD58-8012AD6C). No chunk names a canonical code, so slot 6 / 7 of an extended fighter stayed a zeroed
+// TexMan record, StageObjSfx::InitFlags 80110B7C put it on sfx_flag1pShape / sfx_flag2pShape, and LMDisp::LoadTexture
+// 802D1A98 read a texture header at guest address 0. For the length of one call of that handler, every fighter whose
+// character.code row holds its canonical code holds its base's code (the template's for a fighter without a base): the
+// flag is the base's. The destructor writes the canonical codes back.
+class StageCodeSwap {
+public:
+    StageCodeSwap(const Plan& plan, const tables::Layout& layout, tables::GuestMemory& memory);
+    ~StageCodeSwap();
+    StageCodeSwap(const StageCodeSwap&) = delete;
+    StageCodeSwap& operator=(const StageCodeSwap&) = delete;
+    // The rows that hold a base's code now: (id, code).
+    const std::vector<std::pair<uint32_t, std::string>>& Swapped() const { return swapped_; }
+
+private:
+    tables::GuestMemory& memory_;
+    std::vector<std::pair<uint32_t, std::array<uint8_t, 4>>> saved_;  // (row address, canonical bytes)
+    std::vector<std::pair<uint32_t, std::string>> swapped_;
+};
+
 Plan& Live();
 
 }  // namespace mods::characters

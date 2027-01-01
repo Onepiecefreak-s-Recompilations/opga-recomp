@@ -479,6 +479,18 @@ headless case `characters` and the game cases `chara-files`, `chara-look` of `to
   - routes: `chara-base` 73 s (now `x20_1p_c` / `_a` / `_b`, `x20_2p_a` / `_2p_b` with costume 1, `x22_1p_b` for zflat;
     every row but the two code rows equals Luffy's), `chara-base-cpu` 36 s, `archive` 30 s, `archive-many` 17 s,
     `fresh-save` 11 s (golden hash).
+- **Fix P190: a code matched against chunk names.** Not every reader of the code forms a file name.
+  `StageUnpac::UnpackStageTextures` 8012ACCC, the handler of stage pack entries of type 0x23, loads a per-character
+  chunk (key word 2 = 1) into stage texture group 9 slot 6 + player when `strstr(chunk name, GetCharaCode(player's id))`
+  finds the code (`GetPlayerCharacter` 8012AD58, `GetCharaCode` 8012AD5C, `strstr` 8012AD6C). Only `stage/sfx_a_0.pac`
+  has such chunks: `stg_sfx<code>.tpl`, 24 of them, the 1P / 2P pirate flags. No chunk names `x20`, so for an extended
+  fighter the slot stayed a zeroed TexMan record. `StageObjSfx::InitFlags` 80110B7C put that record on `sfx_flag1pShape` /
+  `sfx_flag2pShape` (`TexMan::Get` 802CC200 has no "loaded" test). `LMDisp::LoadTexture` 802D1A98 then read a texture
+  header at guest address 0 (802D1BC0), which was the unmapped touch inside `Battle::DrawPrimaryLists` on stage 0x12.
+  The fix is a runtime-tier wrap on 8012ACCC (`mods/chara_stage.{h,cpp}`, `characters::StageCodeSwap`). For the length
+  of the handler's body, each added fighter whose `character.code` row holds its canonical code holds its base's code
+  instead (the template's without a base). The flag is then the base's. The handler forms no file name. Checks: the new
+  unit case in `opga_chara_tests` and the game case `chara-stage-sfx`.
 
 ### Step 3: the costume registry and its list points
 

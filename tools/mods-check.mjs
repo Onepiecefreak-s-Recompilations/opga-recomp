@@ -424,6 +424,8 @@
 // Phase 6 step 8 (docs/mod-system-phase6.md I9; fixture chart-own): chart-own (windowed: the lang/ names of chart-own:own
 // on the Command Chart against its base's, the pack fighter's names equal Zolo's) and chart-base (headless: a fighter
 // without the role or names opens its base's chart), described where they are defined.
+// P190: chara-stage-sfx (headless, versus:p1=chara-base:luf,p2=0,stage=0x12): the per-character pirate flags of
+// stage/sfx_a_0.pac (stg_sfx<code>.tpl) load for 0x20 as its base's (mods/chara_stage.h), no unmapped touch.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -4027,6 +4029,25 @@ gameTest('special-identity: with no mod no fighter special thunk is written, no 
   const differ = specialRowsEqualDol(specialRows(res.output), p, 'special-identity');
   console.log(`      rows 0-0x17: ${0x18 - differ.length} of 24 equal the DOL; ${res.seconds.toFixed(1)} s`);
   return [p, res];
+});
+
+// P190 (mods/chara_stage.h): stage 0x12 (sfx_a) loads a pirate flag per player from stage/sfx_a_0.pac, the chunk whose
+// name holds the fighter's code (StageUnpac::UnpackStageTextures 8012ACCC: strstr with GetCharaCode at 8012AD6C) into
+// stage texture group 9 slot 6 + player; no chunk names x20, so the slot stayed a zeroed record and StageObjSfx::InitFlags
+// 80110B7C drew it (LMDisp::LoadTexture 802D1A98 read a texture at guest address 0: an unmapped touch in
+// Battle::DrawPrimaryLists). While the handler runs the code row holds the base's code: stg_sfxluf.tpl fills slots 6 / 7.
+gameTest('chara-stage-sfx: versus:p1=chara-base:luf,p2=0,stage=0x12 loads the base\'s pirate flag (stage texture 9:6 with character 0x20 as luf) and fights 600 frames without an unmapped touch', async () => {
+  const p = [];
+  const run = await charaRun('chara-stage-sfx', 'versus:p1=chara-base:luf,p2=0,stage=0x12');
+  charaCommon('stage 0x12', run, p);
+  const out = run.res.output;
+  if (run.probe.p1.id !== '0x20' || run.probe.p1.code !== 'x20') p.push(`P1 +0xC ${run.probe.p1.id} code ${run.probe.p1.code} (0x20 "x20" expected)`);
+  if (!/settings .*\+0x70=0x12 /.test(out)) p.push('the versus settings do not hold stage 0x12 (+0x70)');
+  for (const slot of [6, 7]) {
+    if (!new RegExp(`^\\[mods\\] stage texture 9:${slot} loaded with (.*, )?character 0x20 as luf(, |$)`, 'm').test(out)) p.push(`no "[mods] stage texture 9:${slot} loaded with character 0x20 as luf" line`);
+  }
+  for (const bad of [/unmapped guest touch/, /GXInitTexObjCI zero size/, /GXLoadTexObj rejected/]) if (bad.test(out)) p.push(`output has ${bad}`);
+  return [p, run.res];
 });
 
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----
