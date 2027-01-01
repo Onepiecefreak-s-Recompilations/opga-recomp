@@ -453,9 +453,9 @@ target_compile_features(opga_thunk_tests PRIVATE cxx_std_20)
 add_test(NAME opga_thunk_tests COMMAND opga_thunk_tests)
 set_tests_properties(opga_thunk_tests PROPERTIES TIMEOUT 60)
 
-# Stage slot providers 0-5 (runtime/src/mods/stage_slots.cpp, docs/mod-system-phase5.md step 3) on a fake stage.hooks copy
+# Stage slot providers 0-17 (runtime/src/mods/stage_slots.cpp, docs/mod-system-phase5.md steps 3, 4) on a fake stage.hooks copy
 # with the real thunk pool and hub: thunks only in the provided slots, no write without a provider, unknown keys,
-# exclusivity, vanilla() on a saved and on a null word, the frame count, the script bindings.
+# exclusivity, vanilla() on a saved and on a null word (the null defaults of 6-17), the frame count, the script bindings.
 add_executable(opga_stage_slots_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/stage_slots_tests.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/stage_slots.cpp"

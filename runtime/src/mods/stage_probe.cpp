@@ -24,10 +24,12 @@
 #include "mods/points/scene.h"
 #include "mods/tables_layout.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace mods::stage_probe {
 
@@ -171,17 +173,70 @@ void OnTick(battle::Tick& tick) {
     Report(tick);
 }
 
+// ---- Phase 5 step 4: OPGA_TEST_FIGHTER_PROBE=<frames>[,<frames>...] (the fighters' positions) ----
+// Fighter i is the Chara *(0x803F7E18 + 4i) (test_entry.cpp); its HitContMan node is Chara +0x1F0, the node's body
+// *(node +0x10), the body's world position +0x178 / +0x17C / +0x180 (Ghidra opga: HitBody::SnapToGround 8012E520;
+// vault references/stage-collision "Hook slots 6-17").
+constexpr uint32_t kFighterTable = 0x803F7E18;
+std::vector<int64_t> g_fighterFrames;
+size_t g_fighterNext = 0;
+int64_t g_fighterFight = 0;
+bool g_fighterAnchor = false;
+
+std::string FighterPosition(uint32_t player) {
+    const uint32_t chara = Word(kFighterTable + 4 * player);
+    const uint32_t body = chara ? Word(chara + 0x1F0 + 0x10) : 0;
+    if (body == 0 || !Memory::Contains(body + 0x178, 12)) return "P" + std::to_string(player + 1) + " none";
+    char text[96];
+    std::snprintf(text, sizeof(text), "P%u %.4f %.4f %.4f", player + 1, Memory::ReadFloat32(body + 0x178),
+                  Memory::ReadFloat32(body + 0x17C), Memory::ReadFloat32(body + 0x180));
+    return text;
+}
+
+void OnFighterTick(battle::Tick&) {
+    if (g_fighterNext >= g_fighterFrames.size()) return;
+    if (!g_fighterAnchor) {
+        if ((ParamWord(0x180) & 1u) == 0) return;
+        g_fighterAnchor = true;
+    }
+    if ((ParamWord(0x180) & 1u) != 0) ++g_fighterFight;
+    while (g_fighterNext < g_fighterFrames.size() && g_fighterFight >= g_fighterFrames[g_fighterNext]) {
+        Line("fighters at fight frame " + std::to_string(g_fighterFight) + ": " + FighterPosition(0) + ", " + FighterPosition(1));
+        ++g_fighterNext;
+    }
+}
+
 }  // namespace
 
 void Arm() {
+    // The owner only when a switch is set (without one nothing is registered).
+    OwnerId owner;
+    auto own = [&owner] {
+        if (!owner.Valid()) owner = HookHub::RegisterOwner("runtime:stage-probe", Tier::Runtime);
+        return owner;
+    };
+    if (const char* fighters = std::getenv("OPGA_TEST_FIGHTER_PROBE"); fighters != nullptr && *fighters != '\0') {
+        for (const char* at = fighters; *at != '\0';) {
+            char* end = nullptr;
+            const long frames = std::strtol(at, &end, 0);
+            if (end == at) break;
+            if (frames > 0) g_fighterFrames.push_back(frames);
+            at = *end == ',' ? end + 1 : end;
+            if (*end != ',') break;
+        }
+        std::sort(g_fighterFrames.begin(), g_fighterFrames.end());
+        if (!g_fighterFrames.empty()) {
+            battle::tick.Subscribe(own(), &OnFighterTick);
+            Line("armed: fighter positions at " + std::to_string(g_fighterFrames.size()) + " fight frame(s)");
+        }
+    }
     const char* probe = std::getenv("OPGA_TEST_STAGE_PROBE");
     if (probe == nullptr || *probe == '\0') return;
     char* end = nullptr;
     const long frames = std::strtol(probe, &end, 0);
     g_frames = (end != nullptr && *end == '\0' && frames > 0) ? frames : 180;
-    const OwnerId owner = HookHub::RegisterOwner("runtime:stage-probe", Tier::Runtime);
-    scene::frame.Subscribe(owner, &OnFrame);
-    battle::tick.Subscribe(owner, &OnTick);
+    scene::frame.Subscribe(own(), &OnFrame);
+    battle::tick.Subscribe(own(), &OnTick);
     Line("armed: report at fight frame " + std::to_string(g_frames));
 }
 

@@ -1,0 +1,12 @@
+[mod]
+id = "stage-hazard"
+name = "Script: stage hazards"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 4): a hidden stage based on Fusha Village A whose push, ground query and over-floor slots are script providers (a constant x push on P1, the floor 1.0 higher around P1's start, no floor for the spawner), with pass-through providers on its other script slots 9-17."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

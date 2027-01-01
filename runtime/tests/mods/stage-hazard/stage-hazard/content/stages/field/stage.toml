@@ -1,0 +1,4 @@
+# A hidden test stage (0x40 on a fresh map): Fusha Village A's hook record, files and quirk flags. fsm_a's slots 9, 10,
+# 13, 15, 16 and 17 are null, so the providers of scripts/main.luau also run the game's null defaults.
+[stage]
+base = "vanilla:fsm_a"

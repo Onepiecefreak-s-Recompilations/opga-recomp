@@ -3387,6 +3387,88 @@ gameTest('stage-slots-identity: with no stage provider nothing is written, every
   return [p, res];
 });
 
+// ---- phase 5 step 4: stage slot providers 6-17 (docs/mod-system-phase5.md H7, H8; mods/stage_slots.h) ----
+// Fixture stage-hazard: stage-hazard:field (0x40, base vanilla:fsm_a) with script providers on slots 9-17: a constant
+// +x push on P1, the floor 1.0 higher in a box around P1's start, over_floor false, the rest passed through. Both
+// players idle (p2cpu=0); OPGA_TEST_FIGHTER_PROBE logs P1 / P2 at fight frames 1, 120 and 300 (the push runs
+// from the round start, event 6). The no-mod run plays
+// fsm_a (0) itself, the stage 0x40 plays as.
+const HAZARD_FRAMES = '1,120,300';
+const HAZARD_MIN_DRIFT = 0.5;  // P1's +x drift at fight frame 300 against the no-mod run, at least
+const HAZARD_LOADED = /^\[mod:stage-hazard\] loaded: stage\.push true, stage\.ground_query true, stage\.over_floor true, stage\.material_at true$/m;
+function fighterProbe(out) {
+  const at = {};
+  for (const m of out.matchAll(/^\[stage-probe\] fighters at fight frame (\d+): P1 (\S+) (\S+) (\S+), P2 (\S+) (\S+) (\S+)$/gm)) {
+    at[Number(m[1])] = { p1: [Number(m[2]), Number(m[3]), Number(m[4])], p2: [Number(m[5]), Number(m[6]), Number(m[7])] };
+  }
+  return at;
+}
+async function hazardRun(name, stage, fixture) {
+  const enabled = fixture ? ['stage-hazard'] : [];
+  const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, enabled);
+  const env = { OPGA_TEST_ENTER: `versus:stage=${stage},p2cpu=0`, OPGA_TEST_FORCE: 'ko:p2@frames=400', OPGA_TEST_FIGHTER_PROBE: HAZARD_FRAMES,
+    OPGA_TEST_BATTLE_PROBE: '1', MKW_PERF_STATS: '1' };
+  const until = fixture ? /^\[mod:stage-hazard\] exit /m : BATTLE_OVER;
+  return runGameTwice(userData, { headless: true, until, afterMs: fixture ? 500 : 1000, pad: '', killMs: 120000, extraEnv: env });
+}
+
+gameTest('stage-hazard: on stage-hazard:field (0x40, base fsm_a) stage.push drifts idle P1 along +x and stage.ground_query raises the floor around P1\'s start by 1.0; over_floor false everywhere and the pass-through providers of slots 10, 11, 12, 14, 16, 17 leave the round running to its forced KO', async () => {
+  const p = [];
+  const base = await hazardRun('stage-hazard-none', '0', null);
+  const mod = await hazardRun('stage-hazard', '0x40', 'stage-hazard');
+  for (const [label, res] of [['no mod', base], ['stage-hazard', mod]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: the run did not reach its end`);
+    if (!BATTLE_OVER.test(res.output)) p.push(`${label}: no battle.end (ko:p2@frames=400)`);
+  }
+  const a = fighterProbe(base.output), b = fighterProbe(mod.output);
+  const fmt = (v) => (v ? v.map((x) => x.toFixed(3)).join(' ') : '-');
+  console.log(`      no mod: P1 at 1 ${fmt(a[1]?.p1)}, 120 ${fmt(a[120]?.p1)}, 300 ${fmt(a[300]?.p1)}; P2 at 1 ${fmt(a[1]?.p2)} (${base.seconds.toFixed(1)} s)`);
+  console.log(`      stage-hazard: P1 at 1 ${fmt(b[1]?.p1)}, 120 ${fmt(b[120]?.p1)}, 300 ${fmt(b[300]?.p1)}; P2 at 1 ${fmt(b[1]?.p2)} (${mod.seconds.toFixed(1)} s)`);
+  const out = mod.output;
+  if (!HAZARD_LOADED.test(out)) p.push('no load line of stage-hazard');
+  if (!registryLine('stage', '0x40', 'stage-hazard:field', '(?:assigned|kept)').test(out)) p.push('no "[mods] registry stage 0x40 = stage-hazard:field" line');
+  const slotsWritten = [...out.matchAll(/^\[mods\] stage slot: (stage\.\w+) stage-hazard:field \(0x40\) slot (\d+) by stage-hazard: thunk 0x[0-9A-F]{8} in record 0x[0-9A-F]{8} \(was (0x[0-9A-F]{8})\)$/gm)]
+    .map((m) => ({ point: m[1], slot: Number(m[2]), was: m[3] }));
+  if (slotsWritten.length !== 11 || !/^\[mods\] stage slots: 11 thunk\(s\) written into the stage\.hooks copy$/m.test(out)) p.push(`${slotsWritten.length} stage slot lines (11 expected: slots 2, 3, 9-17)`);
+  // fsm_a's words: 9, 10, 13, 15, 16, 17 are null (RQ4 part 2), so the thunks run the null defaults there.
+  for (const slot of [9, 10, 13, 15, 16, 17]) if (slotsWritten.find((w) => w.slot === slot)?.was !== '0x00000000') p.push(`slot ${slot} of 0x40 was ${slotsWritten.find((w) => w.slot === slot)?.was ?? "not written"} (fsm_a: 0)`);
+  const exit = out.match(/^\[mod:stage-hazard\] exit stage-hazard:field: push (\d+) \(P1 (\d+)\), ground (\d+) \(raised (\d+)\), line (\d+) \(hits (\d+)\), over_floor (\d+), material (\d+), attack (\d+), body (\d+), fighter_late (\d+), slot16 (\d+)$/m);
+  const runtime = out.match(/^\[stage-slots\] exit of stage-hazard:field \(0x40\), slots 6-17: (.*) \(calls \/ vanilla\)$/m);
+  console.log(`      script: ${exit?.[0].replace(/^\[mod:stage-hazard\] /, "") ?? "no exit line"}; runtime: ${runtime?.[1] ?? "no slots 6-17 line"}`);
+  if (!exit) p.push('no exit line of the script');
+  if (!runtime) p.push('no "[stage-slots] exit of stage-hazard:field (0x40), slots 6-17" line');
+  if (exit) {
+    const [push, pushed, ground, raised, line, , , material, attack, body, late, slot16] = exit.slice(1).map(Number);
+    if (pushed < 300 || push < pushed) p.push(`push ran ${push} times, ${pushed} for P1 (300 at least)`);
+    if (raised < 120 || ground <= raised) p.push(`ground query ${ground} calls, ${raised} raised`);
+    if (line === 0 || material === 0 || body === 0 || late === 0) p.push(`line ${line}, material ${material}, body ${body}, fighter_late ${late} (each called)`);
+    if (slot16 !== 0) p.push(`slot16 ran ${slot16} times (no reader in main.dol)`);
+    if (runtime) {
+      const rows = Object.fromEntries([...runtime[1].matchAll(/(\w+) (\d+)\/(\d+)/g)].map((m) => [m[1], [Number(m[2]), Number(m[3])]]));
+      if (rows.push?.[0] !== push || rows.ground_query?.[0] !== ground || rows.body_contact?.[0] !== body || rows.fighter_late?.[0] !== late ||
+        (attack && rows.attack_contact?.[0] !== attack)) p.push('the script\'s counts differ from the runtime\'s');
+      if (rows.over_floor && rows.over_floor[1] !== 0) p.push(`over_floor ran vanilla() ${rows.over_floor[1]} times (the provider never calls it)`);
+      for (const k of ['push', 'ground_query', 'line_query', 'material_at', 'body_contact', 'fighter_late', 'attack_contact']) if (rows[k] && rows[k][0] !== rows[k][1]) p.push(`${k}: ${rows[k][0]} calls, ${rows[k][1]} vanilla()`);
+    }
+  }
+  const s0 = a[1]?.p1, s1 = b[1]?.p1;
+  if (!s0 || !s1 || !a[120] || !b[120] || !a[300] || !b[300]) p.push('a fighter probe line is missing');
+  else {
+    if (Math.abs(s0[0] - s1[0]) > 0.25 || Math.abs(s0[2] - s1[2]) > 0.05) p.push(`P1 starts at ${fmt(s1)} on 0x40, ${fmt(s0)} on fsm_a`);
+    const dy = b[120].p1[1] - a[120].p1[1];
+    if (Math.abs(dy - 1.0) > 0.05) p.push(`P1 y at fight frame 120: ${b[120].p1[1].toFixed(3)} (no mod ${a[120].p1[1].toFixed(3)}), not 1.0 higher`);
+    const dx = b[300].p1[0] - a[300].p1[0];
+    console.log(`      P1 at frame 120: y ${dy >= 0 ? "+" : ""}${dy.toFixed(3)}; at frame 300: x ${dx >= 0 ? "+" : ""}${dx.toFixed(3)} against the no-mod run`);
+    if (!(dx >= HAZARD_MIN_DRIFT)) p.push(`P1 x at fight frame 300 is ${dx.toFixed(3)} from the no-mod run (at least +${HAZARD_MIN_DRIFT} expected)`);
+  }
+  // The frame time for the record (docs/mod-system-phase5.md "Uncertainties": script query slots): MKW_PERF_STATS.
+  const perf = (o) => [...o.matchAll(/busy ms\/frame over \d+ frames: avg ([\d.]+) median ([\d.]+) p95 ([\d.]+)/g)].map((m) => m.slice(1, 4).join(' / '));
+  console.log(`      busy ms/frame (avg / median / p95), last window: no mod ${perf(base.output).pop() ?? '-'}; stage-hazard ${perf(out).pop() ?? '-'}`);
+  return [p, { ...mod, seconds: base.seconds + mod.seconds }];
+});
+
 gameTest('guard-fresh-save: the guard build boots, reaches the title and writes the quick-start save without a guard miss', async () => {
   const p = [];
   const { res } = await freshSaveRun('guard-fresh-save', { extraEnv: { OPGA_TABLE_GUARD_FATAL: '0' } });
