@@ -1,0 +1,12 @@
+# A hidden test fighter (0x20 on a fresh map) based on Luffy, with a voice set of four cues (mods/chara_voices.h).
+[character]
+base = "vanilla:luf"
+save_fallback = "vanilla:luf"
+
+[voices]
+intro = "intro"
+win = "win"
+attack = "attack"    # slot 7: AttackMain through PlayVoiceWithOption (the offset is compensated)
+jump = "attack"      # slot 14: JumpMain through PlayVoice (a line of the fighter's own action the CPU plays often)
+hurt = "hurt"        # slot 0: DamageMain
+hurt_0a = "hurt"     # slot 1: DamageMain, the blow-away reaction

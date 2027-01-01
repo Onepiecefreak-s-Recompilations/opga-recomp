@@ -71,7 +71,10 @@ and once, at the fight anchor + `<frames>` battle ticks (the `versus` anchor), p
 `GetCharaTableEntry` 800AD438(id, variant), the id's rows of `character.code`, `model_number`, `special_hooks`,
 `table_entry`, `sound_id_offset`, `head_offset_y` and `attributes`, for every relocated character table filled by id the
 vanilla ids whose DOL row equals the id's row (`rows equal vanilla: code=0x0 ...`), and the character quirk flags set for
-the id. The voice lines and the AI picks come with the steps that wrap them (phase 6 steps 9 and 10).
+the id. Each voice pick (phase 6 step 9, `fighter.voice`) is a line `voice: P<n> id <+0xC> <kind> [<slot> <name> via
+<caller>] opponent <id>: <source> <id as played> (...)`: the kinds intro / win (what `PlayVoiceStream` 800A7154 plays)
+and slot (`PickVoiceId` 80091F68, with its answer and the caller's `GetCharaSoundIdOffset`), the source `set` (the
+fighter's `[voices]`), `script`, `game` or `game (as its base)`. The AI picks come with step 10.
 
 `OPGA_TEST_GIMMICK_PROBE=<type>[,<type>...]` (`mods/stage_gimmicks.h`, phase 5 step 5) logs, at fight frame 60 (the
 `versus` anchor), one `[gimmick-probe] stage <id> type <t>: row <address> (list <n>) init .. exit .. update .. draw ..`
@@ -94,6 +97,7 @@ subscribes only its own part.
 | stage-select-list | `stage_select` (three runs with the fixture `stage-select-list`, one without), a capture 1 s after the anchor, windowed | (new in phase 5 step 8) | about 7 s a run |
 | stage-pages, stage-pages-pick, stage-pages-locked | `stage_select:stage=0` (the cursor on cell 0) with the fixture `stage-pages`: `+0.5:R:0.1` opens the runtime page, `+2:L:0.1` the vanilla page again, captures at 1.5 / 3 s, windowed; one pointer run with `OPGA_PAD_ISOLATE=0` and `OPGA_INPUT_SCRIPT=+1:MOVE_1216_874;+1.4:MOUSE_LEFT:0.15` (the indicator's "> R"); headless `+1.5:A:0.2` on cell 0 (`ko:p2@frames=300`, `OPGA_TEST_STAGE_PROBE`) and `+1:DOWN:0.1;+1.8:A:0.2` on the locked cell 1 | (new in phase 5 step 9) | about 9 s a windowed run, 38 s / 13 s headless |
 | stage-base, stage-base-drm | `versus:stage=0x40` / `0xA` / `0x41`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s a run |
+| voice-set, voice-identity | `versus:p1=voice-set:v,p1cpu=1,p2=9` (fixture `voice-set`, `ko:p2@frames=900`) and `versus:p1=0,p1cpu=1,p2=0` (no mod, `ko:p2@frames=600`), `OPGA_TEST_CHARA_PROBE=180` (its voice lines), headless, 8 s after `battle.end` for the win line | (new in phase 6 step 9) | about 43 s a run |
 | chara-base, chara-base-cpu | `versus:p1=chara-base:luf,p2=0` (and `,p1costume=1`), `versus:p1=0,p2=chara-base:uso,p2cpu=1`, `ko:p2@frames=600`, `OPGA_TEST_CHARA_PROBE=180`, headless | (new in phase 6 step 1) | about 36 s a run |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, a capture 3 s after the round runs, windowed | (new in phase 5) | about 17 s a run |

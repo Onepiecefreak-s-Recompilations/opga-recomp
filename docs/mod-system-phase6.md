@@ -569,7 +569,57 @@ Goal: a fighter's intro, win and in-battle lines come from its voice set.
   - game `voice-identity` (headless, no mod): the same route logs the game's own ids (Luffy's intro from its switch).
 - Fast tier with translate (wraps); game cases `voice-set`, `voice-identity`, `sound-battle`, `battle`.
 
-As built: (to be filled when committed)
+As built (`runtime/include/mods/chara_voices.h`, `runtime/src/mods/chara_voices.cpp`; `fighter.voice` in
+`runtime/src/mods/points/fighter.{h,cpp}`, seven `projects/opga/sites.toml` rows; `PlanVoices` in `mods/boot.cpp`; the
+`[voices]` skip in `registry.cpp`; the probe's voice lines; fixture `runtime/tests/mods/voice-set`; unit
+`opga_voice_tests`; headless `voices`, game cases `voice-set` and `voice-identity`; `docs/test-entry.md`):
+
+- **RQ9** (Ghidra `opga`, read-only, 2027-01-01). `PickVoiceId` 80091F68 has **four** callers: `PlayVoice` (bl 80097860),
+  `PlayVoiceWithOption` 800976F8 (bl 8009771C, adds the offset at 80097738), `CharaDamage::DamageMain` (bl 8003F64C,
+  adds it at 8003F668 and plays through `BattleSound::PlayAt` 800A7574 at 8003F684) and `PlayVoiceEntry5` 80095EA0 (bl
+  80095EF0, slot 5 when fighter +0x28 has the KO flag 0x04000000; no offset, no 0xFFFF test; callers `SetupSimple`
+  80042224 / 80042250). So the compensation is per caller: the wrap knows the caller by its return address (`cpu->lr`,
+  which the translated `bl` sets) and subtracts `GetCharaSoundIdOffset(+0xC, +0x1C)` only for the three that add it.
+  `GetCharaSoundIdOffset` has one more caller, `OnSoundCommand` 800292AC (8002934C / 8002936C): a motion script's sound
+  id above 0x2C gets the offset; that is a sound command, not a voice slot, and is left alone. The two pickers read
+  their own fighter's +0xC once (`PickIntroVoice` 80098FC4, `PickWinVoice` 800994E0, the jump tables `0x8033C590` /
+  `0x8033C648`); every other +0xC load is the opponent's (`GetByPlayer(1 - fighter +8)`, 80098FA8 / 80099488); their
+  callees (`GetByPlayer` 80023B6C, `GetPlayerFieldA4` 8005A31C, `GetStageId` 8005A67C, `GetValue` 80082044,
+  `IsCharaInFlagSet` 800736E0, `rand`) only load; the only stores are to the stack. The swap of I11 is safe.
+  `SetPhase` passes the fighter to every picker and the result to `PlayVoiceStream(fighter +0x6878, id)` with no 0xFFFF
+  test; `PlayVoiceStream` queues a type-3 entry with the id unchanged.
+- **Slot names** (the plan's `attack1 ... taunt` had no source): the 24 slots are named after the code that plays them
+  (`chara_voices.h`): 0 `hurt`, 1 `hurt_0a`, 2 `hurt_0d`, 6 `hurt_10` (`DamageMain` from the attack record's reaction +4
+  and flag +0xC 0x10), 3 / 4 `ringout` / `ringout_water`, 5 `ko`, 7 `attack` (`AttackMain` 80032708, action 12 of
+  `0x802E8B28`, at 800333F8 for move codes 2, 3, 7, 8 with fighter +0x234 bit 0x200, once per attack), 8 `dash`, 9
+  `grab`, 10 `item_release`, 11 / 12 / 18 `item_effect_0b` / `_0c` / `_12`, 13 `blown_away`, 14 `jump`, 16 `idle`, 17
+  `item_use`, 19 `support`, 20 `support_ride`; 15, 21-23 have no constant call site (`slot<n>`). No call site plays 0xF
+  or 0x15-0x17. `[voices.intro]` / `[voices.win]` tables hold the lines against an opponent (the TOML form of
+  `intro.<opponent>`; the general line is then `any`); an opponent based on a listed fighter matches it. `continue`
+  (`PickContinueVoice` 80098EBC) is a warning: no wrap in this phase. Every problem is a warning; the key is dropped.
+- **The chain**: script providers of the fighter's key (else its base's), then the voice set, then the game's code
+  (with the base id in +0xC for the pickers of a based fighter). The voice set is not registered as a hub provider:
+  the registries are planned after the freeze, so it sits below the script chain as the content owner's answer. A
+  list picks with the game's `rand()`. Cue ids resolve on the first line played (file cues get their stream id when
+  eventeng.afs is composed); a cue that does not resolve is a runtime warning and the game's line plays.
+- **Side effect of the id swap** (RQ9 asked): none seen; a based fighter's pickers take their base's case against
+  every opponent. A vanilla fighter without provider or set runs each wrapped function as it is (one table lookup).
+- **Checks** (2027-01-01, in `programs/Recomp-p5c`): translate 8 s; check-tables 482/482, 0 unlisted (1.4 s);
+  check-sites 349/349 (1.2 s); m1 gate FINISHED (1.3 s); build 22 s + 26 s + 10 s incremental (two link fixes);
+  ctest `^opga_` 47/47 (5 s, new `opga_voice_tests`: Luffy's variant-2 offset 0x780 read from main.dol);
+  `mods-check` headless 45/45 (6 s, new `voices`); no `dotnet test` (the translator did not change).
+  - game `voice-set` (50 s, headless): `versus:p1=voice-set:v,p1cpu=1,p2=9`, `ko:p2@frames=900`: P1 0x20 (base luf)
+    against Crocodile loads Luffy's `_e` packs, sound variant 2: intro `set 0xA581` (eventeng.afs #1409), jump (slot
+    14, `PlayVoice`) `set 0xA583` with PickVoiceId answering 0x9E03 = 0xA583 - 0x780, hurt (slots 0 / 1, `DamageMain`)
+    `set 0xA584` (0x9E04 + 0x780), win `set 0xA582` after the KO; each stream is read from the composed eventeng.afs
+    and an AX voice plays it (category voices); P2's lines are the game's. Slot 7 (`AttackMain`) did not come up in
+    900 frames (nor in a 2,400-frame run): the CPU's moves of codes 2 / 3 / 7 / 8 with +0x234 bit 0x200 are rare, so
+    `attack` and the `PlayVoiceWithOption` caller are covered by the unit test only. An earlier run with `p2=0`
+    (variant 0, offset 0) played hurt 0xA584 with PickVoiceId answering 0xA584.
+  - game `voice-identity` (43 s, headless, no mod): `versus:p1=0,p1cpu=1,p2=0`: every line `game`, P1's intro 0x82DC
+    plays on an AX voice, every slot pick's answer + offset equals the id logged, a win line after the KO.
+  - routes: `sound-battle` 46 s, `battle` 70 s (mod on and off), `chara-base` 73 s (two runs), all headless and passing;
+    `voice-identity` again 43 s in the same batch.
 
 ### Step 10: AI providers
 

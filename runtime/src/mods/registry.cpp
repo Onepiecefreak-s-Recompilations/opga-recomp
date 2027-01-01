@@ -434,6 +434,11 @@ Declaration ParseDeclaration(std::string_view text, const std::string& shown, co
     const bool stage = kind == Kind::Stage;
     for (const auto& [key, value] : doc.as_table()) {
         if (key == info.name || key == "flags") continue;
+        // Phase 6 step 9: [voices] of a new fighter's character.toml is read by the voice plan (mods/chara_voices.h).
+        if (kind == Kind::Character && key == "voices") {
+            if (!folderFile) warn(ValueLine(value), "[voices] is read only in a new fighter's character.toml (ignored)");
+            continue;
+        }
         warn(ValueLine(value), stage ? "'" + key + "' is not read yet (stage slot providers and gimmicks come with later "
                                                    "steps of phase 5; ignored)"
                                      : "'" + key + "' is read by " + info.phase + " (ignored in phase 4)");

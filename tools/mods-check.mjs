@@ -1316,6 +1316,39 @@ test('stages (phase 5 step 2): the Stages rows with canonical names, the music a
   return [p, res];
 });
 
+// ---- phase 6 step 9: voice sets (docs/mod-system-phase6.md I7, step 9; mods/chara_voices.h) ----
+// The four voice cues of the voice-set fixture: short mono tones at 22,050 Hz, written here (no game bytes).
+const VOICE_TONES = { intro: 440, win: 660, attack: 550, hurt: 330 };
+function writeVoiceWavs(mods) {
+  const dir = path.join(mods, 'voice-set', 'content', 'sounds');
+  const tau = 2 * Math.PI;
+  for (const [name, hz] of Object.entries(VOICE_TONES)) {
+    fs.writeFileSync(path.join(dir, `${name}.wav`), soundWav(22050, 1, 0.6, (t) => 0.45 * Math.exp(-3 * t) * Math.sin(tau * hz * t)));
+  }
+}
+test('voices (phase 6 step 9): the voice plan of voice-set:v (six lines on four cues) and the dropped keys of voice-set:w', () => {
+  const p = [];
+  const { userData, mods } = makeRoot('voices', ['voice-set'], ['voice-set']);
+  writeVoiceWavs(mods);
+  const res = run(userData);
+  common(res, 0, p);
+  expectRow(res.report, 'voice-set', 'on', p);
+  const out = res.output.split(/\r?\n/);
+  for (const text of ['[mods] voices voice-set:v (0x20): 6 line(s): intro intro, win win, hurt hurt, hurt_0a hurt, attack attack, jump attack',
+    '[mods] voices voice-set:w (0x21): 1 line(s): jump 0xC']) {
+    if (!out.includes(text)) p.push(`no line "${text}" (${out.filter((l) => l.startsWith('[mods] voices ')).join(' / ') || 'none'})`);
+  }
+  for (const part of ["[voices] 'taunt' is no event kind", '[voices] continue: no picker of phase 6 plays it',
+    '[voices] dash: a cue id', "[voices] intro.usopp: 'usopp' is no fighter"]) {
+    if (!reportLine(res.report, 'warning', 'voice-set', part)) p.push(`no warning of voice-set: ${part}`);
+  }
+  if (/voices' is read by phase 6/.test(res.report)) p.push('the registry still warns that [voices] is read by phase 6');
+  if (reportLine(res.report, 'warning', 'voice-set', 'content/characters/v/')) p.push('voice-set:v has a warning');
+  const cues = soundRows(res.report).filter((r) => r[0].startsWith('`voice-set:'));
+  if (cues.length !== 4 || cues.some((r) => r[1] !== 'voice' || r[3] !== '`eventeng.afs`')) p.push(`Sounds rows of voice-set: ${cues.map((r) => r.join(' | ')).join(' / ')}`);
+  return [p, res];
+});
+
 // ---- phase 5 step 9: the stage select's runtime pages (docs/mod-system-phase5.md H11, step 9) ----
 const STAGE_PAGES_ICONS = { dock: [255, 0, 255, 255], loft: [0, 255, 0, 255] };
 function writeStagePagesPictures(mods) {
@@ -3579,6 +3612,101 @@ gameTest('chara-base-cpu: versus:p2=chara-base:uso (0x21, base uso) as the CPU r
   const off = Object.keys(u.same).filter((t) => !u.same[t].includes('0x3'));
   if (Object.keys(u.same).length < 20 || off.length) p.push(`P2 rows not equal to vanilla 0x3: ${off.join(' ') || `(${Object.keys(u.same).length} tables)`}`);
   return [p, run.res];
+});
+
+// ---- phase 6 step 9: voice sets in the game ----
+// docs/mod-system-phase6.md I7, I11, step 9. Direct entry, OPGA_TEST_CHARA_PROBE (its "[chara-probe] voice:" lines,
+// mods/points/fighter.cpp), ko:p2@frames=600, headless; the run ends 8 s after battle.end (the win line).
+//   - voice-set: versus:p1=voice-set:v,p1cpu=1,p2=9 (fixture voice-set, its WAV files written here; ko:p2@frames=900):
+//     P1 (base luf) against Crocodile loads Luffy's _e packs, sound variant 2, offset 0x780. Its intro line is the intro
+//     cue's stream (PlayVoiceStream, no offset); its jump line (slot 14, PlayVoice) and hurt line (slot 0 / 1,
+//     DamageMain) play the attack and hurt cues' streams with PickVoiceId answering each id minus 0x780; the win line
+//     after the KO is the win cue's stream; each stream is read from the composed eventeng.afs and an AX voice plays it.
+//     Slot 7 (the attack line of AttackMain) is logged when the CPU reaches it. P2 keeps the game's lines.
+//   - voice-identity: no mod, versus:p1=0,p1cpu=1,p2=0: every line is the game's (source game), the intro line's id
+//     plays on an AX voice, no line comes from a set or a script.
+const VOICE_LINE = /^\[chara-probe\] voice: P(\d) id (0x[0-9A-F]+) (\S+)(?: (\d+) (\S+) via (\S+))? opponent (\S+): (set|script|game \(as its base\)|game) (none|0x[0-9A-F]+)(.*)$/gm;
+const voiceLines = (out) => [...out.matchAll(VOICE_LINE)].map((m) => ({ player: Number(m[1]), id: m[2], kind: m[3],
+  slot: m[4] === undefined ? null : Number(m[4]), name: m[5] ?? null, caller: m[6] ?? null, opponent: m[7], source: m[8], heard: m[9], tail: m[10] }));
+const axStreams = (out) => [...out.matchAll(/^\[audio\] AX\(GC\): voice pb 0x[0-9A-F]+ -> (\w+) \(stream: slot (\d+) file (0x[0-9A-F]+)\)$/gm)]
+  .map((m) => ({ category: m[1], slot: Number(m[2]), file: m[3] }));
+async function voiceRun(name, fixture, enter, frames = 600) {
+  const { userData, mods } = makeGameRoot(name, fixture, fixture ? [fixture] : [], { skipLogos: true, skipMovie: true });
+  if (fixture) writeVoiceWavs(mods);
+  writeDirectConfig(userData, fixture ? [fixture] : []);
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: `ko:p2@frames=${frames}`, OPGA_TEST_CHARA_PROBE: String(CHARA_PROBE_FRAMES),
+    OPGA_TEST_BATTLE_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 8000, pad: '', killMs: 180000, extraEnv: env });
+  const lines = voiceLines(res.output), ax = axStreams(res.output);
+  const shown = (l) => `P${l.player} ${l.kind}${l.slot === null ? '' : ` ${l.slot} ${l.name} via ${l.caller}`} ${l.source} ${l.heard}${l.tail}`;
+  const kinds = {};
+  for (const l of lines) { const k = `P${l.player} ${l.slot === null ? l.kind : `slot ${l.slot}`} ${l.source}`; kinds[k] = (kinds[k] ?? 0) + 1; }
+  console.log(`      ${name}: ${lines.length} voice lines (${Object.entries(kinds).map(([k, n]) => `${k} x${n}`).join(', ') || '-'}); ` +
+    `AX streams ${[...new Set(ax.map((a) => `${a.category}:${a.file}`))].join(' ') || '-'}; ${res.seconds.toFixed(1)} s`);
+  for (const l of lines.filter((x) => x.slot === null).slice(0, 8)) console.log(`        ${shown(l)}`);
+  return { res, lines, ax, shown };
+}
+
+gameTest('voice-set: versus:p1=voice-set:v (base luf) against Crocodile says its intro, jump, hurt and win cues (PickVoiceId answers the cue minus Luffy\'s variant-2 offset 0x780); each plays on an AX voice', async () => {
+  const p = [];
+  const { res, lines, ax, shown } = await voiceRun('voice-set', 'voice-set', 'versus:p1=voice-set:v,p1cpu=1,p2=9', 900);
+  gameCommon(res, p);
+  if (!res.seen) p.push('no battle.end (ko:p2@frames=600)');
+  if (!registryLine('character', '0x20', 'voice-set:v', 'assigned').test(res.output)) p.push('no "[mods] registry character 0x20 = voice-set:v (assigned" line');
+  const streams = Object.fromEntries([...res.output.matchAll(/^\[mods\] eventeng\.afs:#(\d+) (\w+)\.adx \(stream (0x[0-9A-F]+)\) from voice-set$/gm)].map((m) => [m[2], m[3]]));
+  console.log(`      cue streams read: ${Object.entries(streams).map(([c, id]) => `${c} ${id}`).join(', ') || '-'}`);
+  const played = (id) => ax.some((a) => a.file === id);
+  const intro = lines.find((l) => l.player === 1 && l.kind === 'intro');
+  if (!intro || intro.source !== 'set' || !streams.intro || intro.heard !== streams.intro) p.push(`P1 intro: ${intro ? shown(intro) : 'none'} (the intro cue's stream ${streams.intro ?? '-'} expected from the set)`);
+  else if (!played(intro.heard)) p.push(`the intro stream ${intro.heard} plays on no AX voice`);
+  // A slot pick of the set: the cue's stream as played, PickVoiceId's answer + the caller's offset = that stream, the
+  // offset Luffy's variant-2 0x780 (against Crocodile P1 loads chara/luf_e_1p_*: fighter +0x1C = 2), an AX voice of it.
+  const slotLine = (label, slots, cue, caller) => {
+    const all = lines.filter((l) => l.player === 1 && slots.includes(l.slot));
+    const l = all.find((x) => x.source === 'set');
+    if (!l || !streams[cue] || l.heard !== streams[cue] || l.caller !== caller) {
+      p.push(`P1 ${label}: ${all.map(shown).join(' / ') || 'none'} (the ${cue} cue's stream ${streams[cue] ?? '-'} from the set via ${caller} expected)`);
+      return;
+    }
+    const m = l.tail.match(/^ \(PickVoiceId answers (0x[0-9A-F]+), offset (0x[0-9A-F]+)\)$/);
+    const sum = m ? ((parseInt(m[1], 16) + parseInt(m[2], 16)) & 0xFFFF) : -1;
+    if (!m || sum !== parseInt(streams[cue], 16)) p.push(`the ${label} pick ${shown(l)}: answer + offset is not ${streams[cue]}`);
+    else if (m[2] !== '0x780') p.push(`the ${label} pick ${shown(l)}: offset ${m[2]}, not Luffy's variant-2 0x780`);
+    if (!played(streams[cue])) p.push(`the ${cue} stream ${streams[cue]} plays on no AX voice`);
+  };
+  slotLine('jump (slot 14)', [14], 'attack', 'PlayVoice');
+  slotLine('hurt (slot 0 / 1)', [0, 1], 'hurt', 'DamageMain');
+  // Slot 7 (AttackMain 800333F8: move codes 2, 3, 7, 8 with fighter +0x234 bit 0x200) is rare for the CPU: reported only.
+  const attacks = lines.filter((l) => l.player === 1 && l.slot === 7);
+  console.log(`      attack (slot 7): ${attacks.map(shown).join(' / ') || 'not played in this round'}`);
+  const win = lines.find((l) => l.player === 1 && l.kind === 'win');
+  if (!win || win.source !== 'set' || !streams.win || win.heard !== streams.win) p.push(`P1 win: ${win ? shown(win) : 'none'} (the win cue's stream ${streams.win ?? '-'} expected)`);
+  else if (!played(win.heard)) p.push(`the win stream ${win.heard} plays on no AX voice`);
+  const p2 = lines.filter((l) => l.player === 2);
+  if (p2.some((l) => l.source !== 'game')) p.push(`P2 (vanilla) lines not the game's: ${p2.filter((l) => l.source !== 'game').map(shown).join(' / ')}`);
+  return [p, res];
+});
+
+gameTest('voice-identity: no mod, versus:p1=0,p1cpu=1,p2=0: every voice line is the game\'s, the intro line plays on an AX voice', async () => {
+  const p = [];
+  const { res, lines, ax, shown } = await voiceRun('voice-identity', null, 'versus:p1=0,p1cpu=1,p2=0');
+  gameCommon(res, p);
+  if (!res.seen) p.push('no battle.end (ko:p2@frames=600)');
+  if (!lines.length) p.push('no voice lines');
+  const other = lines.filter((l) => l.source !== 'game');
+  if (other.length) p.push(`lines not the game's: ${other.map(shown).join(' / ')}`);
+  const intro = lines.find((l) => l.player === 1 && l.kind === 'intro');
+  if (!intro || intro.heard === 'none') p.push(`P1 intro: ${intro ? shown(intro) : 'none'}`);
+  else if (!ax.some((a) => a.file === intro.heard)) p.push(`P1's intro ${intro.heard} plays on no AX voice`);
+  const slots = lines.filter((l) => l.slot !== null);
+  if (!slots.length) p.push('no slot pick');
+  for (const l of slots) {
+    const m = l.tail.match(/^ \(PickVoiceId answers (none|0x[0-9A-F]+), offset (0x[0-9A-F]+)\)$/);
+    const sum = m && m[1] !== 'none' ? `0x${((parseInt(m[1], 16) + parseInt(m[2], 16)) & 0xFFFF).toString(16).toUpperCase()}` : 'none';
+    if (!m || sum !== l.heard) { p.push(`slot pick ${shown(l)}: answer + offset ${sum}`); break; }
+  }
+  if (!lines.some((l) => l.kind === 'win')) p.push('no win line');
+  return [p, res];
 });
 
 // ---- phase 5 step 2: the reskinned stage in the game ----

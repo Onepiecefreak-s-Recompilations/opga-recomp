@@ -664,6 +664,92 @@ thread    = "game"
 users     = ["bundled:cheats-menu"]
 vault     = "entities/battle-pause-menu-and-cheats"
 
+# Phase 6 step 9 (docs/mod-system-phase6.md I7, I11): fighter.voice, runtime-tier wraps of the slot pick and the six line
+# pickers (mods/points/fighter.h).
+[[site]]
+address   = 0x80091F68
+name      = "game.CharaParam::PickVoiceId"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/fighter.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:voices", "runtime:scripts"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x80098764
+name      = "game.CharaParam::PickIntroVoiceAdvSpecial"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/fighter.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:voices", "runtime:scripts"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x8009891C
+name      = "game.CharaParam::PickIntroVoiceAdv"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/fighter.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:voices", "runtime:scripts"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x80098B44
+name      = "game.CharaParam::PickWinVoiceAdvSpecial"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/fighter.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:voices", "runtime:scripts"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x80098CE0
+name      = "game.CharaParam::PickWinVoiceAdv"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/fighter.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:voices", "runtime:scripts"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x80098F8C
+name      = "game.CharaParam::PickIntroVoice"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/fighter.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:voices", "runtime:scripts"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x80099468
+name      = "game.CharaParam::PickWinVoice"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/fighter.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:voices", "runtime:scripts"]
+vault     = "references/character-ids"
+
 [[site]]
 address   = 0x800A2958
 name      = "game.BattleMain::CheckKnockout"

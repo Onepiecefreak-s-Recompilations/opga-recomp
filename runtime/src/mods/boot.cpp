@@ -34,6 +34,8 @@
 #include "mods/stage_pages.h"
 #include "mods/stage_probe.h"
 #include "mods/chara_probe.h"
+#include "mods/chara_voices.h"
+#include "mods/points/fighter.h"
 #include "mods/stage_slots.h"
 #include "mods/test_entry.h"
 #include "mods/thunks.h"
@@ -46,6 +48,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <map>
+#include <optional>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -303,6 +307,93 @@ void PlanStages(BootResult& result) {
     }
 }
 
+// Phase 6 step 9 (mods/chara_voices.h, docs/mod-system-phase6.md I7, I11): the [voices] of every added fighter, and
+// fighter.voice's routes (a fighter's key, else its base's; the base id the pickers' game code sees) and answers.
+std::optional<uint32_t> VoiceCueId(const std::string& mod, std::string_view text, std::string* why) {
+    const sound::Cue* cue = sound::Live().Find(mod, text, why);
+    if (cue == nullptr) return std::nullopt;
+    if (cue->source == sound::Source::GameSound) return cue->gameSound;
+    if (cue->stream == 0) {
+        if (why) *why = "cue " + cue->Id() + " has no stream id (its archive was not composed)";
+        return std::nullopt;
+    }
+    return cue->stream;
+}
+
+void PlanVoices(BootResult& result) {
+    std::map<std::string, std::filesystem::path> folders;
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind == FoundMod::Kind::Folder) folders[mod->id] = mod->path;
+    }
+    const registry::Registry& characters = registry::Live().Of(registry::Kind::Character);
+    std::vector<voices::Source> sources;
+    for (const registry::Entry& entry : characters.entries) {
+        const auto folder = folders.find(entry.mod);
+        if (entry.Vanilla() || folder == folders.end()) continue;
+        sources.push_back({entry.id, entry.stringId, entry.mod,
+                           folder->second / std::filesystem::path(std::u8string(entry.file.begin(), entry.file.end())), entry.file});
+    }
+    const voices::KnownFighter known = [](const std::string& stringId) {
+        return registry::Live().Of(registry::Kind::Character).Find(stringId) != nullptr;
+    };
+    voices::Live() = voices::BuildPlan(sources, known, result.plan.report);
+    for (const auto& [id, set] : voices::Live().sets) {
+        std::string lines;
+        const auto add = [&](const std::string& kind, const voices::Choice& choice) {
+            if (choice.Empty()) return;
+            std::string cues;
+            for (const voices::Entry& e : choice.entries) cues += (cues.empty() ? "" : "|") + voices::Describe(e);
+            lines += (lines.empty() ? "" : ", ") + kind + " " + cues;
+        };
+        add("intro", set.intro.any);
+        for (const auto& [opponent, choice] : set.intro.against) add("intro." + opponent, choice);
+        add("win", set.win.any);
+        for (const auto& [opponent, choice] : set.win.against) add("win." + opponent, choice);
+        for (uint32_t slot = 0; slot < voices::kSlotCount; ++slot) add(voices::SlotName(slot), set.slots[slot]);
+        std::fprintf(stderr, "[mods] voices %s (0x%02X): %zu line(s): %s\n", set.fighter.c_str(), id, set.Count(), lines.c_str());
+    }
+    points::fighter::SetVoiceRouter([](uint32_t id, const std::function<bool(const std::string&)>& provided) {
+        points::fighter::VoiceRoute route;
+        const registry::Registry& chars = registry::Live().Of(registry::Kind::Character);
+        const registry::Entry* entry = chars.FindId(id);
+        if (entry == nullptr) return route;
+        route.stringId = entry->stringId;
+        if (!entry->Vanilla() && entry->base >= 0 && static_cast<size_t>(entry->base) < chars.entries.size()) {
+            route.baseId = static_cast<int32_t>(entry->base);
+            route.baseStringId = chars.entries[static_cast<size_t>(entry->base)].stringId;
+        }
+        if (provided(route.stringId)) route.key = route.stringId;
+        else if (!route.baseStringId.empty() && provided(route.baseStringId)) route.key = route.baseStringId;
+        route.set = voices::Live().For(id) != nullptr;
+        return route;
+    });
+    points::fighter::SetVoiceCueResolver(&VoiceCueId);
+    points::fighter::SetVoiceSet([](const points::fighter::Voice& ctx, const std::function<uint32_t(uint32_t)>& random)
+                                     -> std::optional<uint32_t> {
+        const voices::VoiceSet* set = voices::Live().For(static_cast<uint32_t>(ctx.fighter));
+        if (set == nullptr) return std::nullopt;
+        voices::Ask ask;
+        ask.line = ctx.kind != "slot";
+        ask.which = ctx.kind.rfind("intro", 0) == 0 ? voices::Line::Intro : voices::Line::Win;
+        ask.slot = ctx.slot < 0 ? voices::kSlotCount : static_cast<uint32_t>(ctx.slot);
+        if (!ctx.opponentId.empty()) ask.opponents.push_back(ctx.opponentId);
+        if (!ctx.opponentBaseId.empty() && ctx.opponentBaseId != ctx.opponentId) ask.opponents.push_back(ctx.opponentBaseId);
+        const voices::Choice* choice = voices::Find(*set, ask);
+        if (choice == nullptr) return std::nullopt;
+        const voices::Entry& entry = choice->entries[choice->entries.size() > 1 ? random(static_cast<uint32_t>(choice->entries.size())) : 0];
+        std::string why;
+        const std::optional<uint32_t> id = voices::Resolve(entry, set->mod, &VoiceCueId, &why);
+        if (!id) {
+            RecordRuntimeLine({ReportLine::Level::Warning, set->mod,
+                               set->shown + ":" + std::to_string(choice->line) + ": [voices] " +
+                                   (ask.line ? ctx.kind : voices::SlotName(ask.slot)) + " '" + voices::Describe(entry) +
+                                   "' does not play: " + why + " (the game's line plays)"});
+            return std::nullopt;
+        }
+        return *id;
+    });
+}
+
 // Phase 3 step 6 (mods/options.h): the options.toml of each user mod that is on, with the values of Config.toml
 // [mods.<id>], into the live store; the Mods page's changes go to Config.toml through RuntimeConfigFile::WriteSetting.
 void LoadOptions(BootResult& result, const std::filesystem::path& configFile) {
@@ -523,6 +614,7 @@ void Boot(const BootOptions& options) {
     PlanRegistries(result, options);
     // Phase 5 step 2: the stage keys of the added stages (their music is a table patch row).
     PlanStages(result);
+    PlanVoices(result);  // phase 6 step 9: the voice sets of the added fighters (mods/chara_voices.h)
     PlanStageSlots(result);
     PlanGimmicks(result);
     PlanTablePatches(result);

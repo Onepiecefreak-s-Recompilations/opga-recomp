@@ -382,6 +382,20 @@ target_compile_features(opga_stage_pages_tests PRIVATE cxx_std_20)
 add_test(NAME opga_stage_pages_tests COMMAND opga_stage_pages_tests)
 set_tests_properties(opga_stage_pages_tests PROPERTIES TIMEOUT 60)
 
+# Voice sets (runtime/src/mods/chara_voices.cpp, docs/mod-system-phase6.md step 9): the slot names, [voices] and its
+# warnings, the lines against an opponent, cue resolution, the offset compensation (Luffy's variant-2 offset against
+# main.dol, OPGA_TEST_DISC_DOL; skipped without it), PickVoiceId's callers and the plan. The guest side
+# (mods/points/fighter.cpp) runs in the game cases voice-set and voice-identity.
+add_executable(opga_voice_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/voice_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/chara_voices.cpp")
+target_include_directories(opga_voice_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_voice_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_definitions(opga_voice_tests PRIVATE "OPGA_TEST_DISC_DOL=\"${MKW_TEST_DISC_DOL}\"")
+target_compile_features(opga_voice_tests PRIVATE cxx_std_20)
+add_test(NAME opga_voice_tests COMMAND opga_voice_tests)
+set_tests_properties(opga_voice_tests PROPERTIES TIMEOUT 60)
+
 # The extended record and the mod save store (runtime/src/mods/extended_record.cpp, save_store.cpp;
 # docs/mod-system-phase4.md step 5) on two fake records in guest memory with fake base bodies: every routed accessor
 # with a vanilla id and an extended id, the three handlers, a nested call, the OnUnlock guard, the record 0 / 1 choice,
@@ -551,6 +565,8 @@ foreach(group IN ITEMS scene menu card battle fighter ai stage adventure gfx inp
 endforeach()
 # stage.random_pool draws through mods/stage_pool.h (phase 5 step 10)
 list(APPEND MKW_MOD_POINT_SOURCES "${MKW_TEST_RUNTIME_DIR}/src/mods/stage_pool.cpp")
+# fighter.voice names the voice slots through mods/chara_voices.h (phase 6 step 9)
+list(APPEND MKW_MOD_POINT_SOURCES "${MKW_TEST_RUNTIME_DIR}/src/mods/chara_voices.cpp")
 add_executable(opga_mod_points_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/mod_points_tests.cpp"
     ${MKW_MOD_POINT_SOURCES}

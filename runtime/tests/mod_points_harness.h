@@ -111,9 +111,17 @@ extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
     X(60, 0x801C95CCu, "game.KSStageSelect::BuildStageList", game_KSStageSelect__BuildStageList) \
     X(61, 0x80071848u, "game.PrjRoot::PickStage", game_PrjRoot__PickStage) \
     X(62, 0x800524B0u, "game.Battle::PickNextStage", game_Battle__PickNextStage) \
-    X(63, 0x801ADA80u, "game.KSBattleMenu::ApplyExitSettings", game_KSBattleMenu__ApplyExitSettings)
+    X(63, 0x801ADA80u, "game.KSBattleMenu::ApplyExitSettings", game_KSBattleMenu__ApplyExitSettings) \
+    /* phase 6 step 9: fighter.voice */ \
+    X(64, 0x80091F68u, "game.CharaParam::PickVoiceId", game_CharaParam__PickVoiceId) \
+    X(65, 0x80098764u, "game.CharaParam::PickIntroVoiceAdvSpecial", game_CharaParam__PickIntroVoiceAdvSpecial) \
+    X(66, 0x8009891Cu, "game.CharaParam::PickIntroVoiceAdv", game_CharaParam__PickIntroVoiceAdv) \
+    X(67, 0x80098B44u, "game.CharaParam::PickWinVoiceAdvSpecial", game_CharaParam__PickWinVoiceAdvSpecial) \
+    X(68, 0x80098CE0u, "game.CharaParam::PickWinVoiceAdv", game_CharaParam__PickWinVoiceAdv) \
+    X(69, 0x80098F8Cu, "game.CharaParam::PickIntroVoice", game_CharaParam__PickIntroVoice) \
+    X(70, 0x80099468u, "game.CharaParam::PickWinVoice", game_CharaParam__PickWinVoice)
 
-constexpr size_t kSiteCount = 64;
+constexpr size_t kSiteCount = 71;
 
 namespace mods::detail {
 SiteEntry opga_site_slots[kSiteCount] = {};

@@ -13,8 +13,11 @@
 //     offset, head offset, attributes) and, for every relocated character table filled by id, the vanilla ids whose DOL
 //     row equals the id's row of the copy, then the character quirk flag bytes of the id that are set.
 //
-// The voice lines (PlayVoice / PlayVoiceStream) and the AI picks (SelectAttack) come with the steps that wrap them
-// (phase 6 steps 9 and 10). Each line starts with "[chara-probe] ". Without the switch nothing subscribes.
+// Each voice pick (phase 6 step 9, mods/points/fighter.h fighter.voice): "[chara-probe] voice: P<n> id <id> <kind>
+// [<slot> <name> via <caller>] opponent <id>: <source> <id as played> (...)", source set / script / game / game (as its
+// base); a line picker's answer is what PlayVoiceStream 800A7154 plays, a slot pick's is PickVoiceId's answer plus the
+// caller's GetCharaSoundIdOffset. The AI picks (SelectAttack) come with step 10. Each line starts with "[chara-probe] ".
+// Without the switch nothing subscribes.
 
 namespace mods::chara_probe {
 

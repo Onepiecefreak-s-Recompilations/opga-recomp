@@ -20,6 +20,7 @@
 #include "memory.h"
 #include "mods/hook_hub.h"
 #include "mods/points/battle.h"
+#include "mods/points/fighter.h"
 #include "mods/points/scene.h"
 #include "mods/tables_layout.h"
 
@@ -207,6 +208,7 @@ void Arm() {
     const OwnerId owner = HookHub::RegisterOwner("runtime:chara-probe", Tier::Runtime);
     scene::frame.Subscribe(owner, &OnFrame);
     battle::tick.Subscribe(owner, &OnTick);
+    ::mods::points::fighter::SetVoiceTrace(true);  // phase 6 step 9: the voice picks
     Line("armed: report at fight frame " + std::to_string(g_frames));
 }
 

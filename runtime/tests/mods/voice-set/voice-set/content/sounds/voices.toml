@@ -1,0 +1,22 @@
+# The voice cues of voice-set (runtime/include/mods/sound_service.h). The WAV files are not in the repository:
+# tools/mods-check.mjs writes intro.wav, win.wav, attack.wav and hurt.wav here (short mono tones, 22,050 Hz).
+
+[[cue]]
+id = "intro"
+kind = "voice"
+file = "intro.wav"
+
+[[cue]]
+id = "win"
+kind = "voice"
+file = "win.wav"
+
+[[cue]]
+id = "attack"
+kind = "voice"
+file = "attack.wav"
+
+[[cue]]
+id = "hurt"
+kind = "voice"
+file = "hurt.wav"

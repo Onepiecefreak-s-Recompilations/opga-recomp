@@ -1,0 +1,14 @@
+# A second hidden test fighter (0x21) based on Zolo: its [voices] has only keys the voice plan drops with a warning,
+# so it plays Zolo's lines.
+[character]
+base = "vanilla:zor"
+save_fallback = "vanilla:zor"
+
+[voices]
+taunt = "intro"      # no such event kind
+continue = "win"     # not played in phase 6
+jump = 12            # a number is a sound id: kept
+dash = 1.5           # neither a cue nor a sound id
+
+[voices.intro]
+usopp = "intro"      # no fighter of that name
