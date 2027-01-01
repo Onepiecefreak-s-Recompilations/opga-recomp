@@ -4,14 +4,17 @@
 // EsotericScnplay, the scene player of a Secret Attack, match the fighters' codes (GetCharaCode 80073784 of the secret
 // work's ids *(0x803F8778) +8 / +0xC) against names in the scene data:
 //   - InitAnimScheduler 8014F5E0: each scene object (data +0x44, 0x124 bytes, name at +0) named "com" is the opponent's
-//     fighter model, one named the attacker's code (strcmp at 8014F75C, compare 8014F764) is the attacker's; any other
-//     name is looked up in the scene's model list (work +0x1CC, 0x20 bytes each). A name found nowhere keeps
-//     0xFFFFFFFF, whose 0xF0000000 bits read as a fighter: the object then uses the word at work +0xACC + 4 x 0x0FFFFFFF.
+//     fighter model, one named the attacker's code (GetCharaCode call at 8014F75C, strcmp at 8014F764) is the
+//     attacker's; any other name is looked up in the scene's model list (work +0x1CC, 0x20 bytes each). A name found
+//     nowhere keeps 0xFFFFFFFF, whose 0xF0000000 bits read as a fighter: the object then uses the word at
+//     work +0xACC + 4 x 0x0FFFFFFF.
 //   - UpdateEffectModels 8014DA34: each effect model (data +0x4C, 0x118 bytes) takes its model group and its motion group
 //     from the attacker's code, else the opponent's, else "oug_", found in its model name (+0) and motion name (+0x24)
-//     (strstr at 8014DC10 / 8014DC98 / 8014DD3C / 8014DDC4); no match gives group 0.
+//     (GetCharaCode calls at 8014DC10 / 8014DC98 / 8014DD3C / 8014DDC4, strstr at 8014DC1C / 8014DCA4 / 8014DD48 /
+//     8014DDD0); no match gives group 0.
 //   - UpdateParticles 8014E340: each particle emitter (data +0x48, 0xD8 bytes) takes its particle set (+0x24, + 2 or + 4)
-//     from the attacker's or the opponent's code in its name (strstr at 8014E508 / 8014E560).
+//     from the attacker's or the opponent's code in its name (GetCharaCode calls at 8014E508 / 8014E560,
+//     strstr at 8014E514 / 8014E56C).
 // An extended fighter's character.code row holds its canonical code ("x20"), which no name holds. A runtime-tier wrap on
 // each of the three holds the base's code (the template's without a base) in the row of every added fighter for the
 // length of the body, as P190 does for StageUnpac::UnpackStageTextures (mods/chara_stage.h), so the scene matches as its

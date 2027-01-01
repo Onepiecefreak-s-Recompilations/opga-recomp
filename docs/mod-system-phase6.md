@@ -495,9 +495,10 @@ headless case `characters` and the game cases `chara-files`, `chara-look` of `to
   functions of EsotericScnplay read `GetCharaCode` of the secret work's ids (`*(0x803F8778)` +8 / +0xC; the scene
   object's +0xC is the attacker):
   - `InitAnimScheduler` 8014F5E0 maps each scene object (data +0x44, 0x124 bytes, name at +0): `com` is the opponent's
-    fighter, the attacker's code (strcmp at 8014F75C, compare 8014F764) the attacker's fighter, any other name an index
-    of the scene's model list (work +0x1CC, 0x20 bytes, count +0xC8); a name found nowhere stays 0xFFFFFFFF, whose
-    0xF0000000 bits the later loops read as a fighter (work +0xACC + 4 x 0x0FFFFFFF). Only the attacker's code is read.
+    fighter, the attacker's code (GetCharaCode call at 8014F75C, strcmp at 8014F764) the attacker's fighter, any other
+    name an index of the scene's model list (work +0x1CC, 0x20 bytes, count +0xC8); a name found nowhere stays
+    0xFFFFFFFF, whose 0xF0000000 bits the later loops read as a fighter (work +0xACC + 4 x 0x0FFFFFFF). Only the
+    attacker's code is read.
   - `UpdateEffectModels` 8014DA34 (effect models, data +0x4C, 0x118 bytes) and `UpdateParticles` 8014E340 (emitters,
     data +0x48, 0xD8 bytes) look for the attacker's code, then the opponent's (then `oug_` for effects) in the names
     and take the side's model, motion or particle group from the match and the side word work +4.
