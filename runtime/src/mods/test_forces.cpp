@@ -7,7 +7,8 @@
 // - CharaDamage::ApplyStatusEffect 8003B178(fighter, hit type): reads fighter +0x234 (bit 0x20000000: burning first),
 //   +0x1E8 and +8; the frames are scaled by CharaParam::GetDamageStatFactor 80094750(*(fighter +8), 6) (8003B35C).
 // - CharaParam::SetStatusForDuration 8009276C(cp, slot, s16 frames) / SetStatusDefaultDuration 80092824(cp, slot) (900):
-//   slots 0-3 and 9 clear 0-3 and 9 first, 4-8 are set without a timer, others return.
+//   slots 0-3 and 9 clear 0-3 and 9 first, 4-8 are set without a timer, others return (phase 9 step 5: an extended
+//   item effect 0x10-0x3F goes to the side block of mods/item_effects.h, its slots appended to the "effects" text).
 // - StageItemDrop::SpawnItem 800BCD80: desc (0x588 bytes) on its stack at r1+8; Clear 8010F318(desc) (800BCEA4), SetType
 //   8010F148(desc, type, -1, -1, -1) (800BCEBC), SetPosition 8010EE34(desc, &pos) (800BCEC8: desc +0xA0, +4 |= 2,
 //   +0xC |= 0x40), GetRotationForWrite 8010ED34(desc) (800BCED0: returns desc +0xAC; the yaw is stored at +4, 800BCED4),
@@ -36,6 +37,7 @@
 
 #include "hle/opga/guest_call.h"
 #include "memory.h"
+#include "mods/item_effects.h"
 #include "mods/registry.h"
 #include "mods/status_content.h"
 #include "mods/status_side.h"
@@ -227,6 +229,9 @@ std::string EffectSlots(uint32_t cp) {
         if (Memory::Read32(at) == 0) continue;
         text += (text.empty() ? "" : ", ") + std::to_string(i) + " left " + std::to_string(static_cast<int16_t>(Memory::Read16(at + 4)));
     }
+    // Phase 9 step 5: the extended slots of the side block (mods/item_effects.h).
+    const std::string side = item_effects::SlotsText(cp);
+    if (!side.empty()) text += (text.empty() ? "" : ", ") + side;
     return text.empty() ? "none" : text;
 }
 

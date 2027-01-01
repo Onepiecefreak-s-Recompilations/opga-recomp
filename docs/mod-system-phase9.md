@@ -767,6 +767,74 @@ unchanged.
   - `battle`, `force-effect`.
 - Fast tier with translate; game cases `effect-side`, `effect-identity`, `battle`, `force-effect`.
 
+As built (2027-01-01, branch `mod-p9-s5`):
+
+- **Files.** `runtime/include/mods/item_effects.h`, `runtime/src/mods/item_effects.cpp` (definitions, side blocks, the
+  operations; no hub, so the unit test links it alone) and `runtime/src/mods/item_effects_guest.cpp` (seven runtime-tier
+  handlers, `fighter.param_reset`, `status.fx_after`, the status probe's lines); seven `[[site]]` rows in their own block of
+  `projects/opga/sites.toml` (`users = ["runtime:item-effects"]`); `item_effects::Attach()` in `mods::Boot` before the
+  probes and `Configure(FromPlan(statuses::Live()))` right after `PlanRegistries` (`[mods] item effect 0x10
+  effect-add:haste: side slot, 600 frames, acts as 0x4, mirror 0x4`); `test_forces`' effects text appends the side
+  slots; `opga_item_effect_tests` (`runtime/tests/item_effect_tests.cpp`); game cases `effect-side`, `effect-identity`.
+  `tables.toml` is unchanged (the `item_effect.route` row's `no_mod` holds: slots 0-9 keep the base body).
+- **Handlers, not adapters.** The hub freezes before `PlanRegistries`, so the handlers are attached always
+  (`HookHub::AttachRuntime`) and run the game's code alone while the plan has no extended item effect
+  (`item_effects::Active()`); no side block is made then. An id is routed to the side block only when the plan has an
+  entry for it; every other id, 0x10-0x3F without an entry included, runs the game's code (its unbounded read stays).
+- **RQ (Ghidra opga, read-only, this step).** The setters' group clear zeroes both words of slots 0-3 and 9 (stw / sth at
+  800927A8-800927FC, 80092860-800928B4); slots 4-8 get active 1 and frames 0 and the frames argument is not read
+  (80092810, 800928CC); none of GetStatusTimer / GetStatusValue / ClearStatus bounds the slot. CharaParam::Update counts
+  the slots down at 8009356C-8009363C (frames 0 skipped; frames - 1, at <= 0 active 0), before UpdateTimedEffects; it runs
+  at 80035740 and CharaStateFx::Update(fighter = r3, `mr r31,r3` 80082C04) at 80035A9C of UpdatePreAction, so the
+  countdown comes first in a frame. CharaStateFx::Update ORs a slot's mask into +0x230 every frame while
+  GetStatusValue (return 80085184) is non-zero and runs the end path (ClearHitFlags 800855A4, SetItemEffectIcon, andc)
+  once, while the slot is 0 and the bit still set: the bit is its only "was active" state. The 27 callers of
+  GetStatusValue with their slots are `CallerName`'s table (GetMoveSpeedRate 8002FFA0 / 8002FFB4 / 8002FFF4 for 2 / 8 /
+  1, JumpMain 8002F5C0 / 8002F5D4, AirJumpMain 8002F258 / 8002F26C, DashMain 80031644 / 800316E4 / 800316F8, ...);
+  GetStatusTimer's only caller is 80085220. A scan of main.dol for loads and stores at the slot offsets found no inline
+  reader; the stores are the two setters, ClearStatus, the countdown and CharaParam::Reset 8009333C (MemClear of each
+  slot, 80093400-80093418).
+- **Decisions.** An item effect without `duration` (`effect-add:wall`) gets **900 frames** from SetStatusDefaultDuration,
+  the game's default of the timed slots (800928BC); `duration = 0` is an untimed effect, set with frames 0 by both
+  setters as slots 4-8 are; SetStatusForDuration gives a timed effect the call's frames. `acts_as` answers every caller
+  of GetStatusValue except CharaStateFx::Update's loop (return 80085184): the vanilla slot's particle, HUD icon, warning
+  and end path stay the vanilla slot's, and the extended effect's own bits come from `mirror` (the look is step 13's).
+  ClearStatus of a vanilla slot also clears the active extended slots that act as it (the KO, AttackExit, DamageMain
+  clears end what stands for the slot); a vanilla group set (0-3, 9) clears the extended group slots after the game's
+  code; an extended group set clears slots 0-3 and 9 as the game's own group clear does (direct stores of both words,
+  not ClearStatus calls, so the extended slots acting as them are not touched) and the other extended group slots.
+  Mirror bits: after the game's CharaStateFx::Update the active slots' bits are ORed in and the ones the game had not set
+  are remembered; just before the next call they are taken out, so the loop never runs its end path for a bit it did not
+  set (otherwise it would clear icons and hit flags every frame). A bit the game sets itself between the two calls
+  (AttackMain's 0x80 / 0x800) and that an extended `mirror` also names would be taken out once; no vanilla mask is 0x80
+  or 0x800. A side block is 0x30 x 8 bytes in mod RAM (`runtime:item-effects`), made on Create, zeroed on Reset, and the
+  block of a player's earlier CHARAPARAM is freed when Create makes a new one for that player.
+- **`status.fx_after`** is an `EventPoint` defined in `item_effects_guest.cpp`, fired from the CharaStateFx::Update
+  handler after the mirror bits when it has a subscriber (none in this step); steps 10 and 13 subscribe with a runtime
+  owner. It is not in `mods/points/points.h`'s catalogue (step 7's `mods/points/status.*` may move it there).
+- **Probe.** Side slots on the status probe's lines (docs/test-entry.md): `effect: P1 effect-add:haste (0x10) on 599 at
+  61`, `... off at 660`, `acts: P1 effect-add:haste (0x10) answers slot 2 for GetMoveSpeedRate (0x8002FFA4) at 93` once per
+  (slot, caller) and set, `acts: ... answered slot 2: GetMoveSpeedRate 97, JumpMain 2` before the off line, `; side effects
+  0x10 left 360 (acts ...)` on the snapshot.
+- **Seen in the runs** (`versus:p1=0,p2=0,p2cpu=0,stage=0xA`, `effect-add`): haste on 599 at 61, off at 660, +0x230 bit 4
+  61-660, the vanilla slot 2 never on; P2 edge 61-201 with bit 1, cleared at 201 when the shield is set (slot 1 on 899,
+  bit 2 201-401), set again at 401, which clears the shield (slot 1 off at 401); wall (no duration) on 899 at 701 with bit
+  2. An idle fighter asks GetStatusValue(cp, 0) from CheckCommand (80034664) once a frame (edge answered it 140 times in
+  140 frames) and never slot 2; with P1 a level 4 CPU, haste answered slot 2 for GetMoveSpeedRate (first at 93) and
+  JumpMain (at 304), never for CharaStateFx::Update. In that run the vanilla sword (slot 0, 600 frames) and haste, both
+  set at fight frame 60, ended together at 847, not 660: a fighting fighter's CharaParam::Update does not run on every
+  battle frame (inferred: hit stop). In the identity run the jewel (slot 3) set at 800 cleared the shoes (slot 2 off at
+  801, the group). Two runs of the same forced entry differ outside the item effects: both idle fighters' +0x22C bit 4
+  turned on at 348 in one run and 349 in the other, and one run had an unforced +0x228 0x2 / +0x22C 0x40 event on P2 at
+  782; so `effect-identity` compares the effect lines, the +0x230 mirror lines and the snapshots' effects and +0x230
+  word (13 lines, equal), not the whole probe.
+- **Checks** (2027-01-01, in `programs/Recomp-p9b`): translate 7.7 s (seven new wraps); build 43.6 s (the worktree's build
+  predated step 1) plus a relink of the unit test (1.5 s; it needed memory.cpp's link stubs as `registry_tests.cpp`);
+  check-tables 482/482 (1.1 s); check-sites 388/388 (0.9 s); m1 gate FINISHED (1.0 s); `ctest -R '^opga_'` 52/52 (4.9 s,
+  `opga_item_effect_tests` new, 0.1 s); `mods-check` headless 49/49 (9.1 s); game `effect-side` 78.2 s (two runs: 40.0
+  s and the CPU run 38.2 s), `effect-identity` 86.6 s (43.2 s with the mod, 43.4 s without), `force-effect` 44.8 s,
+  `battle` 69.7 s; all pass.
+
 ### Step 6: appended item and hazard types
 
 Goal: an added item or hazard exists in every battle's type table with its own hit-type rows and its model, can be

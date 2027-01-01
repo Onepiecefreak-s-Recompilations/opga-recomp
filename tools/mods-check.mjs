@@ -441,6 +441,8 @@
 // a status.tick provider of vanilla:poison, opga.status.get / set / clear, the events), status-edit (fixture status-edit:
 // an edited vanilla:burning's duration and data tick, L4) and status-script-identity (fixture status-vanilla: every
 // vanilla tick through vanilla(), the probe lines of a run with no mod), on the forced entry of step 1.
+// Phase 9 step 5 (docs/mod-system-phase9.md L3; fixture effect-add): effect-side and effect-identity (headless, the same
+// entry with item_effect: forces of the side slots and the status probe), described where they are defined.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -4387,11 +4389,11 @@ gameTest('esoteric-identity: without a mod, vanilla Luffy\'s forced Secret Attac
 // No mod; two idle Luffys on arb_a. The probes read at the start of each battle.tick, before the forces of that tick, so
 // a force at fight frame N shows "at N + 1" (docs/test-entry.md).
 const FORCE_ENTER = 'versus:p1=0,p2=0,p2cpu=0,stage=0xA';
-async function forceRun(name, force, probes, fixture = null) {
+async function forceRun(name, force, probes, fixture = null, enter = FORCE_ENTER) {
   const enabled = fixture ? [fixture] : [];
   const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
   writeDirectConfig(userData, enabled);
-  const env = { OPGA_TEST_ENTER: FORCE_ENTER, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', ...probes };
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', ...probes };
   const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 150000, extraEnv: env });
   fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
   console.log(`      ${name}: ${res.seconds.toFixed(1)} s`);
@@ -4761,6 +4763,105 @@ gameTest('force-item: meat, sword and barrel spawned on P1 (no mod, items at the
   console.log(`      meat touch ${meatTouch?.via} at ${meatTouch?.at}, heal ${heal?.from}->${heal?.to}; sword touch ${swordTouch?.via} at ${swordTouch?.at}; ` +
     `barrel ${barrel?.obj} row ${barrel?.row}${barrel?.copy ?? ''}, held ${pick?.at}-${drop?.at}`);
   return [p, res];
+});
+
+// ---- phase 9 step 5: the item-effect side block, acts_as and mirror bits (mods/item_effects.h, fixture effect-add) ----
+
+const SIDE_EFFECT = /^\[status-probe\] effect: (?<who>P\d) (?<name>[\w-]+:[\w-]+) \((?<id>0x[0-9A-F]+)\) (?<what>on|off)(?: (?<left>-?\d+))?(?<again> \(again\))?[^\n]* at (?<at>\d+)$/gm;
+const SIDE_ACTS = /^\[status-probe\] acts: (?<who>P\d) (?<name>[\w-]+:[\w-]+) \((?<id>0x[0-9A-F]+)\) answers slot (?<slot>\d+) for (?<caller>\S+) \((?<lr>0x[0-9A-F]+)\) at (?<at>\d+)$/gm;
+gameTest('effect-side: effect-add\'s haste on P1 and edge on P2 at fight frame 60 (versus:p1=0,p2=0,p2cpu=0,stage=0xA): the side slots count 600 frames, haste\'s mirror bit 4 follows it and GetStatusValue(cp, 2) answers 1 while the vanilla slot 2 stays off; edge (group item, bit 1) is cleared when the shield (slot 1) is set at 200 and clears the shield when set again at 400; wall without duration gets 900 frames', async () => {
+  const p = [];
+  const force = 'item_effect:effect-add:haste:p1@frames=60;item_effect:effect-add:edge:p2@frames=60;item_effect:1:p2@frames=200;' +
+    'item_effect:effect-add:edge:p2@frames=400;item_effect:effect-add:wall:p1@frames=700;ko:p2@frames=800';
+  const res = await forceRun('effect-side', force, { OPGA_TEST_STATUS_PROBE: '300,500' }, 'effect-add');
+  forceCommon('effect-side', res, p);
+  const out = res.output;
+  for (const [id, text] of [['0x10 effect-add:haste', '600 frames, acts as 0x4, mirror 0x4'], ['0x11 effect-add:edge', '600 frames, acts as 0x1, mirror 0x1, group item'],
+    ['0x12 effect-add:wall', '900 frames (default), acts as 0x2, mirror 0x2']]) {
+    if (!out.split(/\r?\n/).includes(`[mods] item effect ${id}: side slot, ${text}`)) p.push(`no "[mods] item effect ${id}: side slot, ${text}" line`);
+  }
+  if (!/^\[test-entry\] force: item_effect:effect-add:haste:p1 P1 \(frames 60, fight frame 60, round 0\): SetStatusDefaultDuration\(cp 0x[0-9A-F]+, 0x10\): effects 0x10 effect-add:haste left 600$/m.test(out)) p.push('no "force: item_effect:effect-add:haste:p1 ... effects 0x10 effect-add:haste left 600" line');
+  const side = probeLines(out, SIDE_EFFECT), vanilla = probeLines(out, EFFECT_LINE), acts = probeLines(out, SIDE_ACTS);
+  const find = (list, who, key, what, from = 0) => list.find((l) => l.who === who && (l.name === key || l.slot === key) && l.what === what && l.at >= from);
+  // P1 haste: on 599 at 61, off at 660 (600 countdowns from fight frame 60), bit 4 with it, the vanilla slot 2 never on.
+  const hOn = find(side, 'P1', 'effect-add:haste', 'on'), hOff = find(side, 'P1', 'effect-add:haste', 'off');
+  if (!hOn || hOn.left !== '599' || hOn.at !== 61) p.push(`P1 haste: ${hOn ? `on ${hOn.left} at ${hOn.at}` : 'no on line'} (on 599 at 61 expected)`);
+  if (!hOff || !near(hOff.at, 660, 1)) p.push(`P1 haste: ${hOff ? `off at ${hOff.at}` : 'no off line'} (at 660 expected)`);
+  const b4 = mirrorBit(out, 'P1', '0x230', 4);
+  if (!near(b4.on[0], hOn?.at, 0) || !near(b4.off[0], hOff?.at, 0)) p.push(`P1 +0x230 bit 4 on ${b4.on.join(',') || '-'} off ${b4.off.join(',') || '-'} (with haste at ${hOn?.at} / ${hOff?.at})`);
+  if (vanilla.some((l) => l.who === 'P1' && l.slot === '2')) p.push('P1 vanilla slot 2 changed (haste only acts as it)');
+  // The idle P1 never moves, so the acts_as answers are read from a second run with P1 a level 4 CPU (it walks, dashes
+  // and jumps): GetStatusValue(cp, 2) answers 1 for the movement callers while haste is on, never for CharaStateFx::Update.
+  // The vanilla sword (slot 0) is set for the same 600 frames: a fighting fighter's CharaParam::Update does not run every
+  // frame (hit stop), and the side slot must end with the vanilla slot.
+  if (acts.some((a) => a.who === 'P1' && a.name === 'effect-add:haste' && a.caller === 'CharaStateFx::Update')) p.push('haste answered CharaStateFx::Update\'s loop');
+  const moving = await forceRun('effect-side-cpu', 'item_effect:effect-add:haste:p1@frames=60;item_effect:0:p1:600@frames=60;ko:p2@frames=700', { OPGA_TEST_STATUS_PROBE: '300' }, 'effect-add',
+    'versus:p1=0,p1cpu=4,p2=0,p2cpu=0,stage=0xA');
+  forceCommon('effect-side-cpu', moving, p);
+  res.seconds += moving.seconds;
+  const answered = probeLines(moving.output, SIDE_ACTS).filter((a) => a.who === 'P1' && a.name === 'effect-add:haste');
+  const MOVERS = ['GetMoveSpeedRate', 'JumpMain', 'AirJumpMain', 'DashMain'];
+  if (!answered.some((a) => a.slot === '2' && MOVERS.includes(a.caller))) p.push('cpu run: no "acts: P1 effect-add:haste (0x10) answers slot 2 for GetMoveSpeedRate / JumpMain / DashMain" line');
+  if (answered.some((a) => a.slot !== '2')) p.push(`cpu run: haste answered another slot (${answered.find((a) => a.slot !== '2').slot})`);
+  if (answered.some((a) => a.caller === 'CharaStateFx::Update')) p.push('cpu run: haste answered CharaStateFx::Update\'s loop');
+  const total = moving.output.match(/^\[status-probe\] acts: P1 effect-add:haste \(0x10\) answered (slot 2: [^\n]*) at (\d+)\r?$/m);
+  if (!total) p.push('cpu run: no "acts: P1 effect-add:haste (0x10) answered slot 2: ..." total at its end');
+  const mOff = probeLines(moving.output, SIDE_EFFECT).find((l) => l.who === 'P1' && l.name === 'effect-add:haste' && l.what === 'off');
+  const swordOff = probeLines(moving.output, EFFECT_LINE).find((l) => l.who === 'P1' && l.slot === '0' && l.what === 'off');
+  if (!mOff || !swordOff || mOff.at !== swordOff.at) p.push(`cpu run: haste ${mOff ? `off at ${mOff.at}` : 'no off line'}, the sword (slot 0, 600 frames) ${swordOff ? `off at ${swordOff.at}` : 'no off line'} (the same frame expected)`);
+  console.log(`      cpu run: haste off at ${mOff?.at}, sword off at ${swordOff?.at}`);
+  // P2 edge (group item): on at 61, off at 201 with the shield on 899, on again at 401 with the shield off.
+  const eOn = find(side, 'P2', 'effect-add:edge', 'on'), eOff = find(side, 'P2', 'effect-add:edge', 'off');
+  const eOn2 = find(side, 'P2', 'effect-add:edge', 'on', 300);
+  const sOn = find(vanilla, 'P2', '1', 'on'), sOff = find(vanilla, 'P2', '1', 'off');
+  if (!eOn || eOn.left !== '599' || eOn.at !== 61) p.push(`P2 edge: ${eOn ? `on ${eOn.left} at ${eOn.at}` : 'no on line'} (on 599 at 61 expected)`);
+  if (!eOff || eOff.at !== 201) p.push(`P2 edge: ${eOff ? `off at ${eOff.at}` : 'no off line'} (at 201, the shield's set, expected)`);
+  if (!sOn || sOn.left !== '899' || sOn.at !== 201) p.push(`P2 slot 1: ${sOn ? `on ${sOn.left} at ${sOn.at}` : 'no on line'} (on 899 at 201 expected)`);
+  if (!eOn2 || eOn2.left !== '599' || eOn2.at !== 401) p.push(`P2 edge again: ${eOn2 ? `on ${eOn2.left} at ${eOn2.at}` : 'no on line'} (on 599 at 401 expected)`);
+  if (!sOff || sOff.at !== 401) p.push(`P2 slot 1: ${sOff ? `off at ${sOff.at}` : 'no off line'} (at 401, edge's group clear, expected)`);
+  const b1 = mirrorBit(out, 'P2', '0x230', 1), b2 = mirrorBit(out, 'P2', '0x230', 2);
+  if (b1.on[0] !== 61 || b1.off[0] !== 201 || b1.on[1] !== 401) p.push(`P2 +0x230 bit 1 on ${b1.on.join(',') || '-'} off ${b1.off.join(',') || '-'} (on 61, off 201, on 401 expected)`);
+  if (b2.on[0] !== 201 || b2.off[0] !== 401) p.push(`P2 +0x230 bit 2 on ${b2.on.join(',') || '-'} off ${b2.off.join(',') || '-'} (the shield 201-401 expected)`);
+  // P1 wall: no duration, the 900-frame default.
+  const wOn = find(side, 'P1', 'effect-add:wall', 'on');
+  if (!wOn || wOn.left !== '899' || wOn.at !== 701) p.push(`P1 wall: ${wOn ? `on ${wOn.left} at ${wOn.at}` : 'no on line'} (on 899 at 701 expected)`);
+  const w2 = mirrorBit(out, 'P1', '0x230', 2);
+  if (w2.on[0] !== 701) p.push(`P1 +0x230 bit 2 on ${w2.on.join(',') || '-'} (701 expected)`);
+  if (!/^\[status-probe\] snapshot at 300: P1 [^\n]*; side effects 0x10 left 360/m.test(out)) p.push('no "snapshot at 300: P1 ... side effects 0x10 left 360" line');
+  console.log(`      P1 haste ${hOn?.at}-${hOff?.at} (bit 4 ${b4.on}/${b4.off}), answered ${[...new Set(answered.map((a) => a.caller))].join(', ') || '-'}; ${total?.[1] ?? ''}`);
+  console.log(`      P2 edge ${eOn?.at}-${eOff?.at}, ${eOn2?.at}-; shield ${sOn?.at}-${sOff?.at}; P1 wall ${wOn?.at} left ${wOn?.left}`);
+  return [p, res];
+});
+
+// The status probe's lines of what the item-effect routes touch: the effect lines, the +0x230 mirror lines and the
+// snapshots' effects and +0x230 word. The +0x228 / +0x22C words and HP carry other game state that two runs of the same
+// entry need not share (seen: +0x22C bit 4 of both idle fighters one frame apart, an unforced +0x228 event in one run).
+const identityLines = (out) => [...out.matchAll(/^\[status-probe\] (.*?)\r?$/gm)].map((m) => m[1]).flatMap((l) => {
+  if (/^(effect|acts): /.test(l) || /^mirror: P\d \+0x230 /.test(l)) return [l];
+  const snap = l.match(/^(snapshot at \d+: P\d) .*; (effects [^;]*); mirror \S+ \S+ (\S+);.*?((?:; side effects .*)?)$/);
+  return snap ? [`${snap[1]} ${snap[2]}; +0x230 ${snap[3]}${snap[4]}`] : [];
+});
+gameTest('effect-identity: item_effect:2:p1 and :0:p2 at fight frame 60, :3:p1 at 800 (versus:p1=0,p2=0,p2cpu=0,stage=0xA) with effect-add loaded and unused and without a mod: equal effect lines, +0x230 mirror lines and snapshot effects', async () => {
+  const p = [];
+  const force = 'item_effect:2:p1@frames=60;item_effect:0:p2@frames=60;item_effect:3:p1@frames=800;ko:p2@frames=1000';
+  const withMod = await forceRun('effect-identity-mod', force, { OPGA_TEST_STATUS_PROBE: '300,900' }, 'effect-add');
+  forceCommon('effect-identity (effect-add)', withMod, p);
+  const without = await forceRun('effect-identity', force, { OPGA_TEST_STATUS_PROBE: '300,900' });
+  forceCommon('effect-identity (no mod)', without, p);
+  if (!withMod.output.includes('[mods] item effect 0x10 effect-add:haste: side slot')) p.push('effect-add run: no "[mods] item effect 0x10" line (the mod was not loaded)');
+  const a = identityLines(withMod.output), b = identityLines(without.output);
+  if (a.length < 8) p.push(`only ${a.length} effect / +0x230 / snapshot lines`);
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    if (a[i] !== b[i]) {
+      p.push(`line ${i + 1} differs: with effect-add "${a[i] ?? '(none)'}", without "${b[i] ?? '(none)'}"`);
+      break;
+    }
+  }
+  if (/acts: |effect: P\d [\w-]+:/.test(a.join('\n'))) p.push('a side-slot line in the effect-add run');
+  console.log(`      ${a.length} / ${b.length} effect / +0x230 / snapshot lines${a.length === b.length && a.every((l, i) => l === b[i]) ? ', equal' : ''}`);
+  withMod.seconds += without.seconds;
+  return [p, withMod];
 });
 
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----

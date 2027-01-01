@@ -161,6 +161,15 @@ status-add:soaked) at 121` (or `(hidden)`), `status: P2 group cleared ...`, `sta
 side cleared by reset: ...` and `side status-add:soaked (0x20) dur 300 elapsed 239 order 2` on the snapshot (nothing when no
 side slot is on).
 
+Phase 9 step 5 (`mods/item_effects.h`) adds the extended item effects of the side block: `effect: P1 effect-add:haste
+(0x10) on 599 at 61`, `effect: P1 effect-add:haste (0x10) off at 660` (" (again)" for a re-set), an `acts: P1
+effect-add:haste (0x10) answers slot 2 for GetMoveSpeedRate (0x8002FFA4) at 93` line the first time an `acts_as` answer of
+`GetStatusValue` reaches a (slot, caller) since the slot was set, `acts: P1 effect-add:haste (0x10) answered slot 2:
+GetMoveSpeedRate 97, JumpMain 2 at 843` (the counts) before its off line, and `; side effects 0x10 left 360 (acts slot 2:
+GetMoveSpeedRate 66)` at the end of the snapshot line. The force line's `effects` text names the side slots too
+(`effects 0x10 effect-add:haste left 600`): `item_effect:<string id>` of an extended effect calls the same setters, which
+the side block answers.
+
 `OPGA_TEST_ITEM_PROBE=<frames>[,...]` (`mods/item_probe.h`) logs `[item-probe] ...` lines: at the anchor the type table
 (r13-0x7678, count r13-0x7674), the region words of the bounds 80126040 / 80124800 and the end site 801260A0, and the
 relocated copies `item.type_records` / `item.hit_types`; each tick the held object of each fighter (`held: P1 object
@@ -196,6 +205,7 @@ item points on the same two sites.
 | chara-look | `versus:p1=chara-files:red,p2=1,p2cpu=0,stage=0xA` (three runs) and `versus:p1=0,...`, a capture 2 s after the round runs, windowed | (new in phase 6 step 2) | about 15 s a run |
 | chart-own | `versus:p1=chart-own:own,p2=1,p2cpu=0,stage=0xA` (three runs), then `p1=0`, `p1=chart-own:pack`, `p1=1`, with `DIRECT_CHART_PAD`, a capture 4.5 s after the pause opens, windowed | (new in phase 6 step 8) | about 20 s a run |
 | chart-base | `versus:p1=chart-own:plain,p2=1,p2cpu=0,stage=0xA` with `DIRECT_CHART_PAD` until the chart's first name lookup, headless | (new in phase 6 step 8) | about 21 s |
+| effect-side, effect-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with the fixture `effect-add`: `item_effect:effect-add:haste:p1@frames=60;item_effect:effect-add:edge:p2@frames=60;item_effect:1:p2@frames=200;item_effect:effect-add:edge:p2@frames=400;item_effect:effect-add:wall:p1@frames=700;ko:p2@frames=800`, and a second run `versus:p1=0,p1cpu=4,p2=0,p2cpu=0,stage=0xA` (`item_effect:effect-add:haste:p1@frames=60;item_effect:0:p1:600@frames=60;ko:p2@frames=700`) for the acts_as answers of a moving fighter; effect-identity `item_effect:2:p1@frames=60;item_effect:0:p2@frames=60;item_effect:3:p1@frames=800;ko:p2@frames=1000` with `effect-add` and without a mod; `OPGA_TEST_STATUS_PROBE`, headless | (new in phase 9 step 5) | about 38-43 s a run |
 | force-status, force-effect, force-item | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (no mod; force-status also with `status-add` for the string ids, and the P224 refusals `status:0x13`, `release:p1:7`, `frames=60:120`, `frames=60x`) with `status:0:p2@frames=60;hit:2:p1@frames=60`, `item_effect:2:p1@frames=60;item_effect:0:p2:120@frames=60` and the meat / sword / barrel spawns with `pickup:p1` and `release:p1:1`, `OPGA_TEST_STATUS_PROBE` (and `OPGA_TEST_ITEM_PROBE`), headless | (new in phase 9 step 1) | about 38-45 s a run |
 | status-side | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with `status-add`: `status:status-add:soaked:p2@frames=60;hit:status-add:venom:p1@frames=60;status:0:p2@frames=120;ko:p2@frames=700`, then `...,wins=2` with `status:status-add:soaked:p2:0@frames=60;ko:p2@frames=200`, `OPGA_TEST_STATUS_PROBE`, `OPGA_TEST_BATTLE_PROBE=1`, headless | (new in phase 9 step 4) | about 38 s and 44 s |
 | status-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA`, `hit:1:p2@frames=60;hit:2:p1@frames=60;hit:6:p2@frames=400;ko:p2@frames=1000` with `status-add` and with no mod, equal status probe lines (addresses aside, mirror words on their status bits), headless | (new in phase 9 step 4) | about 43 s a run |

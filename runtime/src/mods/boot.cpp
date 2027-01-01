@@ -50,6 +50,7 @@
 #include "mods/test_entry.h"
 #include "mods/status_probe.h"      // phase 9 step 1
 #include "mods/item_probe.h"        // phase 9 step 1
+#include "mods/item_effects.h"      // phase 9 step 5
 #include "mods/thunks.h"
 #include "mods/status_content.h"  // phase 9 step 2
 #include "mods/status_side.h"     // phase 9 step 4
@@ -706,6 +707,9 @@ void Boot(const BootOptions& options) {
     // always (the plan comes after the freeze; with no live rule each wrap is the base body), before the status probe.
     status_side::Attach();
     points::BindStatus();  // phase 9 step 7: status.from_hit / applying / applied / ended / tick (mods/points/status.h)
+    // Phase 9 step 5 (mods/item_effects.h): the item-effect side block on the six slot functions and CharaStateFx::Update
+    // (before the status probe arms, so its fighter.param_reset handler runs first).
+    item_effects::Attach();
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -768,6 +772,13 @@ void Boot(const BootOptions& options) {
 
     // Phase 4 step 7: the registries first, so the table patches name their entries.
     PlanRegistries(result, options);
+    // Phase 9 step 5 (mods/item_effects.h): the extended item effects the side block runs (none: the game's code alone).
+    item_effects::Configure(item_effects::FromPlan(statuses::Live()));
+    for (const item_effects::Definition& d : item_effects::Definitions()) {
+        const std::string frames = d.timed ? std::to_string(d.frames) + " frames" + (d.duration ? "" : " (default)") : "no timer";
+        std::fprintf(stderr, "[mods] item effect 0x%X %s: side slot, %s, acts as 0x%X, mirror 0x%X%s\n", d.id, d.stringId.c_str(),
+                     frames.c_str(), d.actsAs, d.mirror, d.group ? ", group item" : "");
+    }
     // Phase 5 step 2: the stage keys of the added stages (their music is a table patch row).
     PlanStages(result);
     PlanCharacters(result);  // phase 6 step 2: the fighters' keys (their stats are table patch rows)
