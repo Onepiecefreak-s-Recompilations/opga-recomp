@@ -561,6 +561,112 @@ fixtures `runtime/tests/mods/registry-{probe,other,third,bad}`; the headless `re
     Versus select screenshot equals the no-mod one (hidden entries draw nothing: their select lists are phase-6
     hooks); `guard` 0 hits over the same route.
 
+As built (`translator/src/Translator.Core/Tables/TablesWords.cs`, `TablesRewrites.cs`, `TablesFlags.RowFlags`,
+`TablesChecker.ProveQuirk` and the check's `rewrites` summary, the words part of `TablesLayoutEmitter`; `BoundWord` /
+`EndWord` / `FlagTable` / `SplitTable` / `MaskTable` / `Words` / `WordsRegistrar` in `runtime/include/mods/tables_layout.h`;
+`registry::PlanWords` / `WriteWords` and the new `Limit` in `mods/registry.{h,cpp}`; `FillTableCopies` and the probe's
+`words` / `flag:` items in `mods/boot.cpp`; the report's "Bounds" subsection; `OPGA_TEST_QUIRK_PROBE` in
+`hle/opga/milestones.cpp`; fixture `runtime/tests/mods/quirk-edit`; the game cases `quirk-edit`, `quirk-chart`,
+`hidden-select` and `guard-registry` of `tools/mods-check.mjs`; tests `TableCodeTests`, `opga_registry_tests` `TestWords`):
+
+- **Layout.** `TablesWords.Build` lays out, after the 67 copies and from the map alone, the words and tables each block
+  32-byte aligned: 50 bound words and 1 end word, 58 registry-field byte tables (256 bytes, byte id = the field's
+  value), 8 split tables (256 bytes, byte id = 1: forced), 3 mask tables (256 words). They take `0x818ED8C0`-`0x818F27A0`
+  (+0x4EE0); the region is now `0x81800000` +0xF27A0, so the bundled blocks moved up again (adventure-autosave
+  `0x818F27A0`; only expectations derived from the logged region, none hard-coded).
+- **Which rows.** Every `[[bound]]` gets a word but the 3 `fixed` rows and the 12 `over = "split"` rows (the quirk rows
+  at 8 of those instructions rewrite them; `801F463C` and the three event-byte rows stay as code). Of the 140 quirks 119
+  are rewritten and 21 kept as code, decided from the rows alone: the 3 `encoding` rows; the 8 `object_type` trees
+  (ids 0x2000-: no byte table; phase 6); and 10 **paired tests**, rows whose field holds more ids than the row tests
+  (`ride_sound_owner`, 6 rows: character 2 / 0x11 / 0x14 each with its own support 4 / 0x23 / 0x28 at `80042E28`-
+  `80042E84`; `all_support_owner_only`, 4 rows: support 0x23 / 0x1E / 0x14 / 0x22 each listed for its own character at
+  `801BB938`-`801BB968`). Rewriting one of those to "the field is set" would let character 0x11 with Waver play Nami's
+  ride sound, a vanilla change; a flag cannot say which partner, so those rows wait for their phase's hook. A value
+  field is matched per value (`duck_race_mount:4` = {2}, `:0x23` = {0x11}), so it is not paired.
+- **The proofs.** The translation runs check-tables' G9 proof of every rewritten quirk (`TablesChecker.ProveQuirk`, the
+  fold index now also covers the bound and quirk functions) and `TableCodePlan` adds its own: a bound instruction holds
+  its immediate as a compare, `li`, `addi` or the `li` of an `mtctr`; a tree's span only compares the id and branches
+  (an instruction before its first branch may be anything that writes neither the id register nor a CR field: the
+  scheduled stores of `8005DF20`), each flag's ids take one exit of their own, the ids outside `vanilla_id` one default
+  exit, and the CR fields the span writes are read nowhere after any exit before they are written again (path walk,
+  calls end the volatile fields). A refusal fails the translation and is a check-tables problem; `check-tables` prints
+  every bound and quirk row with "rewritten: ..." or "kept: <reason>" and a `rewrites` summary.
+- **The rewrite forms** (at the same IR collection point as step 2, so leaf-inlined copies are rewritten too; every
+  rewritten instruction leads with `// tables: <row> ...`; temporaries use the lifter's block-local
+  `addr_..._loc` form, so SSA gives them no phi):
+  - bound compare: `cmpwi` / `cmplwi rA, imm` compares with the word (33); `li rD, imm` loads it (16, the three
+    `mtctr` counts included); `addi rD, rA, imm` adds it (`80126040`);
+  - end site: `rD = copy + word * stride` (`801260A0`, `item.hit_types`);
+  - quirks read a synthetic id `s` in place of the id register, built inline from flag bytes (`id < 0x100 ?
+    table[id] : 0`, branch-free: `cntlzw(id >> 8) >> 5`, a multiply as select): `eq` and `arith` use an exact form, `s
+    = id` wherever the flag agrees with vanilla (so every register, CR bit and carry is the vanilla one), else
+    `vanilla_id` (set) or `vanilla_id ^ 1` (clear) — 76 eq compares, and 23 chain instructions of the 6 `arith` rows
+    (every instruction of the straight line up to the proven result that reads the id before it is overwritten: the
+    `!=` form reads it in its `subfic` and its `addi`); a `tree` compares the representative of the exit its first set
+    flag names (the smallest id of the flag, or of the default exit), for ids below 0x100, in every compare of the span
+    (only the exit is observable, proved above); a `split` / `range` compare reads `s = forced ? compare - 1 : id` from
+    its split table (ids above 0xFF: forced when a range row is there, else vanilla): 132 compares in all;
+  - `mask`: after the `slw`, `rD = id < 0x100 ? word[id] : slw(rS, id)` (3).
+  208 instructions in all; 319 translated functions hold a rewritten instruction (220 in step 2).
+- **The words (runtime, G7 as built).** `registry::WriteWords` runs in `FillTableCopies` after the fill, before the
+  first guest instruction; `PlanWords` gives the same values to the report at boot (also under `--mods-check`).
+  `ids` rows: `Size() + delta`, but an `ids` row whose immediate is not the vanilla entry count + delta covers fewer ids
+  than the registry and stays vanilla (`800626DC`: `cmplwi 0x21` over the 34 stages with spawn points of the 42; with
+  `Size() + delta` it read 0x29 even without mods, found by the first `quirk-edit` run). `entries` rows: the vanilla
+  immediate + the added entries (each gets a row or a searched record; the immediate already counts a terminator),
+  which is `Count() + delta` for characters and supports and corrects the stage hook searches (0x22 records of 42
+  stages); an `entries` row that walks an `order` table keeps the vanilla immediate: step 4 settles step 3's question
+  that way (phase 4 appends nothing to an order table; the system's hook appends the visible entries and raises the
+  word). The walked table is the key's table with a site in the bound's function (`TableBoundWalk`, generated as the
+  row's `walk`). `write` / `fixed` / `split`: vanilla. Keys without a registry keep the vanilla value, except a
+  `step_bytes` row of a key with one copy: `texman.slots` counts the copy's whole steps, 3 -> 11 (G7, R5w) in every
+  relocated build. End words: `max(Size(), rows)` for a registry key, else `rows` (225). Flag bytes: the live entry's
+  field value (hidden entries have their base's), 0 where no entry; split bytes: the split's extended ranges
+  (`[0x20, Size())`) and, with a range row, every id from `hi`; mask words: `1 << id` below 0x20, `MaskBits` for an
+  entry's id, else the vanilla `slw` (`1 << (id & 31)`, 0 when `id & 0x20`). Boot logs `[mods] bounds: <n> bound word(s),
+  <n> end word(s) at <base>; <n> widened: <at> <key> <row> <vanilla> -> <word>; ...` and `[mods] quirk flags: <n> flag
+  table(s), ...; <n> byte(s) / word(s) differ from the vanilla sets`; the report's Registries section has "Bounds" (the
+  words that differ). `OPGA_TEST_TABLE_PROBE` takes `words` and `flag:<key>:<field>:<first>[-<last>]`.
+- **Inert.** No new switch: without `runtime.tables` or with `--no-tables` there is no layout, no plan and no words
+  (the rewrite is reached only through `TableRelocation`), as in step 2.
+- **Known limits, for later steps.** The widened character `ids` / `read` loops call record getters for the gap and
+  extended ids (`80191990` loops `HasJoinedCrew` 0..0x20 with a hidden entry, reading the save record past its 24
+  crew rows) until step 5 routes extended ids to the extended record ^[inferred]; a `range` rewrite sends every id from
+  `hi` to the `<` exit, so an id 0x1C-0x1F or past the registry at the six grid compares takes the character path (no
+  such cell exists in phase 4).
+- **Checks.**
+  - **Eq quirk** (`quirk-edit`, fixture `quirk-edit`: `edit = "vanilla:luf"`, `flag_200 = true`): `flag_200` (`eq` at
+    `80093A14`, `CharaParam::IsChara12Flag200` `80093A04`, a battle-only fighter test, never saved) was chosen because
+    the function is a leaf that reads only +0xC, +0x28 and +0x2C of its argument: `OPGA_TEST_QUIRK_PROBE=flag_200`
+    calls it through `guest_call.h` at the first frame for ids 0-0x3F on a scratch block in the caller's stack gap.
+    With the mod it answers 1 for {0x0, 0xC}, without it for {0xC}; the flag bytes show the edit (2 bytes differ from
+    the vanilla sets with it, 0 without); both fresh saves hash to the golden `ed95981b...`.
+  - **Tree quirk** (`quirk-chart`, the same fixture's `third_super = false`): the battle route, START at 128 s, A on
+    Command Chart; the chart with the mod has no Gum Gum Hammer row (the third Super row of the tree at `80162E98`):
+    the row's box against the second row's differs by 69.3 (the stage behind it) with the mod and 4.5 without, the
+    control (row 2 against row 1) 3.1 in both, on both captures of each run. The screenshot route reaches the chart, so
+    no fallback was needed.
+  - **Hidden entries** (`hidden-select`, `registry-probe`): `[mods] bounds:` widens the character `ids` / `read` rows
+    (`8018F740`, `80174C14`, `80187140`, `80191990`, `801932A4`, `80149840`, `80149864`) to 0x21 and the two stage hook
+    searches (`80064190`, `8006454C`) to 0x23, no write or order-table row; the report's Bounds rows; the Versus fighter
+    select 3 s after Proceed! is pixel-identical to the no-mod one (mean difference 0.00; 8.4 between two captures of
+    one run, the animation). `guard-registry`: the guard build with `registry-probe` over the battle route, 0 misses.
+  - **Identity** (no mods): `fresh-save` golden hash on both runs; every bound word the vanilla immediate but texman's
+    steps; the phase-3 `battle` case in `mods-check all` (the Versus route: the game's own CPU level and stage track
+    without the script, the script's with it; the AI and clock lines were not compared with a pre-step-4 log); `guard` 3/3 with 0 misses (`guard-fresh-save`, `guard-registry`, `guard-battle`).
+  - **Unit tests**: `TableCodeTests` (11: the words layout and the kept rows, every bound form, the end word, eq, the
+    eq refusal of a CR field read by a `blt`, a tree's flags and representatives, the tree refusals for exits that do
+    not match and a CR field read after an exit, the arith chain, split + range and mask, a stale instruction, the
+    generated rows); `opga_registry_tests` `TestWords` (no entries: all vanilla, texman 11; hidden entries: `ids` /
+    `read` 0x21, write rows and an order-table row unchanged, a searched count + 1, an `ids` row over fewer ids than its
+    registry unchanged, the flag, split and mask tables).
+- **Regressions.** `dotnet test` 921/921; ctest 314/328 (the 14 NOT_BUILT placeholders as before); check-tables 425/425
+  + region, rewrites 50 bound words / 15 kept, 1 end word, 119 quirks / 21 kept, 208 instructions, 0 problems;
+  check-sites 297/297; m1 / m3 / m10 gates FINISHED; `mods-check` headless 37/37 (the new `summary match`), `mods-check
+  all` 65/65 (the new `quirk-edit`, `quirk-chart`, `hidden-select`); `mods-check guard` 3/3; credits 25/25; cli 9/9;
+  controls 3837/3885 (the 48 prompt lines). The game cases' `[mods] user mods in` summary is now matched anywhere in a
+  line (P155: stdout and stderr interleave mid-line), with a headless self-test.
+
 ### Step 5: the extended record and the mod save store
 
 - Sites: one `wrap` row per record accessor in the 21 `record.route` ranges (enumerated from `MAP.txt`), the

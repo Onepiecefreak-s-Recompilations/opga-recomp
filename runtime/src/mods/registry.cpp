@@ -295,10 +295,11 @@ uint32_t Registry::ExtendedCapacity() const {
     return count;
 }
 
-uint32_t Limit(const Registry& registry, Over over, Body body, uint32_t vanilla, int32_t delta) {
+uint32_t Limit(const Registry& registry, Over over, Body body, uint32_t vanilla, int32_t delta, int walk) {
     if (over == Over::Split || body == Body::Write || body == Body::Fixed) return vanilla;
-    const int64_t base = over == Over::Ids ? registry.Size() : registry.Count();
-    return static_cast<uint32_t>(std::max<int64_t>(0, base + delta));
+    if (over == Over::Ids) return static_cast<uint32_t>(std::max<int64_t>(0, int64_t{registry.Size()} + delta));
+    if (walk == static_cast<int>(tables::Fill::Order)) return vanilla;
+    return vanilla + registry.AddedCount();
 }
 
 std::optional<uint32_t> IdMap::Find(Kind kind, std::string_view stringId) const {
@@ -789,6 +790,163 @@ uint32_t MaskBits(const Set& set, const tables::Flags* flags, Kind kind, uint32_
         if (entry->Flag(row.field) != 0) bits |= row.mask;
     }
     return bits;
+}
+
+namespace {
+
+const Registry* RegistryOf(const Set& set, const char* key) {
+    if (key == nullptr) return nullptr;
+    const std::optional<Kind> kind = KindFromName(key);
+    if (!kind) return nullptr;
+    const Registry& registry = set.Of(*kind);
+    return registry.entries.empty() ? nullptr : &registry;
+}
+
+void PutBig32(tables::GuestMemory& memory, uint32_t address, uint32_t value, WordsResult& result) {
+    const uint8_t bytes[4] = {static_cast<uint8_t>(value >> 24), static_cast<uint8_t>(value >> 16),
+                              static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};
+    if (!memory.Write(address, bytes, 4)) {
+        char text[64];
+        std::snprintf(text, sizeof(text), "cannot write the word at 0x%08X", address);
+        result.problems.push_back(text);
+    }
+}
+
+uint32_t VanillaSlw(uint32_t id) { return (id & 0x20u) != 0 ? 0u : 1u << (id & 31u); }
+
+std::string BoundWhat(const tables::BoundWord& bound) {
+    std::string text = bound.over == tables::BoundOver::Ids ? "ids/" : "entries/";
+    text += bound.body == tables::BoundBody::Order ? "order" : bound.body == tables::BoundBody::Read ? "read" : "write";
+    if (bound.stepBytes != 0) text += " (copy steps)";
+    return text;
+}
+
+// The vanilla value a flag set gives (key, field, id): what the vanilla code tests.
+uint32_t VanillaFlag(const tables::Flags* flags, std::string_view key, std::string_view field, uint32_t id) {
+    if (flags == nullptr) return 0;
+    for (uint32_t i = 0; i < flags->setCount; ++i) {
+        const tables::FlagSet& set = flags->sets[i];
+        if (set.key == nullptr || set.field == nullptr || key != set.key || field != set.field) continue;
+        for (uint32_t k = 0; k < set.count; ++k) {
+            if (set.ids[k] == id) return set.value;
+        }
+    }
+    return 0;
+}
+
+}  // namespace
+
+WordsResult PlanWords(const tables::Words& words, const Set& set) {
+    WordsResult result;
+    for (uint32_t i = 0; i < words.boundCount; ++i) {
+        const tables::BoundWord& bound = words.bounds[i];
+        uint32_t value = bound.vanilla;
+        if (const Registry* registry = RegistryOf(set, bound.key)) {
+            const Over over = bound.over == tables::BoundOver::Ids ? Over::Ids : Over::Entries;
+            const Body body = bound.body == tables::BoundBody::Order ? Body::Order
+                              : bound.body == tables::BoundBody::Read ? Body::Read
+                                                                      : Body::Write;
+            // An ids row whose immediate is not the vanilla registry's size + delta covers fewer ids than the registry
+            // (stage 800626DC: cmplwi 0x21 over the 34 stages with spawn points, of 42): widening it would let vanilla
+            // ids through that the game keeps out, so it stays vanilla until its system's phase.
+            const bool subset = over == Over::Ids && int64_t{bound.vanilla} != int64_t{registry->VanillaCount()} + bound.delta;
+            value = bound.stepBytes != 0 || subset ? bound.vanilla : Limit(*registry, over, body, bound.vanilla, bound.delta, bound.walk);
+        } else if (bound.stepBytes != 0 && bound.copySteps != 0) {
+            value = bound.copySteps;
+        }
+        ++result.bounds;
+        if (value != bound.vanilla) result.widened.push_back({bound.at, bound.key ? bound.key : "", BoundWhat(bound), bound.vanilla, value});
+    }
+    for (uint32_t i = 0; i < words.endCount; ++i) {
+        const tables::EndWord& end = words.ends[i];
+        const Registry* registry = RegistryOf(set, end.key);
+        const uint32_t value = registry != nullptr ? std::max(registry->Size(), end.rows) : end.rows;
+        ++result.ends;
+        if (value != end.rows) {
+            result.widened.push_back({end.at, end.key ? end.key : "", std::string("end of ") + (end.table ? end.table : "?"), end.rows, value});
+        }
+    }
+    return result;
+}
+
+WordsResult WriteWords(const tables::Words& words, const Set& set, const tables::Flags* flags, tables::GuestMemory& memory) {
+    WordsResult result = PlanWords(words, set);
+    const WordsResult planned = result;
+    // The bound words, in the order PlanWords gave them.
+    for (uint32_t i = 0; i < words.boundCount; ++i) {
+        const tables::BoundWord& bound = words.bounds[i];
+        uint32_t value = bound.vanilla;
+        for (const WordValue& widened : planned.widened) {
+            if (widened.at == bound.at && widened.what.rfind("end of ", 0) != 0) value = widened.value;
+        }
+        PutBig32(memory, bound.word, value, result);
+    }
+    for (uint32_t i = 0; i < words.endCount; ++i) {
+        const tables::EndWord& end = words.ends[i];
+        uint32_t value = end.rows;
+        for (const WordValue& widened : planned.widened) {
+            if (widened.at == end.at && widened.what.rfind("end of ", 0) == 0) value = widened.value;
+        }
+        PutBig32(memory, end.word, value, result);
+    }
+    // The registry fields' byte tables.
+    for (uint32_t i = 0; i < words.flagTableCount; ++i) {
+        const tables::FlagTable& table = words.flagTables[i];
+        const Registry* registry = RegistryOf(set, table.key);
+        uint8_t bytes[256] = {};
+        for (uint32_t id = 0; id < 256; ++id) {
+            uint32_t value = 0;
+            if (registry != nullptr) {
+                if (const Entry* entry = registry->FindId(id)) value = entry->Flag(table.field ? table.field : "");
+            } else {
+                value = VanillaFlag(flags, table.key ? table.key : "", table.field ? table.field : "", id);
+            }
+            bytes[id] = static_cast<uint8_t>(std::min<uint32_t>(value, 0xFF));
+            if (bytes[id] != VanillaFlag(flags, table.key ? table.key : "", table.field ? table.field : "", id)) ++result.flagBytes;
+        }
+        if (!memory.Write(table.address, bytes, sizeof(bytes))) result.problems.push_back(std::string("cannot write the flag table of ") + (table.field ? table.field : "?"));
+        ++result.flagTables;
+    }
+    // The split tables.
+    for (uint32_t i = 0; i < words.splitCount; ++i) {
+        const tables::SplitTable& split = words.splits[i];
+        const Registry* registry = RegistryOf(set, split.key);
+        const uint32_t limit = registry != nullptr ? registry->Size() : split.compare;
+        uint8_t bytes[256] = {};
+        for (uint32_t id = 0; id < 256; ++id) {
+            bool forced = split.range && id >= split.hi;
+            bool vanillaForced = forced;
+            for (uint32_t r = 0; r < split.rangeCount; ++r) {
+                const int64_t start = split.ranges[2 * r];
+                const int64_t end = split.ranges[2 * r + 1] < 0 ? int64_t{limit} : split.ranges[2 * r + 1];
+                const int64_t vanillaEnd = split.ranges[2 * r + 1] < 0 ? int64_t{split.compare} : split.ranges[2 * r + 1];
+                if (int64_t{id} >= start && int64_t{id} < end) forced = true;
+                if (int64_t{id} >= start && int64_t{id} < vanillaEnd) vanillaForced = true;
+            }
+            bytes[id] = forced ? 1 : 0;
+            if (forced != vanillaForced) ++result.flagBytes;
+        }
+        if (!memory.Write(split.address, bytes, sizeof(bytes))) result.problems.push_back("cannot write a split table");
+        ++result.splitTables;
+    }
+    // The mask word tables.
+    for (uint32_t i = 0; i < words.maskCount; ++i) {
+        const tables::MaskTable& mask = words.masks[i];
+        const std::optional<Kind> kind = mask.key ? KindFromName(mask.key) : std::nullopt;
+        uint8_t bytes[1024] = {};
+        for (uint32_t id = 0; id < 256; ++id) {
+            uint32_t value = VanillaSlw(id);
+            if (id >= 0x20 && kind && set.Of(*kind).FindId(id) != nullptr) value = MaskBits(set, flags, *kind, mask.at, id);
+            if (value != VanillaSlw(id)) ++result.flagBytes;
+            bytes[4 * id] = static_cast<uint8_t>(value >> 24);
+            bytes[4 * id + 1] = static_cast<uint8_t>(value >> 16);
+            bytes[4 * id + 2] = static_cast<uint8_t>(value >> 8);
+            bytes[4 * id + 3] = static_cast<uint8_t>(value);
+        }
+        if (!memory.Write(mask.address, bytes, sizeof(bytes))) result.problems.push_back("cannot write a mask table");
+        ++result.maskTables;
+    }
+    return result;
 }
 
 std::vector<tables::ExtendedEntry> ExtendedEntries(const Set& set) {

@@ -169,6 +169,16 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
                                               entry.visible, entry.mod, entry.file});
         }
     }
+    // Phase 4 step 4 (G7): the words the bounds of tables.toml read, as the runtime will write them (FillTableCopies).
+    result.boundWords.clear();
+    result.boundWordCount = 0;
+    if (const tables::Words* words = tables::LinkedWords()) {
+        const registry::WordsResult planned = registry::PlanWords(*words, set);
+        result.boundWordCount = static_cast<uint32_t>(planned.bounds + planned.ends);
+        for (const registry::WordValue& value : planned.widened) {
+            result.boundWords.push_back({value.at, value.key, value.what, value.vanilla, value.value});
+        }
+    }
     for (const registry::FlagChange& change : set.flagChanges) {
         result.registryFlags.push_back({registry::KindName(change.kind), change.stringId, change.field,
                                         set.FlagText(change.kind, change.field, change.value),
@@ -490,6 +500,30 @@ void FillTableCopies() {
         std::fprintf(stderr, "[tables] %s\n", problem.c_str());
         lines.push_back({ReportLine::Level::Error, "", problem});
     }
+    // Phase 4 step 4 (G7, G8): the bound and end words and the flag tables, from the live registries, before the first
+    // guest instruction.
+    if (const tables::Words* words = tables::LinkedWords()) {
+        const registry::WordsResult written = registry::WriteWords(*words, registry::Live(), tables::LinkedFlags(), memory);
+        std::string widened;
+        for (const registry::WordValue& value : written.widened) {
+            char text[128];
+            std::snprintf(text, sizeof(text), "%s0x%08X %s %s 0x%X -> 0x%X", widened.empty() ? ": " : "; ", value.at,
+                          value.key.c_str(), value.what.c_str(), value.vanilla, value.value);
+            widened += text;
+        }
+        std::fprintf(stderr, "[mods] bounds: %zu bound word(s), %zu end word(s) at 0x%08X; %zu widened%s\n", written.bounds,
+                     written.ends, words->start, written.widened.size(), widened.c_str());
+        std::fprintf(stderr,
+                     "[mods] quirk flags: %zu flag table(s), %zu split table(s), %zu mask table(s); %u quirk row(s) read "
+                     "them (%u kept as code), %u instruction(s) rewritten; %zu byte(s) / word(s) differ from the vanilla "
+                     "sets\n",
+                     written.flagTables, written.splitTables, written.maskTables, words->quirks, words->keptQuirks,
+                     words->instructions, written.flagBytes);
+        for (const std::string& problem : written.problems) {
+            std::fprintf(stderr, "[tables] %s\n", problem.c_str());
+            lines.push_back({ReportLine::Level::Error, "", problem});
+        }
+    }
     AddBootLines(result, std::move(lines));
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
@@ -562,6 +596,50 @@ void ProbeTables(const char* moment) {
             }
             std::fprintf(stderr, "[mods] table probe (%s) copies: %u of %u equal to the vanilla rows\n", moment, equal,
                          layout->count);
+            continue;
+        }
+        if (item == "words") {
+            // Phase 4 step 4: every bound and end word as the game reads it.
+            const tables::Words* words = tables::LinkedWords();
+            if (words == nullptr) {
+                std::fprintf(stderr, "[mods] table probe (%s) words: no words are linked\n", moment);
+                continue;
+            }
+            for (uint32_t i = 0; i < words->boundCount; ++i) {
+                const tables::BoundWord& bound = words->bounds[i];
+                uint8_t bytes[4] = {};
+                const bool ok = guest.Read(bound.word, bytes, 4);
+                const uint32_t value = (uint32_t{bytes[0]} << 24) | (uint32_t{bytes[1]} << 16) | (uint32_t{bytes[2]} << 8) | bytes[3];
+                std::fprintf(stderr, "[mods] table probe (%s) word 0x%08X %s %s/%s vanilla 0x%X = %s0x%X\n", moment, bound.at,
+                             bound.key, bound.over == tables::BoundOver::Ids ? "ids" : "entries",
+                             bound.body == tables::BoundBody::Order ? "order" : bound.body == tables::BoundBody::Read ? "read" : "write",
+                             bound.vanilla, ok ? "" : "unreadable ", value);
+            }
+            continue;
+        }
+        if (item.rfind("flag:", 0) == 0) {
+            // Phase 4 step 4: flag:<key>:<field>:<first>[-<last>], the bytes of a registry field's table.
+            const std::string rest = item.substr(5);
+            const size_t first = rest.find(':'), last = rest.rfind(':');
+            const tables::FlagTable* table = first == std::string::npos || first == last
+                                                 ? nullptr
+                                                 : tables::FindFlagTable(rest.substr(0, first), rest.substr(first + 1, last - first - 1));
+            char* end = nullptr;
+            const std::string range = last == std::string::npos ? std::string() : rest.substr(last + 1);
+            const unsigned long lo = std::strtoul(range.c_str(), &end, 0);
+            unsigned long hi = lo;
+            if (end != nullptr && *end == '-') hi = std::strtoul(end + 1, &end, 0);
+            if (table == nullptr || range.empty() || end == nullptr || *end != '\0' || hi < lo || hi > 0xFF) {
+                std::fprintf(stderr, "[mods] table probe (%s): '%s' is not flag:<key>:<field>:<first>[-<last>] of a flag table\n",
+                             moment, item.c_str());
+                continue;
+            }
+            for (unsigned long id = lo; id <= hi; ++id) {
+                uint8_t byte = 0;
+                const bool ok = guest.Read(table->address + static_cast<uint32_t>(id), &byte, 1);
+                std::fprintf(stderr, "[mods] table probe (%s) flag %s.%s id 0x%02lX = %s%u\n", moment, table->key, table->field, id,
+                             ok ? "" : "unreadable ", byte);
+            }
             continue;
         }
         if (item.rfind("rows:", 0) == 0) {

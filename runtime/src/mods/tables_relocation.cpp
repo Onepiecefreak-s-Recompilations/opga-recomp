@@ -31,6 +31,11 @@ const Flags*& RegisteredFlags() {
     return flags;
 }
 
+const Words*& RegisteredWords() {
+    static const Words* words = nullptr;
+    return words;
+}
+
 uint32_t Word(const uint8_t* bytes) {
     return (uint32_t{bytes[0]} << 24) | (uint32_t{bytes[1]} << 16) | (uint32_t{bytes[2]} << 8) | bytes[3];
 }
@@ -123,6 +128,24 @@ FlagsRegistrar::FlagsRegistrar(const Flags* flags) {
 const Flags* LinkedFlags() { return RegisteredFlags(); }
 
 void SetFlagsForTests(const Flags* flags) { RegisteredFlags() = flags; }
+
+WordsRegistrar::WordsRegistrar(const Words* words) {
+    if (words != nullptr && RegisteredWords() == nullptr) RegisteredWords() = words;
+}
+
+const Words* LinkedWords() { return RegisteredWords(); }
+
+void SetWordsForTests(const Words* words) { RegisteredWords() = words; }
+
+const FlagTable* FindFlagTable(std::string_view key, std::string_view field) {
+    const Words* words = RegisteredWords();
+    if (words == nullptr) return nullptr;
+    for (uint32_t i = 0; i < words->flagTableCount; ++i) {
+        const FlagTable& table = words->flagTables[i];
+        if (table.key != nullptr && table.field != nullptr && key == table.key && field == table.field) return &table;
+    }
+    return nullptr;
+}
 
 const Layout* LinkedLayout() { return Registered(); }
 

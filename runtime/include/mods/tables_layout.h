@@ -106,6 +106,82 @@ struct FlagsRegistrar {
 const Flags* LinkedFlags();
 void SetFlagsForTests(const Flags* flags);
 
+// ---- phase 4 step 4: the words and flag tables of the region (docs/mod-system-phase4.md G7, G8) ----
+//
+// The translator rewrites every [[bound]] row of tables.toml (but the `fixed` and `split` ones) to compare with, count to
+// or add a word of the region instead of its immediate, every end site to form copy + word * stride, and every quirk it
+// can prove to read flag bytes inline: an `eq` / `arith` / `tree` test reads the byte tables of its registry fields
+// (byte id = the field's value for id, ids below 0x100), a `split` / `range` compare a table of its own (byte id = 1:
+// the forced outcome), a `mask` slw a table of 256 words (word id = the mask bits of id). mods::registry::WriteWords
+// fills them from the live registries before the first guest instruction (FillTableCopies); with no mods every word is
+// the vanilla immediate and every table holds the vanilla sets, so the game behaves as before.
+enum class BoundOver : uint8_t { Ids, Entries };
+enum class BoundBody : uint8_t { Order, Read, Write };
+struct BoundWord {
+    uint32_t at;          // the instruction (the li of an mtctr count)
+    const char* key;      // the registry (or id space)
+    uint32_t vanilla;
+    int32_t delta;
+    BoundOver over;
+    BoundBody body;
+    int32_t walk;         // an entries row: the Fill of the table it walks (-1: none found)
+    uint32_t stepBytes;   // a count of copy steps (texman.slots): step and row bytes, 0 otherwise
+    uint32_t rowBytes;
+    uint32_t copySteps;   // the whole steps of the key's one copy (texman.slots: 11), 0 when the key has several tables
+    uint32_t word;        // the word's address
+};
+struct EndWord {
+    uint32_t at;          // the end site
+    const char* table;
+    const char* key;
+    uint32_t rows;        // vanilla rows
+    uint32_t word;
+};
+struct FlagTable {
+    const char* key;
+    const char* field;    // "third_super", "duck_race_mount", "as:0x21"
+    uint32_t address;     // 256 bytes
+};
+struct SplitTable {
+    uint32_t at;
+    const char* key;
+    uint32_t compare;         // the compare's immediate (the split's vanilla_id, the range's lo)
+    const int64_t* ranges;    // the split's extended ranges as start, end pairs (end -1: the registry limit)
+    uint32_t rangeCount;
+    bool range;               // a range row at the instruction: ids at or above `hi` are forced
+    uint32_t hi;
+    uint32_t address;         // 256 bytes
+};
+struct MaskTable {
+    uint32_t at;
+    const char* key;
+    uint32_t address;         // 256 words
+};
+struct Words {
+    uint32_t format;          // 1
+    uint32_t start, end;      // the words' part of the region
+    const BoundWord* bounds;
+    uint32_t boundCount;
+    const EndWord* ends;
+    uint32_t endCount;
+    const FlagTable* flagTables;
+    uint32_t flagTableCount;
+    const SplitTable* splits;
+    uint32_t splitCount;
+    const MaskTable* masks;
+    uint32_t maskCount;
+    uint32_t instructions;    // bound and quirk instructions the translator rewrote
+    uint32_t quirks;          // quirk rows rewritten
+    uint32_t keptQuirks;      // quirk rows checked only (encoding, paired tests, object types)
+};
+struct WordsRegistrar {
+    explicit WordsRegistrar(const Words* words);
+};
+// The registered words, or nullptr (a --no-tables product, the unit tests); SetWordsForTests replaces them.
+const Words* LinkedWords();
+void SetWordsForTests(const Words* words);
+const FlagTable* FindFlagTable(std::string_view key, std::string_view field);
+
 // The registered layout, or nullptr (no relocation).
 const Layout* LinkedLayout();
 bool Relocated();

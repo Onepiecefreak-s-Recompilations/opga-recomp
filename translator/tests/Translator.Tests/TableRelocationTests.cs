@@ -137,7 +137,10 @@ public sealed class TableRelocationTests
         Assert.Equal(0x81800420u, layout.Copies[1].Copy);
         // 256 x 8 = 0x800 -> 0x840 (0x60 steps), then the region rounds to 32
         Assert.Equal(0x840u, layout.Copies[1].Size);
-        Assert.Equal(0x420u + 0x840u, layout.Size);
+        Assert.Equal(0x420u + 0x840u, layout.CopiesSize);
+        // Phase 4 step 4: the bound's word follows the copies (one 32-byte block).
+        Assert.Equal(0x420u + 0x840u + 0x20u, layout.Size);
+        Assert.Equal(0x81800000u + 0x420u + 0x840u, layout.Words.Bounds.Single().Address);
         Assert.Null(layout.CopyOf("c"));
         Assert.Equal(0x81800028u, layout.CopyOf("a")!.Relocate(TableA + 0x28));
         Assert.Same(layout.Copies[1], layout.CopyHolding(TableB + 0x3F));
@@ -187,8 +190,8 @@ public sealed class TableRelocationTests
         Assert.Contains($"0x{b:X8}u", addicCxx);
         Assert.Contains($"static_cast<uint64_t>(static_cast<uint32_t>(r4)) + static_cast<uint64_t>(static_cast<uint32_t>({Lo(TableB)}))", addicCxx);
         Assert.Contains("SetCRResident(cr, xer, 0, static_cast<int32_t>(r3)", addicCxx);
-        // An end site: copy + rows * stride.
-        Assert.Contains($"0x{a + 0x60:X8}u", Cxx(code, end, relocation));
+        // An end site: copy + word * stride (phase 4 step 4: the word after the copies holds the rows).
+        Assert.Contains($"-> 0x{a:X8} + word 0x{relocation.Layout.Words.Ends.Single().Address:X8} x 0x4", Cxx(code, end, relocation));
         // The vanilla addresses are gone from the rewritten instructions (the lis stays).
         Assert.DoesNotContain($"= 0x{TableA + 8:X8}u", Cxx(code, pair, relocation), StringComparison.OrdinalIgnoreCase);
     }

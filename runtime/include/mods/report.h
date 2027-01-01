@@ -159,6 +159,16 @@ struct RegistryFlagRow {
     std::string over;       // "vanilla", "base" or the earlier mod's id
 };
 
+// A bound or end word of the tables region that differs from the vanilla immediate (phase 4 step 4, G7): the row's
+// instruction, its key and kind ("ids/read", "end of item.hit_types"), the vanilla value and the word.
+struct BoundWordRow {
+    uint32_t at = 0;
+    std::string key;
+    std::string what;
+    uint32_t vanilla = 0;
+    uint32_t value = 0;
+};
+
 // An id of the installation id map and its state in this start: "assigned", "kept", "reserved" (its entry is not
 // loaded; the id is not handed out).
 struct IdMapRow {
@@ -232,6 +242,8 @@ struct BootResult {
     std::vector<IdMapRow> idMap;
     std::string idMapFile;                       // "USA/ModSaves/ids.toml" under the user data folder, or ""
     std::string idMapState;                      // "written", "unchanged", "planned (--mods-check writes no map)", ...
+    std::vector<BoundWordRow> boundWords;        // phase 4 step 4: the words that differ from vanilla (Boot)
+    uint32_t boundWordCount = 0;                 // every bound and end word (0: no words linked)
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }

@@ -380,6 +380,24 @@ std::string RenderReport(const BootResult& result) {
                     << over << " | " << ReportCode(row.mod) << " |\n";
             }
         }
+        if (result.boundWordCount != 0) {
+            // Phase 4 step 4 (G7): the bound and end words of the tables region that differ from the vanilla immediate.
+            out << "\n### Bounds\n\n" << result.boundWordCount << " bound and end word(s); ";
+            if (result.boundWords.empty()) {
+                out << "every word is the vanilla immediate.\n";
+            } else {
+                out << result.boundWords.size() << " differ from the vanilla immediate:\n\n"
+                       "| Instruction | Key | Row | Vanilla | Word |\n| --- | --- | --- | --- | --- |\n";
+                for (const BoundWordRow& row : result.boundWords) {
+                    char at[16], vanilla[16], value[16];
+                    std::snprintf(at, sizeof(at), "0x%08X", row.at);
+                    std::snprintf(vanilla, sizeof(vanilla), "0x%X", row.vanilla);
+                    std::snprintf(value, sizeof(value), "0x%X", row.value);
+                    out << "| " << ReportCode(at) << " | " << ReportCode(row.key) << " | " << row.what << " | " << vanilla
+                        << " | " << value << " |\n";
+                }
+            }
+        }
         out << "\n### Id map\n\n- File: "
             << (result.idMapFile.empty() ? std::string("none (no user data folder)") : ReportCode(result.idMapFile)) << " ("
             << result.idMapState << ")\n";

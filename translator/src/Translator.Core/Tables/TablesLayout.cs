@@ -33,12 +33,14 @@ public sealed class TablesLayout
 
     private readonly Dictionary<string, TableCopy> _byName;
 
-    private TablesLayout(IReadOnlyList<TableCopy> copies, uint size, IReadOnlyList<TableFlagSet> flags, IReadOnlyList<TableMaskRow> masks)
+    private TablesLayout(IReadOnlyList<TableCopy> copies, uint size, IReadOnlyList<TableFlagSet> flags, IReadOnlyList<TableMaskRow> masks,
+        TablesWords words)
     {
         Copies = copies;
         Size = size;
         Flags = flags;
         Masks = masks;
+        Words = words;
         _byName = copies.ToDictionary(static copy => copy.Table.Name, StringComparer.Ordinal);
     }
 
@@ -51,7 +53,14 @@ public sealed class TablesLayout
     /// <summary>The <c>mask</c> quirk rows, for the OR words of extended ids (G8).</summary>
     public IReadOnlyList<TableMaskRow> Masks { get; }
 
-    /// <summary>The region's size from <see cref="Base"/>, a multiple of <see cref="Alignment"/>.</summary>
+    /// <summary>The words and flag tables after the copies (phase 4 step 4, G7 / G8).</summary>
+    public TablesWords Words { get; }
+
+    /// <summary>The bytes of the copies (the region up to the words).</summary>
+    public uint CopiesSize => Words.Start - Base;
+
+    /// <summary>The region's size from <see cref="Base"/>, a multiple of <see cref="Alignment"/>: the copies, then the
+    /// words and flag tables.</summary>
     public uint Size { get; }
 
     public uint End => Base + Size;
@@ -80,7 +89,8 @@ public sealed class TablesLayout
             cursor += size;
         }
         var (flags, masks) = TablesFlags.Build(manifest);
-        return new TablesLayout(copies, (uint)(AlignUp(cursor) - Base), flags, masks);
+        var words = TablesWords.Build(manifest, copies, flags, (uint)AlignUp(cursor));
+        return new TablesLayout(copies, words.End - Base, flags, masks, words);
     }
 
     private static ulong AlignUp(ulong value) => (value + Alignment - 1) / Alignment * Alignment;
@@ -93,12 +103,16 @@ public enum TableSiteForm
     Value,
     /// <summary>A load or store: its effective address becomes the constant <c>copy + (v - address)</c>.</summary>
     EffectiveAddress,
-    /// <summary>An <c>end_sites</c> value <c>address + rows * stride</c>: <c>rD = copy + rows * stride</c> (the vanilla limit until the key's word exists, step 4).</summary>
+    /// <summary>An <c>end_sites</c> value <c>address + rows * stride</c>: <c>rD = copy + word * stride</c>, the word the
+    /// runtime writes for the table's key (step 4; <c>rows</c> until a registry widens it).</summary>
     End
 }
 
 /// <summary>One rewrite at a guest instruction: the folded value <see cref="Value"/> becomes <see cref="NewValue"/>.</summary>
-public sealed record TableSiteRewrite(uint Address, string Table, TableSiteForm Form, string? Register, uint Value, uint NewValue);
+/// <param name="EndWord">An end site's word (<see cref="TableEndWord"/>); <see cref="NewValue"/> is then the copy's
+/// vanilla end, for the comment.</param>
+public sealed record TableSiteRewrite(uint Address, string Table, TableSiteForm Form, string? Register, uint Value, uint NewValue,
+    uint? EndWord = null, uint Copy = 0, uint Stride = 0);
 
 /// <summary>
 /// The site rewrites of docs/mod-system-phase4.md G5, keyed by the guest address of the completing instruction (design
@@ -114,14 +128,20 @@ public sealed class TableRelocation
     public const string CommentPrefix = "tables: ";
 
     private readonly Dictionary<uint, TableSiteRewrite[]> _bySite;
+    private readonly Dictionary<uint, TableCodeRewrite> _byCode;
 
-    private TableRelocation(TablesLayout layout, Dictionary<uint, TableSiteRewrite[]> bySite)
+    private TableRelocation(TablesLayout layout, Dictionary<uint, TableSiteRewrite[]> bySite, TableCodePlan? plan)
     {
         Layout = layout;
         _bySite = bySite;
+        Plan = plan;
+        _byCode = plan?.Rewrites.ToDictionary(static rewrite => rewrite.Address) ?? new Dictionary<uint, TableCodeRewrite>();
     }
 
     public TablesLayout Layout { get; }
+
+    /// <summary>The bound and quirk rewrites (phase 4 step 4); null when the relocation was built without the code.</summary>
+    public TableCodePlan? Plan { get; }
 
     public IReadOnlyDictionary<uint, TableSiteRewrite[]> Sites => _bySite;
 
@@ -129,13 +149,19 @@ public sealed class TableRelocation
 
     public int RewriteCount(TableSiteForm form) => _bySite.Values.Sum(rewrites => rewrites.Count(rewrite => rewrite.Form == form));
 
-    public bool HasSite(uint address) => _bySite.ContainsKey(address);
+    public int CodeRewriteCount(TableCodeForm form) => _byCode.Values.Count(rewrite => rewrite.Form == form);
+
+    public int CodeRewriteCount() => _byCode.Count;
+
+    public bool HasSite(uint address) => _bySite.ContainsKey(address) || _byCode.ContainsKey(address);
 
     /// <summary>
     /// The rewrites for every site and end site of every relocated table. A site listed by a relocated and an in-place
     /// table is rewritten for the relocated one (check-tables refuses one listed by two relocated tables).
     /// </summary>
-    public static TableRelocation Build(TablesManifest manifest, TablesLayout layout, GuestFoldIndex folds)
+    /// <param name="code">The guest code, for the bound and quirk rewrites of step 4 (<see cref="TableCodePlan"/>); null
+    /// rewrites the table sites only.</param>
+    public static TableRelocation Build(TablesManifest manifest, TablesLayout layout, GuestFoldIndex folds, GuestCode? code = null)
     {
         var problems = new List<string>();
         var bySite = new Dictionary<uint, List<TableSiteRewrite>>();
@@ -173,13 +199,23 @@ public sealed class TableRelocation
                     problems.Add($"end site 0x{endSite:X8} of {table.Name} does not fold to the table's end 0x{table.End:X8}");
                     continue;
                 }
+                var word = layout.Words.Ends.FirstOrDefault(end => end.At == endSite && end.Copy == copy)
+                    ?? throw new InvalidDataException($"tables.toml: the end site 0x{endSite:X8} of {table.Name} has no word");
                 Add(bySite, new TableSiteRewrite(endSite, table.Name, TableSiteForm.End, atEnd[0].Register, (uint)table.End,
-                    copy.Copy + table.Rows * table.Stride), problems);
+                    copy.Copy + table.Rows * table.Stride, word.Address, copy.Copy, table.Stride), problems);
             }
+        }
+        TableCodePlan? plan = null;
+        if (code is not null)
+        {
+            plan = TableCodePlan.Build(manifest, layout, code, folds);
+            problems.AddRange(plan.Problems);
+            foreach (var rewrite in plan.Rewrites.Where(rewrite => bySite.ContainsKey(rewrite.Address)))
+                problems.Add($"0x{rewrite.Address:X8} is a table site and the {rewrite.What}");
         }
         if (problems.Count > 0)
             throw new InvalidDataException("tables.toml: the relocation map does not match the code (run node tools/check-tables.mjs):\n  " + string.Join("\n  ", problems));
-        return new TableRelocation(layout, bySite.ToDictionary(static pair => pair.Key, static pair => pair.Value.ToArray()));
+        return new TableRelocation(layout, bySite.ToDictionary(static pair => pair.Key, static pair => pair.Value.ToArray()), plan);
     }
 
     /// <summary>A relocation from explicit rewrites (tests).</summary>
@@ -191,7 +227,7 @@ public sealed class TableRelocation
             Add(bySite, rewrite, problems);
         if (problems.Count > 0)
             throw new InvalidDataException(string.Join("\n", problems));
-        return new TableRelocation(layout, bySite.ToDictionary(static pair => pair.Key, static pair => pair.Value.ToArray()));
+        return new TableRelocation(layout, bySite.ToDictionary(static pair => pair.Key, static pair => pair.Value.ToArray()), null);
     }
 
     private static void Add(Dictionary<uint, List<TableSiteRewrite>> bySite, TableSiteRewrite rewrite, List<string> problems)
@@ -222,8 +258,35 @@ public sealed class TableRelocation
     /// guest address as <c>0x818xxxxxu</c>.</summary>
     private static IrValue Immediate(uint value) => IrValue.Imm(unchecked((int)value));
 
+    private static string CodeDetail(TableCodeRewrite rewrite) => rewrite.Form switch
+    {
+        TableCodeForm.BoundCompare => $"{rewrite.Register} vs word 0x{rewrite.Word:X8}",
+        TableCodeForm.BoundLi => $"{rewrite.Register} = word 0x{rewrite.Word:X8}",
+        TableCodeForm.BoundAddi => $"{rewrite.Register} += word 0x{rewrite.Word:X8}",
+        TableCodeForm.Mask => $"{rewrite.Register} = mask word of {rewrite.ShiftRegister} at 0x{rewrite.Word:X8}",
+        _ => rewrite.Synthetic switch
+        {
+            { Kind: TableSyntheticKind.Split } split => $"{rewrite.Register} -> synthetic id (split table 0x{split.SplitTable:X8}, forced 0x{split.Target:X})",
+            { } synthetic => $"{rewrite.Register} -> synthetic id (" + string.Join(", ", synthetic.Flags.Select(static flag => $"flags 0x{flag.Table:X8} == 0x{flag.Value:X}")) + ")",
+            _ => rewrite.Register
+        }
+    };
+
     public IReadOnlyList<IrInstruction> Rewrite(uint address, IReadOnlyList<IrInstruction> lowered)
     {
+        if (_byCode.TryGetValue(address, out var code))
+        {
+            // Phase 4 step 4: a bound or quirk instruction (never also a table site, Build refuses that).
+            var rewritten = TableCodePlan.Apply(address, lowered, code);
+            if (ReferenceEquals(rewritten, lowered))
+                return lowered;
+            var withComment = new List<IrInstruction>(rewritten.Count + 1)
+            {
+                new IrComment(CommentPrefix + code.What + " " + CodeDetail(code))
+            };
+            withComment.AddRange(rewritten);
+            return withComment;
+        }
         if (!_bySite.TryGetValue(address, out var rewrites))
             return lowered;
         var output = new List<IrInstruction>(lowered.Count + 2 * rewrites.Length);
@@ -244,7 +307,15 @@ public sealed class TableRelocation
                         });
                         if (index < 0)
                             throw new InvalidDataException($"tables: the instruction at 0x{address:X8} does not write {register} (a stale site of {rewrite.Table})");
-                        output[index] = new IrAssign(register, Immediate(rewrite.NewValue));
+                        if (rewrite.Form == TableSiteForm.End && rewrite.EndWord is { } endWord)
+                        {
+                            output.RemoveAt(index);
+                            output.InsertRange(index, TableCodePlan.EndValue(address, register, rewrite.Copy, rewrite.Stride, endWord));
+                        }
+                        else
+                        {
+                            output[index] = new IrAssign(register, Immediate(rewrite.NewValue));
+                        }
                         break;
                     }
                 case TableSiteForm.EffectiveAddress:
@@ -273,7 +344,9 @@ public sealed class TableRelocation
         }
         output.Insert(0, new IrComment(CommentPrefix + string.Join("; ", rewrites.Select(static rewrite => rewrite.Form switch
         {
-            TableSiteForm.End => $"{rewrite.Table} end 0x{rewrite.Value:X8} -> 0x{rewrite.NewValue:X8}",
+            TableSiteForm.End => rewrite.EndWord is { } word
+                ? $"{rewrite.Table} end 0x{rewrite.Value:X8} -> 0x{rewrite.Copy:X8} + word 0x{word:X8} x 0x{rewrite.Stride:X}"
+                : $"{rewrite.Table} end 0x{rewrite.Value:X8} -> 0x{rewrite.NewValue:X8}",
             TableSiteForm.EffectiveAddress => $"{rewrite.Table} ea 0x{rewrite.Value:X8} -> 0x{rewrite.NewValue:X8}",
             _ => $"{rewrite.Table} {rewrite.Register} 0x{rewrite.Value:X8} -> 0x{rewrite.NewValue:X8}"
         }))));
@@ -363,9 +436,99 @@ public static class TablesLayoutEmitter
             table.Append("    {},\n");
         table.Append("};\n");
         table.Append(Invariant($"const ::mods::tables::Flags kOpgaFlags{{kOpgaFlagSets, {layout.Flags.Count}u, kOpgaMaskRows, {layout.Masks.Count}u}};\n"));
-        table.Append("const ::mods::tables::FlagsRegistrar kOpgaFlagsRegistrar(&kOpgaFlags);\n\n}  // namespace\n");
+        table.Append("const ::mods::tables::FlagsRegistrar kOpgaFlagsRegistrar(&kOpgaFlags);\n\n");
+        RenderWords(table, layout, relocation);
+        table.Append("}  // namespace\n");
         return [new TablesLayoutFile(HeaderPath, header.ToString()), new TablesLayoutFile(TablePath, table.ToString())];
     }
+
+    /// <summary>
+    /// Phase 4 step 4 (G7, G8): the words and flag tables of the region, with what the runtime needs to write them: each
+    /// bound word's row (and, for an entries row, the fill of the table it walks), each end word's table, each registry
+    /// field's byte table, each split table's ranges, each mask table's instruction.
+    /// </summary>
+    private static void RenderWords(StringBuilder table, TablesLayout layout, TableRelocation relocation)
+    {
+        var words = layout.Words;
+        var walks = relocation.Plan?.Walks.ToDictionary(static walk => walk.At) ?? new Dictionary<uint, TableBoundWalk>();
+        table.Append("// Phase 4 step 4: the bound and end words, the registry fields' byte tables, the split and mask tables.\n");
+        table.Append(Invariant($"const ::mods::tables::BoundWord kOpgaBoundWords[{Math.Max(words.Bounds.Count, 1)}] = {{\n"));
+        foreach (var word in words.Bounds)
+        {
+            var bound = word.Bound;
+            var walk = walks.TryGetValue(bound.At, out var found) && found.Fill is { } fill ? (int)FillIndex(fill) : -1;
+            var steps = 0u;
+            if (bound.StepBytes is { } step)
+            {
+                var keyed = layout.Copies.Where(copy => copy.Table.Key == bound.Key).ToArray();
+                if (keyed.Length == 1)
+                    steps = keyed[0].Size / step;
+            }
+            var over = bound.Over == BoundOver.Ids ? "Ids" : "Entries";
+            var body = bound.Body switch
+            {
+                BoundBody.Order => "Order",
+                BoundBody.Read => "Read",
+                _ => "Write"
+            };
+            table.Append(Invariant(
+                $"    {{0x{bound.At:X8}u, \"{bound.Key}\", 0x{bound.Vanilla:X}u, {bound.Delta}, ::mods::tables::BoundOver::{over}, ") + Invariant(
+                $"::mods::tables::BoundBody::{body}, {walk}, ") + Invariant(
+                $"0x{bound.StepBytes ?? 0:X}u, 0x{bound.RowBytes ?? 0:X}u, {steps}u, 0x{word.Address:X8}u}},\n"));
+        }
+        if (words.Bounds.Count == 0)
+            table.Append("    {},\n");
+        table.Append("};\n");
+        table.Append(Invariant($"const ::mods::tables::EndWord kOpgaEndWords[{Math.Max(words.Ends.Count, 1)}] = {{\n"));
+        foreach (var end in words.Ends)
+            table.Append(Invariant($"    {{0x{end.At:X8}u, \"{end.Copy.Table.Name}\", \"{end.Copy.Table.Key}\", {end.Copy.Table.Rows}u, 0x{end.Address:X8}u}},\n"));
+        if (words.Ends.Count == 0)
+            table.Append("    {},\n");
+        table.Append("};\n");
+        table.Append(Invariant($"const ::mods::tables::FlagTable kOpgaFlagTables[{Math.Max(words.FlagTables.Count, 1)}] = {{\n"));
+        foreach (var flag in words.FlagTables)
+            table.Append(Invariant($"    {{\"{flag.Key}\", \"{flag.Field}\", 0x{flag.Address:X8}u}},\n"));
+        if (words.FlagTables.Count == 0)
+            table.Append("    {},\n");
+        table.Append("};\n");
+        for (var i = 0; i < words.SplitTables.Count; i++)
+        {
+            var ranges = words.SplitTables[i].Split?.Ranges.Skip(1).ToArray() ?? [];
+            table.Append(Invariant($"const int64_t kSplitRanges{i}[] = {{{(ranges.Length == 0 ? "0" : string.Join(", ", ranges.Select(static range => $"{range.Start}, {range.End}")))}}};\n"));
+        }
+        table.Append(Invariant($"const ::mods::tables::SplitTable kOpgaSplitTables[{Math.Max(words.SplitTables.Count, 1)}] = {{\n"));
+        for (var i = 0; i < words.SplitTables.Count; i++)
+        {
+            var split = words.SplitTables[i];
+            var ranges = split.Split?.Ranges.Skip(1).Count() ?? 0;
+            var compare = split.Split?.VanillaIds[0] ?? split.Range!.Lo!.Value;
+            table.Append(Invariant(
+                $"    {{0x{split.At:X8}u, \"{split.Key}\", 0x{compare:X}u, kSplitRanges{i}, {ranges}u, {(split.Range is not null ? "true" : "false")}, ") + Invariant(
+                $"0x{split.Range?.Hi ?? 0:X}u, 0x{split.Address:X8}u}},\n"));
+        }
+        if (words.SplitTables.Count == 0)
+            table.Append("    {},\n");
+        table.Append("};\n");
+        table.Append(Invariant($"const ::mods::tables::MaskTable kOpgaMaskTables[{Math.Max(words.MaskTables.Count, 1)}] = {{\n"));
+        foreach (var mask in words.MaskTables)
+            table.Append(Invariant($"    {{0x{mask.At:X8}u, \"{mask.Key}\", 0x{mask.Address:X8}u}},\n"));
+        if (words.MaskTables.Count == 0)
+            table.Append("    {},\n");
+        table.Append("};\n");
+        table.Append(Invariant(
+            $"const ::mods::tables::Words kOpgaWords{{1u, 0x{words.Start:X8}u, 0x{words.End:X8}u, kOpgaBoundWords, {words.Bounds.Count}u, kOpgaEndWords, {words.Ends.Count}u, ") + Invariant(
+            $"kOpgaFlagTables, {words.FlagTables.Count}u, kOpgaSplitTables, {words.SplitTables.Count}u, kOpgaMaskTables, {words.MaskTables.Count}u, ") + Invariant(
+            $"{relocation.CodeRewriteCount()}u, {words.RewrittenQuirks.Count}u, {words.Kept.Count(static kept => kept.Kind == "quirk")}u}};\n"));
+        table.Append("const ::mods::tables::WordsRegistrar kOpgaWordsRegistrar(&kOpgaWords);\n\n");
+    }
+
+    private static int FillIndex(TableFill fill) => fill switch
+    {
+        TableFill.Id => 0,
+        TableFill.Searched => 1,
+        TableFill.Order => 2,
+        _ => 3
+    };
 
     private static string FillEnum(TableFill fill) => fill switch
     {

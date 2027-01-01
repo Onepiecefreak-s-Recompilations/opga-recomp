@@ -579,6 +579,85 @@ void TestLimitAndMask() {
 
 }  // namespace
 
+// Phase 4 step 4 (G7, G8): the words and flag tables WriteWords writes, with no mod entry (every word the vanilla
+// immediate, every table the vanilla sets), with hidden entries (ids / read widened to 0x21, write rows unchanged, an
+// entries row over an order table unchanged, over a searched table + the added entries) and the texman step count.
+void TestWords() {
+    constexpr uint32_t kWords = 0x80030000u;
+    const int64_t splitRanges[] = {0x20, -1};
+    const tables::BoundWord bounds[] = {
+        {0x80001000u, "character", 0x18, 0, tables::BoundOver::Ids, tables::BoundBody::Read, -1, 0, 0, 0, kWords + 0x00},
+        {0x80001004u, "character", 0x17, -1, tables::BoundOver::Ids, tables::BoundBody::Read, -1, 0, 0, 0, kWords + 0x04},
+        {0x80001008u, "character", 0x18, 0, tables::BoundOver::Ids, tables::BoundBody::Write, -1, 0, 0, 0, kWords + 0x08},
+        {0x8000100Cu, "character", 0x18, 0, tables::BoundOver::Entries, tables::BoundBody::Order, static_cast<int32_t>(tables::Fill::Order), 0, 0, 0, kWords + 0x0C},
+        {0x80001010u, "stage", 0x22, 0, tables::BoundOver::Entries, tables::BoundBody::Order, static_cast<int32_t>(tables::Fill::Searched), 0, 0, 0, kWords + 0x10},
+        {0x80001014u, "texman_slot", 3, 0, tables::BoundOver::Entries, tables::BoundBody::Write, -1, 0x60, 4, 11, kWords + 0x14},
+        {0x80001018u, "character", 0x1B, 0, tables::BoundOver::Entries, tables::BoundBody::Write, -1, 0x20, 0x24, 0, kWords + 0x18},
+        {0x8000101Cu, "item", 0x75, 0, tables::BoundOver::Entries, tables::BoundBody::Read, -1, 0, 0, 0, kWords + 0x1C},
+        // 800626DC: cmplwi 0x21 over the 34 stages with spawn points (42 stages): covers fewer ids, stays vanilla.
+        {0x80001028u, "stage", 0x21, -1, tables::BoundOver::Ids, tables::BoundBody::Read, -1, 0, 0, 0, kWords + 0x24},
+    };
+    const tables::EndWord ends[] = {{0x80001020u, "item.hit_types", "hit_type", 225, kWords + 0x20}};
+    const tables::FlagTable flagTables[] = {{"character", "third_super", kWords + 0x100},
+                                            {"character", "duck_race_mount", kWords + 0x200}};
+    const tables::SplitTable splits[] = {{0x80001024u, "character", 0x18, splitRanges, 1, true, 0x1C, kWords + 0x300}};
+    const tables::MaskTable masks[] = {{0x8007665Cu, "character", kWords + 0x400}};
+    const tables::Words words{1u, kWords, kWords + 0x800, bounds, 9, ends, 1, flagTables, 2, splits, 1, masks, 1, 10, 5, 1};
+    auto byteAt = [](tables::BufferMemory& memory, uint32_t address) {
+        uint8_t b = 0;
+        memory.Read(address, &b, 1);
+        return b;
+    };
+    auto wordAt = [](tables::BufferMemory& memory, uint32_t address) {
+        uint8_t raw[4] = {};
+        memory.Read(address, raw, 4);
+        return Be32(raw);
+    };
+
+    // No mod entries: the vanilla immediates and sets (texman's steps widen with its copy in any case).
+    const BuildResult none = Run({});
+    tables::BufferMemory plain(kGuestBase, 0x40000);
+    const WordsResult vanilla = WriteWords(words, none.set, &kFlags, plain);
+    Check(vanilla.problems.empty() && vanilla.bounds == 9 && vanilla.ends == 1, "words: every word written");
+    Check(wordAt(plain, kWords) == 0x18 && wordAt(plain, kWords + 4) == 0x17 && wordAt(plain, kWords + 8) == 0x18 &&
+              wordAt(plain, kWords + 0xC) == 0x18 && wordAt(plain, kWords + 0x10) == 0x22 && wordAt(plain, kWords + 0x18) == 0x1B &&
+              wordAt(plain, kWords + 0x1C) == 0x75 && wordAt(plain, kWords + 0x20) == 225,
+          "words without mod entries: the vanilla immediates");
+    Check(wordAt(plain, kWords + 0x14) == 11, "words: the texman step count widens with its copy (11 steps of 0x60)");
+    Check(vanilla.widened.size() == 1 && vanilla.widened[0].at == 0x80001014u && vanilla.flagBytes == 0,
+          "words without mod entries: only texman's steps differ, every table holds the vanilla sets");
+    std::string third;
+    for (uint32_t id = 0; id < 0x20; ++id) third += byteAt(plain, kWords + 0x100 + id) ? '1' : '0';
+    Check(third == "11111100001000000000000000000000", "flags: third_super holds the vanilla ids 0-5 and 10: " + third);
+    Check(byteAt(plain, kWords + 0x200 + 2) == 4 && byteAt(plain, kWords + 0x200 + 0x11) == 0x23 && byteAt(plain, kWords + 0x200 + 3) == 0,
+          "flags: a value field holds its values");
+    Check(byteAt(plain, kWords + 0x300 + 0x17) == 0 && byteAt(plain, kWords + 0x300 + 0x18) == 0 && byteAt(plain, kWords + 0x300 + 0x1B) == 0 &&
+              byteAt(plain, kWords + 0x300 + 0x1C) == 1 && byteAt(plain, kWords + 0x300 + 0xFF) == 1,
+          "split: nothing forced below the range's hi, the range forces hi and up");
+    Check(wordAt(plain, kWords + 0x400 + 4 * 0x10) == 0x10000u && wordAt(plain, kWords + 0x400 + 4 * 0x20) == 0 &&
+              wordAt(plain, kWords + 0x400 + 4 * 0x41) == 2 && wordAt(plain, kWords + 0x400 + 4 * 0x60) == 0,
+          "mask: 1 << id below 0x20, the vanilla slw above (0 for 0x20-0x3F, 1 << (id & 31) for 0x40-0x5F)");
+
+    // Hidden entries: character 0x20 (base Luffy) and a stage 0x40; an edit drops Luffy's third_super.
+    Declaration edit = Edit(Kind::Character, "b", "vanilla:luf");
+    edit.flags["third_super"] = {0, true};
+    const BuildResult hidden = Run({Add(Kind::Character, "a", "probe", "vanilla:luf"), Add(Kind::Stage, "a", "arena", "vanilla:arb_a"), edit});
+    tables::BufferMemory memory(kGuestBase, 0x40000);
+    const WordsResult widened = WriteWords(words, hidden.set, &kFlags, memory);
+    Check(widened.problems.empty(), "words with hidden entries: no problem");
+    Check(wordAt(memory, kWords) == 0x21 && wordAt(memory, kWords + 4) == 0x20, "words: ids / read = the highest id + 1 (+ delta)");
+    Check(wordAt(memory, kWords + 8) == 0x18 && wordAt(memory, kWords + 0x18) == 0x1B, "words: write rows keep the vanilla immediate");
+    Check(wordAt(memory, kWords + 0xC) == 0x18, "words: an entries row over an order table keeps the vanilla count (nothing is appended)");
+    Check(wordAt(memory, kWords + 0x10) == 0x23, "words: an entries row over a searched table counts the added entry's record");
+    Check(wordAt(memory, kWords + 0x1C) == 0x75 && wordAt(memory, kWords + 0x20) == 225, "words: keys without a registry keep their values");
+    Check(byteAt(memory, kWords + 0x100) == 0 && byteAt(memory, kWords + 0x101) == 1 && byteAt(memory, kWords + 0x100 + 0x20) == 1,
+          "flags: the edit clears Luffy's third_super; the hidden entry has its base's flags");
+    Check(byteAt(memory, kWords + 0x300 + 0x20) == 1 && byteAt(memory, kWords + 0x300 + 0x1F) == 1,
+          "split: the extended range [0x20, Size) is forced (and the range's ids from hi)");
+    Check(wordAt(memory, kWords + 0x24) == 0x21, "words: an ids row over fewer ids than its registry stays vanilla");
+    Check(widened.widened.size() == 4, "words: ids / read twice, the searched count and texman differ from vanilla");
+}
+
 int main() {
     try {
         TestVanilla();
@@ -589,6 +668,7 @@ int main() {
         TestMap();
         TestFill();
         TestLimitAndMask();
+        TestWords();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: threw " << error.what() << "\n";
         return 1;

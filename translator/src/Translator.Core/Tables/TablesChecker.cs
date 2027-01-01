@@ -44,6 +44,13 @@ public sealed record RuntimeLiteral(string File, int Line, uint Value, string Ta
     public bool Settled => MarkedVanilla || Moved || !Relocated;
 }
 
+/// <summary>
+/// The bound and quirk rewrites of phase 4 step 4 (<see cref="TablesWords"/>, <see cref="TableCodePlan"/>): how many rows get
+/// a word or are rewritten, how many are kept (checked only), the instructions rewritten, and the tables of the region.
+/// </summary>
+public sealed record TablesRewriteSummary(int BoundWords, int KeptBounds, int EndWords, int Quirks, int KeptQuirks, int Instructions,
+    int FlagTables, int SplitTables, int MaskTables, uint WordsStart, uint WordsEnd);
+
 public sealed record TablesCheckResult(
     TablesManifest? Manifest,
     IReadOnlyList<TablesCheckRow> Rows,
@@ -53,7 +60,8 @@ public sealed record TablesCheckResult(
     IReadOnlyList<string> Problems,
     int Functions,
     IReadOnlyList<(uint Function, string Reason)> Unliftable,
-    TablesRegion? Region = null)
+    TablesRegion? Region = null,
+    TablesRewriteSummary? Rewrites = null)
 {
     public int Bad => Rows.Count(static row => !row.Ok) + Unlisted.Count + Problems.Count;
     public int Warnings => Rows.Sum(static row => row.Warnings.Count) + EndConstants.Count;
@@ -132,6 +140,35 @@ public static class TablesChecker
                 $"record +0x{field.Offset:X} + 0x{field.Stride:X} x row (rows {field.Rows}), {field.Count} x {field.Width} byte(s), empty {(field.Empty is { } empty ? $"0x{empty:X}" : "none")}"));
         }
 
+        // Phase 4 step 4: every bound and quirk row the translator rewrites is planned on the code here too (the same
+        // TableCodePlan the translation uses); a refusal is a problem, the plan's evidence joins the row's.
+        TablesRewriteSummary? rewrites = null;
+        try
+        {
+            var layout = TablesLayout.Build(manifest);
+            var plan = TableCodePlan.Build(manifest, layout, code, folds);
+            global.AddRange(plan.Problems.Select(static problem => "rewrite: " + problem));
+            var words = layout.Words;
+            var kept = words.Kept.ToLookup(static row => (row.Kind, row.At));
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                if (row.Kind is not ("bound" or "quirk") || !uint.TryParse(row.Id.AsSpan(2, 8), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var at))
+                    continue;
+                var keptRow = kept[(row.Kind, at)].FirstOrDefault(keptRow => row.Kind == "bound" || row.Id.EndsWith(keptRow.What.Split(' ')[^1], StringComparison.Ordinal));
+                var note = keptRow is not null ? "kept: " + keptRow.Reason : plan.Evidence.TryGetValue(at, out var text) ? "rewritten: " + text : null;
+                if (note is not null)
+                    rows[i] = row with { Evidence = row.Evidence.Length == 0 ? note : row.Evidence + " | " + note };
+            }
+            rewrites = new TablesRewriteSummary(words.Bounds.Count, words.Kept.Count(static row => row.Kind == "bound"), words.Ends.Count,
+                words.RewrittenQuirks.Count, words.Kept.Count(static row => row.Kind == "quirk"), plan.Rewrites.Count,
+                words.FlagTables.Count, words.SplitTables.Count, words.MaskTables.Count, words.Start, words.End);
+        }
+        catch (InvalidDataException ex)
+        {
+            global.Add("rewrite: " + ex.Message);
+        }
+
         var (unlisted, ends) = MatchingRule(manifest, code, folds);
         var literals = runtimeSourceDirectory is null ? [] : ScanRuntime(manifest, runtimeSourceDirectory);
         var region = CheckRegion(manifest, runtimeSourceDirectory);
@@ -146,7 +183,7 @@ public static class TablesChecker
             if (RowAddresses(manifest).Any(address => code.FunctionOf(address) == function))
                 global.Add($"{code.Describe(function)} holds a row address but could not be lifted: {reason}");
         }
-        return new TablesCheckResult(manifest, rows, unlisted, ends, literals, global, folds.Functions, folds.Failed, region);
+        return new TablesCheckResult(manifest, rows, unlisted, ends, literals, global, folds.Functions, folds.Failed, region, rewrites);
     }
 
     /// <summary>The tables region (G4) against <c>mods/mod_ram.h</c> next to <paramref name="runtimeSourceDirectory"/>
@@ -396,6 +433,25 @@ public static class TablesChecker
                 problems.Add(refusal);
         }
         return new TablesCheckRow("quirk", id, quirk.Line, problems, warnings, evidence);
+    }
+
+    /// <summary>The G9 proof of one quirk row (what <c>check-tables</c> runs): the refusal, or null. The translation runs
+    /// it for every row it rewrites (<see cref="TableCodePlan"/>).</summary>
+    internal static string? ProveQuirk(QuirkRow quirk, GuestCode code, GuestFoldIndex folds)
+    {
+        if (code.FunctionOf(quirk.At) is not { } start || GuestWords.At(code, quirk.At) is not { } word)
+            return $"at 0x{quirk.At:X8} is not an instruction inside a MAP.txt function";
+        var function = code.FunctionRange(start);
+        return quirk.Test switch
+        {
+            QuirkTest.Eq => ProveEq(quirk, code, word, function, out _),
+            QuirkTest.Encoding => ProveCompare(quirk, word, quirk.VanillaIds[0], out _),
+            QuirkTest.Tree => ProveTree(quirk, code, word, out _),
+            QuirkTest.Split => ProveSplit(quirk, code, word, function, out _),
+            QuirkTest.Range => ProveRange(quirk, code, word, function, out _),
+            QuirkTest.Arith => ProveArith(quirk, code, word, out _),
+            _ => ProveMask(quirk, code, folds, word, out _)
+        };
     }
 
     private static string? ProveCompare(QuirkRow quirk, GuestWord word, long expected, out string evidence)
@@ -816,7 +872,12 @@ public static class TablesChecker
             $"\"unliftable\":{result.Unliftable.Count}",
             result.Region is { } region
                 ? $"\"region\":{{\"base\":\"{region.Base:X8}\",\"size\":\"{region.Size:X}\",\"end\":\"{(ulong)region.Base + region.Size:X8}\",\"copies\":{region.Copies},\"ok\":{(region.Ok ? "true" : "false")}}}"
-                : "\"region\":null") + "}";
+                : "\"region\":null",
+            result.Rewrites is { } rewrites
+                ? $"\"rewrites\":{{\"bound_words\":{rewrites.BoundWords},\"kept_bounds\":{rewrites.KeptBounds},\"end_words\":{rewrites.EndWords},\"quirks\":{rewrites.Quirks}," +
+                  $"\"kept_quirks\":{rewrites.KeptQuirks},\"instructions\":{rewrites.Instructions},\"flag_tables\":{rewrites.FlagTables},\"split_tables\":{rewrites.SplitTables}," +
+                  $"\"mask_tables\":{rewrites.MaskTables},\"words\":\"{rewrites.WordsStart:X8}-{rewrites.WordsEnd:X8}\"}}"
+                : "\"rewrites\":null") + "}";
     }
 
     public static string ListLine(TablesCheckRow row) =>

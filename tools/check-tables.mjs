@@ -27,6 +27,11 @@
 // The tables region (phase 4 step 2, G4): the layout of the relocated tables' copies from 0x81800000 must match
 // runtime/include/mods/mod_ram.h (kTablesBase = kBase, the region below kThunkPoolBase); summary "region".
 //
+// Phase 4 step 4: every bound and quirk row is also planned as the translation rewrites it (TablesWords.cs,
+// TablesRewrites.cs: bound words, end words, flag / split / mask tables, the tree exits and their dead CR fields); a
+// refusal is a problem ("rewrite: ..."), each row's evidence says "rewritten: ..." or "kept: <reason>", and the summary
+// has "rewrites" {bound_words, kept_bounds, end_words, quirks, kept_quirks, instructions, flag_tables, split_tables,
+// mask_tables, words}.
 // --table-audit prints the unlisted constants and end constants as rows ready for tables.toml.
 // Prints the bad rows (every row with --list), then one JSON summary line {tables, relocated, in_place, bounds, quirks,
 // unmapped, limits, record_fields, sites, anchors, end_sites, ok, bad, unlisted, end_constants, warnings,

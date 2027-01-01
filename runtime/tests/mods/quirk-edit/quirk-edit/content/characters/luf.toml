@@ -1,0 +1,7 @@
+# An edit of a vanilla entry's quirk flags (docs/mod-system-phase4.md G8, step 4): battle and menu only, never saved.
+[character]
+edit = "vanilla:luf"
+
+[flags]
+flag_200 = true      # the eq quirk at 80093A14 (CharaParam::IsChara12Flag200): vanilla only 0xC
+third_super = false  # the tree at 80162E98 (CommandList::Draw): vanilla 0-5 and 10

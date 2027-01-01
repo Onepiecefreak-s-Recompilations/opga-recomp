@@ -4,7 +4,10 @@
 # Read by the translator (recomp.yml runtime.tables; translator/src/Translator.Core/Tables/TablesManifest.cs): every
 # translate parses it and fails on an unknown key, a key that is not valid for its row kind (or for the quirk's test),
 # a wrong type or value, a missing field or a duplicate name. Phase 4 step 1 emits nothing from it; step 2 relocates the
-# tables. `node tools/check-tables.mjs` checks every row against main.dol (TablesChecker.cs): see that file's header.
+# tables; step 4 makes every [[bound]] but the fixed and split ones read a word of the tables region (the runtime writes
+# the registry's count there) and every quirk it can prove read flag bytes (TablesWords.cs, TablesRewrites.cs; the rows
+# it keeps as code: encodings, paired tests such as ride_sound_owner, object types). `node tools/check-tables.mjs`
+# checks every row against main.dol (TablesChecker.cs): see that file's header.
 # Source of the rows: tasks R5a-R5ad (docs/mod-research-loop.md), Ghidra project opga, main.dol read-only; facts and
 # their pages: wiki/references/character-ids.md, wiki/entities/stage-select.md, wiki/entities/save-record.md and the
 # pages each section names. Addresses are guest addresses; every code address is a 4-aligned instruction inside a

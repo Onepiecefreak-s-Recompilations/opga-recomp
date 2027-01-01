@@ -260,6 +260,22 @@
 // (65 generated characters: 0x20-0x3F, 0x60-0x7F, the 65th refused) and registries-corrupt (a map that does not parse:
 // a report error, new ids, the file neither renamed nor rewritten by --mods-check).
 //
+// Phase 4 step 4 (docs/mod-system-phase4.md G7-G9; in `all` and `game`):
+//   - quirk-edit: fixture quirk-edit (an edit of vanilla:luf: flag_200 = true, third_super = false) on the fresh-save
+//     route with OPGA_TEST_QUIRK_PROBE=flag_200 (hle/opga/milestones.cpp: CharaParam::IsChara12Flag200 80093A04 called
+//     for ids 0-0x3F on a scratch block at the first frame) and OPGA_TEST_TABLE_PROBE flag:... / words: the function
+//     answers 1 for {0x0, 0xC} (the eq quirk at 80093A14 reads Luffy's flag byte), the flag bytes show the edit, every
+//     bound word is the vanilla immediate but texman's steps (3 -> 11), and the record hash is the golden one; a no-mod
+//     run answers {0xC} with every table vanilla.
+//   - quirk-chart: the battle route to the pause menu, A on Command Chart, captured 4.5 and 5.5 s after the first pause
+//     menu, with quirk-edit and without. Each capture on its own (the random stage differs between the runs): the box
+//     of Luffy's third Super row (Gum Gum Hammer, the tree at 80162E98) looks like the second row's without the mod
+//     and like the background with it; the second row against the first is the control.
+//   - hidden-select: registry-probe on the battle route to the fighter select (captured 3 and 3.6 s after Proceed!)
+//     and without: the "[mods] bounds:" line widens the character ids / read rows to 0x21 and the stage hooks search
+//     to 0x23, no write or order-table row; the report's Bounds rows; the select screen equals the no-mod one.
+//   - guard-registry (guard mode): the guard build with registry-probe over the battle route, 0 misses.
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -340,7 +356,7 @@ function common(res, expectStatus, problems) {
   for (const section of ['## Bundled mods', '## User mods', '## Load order', '## File overrides', '## Errors and warnings', '## Notes']) {
     if (!res.report.includes(`\n${section}\n`)) problems.push(`report has no "${section}"`);
   }
-  if (!/^\[mods\] user mods in /m.test(res.output)) problems.push('no [mods] summary on stderr');
+  if (!hasModsSummary(res.output)) problems.push('no [mods] summary on stderr');
   for (const f of FORBID) if (f.test(res.output)) problems.push(`output has ${f}`);
   for (const runDir of res.freshRuns) {
     const extra = fs.readdirSync(path.join(res.logs, runDir)).filter((n) => n !== 'console.log');
@@ -358,6 +374,23 @@ const expectRow = (report, id, state, problems, reason) => {
 
 const CASES = [];
 const test = (name, fn) => CASES.push({ name, fn });
+
+// The "[mods] user mods in <root>: ..." summary (mods/report.cpp), anywhere in a line: the game's stdout and stderr share
+// the console, so another writer's partial line can come before it ("...(4096[mods] user mods in ...", P155).
+const MODS_SUMMARY = /\[mods\] user mods in \S/;
+function hasModsSummary(output) { return MODS_SUMMARY.test(output); }
+
+test('summary match: the [mods] summary is found at a line start and after an interleaved partial line, not without it', () => {
+  const p = [];
+  const clean = '[runtime] Initializing\n[mods] user mods in ../mods: 1 on, 0 off\n';
+  const interleaved = 'texture cache: 12 entries (4096[mods] user mods in ../mods: 1 on, 0 off\n[runtime] Initializing...\n';
+  const split = '[mods] user mods in ../mods: 1 on[runtime] Initializing\n, 0 off\n';
+  if (!hasModsSummary(clean)) p.push('a clean log has no summary');
+  if (!hasModsSummary(interleaved)) p.push('an interleaved log has no summary');
+  if (!hasModsSummary(split)) p.push('a summary cut by another writer has no summary');
+  if (hasModsSummary('[runtime] Initializing\n[mods] user mods\n') || hasModsSummary('')) p.push('a log without the summary matches');
+  return [p, { r: { status: 0 }, seconds: 0, output: '' }];
+});
 
 test('nothing enabled: exit 0, the mod is new, no set and no cache folder', () => {
   const p = [];
@@ -1079,7 +1112,7 @@ async function runGameTwice(userData, options) {
 
 function gameCommon(res, problems) {
   for (const f of GAME_FORBID) if (f.test(res.output)) problems.push(`output has ${f}`);
-  if (!/^\[mods\] user mods in /m.test(res.output)) problems.push('no [mods] summary on stderr');
+  if (!hasModsSummary(res.output)) problems.push('no [mods] summary on stderr');
 }
 
 // ---- PNG: the solid texture and the screenshots ----
@@ -2746,11 +2779,163 @@ gameTest('registry-probe: a hidden character and stage get 0x20 / 0x40 through U
   return [p, { ...res, seconds: res.seconds + two.seconds + three.seconds + four.seconds }];
 });
 
+// ---- phase 4 step 4: widened bounds and quirk flags ----
+
+// "[mods] quirk probe flag_200 (...): <n> id(s) return 1: {0x0, 0xC}" (OPGA_TEST_QUIRK_PROBE, hle/opga/milestones.cpp).
+const quirkIds = (out) => (out.match(/^\[mods\] quirk probe flag_200 \(IsChara12Flag200 80093A04, ids 0x0-0x3F\): \d+ id\(s\) return 1: \{([^}]*)\}$/m) ?? [])[1];
+// "[mods] table probe (<moment>) flag <key>.<field> id 0x<id> = <v>" (ProbeTables flag:).
+const flagBytes = (out, moment, field) => {
+  const bytes = {};
+  const escaped = field.replace(/[.:]/g, (c) => `\\${c}`);
+  for (const m of out.matchAll(new RegExp(`^\\[mods\\] table probe \\(${moment}\\) flag ${escaped} id 0x([0-9A-F]+) = (\\d+)$`, 'gm'))) bytes[parseInt(m[1], 16)] = Number(m[2]);
+  return bytes;
+};
+const BOUNDS_LINE = /^\[mods\] bounds: (\d+) bound word\(s\), (\d+) end word\(s\) at 0x([0-9A-F]{8}); (\d+) widened(.*)$/m;
+const QUIRK_FLAGS_LINE = /^\[mods\] quirk flags: (\d+) flag table\(s\), (\d+) split table\(s\), (\d+) mask table\(s\); (\d+) quirk row\(s\) read them \((\d+) kept as code\), (\d+) instruction\(s\) rewritten; (\d+) byte\(s\) \/ word\(s\) differ from the vanilla sets$/m;
+const QUIRK_PROBE = ['flag:character:flag_200:0x0-0x17', 'flag:character:third_super:0x0-0x17', 'words'].join(',');
+// The texman step count (802CC454) widens with its copy in every relocated build: 3 -> 11 (G7, R5w).
+const TEXMAN_WIDENED = '0x802CC454 texman_slot entries/write (copy steps) 0x3 -> 0xB';
+
+gameTest('quirk-edit: quirk-edit sets flag_200 for Luffy (IsChara12Flag200 answers for 0x0 and 0xC, the eq quirk at 80093A14) and clears his third_super byte, with the golden fresh save; off: 0xC only, every word and table vanilla', async () => {
+  const p = [];
+  const extraEnv = { OPGA_TEST_QUIRK_PROBE: 'flag_200', OPGA_TEST_TABLE_PROBE: QUIRK_PROBE };
+  const on = await freshSaveRun('quirk-edit', { fixture: 'quirk-edit', enabled: ['quirk-edit'], extraEnv });
+  const off = await freshSaveRun('quirk-edit-off', { extraEnv });
+  for (const [label, { res, gci }, ids, luffy] of [['mod on', on, '0x0, 0xC', 1], ['mod off', off, '0xC', 0]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: no "quick start: new save written"`);
+    const found = quirkIds(res.output);
+    const bounds = res.output.match(BOUNDS_LINE), flags = res.output.match(QUIRK_FLAGS_LINE);
+    console.log(`      ${label}: IsChara12Flag200 returns 1 for {${found ?? '-'}}; ${bounds?.[0] ?? 'no bounds line'}; ${flags?.[0] ?? 'no quirk flags line'}`);
+    if (found !== ids) p.push(`${label}: IsChara12Flag200 returns 1 for {${found ?? 'not probed'}}, not {${ids}}`);
+    if (!bounds) p.push(`${label}: no "[mods] bounds:" line`);
+    else if (bounds[4] !== '1' || bounds[5] !== `: ${TEXMAN_WIDENED}`) p.push(`${label}: the widened words are ${bounds[5] || 'none'} (only texman's steps without entries)`);
+    if (!flags) p.push(`${label}: no "[mods] quirk flags:" line`);
+    else if (label === 'mod off' && flags[7] !== '0') p.push(`mod off: ${flags[7]} flag byte(s) differ from the vanilla sets`);
+    else if (label === 'mod on' && flags[7] !== '2') p.push(`mod on: ${flags[7]} flag byte(s) differ from the vanilla sets, not 2 (flag_200 and third_super of Luffy)`);
+    const f200 = flagBytes(res.output, 'first frame', 'character.flag_200'), third = flagBytes(res.output, 'first frame', 'character.third_super');
+    if (f200[0] !== luffy || f200[0xC] !== 1 || f200[1] !== 0) p.push(`${label}: flag_200 bytes 0 / 1 / 0xC = ${f200[0]} / ${f200[1]} / ${f200[0xC]}`);
+    if (third[0] !== 1 - luffy || third[1] !== 1 || third[0xA] !== 1 || third[6] !== 0) p.push(`${label}: third_super bytes 0 / 1 / 6 / 0xA = ${third[0]} / ${third[1]} / ${third[6]} / ${third[0xA]}`);
+    const words = [...res.output.matchAll(/^\[mods\] table probe \(first frame\) word (0x[0-9A-F]{8}) (\S+) (\S+) vanilla (0x[0-9A-F]+) = (0x[0-9A-F]+)$/gm)];
+    const changed = words.filter((m) => m[4] !== m[5]).map((m) => `${m[1]} ${m[4]} -> ${m[5]}`);
+    if (words.length < 40) p.push(`${label}: the words probe listed ${words.length} word(s)`);
+    if (changed.join() !== '0x802CC454 0x3 -> 0xB') p.push(`${label}: words that differ from vanilla: ${changed.join(', ') || 'none'}`);
+    if (!gci) p.push(`${label}: no ${FRESH_SAVE_GCI}`);
+    else if (freshSaveHash(gci).sha256 !== FRESH_SAVE_GOLDEN) p.push(`${label}: the fresh save's record hash is not the golden one (a quirk flag reached the card)`);
+  }
+  if (!on.res.report.includes('| `vanilla:luf` | `flag_200` | true | the vanilla value false | `quirk-edit` |')) p.push('mod on: the report has no Flags row for flag_200');
+  return [p, { ...on.res, seconds: on.res.seconds + off.res.seconds }];
+});
+
+// The battle route to the pause menu, then A on its first row (Command Chart) (times from the first PADRead).
+const CHART_ROUTE = [BATTLE_ROUTE, '128:START:0.2', '130.5:A:0.2'].join(';');
+// Mean absolute difference between two boxes of one capture (box b = box a moved by the offset of b's corner).
+function boxPairDifference(file, a, b) {
+  const p = readPng(file);
+  const x0 = Math.floor(p.width * a[0]), x1 = Math.ceil(p.width * a[2]), y0 = Math.floor(p.height * a[1]), y1 = Math.ceil(p.height * a[3]);
+  const dx = Math.round(p.width * (b[0] - a[0])), dy = Math.round(p.height * (b[1] - a[1]));
+  let sum = 0, n = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * p.width + x) * p.channels, j = ((y + dy) * p.width + x + dx) * p.channels;
+      for (let c = 0; c < 3; c++) sum += Math.abs(p.pixels[i + c] - p.pixels[j + c]);
+      n += 3;
+    }
+  }
+  return sum / n;
+}
+// The left end of the Command Chart's button boxes on the 1280x960 capture (fractions): the Super Attack rows 1-3 (the
+// third is Luffy's Gum Gum Hammer, drawn only when third_super is set). A drawn row's box looks like the row above it.
+const CHART_SUPER_ROWS = [[0.04, 0.385, 0.095, 0.428], [0.04, 0.452, 0.095, 0.495], [0.04, 0.52, 0.095, 0.563]];
+
+// Horizontal bands of a capture (fractions of the height) whose mean difference is at least `min`.
+const differingBands = (a, b, bands = 25, min = 4) => {
+  const out = [];
+  for (let i = 0; i < bands; i++) {
+    const d = boxDifference(a, b, [0, i / bands, 1, (i + 1) / bands]);
+    if (d !== null && d >= min) out.push([i, d]);
+  }
+  return out;
+};
+
+gameTest('quirk-chart: with quirk-edit (third_super = false for Luffy) the Command Chart lacks the third Super row the vanilla chart shows (the tree at 80162E98)', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('quirk-chart', 'quirk-edit', ['quirk-edit'], { skipLogos: false, skipMovie: false });
+  const options = (prefix) => ({ headless: false, until: CHEATS_READY, shots: { prefix, times: [4.5, 5.5] }, pad: CHART_ROUTE, killMs: 260000,
+    extraEnv: { OPGA_TEST_TABLE_PROBE: 'flag:character:third_super:0x0-0x0' } });
+  writeBattleConfig(userData, ['quirk-edit']);
+  const on = await runGameTwice(userData, options('chart_on_'));
+  writeBattleConfig(userData, []);
+  const off = await runGameTwice(userData, options('chart_off_'));
+  const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
+  for (const [label, res, luffy] of [['mod on', on, 0], ['mod off', off, 1]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: no pause menu (no "cheats_menu: ... labels made")`);
+    const third = flagBytes(res.output, 'first frame', 'character.third_super');
+    if (third[0] !== luffy) p.push(`${label}: Luffy's third_super byte is ${third[0]}, not ${luffy}`);
+  }
+  // The stage (random) differs between the runs, so each capture is judged on its own: the third Super row's box
+  // against the second's (a drawn row: a few units; the background: far more), the second against the first as the control.
+  for (const [label, res, prefix, third] of [['mod on', on, 'chart_on_', false], ['mod off', off, 'chart_off_', true]]) {
+    for (const t of [4.5, 5.5]) {
+      const file = shot(res, prefix, t);
+      if (!file) { p.push(`${label}: no Command Chart capture at ${t} s`); continue; }
+      const row3 = boxPairDifference(file, CHART_SUPER_ROWS[1], CHART_SUPER_ROWS[2]), row2 = boxPairDifference(file, CHART_SUPER_ROWS[0], CHART_SUPER_ROWS[1]);
+      console.log(`      ${label} (${t} s): Super row 3 against row 2 ${row3.toFixed(1)}, row 2 against row 1 ${row2.toFixed(1)}; ${file}`);
+      if (row2 > 8) p.push(`${label} (${t} s): the Super rows 1 and 2 differ by ${row2.toFixed(1)} (not the Command Chart?)`);
+      if (third && row3 > 12) p.push(`${label} (${t} s): no third Super row (row 3 against row 2 ${row3.toFixed(1)})`);
+      if (!third && row3 < 15) p.push(`${label} (${t} s): a third Super row is drawn (row 3 against row 2 ${row3.toFixed(1)})`);
+    }
+  }
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+
+// The battle route to the fighter select (times from the first PADRead): Proceed! at 78 s, the select from about 80 s.
+const SELECT_ROUTE = BATTLE_ROUTE.split(';').filter((step) => Number(step.split(':')[0]) <= 78).join(';');
+const SELECT_SHOWN = /PAD: script buttons 0x0000 at 78\.\d+ s/;
+
+gameTest('hidden-select: registry-probe\'s hidden fighter and stage draw nothing: the Versus fighter select equals the no-mod one; the bounds log the widened rows (character ids / read 0x21)', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('hidden-select', 'registry-probe', ['registry-probe'], { skipLogos: false, skipMovie: false });
+  const options = (prefix) => ({ headless: false, until: SELECT_SHOWN, shots: { prefix, times: [3, 3.6] }, pad: SELECT_ROUTE, killMs: 200000 });
+  writeBattleConfig(userData, ['registry-probe']);
+  const on = await runGameTwice(userData, options('select_on_'));
+  writeBattleConfig(userData, []);
+  const off = await runGameTwice(userData, options('select_off_'));
+  for (const [label, res] of [['mod on', on], ['mod off', off]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: the route did not reach Proceed!`);
+  }
+  const bounds = on.output.match(BOUNDS_LINE);
+  console.log(`      mod on: ${bounds?.[0] ?? 'no bounds line'}`);
+  if (!bounds) p.push('mod on: no "[mods] bounds:" line');
+  else {
+    for (const at of ['0x8018F740', '0x80174C14', '0x80191990', '0x801932A4']) {
+      if (!bounds[5].includes(`${at} character ids/read 0x18 -> 0x21`)) p.push(`mod on: the bounds line does not widen ${at} to 0x21`);
+    }
+    if (!bounds[5].includes('0x80064190 stage entries/order 0x22 -> 0x23')) p.push('mod on: the stage hooks search does not count the hidden stage\'s record (0x22 -> 0x23)');
+    if (/0x801BA3C8|0x801C14AC|0x801DF208/.test(bounds[5])) p.push('mod on: a write or order-table row was widened');
+  }
+  const offBounds = off.output.match(BOUNDS_LINE);
+  if (!offBounds || offBounds[4] !== '1') p.push(`mod off: ${offBounds?.[0] ?? 'no bounds line'} (only texman's steps widen)`);
+  if (!on.report.includes('\n### Bounds\n\n') || !on.report.includes('| `0x8018F740` | `character` | ids/read | 0x18 | 0x21 |')) p.push('mod on: the report has no Bounds row for 0x8018F740');
+  const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
+  const a = shot(on, 'select_on_', 3), b = shot(off, 'select_off_', 3), a2 = shot(on, 'select_on_', 3.6), b2 = shot(off, 'select_off_', 3.6);
+  if (!a || !b || !a2 || !b2) p.push('no pair of fighter select captures');
+  else {
+    const whole = boxDifference(a, b, [0, 0, 1, 1]), still = Math.max(boxDifference(a, a2, [0, 0, 1, 1]), boxDifference(b, b2, [0, 0, 1, 1]));
+    const bands = differingBands(a, b, 25, 6);
+    console.log(`      fighter select on / off: mean difference ${whole?.toFixed(2)} (within a run up to ${still.toFixed(2)}); bands over 6: ${bands.map(([i, d]) => `${i} (${d.toFixed(1)})`).join(', ') || 'none'}; ${a}, ${b}`);
+    if (whole === null || whole > Math.max(1.5, 2 * still) || bands.length) p.push(`the fighter select with registry-probe differs from the no-mod one (${whole?.toFixed(2)}, ${bands.length} band(s))`);
+  }
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+
 // The guard build (G17): every "[tables] guard: ..." line is a read or write of an original table the map missed.
 const guardMisses = (out) => [...out.matchAll(/^\[tables\] guard: (0x[0-9A-F]{8}) reaches (0x[0-9A-F]{8}) in (\S+) \(row (\d+) \+0x([0-9A-F]+)\)(.*)$/gm)]
   .map((m) => ({ pc: m[1], ea: m[2], table: m[3], row: Number(m[4]), offset: m[5], fatal: /FATAL/.test(m[6]) }));
 const guardSummary = (label, res, p) => {
-  if (!/^\[tables\] \d+ of \d+ copies filled .*; table guard on$/m.test(res.output)) p.push(`${label}: not a guard build (no "... table guard on" fill line)`);
+  if (!/^\[tables\] \d+ of \d+ copies filled .*; table guard on(;|$)/m.test(res.output)) p.push(`${label}: not a guard build (no "... table guard on" fill line)`);
   const misses = guardMisses(res.output);
   console.log(`      ${label}: ${misses.length} guard miss(es)${misses.length ? ': ' + misses.slice(0, 12).map((m) => `${m.pc} -> ${m.ea} ${m.table} row ${m.row}${m.fatal ? ' FATAL' : ''}`).join('; ') : ''}`);
   for (const m of misses) p.push(`${label}: guard miss at ${m.pc}: ${m.ea} in ${m.table} row ${m.row} +0x${m.offset}${m.fatal ? ' (writable, fatal)' : ''}`);
@@ -2762,6 +2947,19 @@ gameTest('guard-fresh-save: the guard build boots, reaches the title and writes 
   gameCommon(res, p);
   if (!res.seen) p.push('no "quick start: new save written"');
   guardSummary('fresh save', res, p);
+  return [p, res];
+});
+
+gameTest('guard-registry: the guard build with registry-probe (hidden entries, widened bounds) runs the Versus battle without a guard miss', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('guard-registry', 'registry-probe', ['registry-probe'], { skipLogos: false, skipMovie: false });
+  writeBattleConfig(userData, ['registry-probe']);
+  const res = await runGameTwice(userData, { headless: false, until: BATTLE_OVER, afterMs: 3000, pad: BATTLE_ROUTE, killMs: 280000,
+    extraEnv: { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TABLE_GUARD_FATAL: '0' } });
+  gameCommon(res, p);
+  if (!res.seen) p.push('the battle did not end (no battle.end)');
+  if (!/^\[mods\] bounds: .*0x8018F740 character ids\/read 0x18 -> 0x21/m.test(res.output)) p.push('the bounds are not widened (no 0x8018F740 -> 0x21)');
+  guardSummary('registry-probe battle', res, p);
   return [p, res];
 });
 

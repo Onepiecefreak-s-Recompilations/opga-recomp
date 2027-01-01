@@ -1,0 +1,6 @@
+[mod]
+id = "quirk-edit"
+name = "Quirk edit"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 4 step 4): edits two quirk flags of Luffy. flag_200 = true makes CharaParam::IsChara12Flag200 answer for him as for 0xC (the eq quirk at 80093A14); third_super = false drops the third Super row of his Command Chart (the tree at 80162E98). Neither is saved."

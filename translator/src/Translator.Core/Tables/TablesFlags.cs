@@ -40,28 +40,8 @@ public static class TablesFlags
         {
             if (quirk.Test is not (QuirkTest.Eq or QuirkTest.Tree or QuirkTest.Mask or QuirkTest.Arith))
                 continue;
-            var names = quirk.Flag.Split('|');
-            for (var i = 0; i < names.Length; i++)
+            foreach (var (_, field, value, ids) in RowFlags(quirk))
             {
-                var name = names[i];
-                IReadOnlyList<uint> ids;
-                if (name.StartsWith(AsPrefix, StringComparison.Ordinal))
-                {
-                    ids = AsIds(name, quirk);
-                }
-                else if (names.Length == 1)
-                {
-                    ids = quirk.VanillaIds;
-                }
-                else if (names.Length == quirk.VanillaIds.Count)
-                {
-                    ids = [quirk.VanillaIds[i]];
-                }
-                else
-                {
-                    throw new InvalidDataException(Invariant($"tables.toml:{quirk.Line}: quirk 0x{quirk.At:X8} names {names.Length} flags for {quirk.VanillaIds.Count} vanilla ids: flag '{name}' has no id"));
-                }
-                var (field, value) = FieldOf(name, quirk);
                 var slot = (quirk.Key, field, value);
                 if (!sets.TryGetValue(slot, out var set))
                     sets[slot] = set = (false, new SortedSet<uint>());
@@ -87,6 +67,32 @@ public static class TablesFlags
         }
         var list = sets.Select(static pair => new TableFlagSet(pair.Key.Key, pair.Key.Field, pair.Key.Value, pair.Value.Mask, pair.Value.Ids.ToArray())).ToArray();
         return (list, masks.OrderBy(static row => row.At).ThenBy(static row => row.Field, StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>
+    /// The flags of one <c>eq</c> / <c>tree</c> / <c>mask</c> / <c>arith</c> row, in the order of its <c>flag</c> names: each
+    /// name, the field and value it sets, and the ids of the row that take its exit (see the class summary).
+    /// </summary>
+    public static IReadOnlyList<(string Name, string Field, uint Value, IReadOnlyList<uint> Ids)> RowFlags(QuirkRow quirk)
+    {
+        var names = quirk.Flag.Split('|');
+        var flags = new List<(string, string, uint, IReadOnlyList<uint>)>(names.Length);
+        for (var i = 0; i < names.Length; i++)
+        {
+            var name = names[i];
+            IReadOnlyList<uint> ids;
+            if (name.StartsWith(AsPrefix, StringComparison.Ordinal))
+                ids = AsIds(name, quirk);
+            else if (names.Length == 1)
+                ids = quirk.VanillaIds;
+            else if (names.Length == quirk.VanillaIds.Count)
+                ids = [quirk.VanillaIds[i]];
+            else
+                throw new InvalidDataException(Invariant($"tables.toml:{quirk.Line}: quirk 0x{quirk.At:X8} names {names.Length} flags for {quirk.VanillaIds.Count} vanilla ids: flag '{name}' has no id"));
+            var (field, value) = FieldOf(name, quirk);
+            flags.Add((name, field, value, ids));
+        }
+        return flags;
     }
 
     /// <summary>The field and value a flag name sets: <c>duck_race_mount:4</c> = (<c>duck_race_mount</c>, 4); an

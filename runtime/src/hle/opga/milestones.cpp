@@ -5,7 +5,10 @@
 //   first-draw  first GXBegin
 //   frame       first GXCopyDisp
 //   disc-read   first DVDReadPrio / DVDReadAsyncPrio served from the disc root
-// At "frame", OPGA_TEST_TABLE_PROBE (tests) logs the probed table rows of the mods' schemas (mods::ProbeTables).
+// At "frame", OPGA_TEST_TABLE_PROBE (tests) logs the probed table rows of the mods' schemas (mods::ProbeTables), and
+// OPGA_TEST_QUIRK_PROBE=flag_200 (tests, phase 4 step 4) calls CharaParam::IsChara12Flag200 80093A04 for the character
+// ids 0-0x3F on a scratch parameter block (+0xC id, +0x28 0x200, +0x2C 0) and logs the ids it returns 1 for: the eq quirk
+// flag_200 at 80093A14 (cmplwi r0, 0xC) reads the flag byte of the id, so a mod's [flags] flag_200 edit shows here.
 // "[opga] status t=<s> copies=<n> (+<per second>)" every second after "main". The OPUA recomp also printed
 // game objects (its Project, the fiber scheduler's task); OPGA's counterparts are not identified yet.
 // "[opga] dvd read #<n> <path> off=<o> len=<n>" for the first read of each disc file, every read at offset 0, the first 64
@@ -16,6 +19,7 @@
 // 800A2C38 takes 10/9 off it every logic tick (one count per 90 frames, 1.5 s at 60 Hz). Ghidra opga, read-only.
 // Switch: OPGA_HLE_STATUS=0 stops the status thread; the milestone lines stay (opga_hle_switch.h).
 #include "hle/opga/milestones.h"
+#include "hle/opga/guest_call.h"
 #include "hle/opga/opga_hle_switch.h"
 #include "memory.h"
 #include "mods/boot.h"
@@ -150,6 +154,42 @@ static void StartStatusOnce() {
     if (OpgaHleEnabled("OPGA_HLE_STATUS")) std::thread(StatusThread).detach();
 }
 
+namespace {
+// Tests only (OPGA_TEST_QUIRK_PROBE, phase 4 step 4): see the header comment. Runs inside the first GXCopyDisp, on the
+// game thread, whose context makes the guest call.
+void ProbeQuirks() {
+    const char* probe = std::getenv("OPGA_TEST_QUIRK_PROBE");
+    if (probe == nullptr || probe[0] == '\0') return;
+    if (std::string(probe) != "flag_200") {
+        std::fprintf(stderr, "[mods] quirk probe: unknown probe '%s' (flag_200)\n", probe);
+        return;
+    }
+    CpuContext* ctx = TryGetCpuContext();
+    if (ctx == nullptr) {
+        std::fprintf(stderr, "[mods] quirk probe flag_200: no guest context at the first frame\n");
+        return;
+    }
+    constexpr uint32_t kIsChara12Flag200 = 0x80093A04u;  // CharaParam::IsChara12Flag200 (MAP.txt)
+    const uint32_t param = OpgaGuest::ScratchBelow(*ctx, 0x30);
+    std::string ids;
+    uint32_t count = 0;
+    for (uint32_t id = 0; id < 0x40; ++id) {
+        Memory::Write32(param + 0xC, id);
+        Memory::Write32(param + 0x28, 0x200);
+        Memory::Write32(param + 0x2C, 0);
+        if (OpgaGuest::Call(*ctx, kIsChara12Flag200, {param}) != 0) {
+            char text[16];
+            std::snprintf(text, sizeof(text), "%s0x%X", ids.empty() ? "" : ", ", id);
+            ids += text;
+            ++count;
+        }
+    }
+    std::fprintf(stderr, "[mods] quirk probe flag_200 (IsChara12Flag200 80093A04, ids 0x0-0x3F): %u id(s) return 1: {%s}\n",
+                 count, ids.c_str());
+    std::fflush(stderr);
+}
+}  // namespace
+
 extern "C" void OpgaMilestone(const char* name) {
     static std::mutex mutex;
     static std::set<std::string> seen;
@@ -162,7 +202,10 @@ extern "C" void OpgaMilestone(const char* name) {
         mods::tables::GuardMainReached();  // the table guard (phase 4 step 2): the start-up's .bss clear is over
     }
     // Tests only (OPGA_TEST_TABLE_PROBE, mods/boot.h): the mods' table cells as the game holds them once it draws.
-    if (std::string(name) == "frame") mods::ProbeTables("first frame");
+    if (std::string(name) == "frame") {
+        mods::ProbeTables("first frame");
+        ProbeQuirks();
+    }
 }
 
 namespace {

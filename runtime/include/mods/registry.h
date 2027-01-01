@@ -121,11 +121,15 @@ struct Registry {
     uint32_t ExtendedCapacity() const;
 };
 
-// G7: the word a [[bound]] row's instruction compares with (step 4 writes it). ids / read: Size() + delta; entries /
-// order and entries / read: Count() + delta; a write or fixed body, and split rows, keep the vanilla immediate.
+// G7: the word a [[bound]] row's instruction compares with (step 4 writes it, WriteWords). ids / read: Size() + delta
+// (the highest id + 1); entries / order and entries / read: the vanilla immediate + AddedCount() (each added entry, hidden
+// ones too, gets a row or a searched record; the vanilla immediate already counts a terminator), except a row that walks
+// an order table (walk = Fill::Order), which keeps the vanilla immediate: phase 4 appends no entry to an order table,
+// its system's hook appends the visible ones (phases 5-9). A write or fixed body, and split rows, keep the vanilla
+// immediate (a write row's word is flipped by its phase's side-block hook).
 enum class Over : uint8_t { Ids, Entries, Split };
 enum class Body : uint8_t { Order, Read, Write, Fixed };
-uint32_t Limit(const Registry& registry, Over over, Body body, uint32_t vanilla, int32_t delta);
+uint32_t Limit(const Registry& registry, Over over, Body body, uint32_t vanilla, int32_t delta, int walk = -1);
 
 // ---- the id map ----
 
@@ -245,6 +249,34 @@ std::vector<tables::EmbeddedFile> EmbeddedRegistryFiles();
 // G8 mask_bits: 1 << id for an id below 0x20; for an extended id the OR of the mask rows at `at` whose field the entry
 // sets (0 for an id no entry has).
 uint32_t MaskBits(const Set& set, const tables::Flags* flags, Kind kind, uint32_t at, uint32_t id);
+
+// ---- phase 4 step 4: the words and flag tables of the tables region (mods/tables_layout.h Words) ----
+
+// One word or table entry WriteWords writes, when it differs from the vanilla value.
+struct WordValue {
+    uint32_t at = 0;        // the instruction
+    std::string key;
+    std::string what;       // "ids/read", "entries/order", "end of item.hit_types"
+    uint32_t vanilla = 0;
+    uint32_t value = 0;
+};
+struct WordsResult {
+    size_t bounds = 0, ends = 0, flagTables = 0, splitTables = 0, maskTables = 0;
+    std::vector<WordValue> widened;  // bound and end words that differ from the vanilla immediate
+    size_t flagBytes = 0;            // flag bytes, split bytes and mask words that differ from the vanilla code's
+    std::vector<std::string> problems;
+};
+// The value of every bound and end word (no memory): a registry key's from Limit (Size() for an end word; an ids row
+// whose immediate is not the vanilla entry count + delta covers fewer ids than the registry and stays vanilla), a key
+// without a registry keeps the vanilla value, except a step_bytes row of a key with one copy (texman.slots: the copy's
+// whole steps, 11).
+WordsResult PlanWords(const tables::Words& words, const Set& set);
+// Writes every word and table of `words` into guest memory (big-endian), from the live set: a registry field's byte of
+// id = the entry's value of the field (0 for an id no entry has; without registries the vanilla sets of `flags`); a
+// split byte = 1 for an id in an extended range of the split ([start, end), end -1 = the registry's Size()) or, with a
+// range row, at or above hi; a mask word = 1 << id below 0x20, MaskBits for an entry's id, else the vanilla slw
+// (1 << (id & 31), 0 when id & 0x20).
+WordsResult WriteWords(const tables::Words& words, const Set& set, const tables::Flags* flags, tables::GuestMemory& memory);
 
 // The entries FillCopies gives rows (every added entry of character, stage and support).
 std::vector<tables::ExtendedEntry> ExtendedEntries(const Set& set);

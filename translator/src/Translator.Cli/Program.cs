@@ -200,14 +200,18 @@ Translator.Core.Tables.TableRelocation BuildTableRelocation(Translator.Core.Tabl
     var code = Translator.Core.Tables.GuestCode.FromMap(
         image.Value, dol.ExecutableSections.Select(static section => section.Range).ToArray(), functionMap, sda1Base, sda2Base);
     var layout = Translator.Core.Tables.TablesLayout.Build(tables);
+    // The functions of the sites, and (phase 4 step 4) of the bounds and quirks, whose proofs read the same fold.
     var siteFunctions = layout.Copies
         .SelectMany(static copy => copy.Table.Sites.Concat(copy.Table.EndSites))
+        .Concat(tables.Bounds.Select(static bound => bound.At))
+        .Concat(tables.Quirks.Select(static quirk => quirk.At))
         .Select(code.FunctionOf)
         .OfType<uint>()
         .Distinct()
         .ToArray();
     var folds = Translator.Core.Tables.GuestFoldIndex.Build(code, siteFunctions);
-    return Translator.Core.Tables.TableRelocation.Build(tables, layout, folds);
+    // Phase 4 step 4: the bound and quirk rewrites are proved on the same code (TableCodePlan).
+    return Translator.Core.Tables.TableRelocation.Build(tables, layout, folds, code);
 }
 
 // The project's sites.toml (runtime.sites): the translator's only view of host code (mod system phase 0, step 11), or
@@ -384,6 +388,14 @@ int RunTranslateRecursive(string? firstCommandArgument)
                     $"{tableRelocation.SiteCount} site(s) rewritten ({tableRelocation.RewriteCount(Translator.Core.Tables.TableSiteForm.Value)} value, " +
                     $"{tableRelocation.RewriteCount(Translator.Core.Tables.TableSiteForm.EffectiveAddress)} effective address, " +
                     $"{tableRelocation.RewriteCount(Translator.Core.Tables.TableSiteForm.End)} end){(tableGuard ? "; table guard on" : string.Empty)}");
+                var words = layout.Words;
+                Console.WriteLine($"[translator] tables: {words.Bounds.Count} bound word(s), {words.Ends.Count} end word(s), {words.FlagTables.Count} flag table(s), " +
+                    $"{words.SplitTables.Count} split table(s), {words.MaskTables.Count} mask table(s) at 0x{words.Start:X8} +0x{words.End - words.Start:X}; " +
+                    $"{tableRelocation.CodeRewriteCount()} bound / quirk instruction(s) rewritten " +
+                    $"({tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.BoundCompare)} compare, {tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.BoundLi)} li, " +
+                    $"{tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.BoundAddi)} addi, {tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.QuirkCompare)} quirk compare, " +
+                    $"{tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.QuirkChain)} arith, {tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.Mask)} mask); " +
+                    $"{words.RewrittenQuirks.Count} quirk row(s) rewritten, {words.Kept.Count(static kept => kept.Kind == "quirk")} kept");
                 foreach (var file in Translator.Core.Tables.TablesLayoutEmitter.Render(layout, tableRelocation, tableGuard, tablesText))
                 {
                     var path = Path.Combine(Path.GetDirectoryName(tablesLayoutDirectory)!, file.RelativePath);
