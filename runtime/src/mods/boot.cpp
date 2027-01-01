@@ -86,18 +86,65 @@ std::vector<tables::PatchRow>& BootTableRows() {
     return rows;
 }
 
-// Boot (phase 2 step 5): the embedded schemas, then each mod's patches/ in load order, merged without guest RAM.
+// Phase 4 step 7: the embedded schemas with the copies' rows of the relocated id tables (tables::RelocateSchemas with the
+// linked layout), built once on first use (Boot, after the generated layout registered).
+const tables::Catalog& LiveCatalog(std::vector<std::string>* errors = nullptr) {
+    static const tables::Catalog catalog = [] {
+        tables::Catalog live = tables::EmbeddedCatalog();
+        tables::RelocateSchemas(live, tables::LinkedLayout());
+        return live;
+    }();
+    if (errors != nullptr) tables::EmbeddedCatalog(errors);
+    return catalog;
+}
+
+// Phase 4 step 7 (mods/tables.h "Ids"): the ids a table patch names. Registry ids through the live registries
+// (registry::PatchIds); in the bgm namespace "<mod>:<cue>" is a music cue of the sound service: a stream cue's stream id,
+// or a file cue whose stream id comes when the DVD layer composes oga_bgm.afs (ApplyCueCells).
+class BootIds final : public tables::IdResolver {
+public:
+    BootIds(const registry::Set& set, std::vector<std::string> modsOn) : registries_(set, std::move(modsOn)) {}
+    tables::IdAnswer Name(std::string_view ns, const std::string& text, const std::string& mod) const override {
+        if (ns != "bgm") return registries_.Name(ns, text, mod);
+        tables::IdAnswer answer;
+        std::string why;
+        const sound::Cue* cue = sound::Live().Find(mod, text, &why);
+        if (cue == nullptr) {
+            answer.error = "'" + text + "' is no music cue: " + why;
+        } else if (cue->kind != sound::Kind::Music || cue->source == sound::Source::GameSound) {
+            answer.error = "'" + text + "' is a cue of kind " + sound::KindName(cue->kind) + " (" +
+                           sound::SourceName(cue->source) + "), not a music stream";
+        } else if (cue->source == sound::Source::Stream) {
+            answer.id = cue->stream;
+        } else {
+            answer.cue = cue->Id();
+        }
+        return answer;
+    }
+    tables::IdAnswer Number(std::string_view ns, int64_t number) const override {
+        return registries_.Number(ns, number);
+    }
+
+private:
+    registry::PatchIds registries_;
+};
+
+// Boot (phase 2 step 5): the embedded schemas (relocated: phase 4 step 7), then each mod's patches/ in load order,
+// merged without guest RAM. After PlanRegistries: keys and id values name the live registries' entries.
 void PlanTablePatches(BootResult& result) {
     std::vector<std::string> schemaErrors;
-    const tables::Catalog& catalog = tables::EmbeddedCatalog(&schemaErrors);
+    const tables::Catalog& catalog = LiveCatalog(&schemaErrors);
     for (const std::string& error : schemaErrors) {
         result.plan.report.push_back({ReportLine::Level::Error, "", "table schemas of the runtime: " + error});
     }
+    std::vector<std::string> modsOn;
+    for (const PlannedMod* mod : result.Ordered()) modsOn.push_back(mod->id);
+    const BootIds ids(registry::Live(), std::move(modsOn));
     std::vector<tables::PatchRow>& rows = BootTableRows();
     rows.clear();
     for (const PlannedMod* mod : result.Ordered()) {
         std::vector<tables::PatchRow> modRows =
-            tables::CollectPatches(mod->path / kModPatchesFolder, mod->id, catalog, result.plan.report);
+            tables::CollectPatches(mod->path / kModPatchesFolder, mod->id, catalog, result.plan.report, &ids);
         for (tables::PatchRow& row : modRows) rows.push_back(std::move(row));
     }
     result.tablePatches = tables::Merge(rows, nullptr).patches;
@@ -369,8 +416,9 @@ void Boot(const BootOptions& options) {
     // thunks taken.
     ReadModRam(result);
 
-    PlanTablePatches(result);
+    // Phase 4 step 7: the registries first, so the table patches name their entries.
     PlanRegistries(result, options);
+    PlanTablePatches(result);
     // Phase 4 step 5: the extended record's routed keys and entries from the live registries, its region in mod RAM,
     // and the mod save store of USA/ModSaves (none under --mods-check, which runs no game).
     if (!options.planOnly) {
@@ -418,6 +466,8 @@ void AddBootLines(BootResult& result, std::vector<ReportLine> lines) {
     }
 }
 
+void ApplyCueCells(BootResult& result);
+
 }  // namespace
 
 void RecordFileOverrides(std::vector<FileOverride> overrides, std::vector<ReportLine> lines) {
@@ -433,6 +483,8 @@ void RecordArchiveEntries(std::vector<ArchiveEntry> entries, std::vector<ReportL
     result.archiveEntries = std::move(entries);
     result.packEdits = std::move(packEdits);
     AddBootLines(result, std::move(lines));
+    // Phase 4 step 7: the composed archives gave the file music cues their stream ids.
+    ApplyCueCells(result);
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
 
@@ -557,6 +609,56 @@ void FillTableCopies() {
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
 
+namespace {
+
+// Phase 4 step 7: the cells whose value is a file music cue (tables::Cell::cue), written when the DVD layer composed
+// their archive and the sound service gave the cue its stream id (RecordArchiveEntries).
+std::vector<tables::Cell>& PendingCueCells() {
+    static std::vector<tables::Cell> cells;
+    return cells;
+}
+
+// Resolves and writes the pending cue cells (the sound service's cues have their stream ids now).
+void ApplyCueCells(BootResult& result) {
+    std::vector<tables::Cell> cells = std::move(PendingCueCells());
+    PendingCueCells().clear();
+    if (cells.empty()) return;
+    RuntimeGuestMemory guest;
+    tables::RelocatedView memory(guest, tables::LinkedLayout());
+    std::vector<ReportLine> lines;
+    std::vector<tables::Cell> ready;
+    for (tables::Cell& cell : cells) {
+        std::string why;
+        const std::optional<uint32_t> stream = sound::Live().MusicStream(cell.mod, cell.cue, &why);
+        const tables::Column& column = *cell.column;
+        const std::string where = "table " + cell.schema->name + " row " + std::to_string(cell.row) + " " + column.name;
+        if (!stream || (column.min && *stream < *column.min) || (column.max && *stream > *column.max)) {
+            lines.push_back({ReportLine::Level::Error, cell.mod,
+                             where + ": the music cue '" + cell.cue + "' " +
+                                 (stream ? "is " + tables::FormatValue(column, *stream) + ", outside the column's range"
+                                         : "gives no stream id: " + why) +
+                                 "; not written"});
+            continue;
+        }
+        cell.bits = *stream;
+        for (const size_t patch : cell.patches) {
+            if (patch < result.tablePatches.size() && result.tablePatches[patch].value.find("music cue") != std::string::npos) {
+                result.tablePatches[patch].value = "`" + cell.cue + "` (" + tables::FormatValue(column, *stream) + ")";
+            }
+        }
+        cell.cue.clear();
+        ready.push_back(cell);
+    }
+    tables::ApplyResult written = tables::Apply(ready, memory, result.tablePatches);
+    for (const std::string& line : written.log) std::fprintf(stderr, "%s (music cue)\n", line.c_str());
+    std::fprintf(stderr, "[mods] tables: %zu music cue cell(s) written after oga_bgm.afs was composed\n", written.written);
+    for (ReportLine& line : written.report) lines.push_back(std::move(line));
+    AddBootLines(result, std::move(lines));
+    ProbeTables("after the music cues");
+}
+
+}  // namespace
+
 void ApplyTablePatches() {
     static bool applied = false;
     if (applied) return;
@@ -569,12 +671,36 @@ void ApplyTablePatches() {
     const std::vector<tables::PatchRow>& rows = BootTableRows();
     if (!rows.empty()) {
         tables::MergeResult merged = tables::Merge(rows, &memory);
-        tables::ApplyResult written = tables::Apply(merged.cells, memory, merged.patches);
+        // Phase 4 step 7: a file music cue's stream id comes when oga_bgm.afs is composed (ApplyCueCells); a cue that
+        // has no ADX (not encoded) is an error now.
+        std::vector<tables::Cell> now;
+        for (tables::Cell& cell : merged.cells) {
+            if (cell.cue.empty()) {
+                now.push_back(cell);
+                continue;
+            }
+            std::string why;
+            const sound::Cue* cue = sound::Live().Find(cell.mod, cell.cue, &why);
+            if (cue == nullptr || cue->adx.empty()) {
+                merged.report.push_back({ReportLine::Level::Error, cell.mod,
+                                         "table " + cell.schema->name + " row " + std::to_string(cell.row) + " " +
+                                             cell.column->name + ": the music cue '" + cell.cue + "' " +
+                                             (cue == nullptr ? "is gone: " + why : std::string("has no ADX (not encoded)")) +
+                                             "; not written"});
+                continue;
+            }
+            PendingCueCells().push_back(cell);
+        }
+        tables::ApplyResult written = tables::Apply(now, memory, merged.patches);
         for (const std::string& line : written.log) std::fprintf(stderr, "%s\n", line.c_str());
         std::set<const tables::Schema*> schemas;
         for (const tables::Cell& cell : merged.cells) schemas.insert(cell.schema);
-        std::fprintf(stderr, "[mods] tables: %zu cell(s) of %zu schema(s) written after the DOL load\n",
-                     written.written, schemas.size());
+        const std::string waiting = PendingCueCells().empty()
+                                        ? std::string()
+                                        : "; " + std::to_string(PendingCueCells().size()) +
+                                              " music cue cell(s) wait for oga_bgm.afs";
+        std::fprintf(stderr, "[mods] tables: %zu cell(s) of %zu schema(s) written after the DOL load%s\n",
+                     written.written, schemas.size(), waiting.c_str());
         result.tablePatches = std::move(merged.patches);
         std::vector<ReportLine> lines = std::move(merged.report);
         for (ReportLine& line : written.report) lines.push_back(std::move(line));
@@ -589,7 +715,7 @@ void ProbeTables(const char* moment) {
     if (probe == nullptr || probe[0] == '\0') return;
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
-    const tables::Catalog& catalog = tables::EmbeddedCatalog();
+    const tables::Catalog& catalog = LiveCatalog();
     RuntimeGuestMemory guest;
     // Phase 4 step 2: "<schema>" and "table:<schema>" read the rows the game reads (a relocated table's copy),
     // "vanilla:<schema>" the table as the DOL loaded it, and "copies" compares every copy's vanilla rows with the table.
@@ -724,7 +850,8 @@ void ProbeTables(const char* moment) {
         if (colon != std::string::npos) {
             char* end = nullptr;
             const long long row = std::strtoll(item.c_str() + colon + 1, &end, 0);
-            if (end == item.c_str() + colon + 1 || *end != '\0' || row < 0 || row > last) {
+            // Phase 4 step 7: an extended row of a relocated schema too (its copy's row).
+            if (end == item.c_str() + colon + 1 || *end != '\0' || !schema->HasRow(row)) {
                 std::fprintf(stderr, "[mods] table probe (%s): '%s' is not a row of %s\n", moment, item.c_str(),
                              name.c_str());
                 continue;

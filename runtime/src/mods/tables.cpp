@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -472,32 +473,84 @@ private:
 class PatchParser {
 public:
     PatchParser(const std::string& shown, const std::string& mod, const Catalog& catalog,
-                std::vector<ReportLine>& report)
-        : shown_(shown), mod_(mod), catalog_(catalog), report_(report) {}
+                std::vector<ReportLine>& report, const IdResolver* ids)
+        : shown_(shown), mod_(mod), catalog_(catalog), report_(report), ids_(ids) {}
 
     void Error(int line, const std::string& text) {
         report_.push_back({ReportLine::Level::Error, mod_,
                            shown_ + (line > 0 ? ":" + std::to_string(line) : std::string()) + ": " + text});
     }
 
-    // An id of `nsName` as written: "vanilla:<name>" or a number. Nothing (and an error) when it is neither.
-    std::optional<int64_t> Id(const TomlValue& value, const std::string& nsName, const std::string& what) {
-        if (value.is_integer()) return value.as_integer();
+    void Warn(int line, const std::string& text) {
+        report_.push_back({ReportLine::Level::Warning, mod_,
+                           shown_ + (line > 0 ? ":" + std::to_string(line) : std::string()) + ": " + text});
+    }
+
+    // What the resolver said: the id, or a cue (into `cue`), or an error; a warning is reported and the id taken.
+    std::optional<int64_t> Answer(const IdAnswer& answer, const TomlValue& value, const std::string& what,
+                                  std::string* cue) {
+        if (!answer.warning.empty()) Warn(TableLine(value), what + " " + answer.warning);
+        if (!answer.error.empty()) {
+            Error(TableLine(value), what + " " + answer.error);
+            return std::nullopt;
+        }
+        if (!answer.cue.empty()) {
+            if (cue == nullptr) {
+                Error(TableLine(value), what + " '" + answer.cue + "' is a music cue, which is no key");
+                return std::nullopt;
+            }
+            *cue = answer.cue;
+            return int64_t{0};
+        }
+        if (!answer.id) {
+            Error(TableLine(value), what + ": no id");
+            return std::nullopt;
+        }
+        return answer.id;
+    }
+
+    // An id of `nsName` as written (tables.h "Ids"). Nothing (and an error) when it is refused; a file music cue leaves
+    // its string id in `cue` (when given) and gives 0.
+    std::optional<int64_t> Id(const TomlValue& value, const std::string& nsName, const std::string& what,
+                              std::string* cue = nullptr) {
+        const bool registry = catalog_.registries.count(nsName) != 0;
+        const std::string forms = registry ? "\"vanilla:<code>\", \"<mod>:<name>\" or a number"
+                                           : "\"vanilla:<name>\" or a number";
+        if (value.is_integer()) {
+            if (!registry) return value.as_integer();
+            if (ids_ == nullptr) {
+                Error(TableLine(value), what + " " + std::to_string(value.as_integer()) + ": the " + nsName +
+                                            " registry is not available here");
+                return std::nullopt;
+            }
+            return Answer(ids_->Number(nsName, value.as_integer()), value, what, nullptr);
+        }
         if (!value.is_string()) {
-            Error(TableLine(value), what + " must be \"vanilla:<name>\" or a number");
+            Error(TableLine(value), what + " must be " + forms);
             return std::nullopt;
         }
         const std::string& text = value.as_string();
+        const size_t colon = text.find(':');
+        if (colon == std::string::npos || colon == 0 || colon + 1 == text.size()) {
+            Error(TableLine(value), what + " '" + text + "' must be " + forms);
+            return std::nullopt;
+        }
+        if (registry) {
+            if (ids_ == nullptr) {
+                Error(TableLine(value), what + " '" + text + "': the " + nsName + " registry is not available here");
+                return std::nullopt;
+            }
+            return Answer(ids_->Name(nsName, text, mod_), value, what, cue);
+        }
         const std::string prefix = kVanillaIdPrefix;
         if (text.rfind(prefix, 0) != 0) {
-            const size_t colon = text.find(':');
-            if (colon != std::string::npos) {
-                Error(TableLine(value), what + " '" + text + "': only the game's own ids (\"vanilla:<name>\") and numbers are "
-                                               "known in this runtime; ids of mod content ('" + text.substr(0, colon) +
-                                               ":') come with the registries in phase 4");
-            } else {
-                Error(TableLine(value), what + " '" + text + "' must be \"vanilla:<name>\" or a number");
+            if (ids_ != nullptr) {
+                const IdAnswer answer = ids_->Name(nsName, text, mod_);
+                if (answer.Known()) return Answer(answer, value, what, cue);
             }
+            Error(TableLine(value), what + " '" + text + "': the " + nsName + " namespace has the game's names (\"" +
+                                        prefix + "<name>\") and numbers only; '" + text.substr(0, colon) +
+                                        ":' names nothing in it");
             return std::nullopt;
         }
         const Namespace* ns = catalog_.FindNamespace(nsName);
@@ -552,10 +605,12 @@ public:
         }
         int64_t number = 0;
         if (!column->ns.empty()) {
-            const auto id = Id(value, column->ns, what);
+            const auto id = Id(value, column->ns, what, &cell.cue);
             if (!id) return std::nullopt;
             number = *id;
             cell.text = value.is_string() ? value.as_string() : std::string();
+            // A file music cue: its stream id (and its range check) comes when its archive is composed.
+            if (!cell.cue.empty()) return cell;
         } else {
             if (!value.is_integer()) {
                 Error(cell.line, what + " must be an integer; cell skipped");
@@ -646,10 +701,20 @@ public:
                 return std::nullopt;
             }
             row.keyText = keyValue->is_string() ? keyValue->as_string() : std::to_string(*id);
-            if (*id < 0 || *id >= static_cast<int64_t>(schema->rows)) {
-                Error(TableLine(*keyValue), "key " + row.keyText + " is " + std::to_string(*id) + ", past the " +
-                                                std::to_string(schema->rows) + " rows of " + schema->name +
-                                                "; row skipped");
+            const bool modEntry = keyValue->is_string() && row.keyText.rfind(kVanillaIdPrefix, 0) != 0;
+            if (!schema->HasRow(*id)) {
+                std::string why;
+                if (modEntry && !schema->Relocated()) {
+                    why = "an extended id; " + schema->name + " is not relocated in this runtime (no tables layout), so "
+                          "it has the " + std::to_string(schema->rows) + " vanilla rows only";
+                } else if (modEntry) {
+                    why = "past the copy of " + schema->name + " (" + std::to_string(schema->capacity) + " rows)";
+                } else {
+                    why = "past the " + std::to_string(schema->rows) + " rows of " + schema->name;
+                }
+                Error(TableLine(*keyValue), "key " + row.keyText + " is " +
+                                                (modEntry ? TableHex(static_cast<uint64_t>(*id)) : std::to_string(*id)) +
+                                                ", " + why + "; row skipped");
                 return std::nullopt;
             }
             row.row = *id;
@@ -720,6 +785,7 @@ private:
     const std::string& mod_;
     const Catalog& catalog_;
     std::vector<ReportLine>& report_;
+    const IdResolver* ids_;
 };
 
 bool ReadBytes(const GuestMemory& memory, uint32_t address, uint32_t size, uint32_t& value) {
@@ -736,11 +802,14 @@ bool WriteBytes(GuestMemory& memory, uint32_t address, uint32_t size, uint32_t v
     return memory.Write(address, bytes, size);
 }
 
-bool RowInTable(const Schema& schema, int64_t row) { return row >= 0 && row < static_cast<int64_t>(schema.rows); }
+bool RowInTable(const Schema& schema, int64_t row) { return schema.HasRow(row); }
 
+// A value for the report: an id written as a name shows the name and its number ("`vanilla:krk` (13)"); a file music
+// cue its name until its stream id is known.
 std::string ValueText(const PatchCell& cell) {
     const Column& column = *cell.column;
-    if (!column.ns.empty() && cell.text.rfind(kVanillaIdPrefix, 0) == 0) {
+    if (!cell.cue.empty()) return TableCode(cell.cue) + " (music cue; its stream id when its archive is composed)";
+    if (!column.ns.empty() && cell.text.find(':') != std::string::npos) {
         return TableCode(cell.text) + " (" + FormatValue(column, cell.bits) + ")";
     }
     return FormatValue(column, cell.bits);
@@ -805,12 +874,26 @@ void ParseSchemaFile(std::string_view text, const std::string& file, Catalog& ca
 }
 
 void CheckCatalog(Catalog& catalog, std::vector<std::string>& errors) {
+    // Phase 4 step 7: a registry's ids come from the registry (mods/registry.h); a schema file cannot name them again.
+    for (auto it = catalog.namespaces.begin(); it != catalog.namespaces.end();) {
+        if (catalog.registries.count(it->first) == 0) {
+            ++it;
+            continue;
+        }
+        errors.push_back(it->second.file + ": namespace '" + it->first + "' is a registry (mods/registry.h), whose "
+                         "entries name its ids; the schema file's names are left out");
+        it = catalog.namespaces.erase(it);
+    }
     for (auto it = catalog.schemas.begin(); it != catalog.schemas.end();) {
         const Schema& schema = it->second;
         const std::string where = schema.file + ":" + std::to_string(schema.line) + ": schema '" + schema.name + "' ";
         bool ok = true;
-        if (!schema.keyNamespace.empty() && catalog.namespaces.count(schema.keyNamespace) == 0) {
-            errors.push_back(where + "has key namespace '" + schema.keyNamespace + "', which no schema file defines");
+        const auto known = [&](const std::string& ns) {
+            return catalog.namespaces.count(ns) != 0 || catalog.registries.count(ns) != 0;
+        };
+        if (!schema.keyNamespace.empty() && !known(schema.keyNamespace)) {
+            errors.push_back(where + "has key namespace '" + schema.keyNamespace +
+                             "', which no schema file defines and no registry is");
             ok = false;
         }
         if (!schema.keyColumn.empty()) {
@@ -824,9 +907,9 @@ void CheckCatalog(Catalog& catalog, std::vector<std::string>& errors) {
             }
         }
         for (const Column& column : schema.columns) {
-            if (!column.ns.empty() && catalog.namespaces.count(column.ns) == 0) {
+            if (!column.ns.empty() && !known(column.ns)) {
                 errors.push_back(where + "column '" + column.name + "' has id namespace '" + column.ns +
-                                 "', which no schema file defines");
+                                 "', which no schema file defines and no registry is");
                 ok = false;
             }
         }
@@ -839,8 +922,10 @@ void CheckCatalog(Catalog& catalog, std::vector<std::string>& errors) {
     }
 }
 
-Catalog LoadCatalog(const std::vector<EmbeddedFile>& files, std::vector<std::string>& errors) {
+Catalog LoadCatalog(const std::vector<EmbeddedFile>& files, std::vector<std::string>& errors,
+                    const std::set<std::string>& registries) {
     Catalog catalog;
+    catalog.registries = registries;
     for (const EmbeddedFile& file : files) {
         ParseSchemaFile(std::string_view(reinterpret_cast<const char*>(file.data), file.size), file.name, catalog,
                         errors);
@@ -851,19 +936,22 @@ Catalog LoadCatalog(const std::vector<EmbeddedFile>& files, std::vector<std::str
 
 const Catalog& EmbeddedCatalog(std::vector<std::string>* errors) {
     static std::vector<std::string> loadErrors;
-    static const Catalog catalog = LoadCatalog(EmbeddedSchemaFiles(), loadErrors);
+    static const Catalog catalog =
+        LoadCatalog(EmbeddedSchemaFiles(), loadErrors,
+                    std::set<std::string>(std::begin(mods::kRegistryNamespaces), std::end(mods::kRegistryNamespaces)));
     if (errors != nullptr) *errors = loadErrors;
     return catalog;
 }
 
 std::vector<PatchRow> ParsePatchFile(std::string_view text, const std::string& shown, const std::string& mod,
-                                     const Catalog& catalog, std::vector<ReportLine>& report) {
-    PatchParser parser(shown, mod, catalog, report);
+                                     const Catalog& catalog, std::vector<ReportLine>& report,
+                                     const IdResolver* ids) {
+    PatchParser parser(shown, mod, catalog, report, ids);
     return parser.Parse(text);
 }
 
 std::vector<PatchRow> CollectPatches(const fs::path& patchesDirectory, const std::string& mod, const Catalog& catalog,
-                                     std::vector<ReportLine>& report) {
+                                     std::vector<ReportLine>& report, const IdResolver* ids) {
     std::vector<PatchRow> rows;
     std::error_code ec;
     if (!fs::is_directory(patchesDirectory, ec)) return rows;
@@ -900,7 +988,7 @@ std::vector<PatchRow> CollectPatches(const fs::path& patchesDirectory, const std
             report.push_back({ReportLine::Level::Error, mod, shown + ": cannot be read"});
             continue;
         }
-        std::vector<PatchRow> fileRows = ParsePatchFile(text.str(), shown, mod, catalog, report);
+        std::vector<PatchRow> fileRows = ParsePatchFile(text.str(), shown, mod, catalog, report, ids);
         for (PatchRow& row : fileRows) rows.push_back(std::move(row));
     }
     return rows;
@@ -958,7 +1046,7 @@ std::string FormatValue(const Column& column, uint32_t bits) {
 std::string RowText(const PatchRow& row) {
     if (row.keyText.empty()) return std::to_string(row.row);
     if (row.row < 0) return "key " + TableCode(row.keyText);
-    if (row.keyText.rfind(kVanillaIdPrefix, 0) == 0) return std::to_string(row.row) + " (" + TableCode(row.keyText) + ")";
+    if (row.keyText.find(':') != std::string::npos) return std::to_string(row.row) + " (" + TableCode(row.keyText) + ")";
     return std::to_string(row.row);
 }
 
@@ -1003,10 +1091,11 @@ MergeResult Merge(const std::vector<PatchRow>& rows, const GuestMemory* memory) 
             const auto found = cellIndex.find(id);
             if (found == cellIndex.end()) {
                 cellIndex[id] = result.cells.size();
-                result.cells.push_back({row.schema, row.row, cell.column, cell.bits, row.mod, earlier});
+                result.cells.push_back({row.schema, row.row, cell.column, cell.bits, cell.cue, row.mod, earlier});
             } else {
                 Cell& existing = result.cells[found->second];
                 existing.bits = cell.bits;
+                existing.cue = cell.cue;
                 existing.mod = row.mod;
                 existing.patches = earlier;
             }

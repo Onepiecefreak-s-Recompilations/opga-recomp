@@ -996,6 +996,73 @@ As built (`runtime/include/mods/sanitiser.h`, `runtime/src/mods/sanitiser.cpp`; 
   - game `table-registry`: `registry-probe` with `character.start_stats` key `"registry-probe:probe"` level 9. The
     probe shows copy row 0x20 level 9, Luffy's row unchanged; the step-2 vanilla-key patch still reaches the GCI.
 
+As built (`runtime/include/mods/tables.h` "Ids", `IdAnswer` / `IdResolver`, `Schema::capacity` / `extendedFrom` /
+`copy`, `PatchCell::cue` / `Cell::cue`; `runtime/src/mods/tables.cpp`; `tables::RelocateSchemas` in
+`mods/tables_layout.h` / `tables_relocation.cpp`; `registry::PatchIds` in `mods/registry.h` / `registry.cpp`; `BootIds`,
+`LiveCatalog`, the cue cells and the probe's extended rows in `mods/boot.cpp`; `runtime/src/mods/schemas/bgm.toml`, with
+`schemas/ids.toml` removed; tests `opga_tables_tests`, `opga_registry_tests`; fixtures `runtime/tests/mods/table-ids`,
+`runtime/tests/mods/game-table-registry`; the headless case `tables-registry` and the game cases `table-registry` and
+`table-relocated-battle` of `tools/mods-check.mjs`):
+
+- **One id source.** `schemas/ids.toml` is gone. Its `character` and `stage` namespaces are the registries' vanilla
+  entries (G10); its `bgm` names moved unchanged to `schemas/bgm.toml`, the schemas' one namespace (it is no registry:
+  stream ids, checked against `oga_bgm.afs` as before). The catalog lists the six registry names
+  (`kRegistryNamespaces`, checked against `registry::KindName` by `opga_registry_tests`) as namespaces whose ids an
+  `IdResolver` gives; a schema file that defines a namespace with a registry's name is refused with a schema error.
+- **Keys and id values on registry ids.** In a registry's namespace a key or an id column value is a string id:
+  `"vanilla:<code>"`, or `"<mod>:<name>"` of an entry a mod that is on adds (hidden entries included), resolved by
+  `registry::PatchIds` over the live set to its id. Boot now plans the registries before the patches
+  (`PlanRegistries`, then `PlanTablePatches`), so `--mods-check` resolves the same ids the game gets. Refused with a
+  report error (the row, or for a value the cell, is skipped): a vanilla code that is no entry; `<mod>:<name>` of a mod
+  that is on but adds no such entry (the error lists its entries of that registry); `<mod>:<name>` of a mod that is
+  off or absent (the error adds "its id 0x.. stays reserved in the id map" when the map holds it); a name without a
+  prefix. The report's Table patches rows show a named row as the row with its string id (32 and
+  `registry-probe:probe`) and a named value as the string id with its number.
+- **Numbers (the phase 2 form).** In a registry's namespace a number that is a vanilla entry's id is taken with a
+  warning that names the entry (`key 1 is a number, the phase 2 form; "vanilla:zor" names this entry (taken)`). Any
+  other number is refused: an added entry's extended id (it differs between installations; the error names its string
+  id) or no entry at all. `row = <n>` stays a row index of the vanilla rows only (an extended row is reached by name).
+  Numbers in the `bgm` namespace and in columns without a namespace are taken as written, as in phase 2.
+- **Extended rows.** `RelocateSchemas(catalog, layout)` gives a schema that is a whole relocated id table (the table's
+  address, row size and row count, keyed by the table's registry, fill `id`; today `character.start_stats`,
+  `character.start_exp` and `stage.music`) the copy's rows from the registry's first extended id (character 0x20, stage
+  0x40) up to the copy's capacity (256): `HasRow`, and `RowAddress` of such a row is the copy's row itself (a vanilla
+  row still goes through `RelocatedView`). Gap rows stay refused (`vanilla:db0` = 0x22 on `stage.music`: "past the 34
+  rows"). `arena.ladder` is not relocated and has no key; its `character` column takes `<mod>:<name>` but an extended
+  id is outside its 5-bit range 0-23 and refused as out of range. Without a layout (a `--no-tables` product, the
+  embedded catalog of the tests) a key of an extended entry is refused: "an extended id; <schema> is not relocated in
+  this runtime". Boot uses the embedded catalog relocated by the linked layout (`LiveCatalog`) for planning, applying
+  and the probe. Patches still apply after `FillCopies` (G6), so a patched extended row keeps its base's other bytes.
+- **Music cues in `bgm`.** `"<mod>:<cue>"` names a cue of `content/sounds` (the full id, also for the mod's own cue).
+  A stream cue gives its stream id at parse time; an effect, voice or game-sound cue is refused. A file cue's stream id
+  exists only once the DVD layer has composed `oga_bgm.afs` (at `DVDInit`, after `ApplyTablePatches`): the cell keeps
+  the cue (`Cell::cue`, the report value "`<cue>` (music cue; its stream id when its archive is composed)"),
+  `ApplyTablePatches` holds it back (a cue without an ADX is an error then), and `RecordArchiveEntries` writes it with
+  the cue's stream id, logs "[mods] table ... (<mod>) (music cue)", rewrites the report value with the number and
+  probes "after the music cues". A later mod's plain value for the same cell drops the cue.
+- **Probe.** `OPGA_TEST_TABLE_PROBE` takes an extended row of a relocated schema (`character.start_stats:0x20`).
+- **Checks** (fast tier; the translator and codegen are unchanged, so no translation and no `dotnet test`). Build
+  (incremental) 27 s; ctest 316/330 (the 14 NOT_BUILT placeholders as before) 5 s; check-tables 425/425 + region 1 s;
+  check-sites 335/335 1 s; m1 gate FINISHED 1 s; headless `mods-check` 39/39 (one new) 5 s; game cases, one at a time:
+  `table-registry` 5 s, `table` 5 s, `table-relocated` (run 1 only) 5 s, `registry-probe` 9 s, `fresh-save` 12 s (both
+  runs `ed95981b...`, the golden hash). `opga_tables_tests` (a stand-in resolver for the registry namespaces: cue cells,
+  the registry-named namespace refused, the new bgm-only catalog) and `opga_registry_tests` (`TestTablePatches`: a
+  registry key and value, a relocated test layout with the copy written and the DOL's table untouched, the readback
+  and report texts, the numeric warning, and the refusals: unknown `<mod>:<name>`, a mod that is off with its reserved
+  id, an unknown vanilla code, an extended row of a schema that is not relocated, an extended id as a number, a number
+  that is no entry, a gap row, an extended id in `arena.ladder`, a bare name, `row = 0x21`, a `<mod>:` value in `bgm`
+  without a cue, no resolver). Headless `tables-registry` (fixtures `table-ids`, `registry-probe`, `registry-other` off):
+  the five report rows (rows 32 and 64 by name, the stream cue 0x80BF, the waiting file cue, `key = 1`), the warning and
+  the four errors, no `USA/ModSaves`. Game `table-registry` (fixtures `game-table-registry` + `registry-probe`,
+  headless, ends at the first-frame probe): after the DOL load the copy's row 0x20 holds level 9 and 4321 experience
+  with Luffy's hp 1 from the base, Luffy's row 0 holds 1 / 300, and no copy's vanilla rows differ from the DOL's but
+  `character.own_supports`' moved terminator row 24; after the music cues and at the first frame `stage.music` row 64 is
+  the file cue's stream id 0x836E (`oga_bgm.afs` entry 878; before the compose the row held 0x808F, arb_a's track
+  from the base), and the report row shows it. `table-relocated` keeps its
+  run 1 (the fresh save: the step-2 vanilla-key patch still reaches the GCI, Luffy level 9) and now also probes the
+  `stage.music` copy's row 0 (0x80BF) at the first frame; its battle run, about 200 s, is the new case
+  `table-relocated-battle`, left to the phase-end run (step 8).
+
 ### Step 8: docs
 
 - `docs/mod-system-design.md`:

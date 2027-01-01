@@ -1,0 +1,51 @@
+# Phase 4 step 7 (tools/mods-check.mjs tables-registry). Keys and values name registry entries: registry-probe's hidden
+# character (0x20) and stage (0x40) are rows of the relocated copies.
+[[table]]
+schema = "character.start_stats"
+key = "registry-probe:probe"
+set = { level = 9 }
+
+[[table]]
+schema = "character.start_exp"
+key = "registry-probe:probe"
+set = { exp = 4321 }
+
+# A stream cue: its stream id at once.
+[[table]]
+schema = "stage.music"
+key = "registry-probe:arena"
+set = { track = "table-ids:tours" }
+
+# A file cue: its stream id when oga_bgm.afs is composed.
+[[table]]
+schema = "stage.music"
+key = "vanilla:arb_a"
+set = { track = "table-ids:theme" }
+
+# The phase 2 form: a number of a vanilla entry, taken with a warning.
+[[table]]
+schema = "character.start_stats"
+key = 1
+set = { hp = 2 }
+
+# Refused: no such entry of a mod that is on; an entry of a mod that is off; an extended id as a number; a cue that is
+# not music.
+[[table]]
+schema = "character.start_stats"
+key = "registry-probe:nobody"
+set = { level = 2 }
+
+[[table]]
+schema = "character.start_stats"
+key = "registry-other:other"
+set = { level = 2 }
+
+[[table]]
+schema = "character.start_stats"
+key = 0x20
+set = { level = 2 }
+
+[[table]]
+schema = "stage.music"
+key = "vanilla:fsm_a"
+set = { track = "table-ids:bell" }

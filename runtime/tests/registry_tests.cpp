@@ -13,6 +13,7 @@
 #include "mods/tables_layout.h"
 #include "system_bridge.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -168,18 +169,20 @@ void TestVanilla() {
           "vanilla: the field kinds");
     Check(result.set.ids.empty() && !result.mapChanged && result.assigned == 0, "vanilla: no ids, nothing to write");
 
-    // The phase 2 namespaces (schemas/ids.toml) name the same character and stage ids.
+     // Phase 4 step 7: the registries are the table schemas' id namespaces; the schema files hold no second id table
+    // (schemas/ids.toml is gone, the bgm names are in bgm.toml).
     const tables::Catalog& catalog = tables::EmbeddedCatalog();
-    for (const auto& [ns, kind] : {std::pair{"character", Kind::Character}, std::pair{"stage", Kind::Stage}}) {
-        const tables::Namespace* names = catalog.FindNamespace(ns);
-        Check(names != nullptr && names->names.size() == result.set.Of(kind).Count(),
-              std::string("vanilla: ids.toml's ") + ns + " namespace has as many names");
-        if (names == nullptr) continue;
-        for (const auto& [name, id] : names->names) {
-            const Entry* entry = Find(result, kind, "vanilla:" + name);
-            Check(entry != nullptr && entry->id == id, std::string("vanilla: ") + ns + " " + name + " is the same id");
-        }
+    size_t kinds = 0;
+    for (const char* ns : mods::kRegistryNamespaces) {
+        Check(KindFromName(ns).has_value() && catalog.registries.count(ns) == 1 && catalog.FindNamespace(ns) == nullptr,
+              std::string("vanilla: ") + ns + " is a registry namespace of the schemas, with no names of its own");
+        ++kinds;
     }
+    Check(kinds == kKindCount, "vanilla: kRegistryNamespaces names every registry");
+    Check(catalog.namespaces.size() == 1 && catalog.FindNamespace("bgm") != nullptr, "vanilla: bgm is the schemas' one namespace");
+    Check(Find(result, Kind::Stage, "vanilla:arb_a")->id == 0x0A && Find(result, Kind::Stage, "vanilla:arb_0") == nullptr &&
+              Find(result, Kind::Character, "vanilla:krk")->id == 13,
+          "vanilla: stage codes are arb_a / arb_b (no arb_0), krk is 13");
 }
 
 uint32_t Be32(const uint8_t* p) { return uint32_t{p[0]} << 24 | uint32_t{p[1]} << 16 | uint32_t{p[2]} << 8 | p[3]; }
@@ -658,6 +661,155 @@ void TestWords() {
     Check(widened.widened.size() == 4, "words: ids / read twice, the searched count and texman differ from vanilla");
 }
 
+// ---- phase 4 step 7: table patches on registry ids ----
+
+void TestTablePatches() {
+    // Mod "probe" adds a character and a stage; mod "off" is not on, its character's id reserved in the map.
+    const BuildResult built = Run({Add(Kind::Character, "probe", "hero", "vanilla:luf"), Add(Kind::Stage, "probe", "field", "vanilla:arb_a")},
+                                  std::string("[format]\nversion = 1\n[character]\n\"off:gone\" = 0x20\n"));
+    Check(Find(built, Kind::Character, "probe:hero")->id == 0x21 && Find(built, Kind::Stage, "probe:field")->id == 0x40,
+          "patches: probe:hero is 0x21 (0x20 is reserved), probe:field 0x40" + Dump(built.report));
+    const PatchIds ids(built.set, {"probe"});
+
+    // The embedded schemas on a test layout: character.start_stats and stage.music are whole relocated id tables (their
+    // copies beside the DOL's tables in one buffer), character.start_exp and arena.ladder are not relocated.
+    const tables::TableCopy copies[] = {
+        {"character.start_stats", "character", 0x802F0214u, 7, 24, 256, 0x80300000u, 7 * 256, tables::Fill::Id, false, nullptr, 0},
+        {"stage.music", "stage", 0x802EE1B0u, 2, 34, 256, 0x80301000u, 2 * 256, tables::Fill::Id, false, nullptr, 0},
+    };
+    const tables::Layout layout{1u, 0x80300000u, 0x2000u, copies, 2u, 0u, false, "test"};
+    tables::Catalog catalog = tables::EmbeddedCatalog();
+    Check(tables::RelocateSchemas(catalog, &layout) == 2, "patches: two schemas are whole relocated id tables");
+    const tables::Schema* stats = catalog.FindSchema("character.start_stats");
+    const tables::Schema* music = catalog.FindSchema("stage.music");
+    Check(stats->Relocated() && stats->extendedFrom == 0x20 && stats->capacity == 256 &&
+              stats->RowAddress(1) == 0x802F0214u + 7 && stats->RowAddress(0x21) == 0x80300000u + 7 * 0x21 &&
+              !stats->HasRow(0x18) && stats->HasRow(0x21) && music->extendedFrom == 0x40 && !music->HasRow(0x22),
+          "patches: a relocated schema has its vanilla rows and the copy's rows from the first extended id");
+    Check(!catalog.FindSchema("character.start_exp")->Relocated() && !catalog.FindSchema("arena.ladder")->Relocated(),
+          "patches: start_exp (no copy in the test layout) and arena.ladder (no key) stay as they are");
+
+    std::vector<ReportLine> report;
+    const std::vector<tables::PatchRow> rows = tables::ParsePatchFile(R"(
+[[table]]
+schema = "character.start_stats"
+key = "probe:hero"
+set = { level = 9 }
+
+[[table]]
+schema = "character.start_stats"
+key = "vanilla:zor"
+set = { hp = 3 }
+
+[[table]]
+schema = "arena.ladder"
+row = 37
+set = { character = "vanilla:krk", level = 60 }
+
+[[table]]
+schema = "stage.music"
+key = "probe:field"
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "character.start_stats"
+key = 2
+set = { level = 5 }
+
+[[table]]
+schema = "arena.ladder"
+row = 1
+set = { character = 4 }
+)",
+                                                                      "patches/ids.patch.toml", "probe", catalog, report, &ids);
+    Check(rows.size() == 6, "patches: six rows" + Dump(report));
+    if (rows.size() == 6) {
+        Check(rows[0].row == 0x21 && rows[0].keyText == "probe:hero" && tables::RowText(rows[0]) == "33 (`probe:hero`)",
+              "patches: a registry key names the added entry's row");
+        Check(rows[1].row == 1 && rows[2].cells[0].bits == 13 && rows[3].row == 0x40 && rows[3].cells[0].bits == 0x80BF,
+              "patches: vanilla keys and a registry value");
+        Check(rows[4].row == 2 && rows[5].cells[0].bits == 4, "patches: numbers of vanilla entries are taken");
+    }
+    Check(Has(report, "character.start_stats key 2 is a number, the phase 2 form; \"vanilla:nam\" names this entry (taken)",
+              ReportLine::Level::Warning) &&
+              Has(report, "arena.ladder character 4 is a number, the phase 2 form; \"vanilla:snj\" names this entry (taken)",
+                  ReportLine::Level::Warning),
+          "patches: a vanilla number is a warning naming the entry" + Dump(report));
+    size_t errors = 0;
+    for (const ReportLine& line : report) errors += line.level == ReportLine::Level::Error;
+    Check(errors == 0, "patches: no errors" + Dump(report));
+
+    // Apply through the relocated view: the extended row and a vanilla row land in the copy, the DOL's table is untouched.
+    tables::BufferMemory memory(0x802EE000u, 0x14000);
+    tables::RelocatedView view(memory, &layout);
+    tables::MergeResult merged = tables::Merge(rows, &view);
+    const tables::ApplyResult applied = tables::Apply(merged.cells, view, merged.patches);
+    const auto byte = [&](uint32_t address) { return memory.Bytes()[address - memory.Base()]; };
+    Check(applied.report.empty() && byte(0x80300000u + 7 * 0x21) == 9 && byte(0x80300000u + 7 + 1) == 3 &&
+              byte(0x802F0214u + 7 + 1) == 0 && byte(0x802F0214u + 7 * 0x21) == 0,
+          "patches: the copy's rows 0x21 and 1 are written, the DOL's table is not" + Dump(applied.report));
+    Check(byte(0x80301000u + 2 * 0x40) == 0x80 && byte(0x80301000u + 2 * 0x40 + 1) == 0xBF,
+          "patches: stage.music's copy row 0x40 holds bgm_tours");
+    Check(std::find(applied.log.begin(), applied.log.end(), "[mods] table character.start_stats row 33 level = 9 (probe)") !=
+              applied.log.end(),
+          "patches: the readback line of the extended row");
+    bool shown = false;
+    for (const TablePatch& patch : merged.patches) {
+        shown = shown || (patch.schema == "character.start_stats" && patch.row == "33 (`probe:hero`)" && patch.value == "9");
+    }
+    Check(shown, "patches: the report row names the entry");
+
+    // Refusals.
+    struct Bad {
+        const char* text;
+        const char* error;
+    };
+    const Bad bad[] = {
+        {"[[table]]\nschema = \"character.start_stats\"\nkey = \"probe:nobody\"\nset = { level = 2 }\n",
+         "'probe:nobody': mod 'probe' adds no character 'nobody' (its character entries: probe:hero)"},
+        {"[[table]]\nschema = \"character.start_stats\"\nkey = \"off:gone\"\nset = { level = 2 }\n",
+         "'off:gone': no mod 'off' is on, so the character registry has no such entry (its id 0x20 stays reserved in the id map)"},
+        {"[[table]]\nschema = \"character.start_stats\"\nkey = \"nobody:x\"\nset = { level = 2 }\n",
+         "'nobody:x': no mod 'nobody' is on, so the character registry has no such entry"},
+        {"[[table]]\nschema = \"character.start_stats\"\nkey = \"vanilla:xyz\"\nset = { level = 2 }\n",
+         "'vanilla:xyz' is no vanilla entry of the character registry"},
+        {"[[table]]\nschema = \"character.start_exp\"\nkey = \"probe:hero\"\nset = { exp = 2 }\n",
+         "key probe:hero is 0x21, an extended id; character.start_exp is not relocated in this runtime"},
+        {"[[table]]\nschema = \"character.start_stats\"\nkey = 0x21\nset = { level = 2 }\n",
+         "33 (0x21) is the extended id of 'probe:hero' in this installation only"},
+        {"[[table]]\nschema = \"character.start_stats\"\nkey = 0x30\nset = { level = 2 }\n",
+         "48 is no vanilla entry of the character registry"},
+        {"[[table]]\nschema = \"stage.music\"\nkey = \"vanilla:db0\"\nset = { track = 0x80BD }\n",
+         "key vanilla:db0 is 34, past the 34 rows of stage.music"},
+        {"[[table]]\nschema = \"arena.ladder\"\nrow = 0\nset = { character = \"probe:hero\" }\n",
+         "arena.ladder character = probe:hero (33) is out of range 0 to 23"},
+        {"[[table]]\nschema = \"character.start_stats\"\nkey = \"hero\"\nset = { level = 2 }\n",
+         "'hero' must be \"vanilla:<code>\", \"<mod>:<name>\" or a number"},
+        {"[[table]]\nschema = \"character.start_stats\"\nrow = 0x21\nset = { level = 2 }\n",
+         "row must be an integer from 0 to 23"},
+        {"[[table]]\nschema = \"stage.music\"\nrow = 0\nset = { track = \"probe:theme\" }\n",
+         "the bgm namespace has the game's names (\"vanilla:<name>\") and numbers only"},
+    };
+    for (const Bad& item : bad) {
+        std::vector<ReportLine> lines;
+        const std::vector<tables::PatchRow> parsed = tables::ParsePatchFile(item.text, "patches/b.patch.toml", "probe", catalog, lines, &ids);
+        Check(parsed.empty() && Has(lines, item.error, ReportLine::Level::Error),
+              std::string("patches: refused with '") + item.error + "'" + Dump(lines));
+    }
+    // Without a resolver a registry id has nothing to name.
+    std::vector<ReportLine> lines;
+    Check(tables::ParsePatchFile("[[table]]\nschema = \"character.start_stats\"\nkey = \"vanilla:luf\"\nset = { level = 2 }\n",
+                                 "patches/c.patch.toml", "probe", catalog, lines).empty() &&
+              Has(lines, "the character registry is not available here", ReportLine::Level::Error),
+          "patches: no resolver, no registry ids" + Dump(lines));
+    // Without relocation an extended key is refused by the embedded (not relocated) catalog too.
+    lines.clear();
+    Check(tables::ParsePatchFile("[[table]]\nschema = \"character.start_stats\"\nkey = \"probe:hero\"\nset = { level = 2 }\n",
+                                 "patches/d.patch.toml", "probe", tables::EmbeddedCatalog(), lines, &ids).empty() &&
+              Has(lines, "is not relocated in this runtime", ReportLine::Level::Error),
+          "patches: an extended row of a schema that is not relocated is refused" + Dump(lines));
+}
+
 int main() {
     try {
         TestVanilla();
@@ -669,6 +821,7 @@ int main() {
         TestFill();
         TestLimitAndMask();
         TestWords();
+        TestTablePatches();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: threw " << error.what() << "\n";
         return 1;

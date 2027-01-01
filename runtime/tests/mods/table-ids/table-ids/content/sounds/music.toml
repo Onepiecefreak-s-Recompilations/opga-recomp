@@ -1,0 +1,16 @@
+# The cues the patches of table-ids name (runtime/include/mods/sound_service.h). theme.wav is not in the repository:
+# tools/mods-check.mjs writes it (4 s, stereo, 44,100 Hz).
+[[cue]]
+id = "tours"
+kind = "music"
+stream = "vanilla:bgm_tours"
+
+[[cue]]
+id = "theme"
+kind = "music"
+file = "theme.wav"
+
+[[cue]]
+id = "bell"
+kind = "effect"
+stream = 0xA001

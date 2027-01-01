@@ -1,0 +1,19 @@
+# Phase 4 step 7 (tools/mods-check.mjs table-registry), with registry-probe on. character.start_stats and start_exp
+# (relocated, capacity 256): the rows of registry-probe:probe (0x20), which FillCopies gave Luffy's rows, get level 9 and
+# 4321 experience; Luffy's own rows stay as they are.
+[[table]]
+schema = "character.start_stats"
+key = "registry-probe:probe"
+set = { level = 9 }
+
+[[table]]
+schema = "character.start_exp"
+key = "registry-probe:probe"
+set = { exp = 4321 }
+
+# stage.music (relocated): the row of registry-probe:arena (0x40) plays this mod's theme, a file cue whose stream id is
+# known when the DVD layer composes oga_bgm.afs.
+[[table]]
+schema = "stage.music"
+key = "registry-probe:arena"
+set = { track = "table-registry:theme" }

@@ -949,6 +949,59 @@ WordsResult WriteWords(const tables::Words& words, const Set& set, const tables:
     return result;
 }
 
+tables::IdAnswer PatchIds::Name(std::string_view ns, const std::string& text, const std::string& mod) const {
+    (void)mod;
+    tables::IdAnswer answer;
+    const std::optional<Kind> kind = KindFromName(ns);
+    if (!kind) return answer;
+    const Registry& registry = set_.Of(*kind);
+    if (const Entry* entry = registry.Find(text)) {
+        answer.id = entry->id;
+        return answer;
+    }
+    const size_t colon = text.find(':');
+    const std::string owner = colon == std::string::npos ? std::string() : text.substr(0, colon);
+    const std::string name = colon == std::string::npos ? text : text.substr(colon + 1);
+    const std::string kindName = KindName(*kind);
+    if (owner == "vanilla") {
+        answer.error = "'" + text + "' is no vanilla entry of the " + kindName + " registry (references: vault " +
+                       registry.page + ")";
+    } else if (std::find(modsOn_.begin(), modsOn_.end(), owner) == modsOn_.end()) {
+        const std::optional<uint32_t> reserved = set_.map.Find(*kind, text);
+        answer.error = "'" + text + "': no mod '" + owner + "' is on, so the " + kindName + " registry has no such entry" +
+                       (reserved ? " (its id " + Hex(*reserved) + " stays reserved in the id map)" : std::string());
+    } else {
+        std::string names;
+        for (const Entry& entry : registry.entries) {
+            if (entry.mod == owner) names += (names.empty() ? "" : ", ") + entry.stringId;
+        }
+        answer.error = "'" + text + "': mod '" + owner + "' adds no " + kindName + " '" + name + "' (its " + kindName +
+                       " entries: " + (names.empty() ? std::string("none") : names) + ")";
+    }
+    return answer;
+}
+
+tables::IdAnswer PatchIds::Number(std::string_view ns, int64_t number) const {
+    tables::IdAnswer answer;
+    const std::optional<Kind> kind = KindFromName(ns);
+    if (!kind) return answer;
+    const Registry& registry = set_.Of(*kind);
+    const Entry* entry = number >= 0 && number <= 0xFFFFFFFF ? registry.FindId(static_cast<uint32_t>(number)) : nullptr;
+    if (entry != nullptr && entry->Vanilla()) {
+        answer.id = number;
+        answer.warning = std::to_string(number) + " is a number, the phase 2 form; \"" + entry->stringId +
+                         "\" names this entry (taken)";
+    } else if (entry != nullptr) {
+        answer.error = std::to_string(number) + " (" + Hex(static_cast<uint32_t>(number)) + ") is the extended id of '" +
+                       entry->stringId + "' in this installation only; extended ids differ between installations, so "
+                       "name it \"" + entry->stringId + "\"";
+    } else {
+        answer.error = std::to_string(number) + " is no vanilla entry of the " + std::string(KindName(*kind)) +
+                       " registry; name an entry as \"vanilla:<code>\" or \"<mod>:<name>\"";
+    }
+    return answer;
+}
+
 std::vector<tables::ExtendedEntry> ExtendedEntries(const Set& set) {
     std::vector<tables::ExtendedEntry> out;
     for (const Registry& registry : set.registries) {

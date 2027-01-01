@@ -11,7 +11,7 @@ description = "The stream id each stage plays in a battle: 0x8000 + n is entry n
 location = { address = 0x802EE1B0 }
 row_size = 2
 rows = 34
-key = { namespace = "stage" }
+key = { namespace = "stage" }            # the stage registry: "vanilla:<code>" or "<mod>:<name>" (phase 4 step 7)
 columns = [
   { name = "track", type = "u16", offset = 0, id = "bgm", range = [0x8000, 0x9FFF], hex = true, description = "stream id of an oga_bgm.afs entry (0x8000 + index)" },
 ]

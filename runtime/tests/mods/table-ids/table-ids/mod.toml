@@ -1,0 +1,6 @@
+[mod]
+id = "table-ids"
+name = "Table ids"
+version = "1.0.0"
+api = "1"
+description = "Headless check (phase 4 step 7): table patches on registry ids and music cues, with every refusal."

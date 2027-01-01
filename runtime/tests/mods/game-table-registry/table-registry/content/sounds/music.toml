@@ -1,0 +1,6 @@
+# The music cue of table-registry's stage.music patch. theme.wav is not in the repository: tools/mods-check.mjs writes
+# it (4 s, stereo, 44,100 Hz).
+[[cue]]
+id = "theme"
+kind = "music"
+file = "theme.wav"

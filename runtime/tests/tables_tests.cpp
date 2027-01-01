@@ -3,9 +3,11 @@
 // unknown schema / column / row / key, a schema in a pack entry), the merge per cell and its overrides, key lookup by
 // namespace and by key column, and the apply step on a buffer that stands for guest RAM (big-endian values, bit
 // fields, the readback lines). With the workspace's main.dol (OPGA_TEST_DISC_DOL, default data/extract/sys/main.dol):
-// every embedded schema lies in a DOL data section with the vanilla values the vault states, and the namespaces match
-// the code tables of the DOL; with oga_bgm.afs (OPGA_TEST_DISC_FILES) the bgm names match its name table. Without
-// them those checks are skipped with a line saying so.
+// every embedded schema lies in a DOL data section with the vanilla values the vault states; with oga_bgm.afs
+// (OPGA_TEST_DISC_FILES) the bgm names match its name table. Without them those checks are skipped with a line saying
+// so. Phase 4 step 7: the registry namespaces (character, stage) are answered by a stand-in IdResolver here (the real
+// one, registry::PatchIds, is tested by opga_registry_tests with the registries and their codes against main.dol), and a
+// bgm value may be a music cue whose stream id comes later (PatchCell::cue).
 #include "mods/tables.h"
 
 #include <algorithm>
@@ -117,6 +119,38 @@ rows = 2
 columns = [ { name = "v", type = "u32", offset = 0 } ]
 )";
 
+// A stand-in for the registries (mods/registry.h PatchIds) and the sound cues: a few vanilla codes of character and
+// stage, "cuemod:theme" a file music cue and "cuemod:tours" a stream cue of bgm.
+class StandIn final : public IdResolver {
+public:
+    IdAnswer Name(std::string_view ns, const std::string& text, const std::string& mod) const override {
+        (void)mod;
+        IdAnswer answer;
+        if (ns == "bgm") {
+            if (text == "cuemod:theme") answer.cue = text;
+            if (text == "cuemod:tours") answer.id = 0x80BF;
+            return answer;
+        }
+        static const std::pair<const char*, int64_t> kCharacters[] = {{"vanilla:luf", 0}, {"vanilla:nam", 2}, {"vanilla:krk", 13}};
+        static const std::pair<const char*, int64_t> kStages[] = {{"vanilla:fsm_a", 0}, {"vanilla:arb_a", 10},
+                                                                  {"vanilla:arb_b", 11}, {"vanilla:db0", 0x22}};
+        if (ns == "character") {
+            for (const auto& [name, id] : kCharacters) if (text == name) answer.id = id;
+        } else if (ns == "stage") {
+            for (const auto& [name, id] : kStages) if (text == name) answer.id = id;
+        }
+        if (!answer.id) answer.error = "'" + text + "' is no vanilla entry of the " + std::string(ns) + " registry";
+        return answer;
+    }
+    IdAnswer Number(std::string_view ns, int64_t number) const override {
+        (void)ns;
+        IdAnswer answer;
+        answer.id = number;
+        return answer;
+    }
+};
+const StandIn g_ids;
+
 Catalog TestCatalog() {
     Catalog catalog;
     std::vector<std::string> errors;
@@ -213,8 +247,8 @@ void Embedded() {
     const std::vector<EmbeddedFile> files = EmbeddedSchemaFiles();
     std::vector<std::string> names;
     for (const EmbeddedFile& file : files) names.emplace_back(file.name);
-    Check(names == std::vector<std::string>({"arena.toml", "character.toml", "ids.toml", "stage.toml"}),
-          "the embedded schema files are arena, character, ids, stage");
+    Check(names == std::vector<std::string>({"arena.toml", "bgm.toml", "character.toml", "stage.toml"}),
+          "the embedded schema files are arena, bgm, character, stage (phase 4 step 7: no ids.toml)");
     std::vector<std::string> errors;
     const Catalog& catalog = EmbeddedCatalog(&errors);
     for (const std::string& error : errors) Check(false, "embedded schema error: " + error);
@@ -236,20 +270,23 @@ void Embedded() {
                   !schema->page.empty(),
               std::string("embedded schema ") + e.name);
     }
-    Check(catalog.FindNamespace("stage") && catalog.FindNamespace("stage")->names.size() == 42, "42 stage names");
-    Check(catalog.FindNamespace("character") && catalog.FindNamespace("character")->names.size() == 24,
-          "24 character names");
+    Check(!catalog.FindNamespace("stage") && !catalog.FindNamespace("character") && catalog.registries.count("stage") &&
+              catalog.registries.count("character") && catalog.namespaces.size() == 1,
+          "stage and character are registries, not names of the schema files; bgm is the one namespace");
     Check(catalog.FindNamespace("bgm") && catalog.FindNamespace("bgm")->names.size() == 85, "85 bgm names");
     if (const Namespace* bgm = catalog.FindNamespace("bgm")) {
         Check(bgm->names.at("bgm_tours") == 0x80BF && bgm->names.at("bgm_fsm_1") == 0x80A1 &&
                   bgm->NameOf(0x80B7) == "bgm_sp_rce",
               "bgm names");
     }
-    if (const Namespace* stage = catalog.FindNamespace("stage")) {
-        Check(stage->names.at("arb_a") == 0x0A && stage->names.at("sp_rac") == 0x21 && stage->names.at("db7") == 0x29 &&
-                  stage->names.count("arb_0") == 0,
-              "stage names are the codes of the DOL table (arb_a, not arb_0)");
-    }
+    // A schema file may not name a registry's ids again.
+    Catalog shadow;
+    shadow.registries = {"stage"};
+    std::vector<std::string> shadowErrors;
+    ParseSchemaFile("[namespace.stage]\npage = \"x\"\n[namespace.stage.names]\nfsm_a = 0\n", "shadow.toml", shadow, shadowErrors);
+    CheckCatalog(shadow, shadowErrors);
+    Check(shadow.namespaces.empty() && HasError(shadowErrors, "namespace 'stage' is a registry"),
+          "a namespace with a registry's name is refused");
 }
 
 void PatchParse() {
@@ -324,7 +361,7 @@ set = { f = -2 }
         {"[[table]]\nschema = \"test.mixed\"\nrow = 0\nset = { a = \"x\", lo = 1 }\n", "must be an integer", 1, 1},
         {"[[table]]\nschema = \"test.mixed\"\nrow = 0\nset = { a = 1.5, lo = 1 }\n", "must be an integer", 1, 1},
         {"[[table]]\nschema = \"test.mixed\"\nrow = 0\nset = { who = \"gear-luffy:boss\", lo = 1 }\n",
-         "ids of mod content ('gear-luffy:') come with the registries in phase 4", 1, 1},
+         "the thing namespace has the game's names (\"vanilla:<name>\") and numbers only; 'gear-luffy:' names nothing", 1, 1},
         {"[[table]]\nschema = \"test.mixed\"\nrow = 0\nset = { who = \"gamma\", lo = 1 }\n",
          "must be \"vanilla:<name>\" or a number", 1, 1},
         {"[[table]]\nschema = \"test.mixed\"\nrow = 0\nset = { h = 0x10000, lo = 1 }\n",
@@ -382,14 +419,14 @@ schema = "arena.ladder"
 row = 0
 set = { special = 7, card_class = 6, costume = 5, character = 24, hp = 21 }
 )",
-                                                          "patches/x.patch.toml", "mod-x", embedded, lines);
+                                                          "patches/x.patch.toml", "mod-x", embedded, lines, &g_ids);
     Check(examples.size() == 2, "two of the example rows apply" + Dump(lines));
     if (examples.size() == 2) {
         Check(examples[0].row == 37 && examples[0].cells.size() == 2 && examples[0].cells[0].bits == 13,
               "arena.ladder row 37: character krk = 13");
         Check(examples[1].row == 10 && examples[1].cells[0].bits == 0x80BF, "stage.music arb_a = row 10: 0x80BF");
     }
-    Check(HasLine(lines, "'vanilla:arb_0' is not a name of stage"), "arb_0 is no stage code");
+    Check(HasLine(lines, "'vanilla:arb_0' is no vanilla entry of the stage registry"), "arb_0 is no stage code");
     Check(HasLine(lines, "key vanilla:db0 is 34, past the 34 rows of stage.music"), "db0 has no music row");
     Check(HasLine(lines, "stage.music track = 0x7000 is out of range 0x8000 to 0x9FFF"), "track range");
     for (const char* part : {"special = 7 is out of range 0 to 6", "card_class = 6 is out of range 0 to 5",
@@ -485,11 +522,11 @@ void ApplyToMemory() {
     std::vector<PatchRow> rows = ParsePatchFile(
         "[[table]]\nschema = \"stage.music\"\nkey = \"vanilla:fsm_a\"\nset = { track = \"vanilla:bgm_tours\" }\n"
         "[[table]]\nschema = \"arena.ladder\"\nrow = 0\nset = { costume = 3, special = 1 }\n",
-        "patches/a.patch.toml", "mod-a", catalog, report);
+        "patches/a.patch.toml", "mod-a", catalog, report, &g_ids);
     std::vector<PatchRow> later = ParsePatchFile(
         "[[table]]\nschema = \"stage.music\"\nrow = 11\nset = { track = 0x80BD }\n"
         "[[table]]\nschema = \"stage.music\"\nrow = 0\nset = { track = \"vanilla:bgm_onlytitle\" }\n",
-        "patches/b.patch.toml", "mod-b", catalog, report);
+        "patches/b.patch.toml", "mod-b", catalog, report, &g_ids);
     rows.insert(rows.end(), later.begin(), later.end());
     Check(report.empty(), "apply input parses" + Dump(report));
 
@@ -553,6 +590,41 @@ void ApplyToMemory() {
     Check(done.log.size() == 5 && done.log[1] == "[mods] table test.mixed row 1 s = -2 (mod-m)" &&
               done.log[2] == "[mods] table test.mixed row 1 f = -1.25 (mod-m)",
           "signed and float readback lines");
+}
+
+// Phase 4 step 7: a bgm value that is a music cue. A stream cue gives its id at once; a file cue's cell waits for its
+// stream id (PatchCell::cue, carried into the merged cell), and a later plain value of the cell drops the cue.
+void CueValues() {
+    const Catalog& catalog = EmbeddedCatalog();
+    std::vector<ReportLine> report;
+    std::vector<PatchRow> rows = ParsePatchFile(
+        "[[table]]\nschema = \"stage.music\"\nrow = 3\nset = { track = \"cuemod:theme\" }\n"
+        "[[table]]\nschema = \"stage.music\"\nrow = 4\nset = { track = \"cuemod:tours\" }\n"
+        "[[table]]\nschema = \"stage.music\"\nrow = 5\nset = { track = \"cuemod:theme\" }\n",
+        "patches/cue.patch.toml", "cuemod", catalog, report, &g_ids);
+    const std::vector<PatchRow> later = ParsePatchFile(
+        "[[table]]\nschema = \"stage.music\"\nrow = 5\nset = { track = 0x80BD }\n", "patches/z.patch.toml", "mod-z",
+        catalog, report, &g_ids);
+    rows.insert(rows.end(), later.begin(), later.end());
+    Check(report.empty() && rows.size() == 4, "cue rows parse" + Dump(report));
+    if (rows.size() == 4) {
+        Check(rows[0].cells[0].cue == "cuemod:theme" && rows[0].cells[0].bits == 0 && rows[1].cells[0].cue.empty() &&
+                  rows[1].cells[0].bits == 0x80BF,
+              "a file cue waits, a stream cue is its id");
+    }
+    const MergeResult merged = Merge(rows, nullptr);
+    Check(merged.cells.size() == 3 && merged.cells[0].cue == "cuemod:theme" && merged.cells[1].cue.empty() &&
+              merged.cells[2].cue.empty() && merged.cells[2].bits == 0x80BD,
+          "the merged cell carries the cue; a later number replaces it");
+    Check(merged.patches.size() == 4 &&
+              merged.patches[0].value == "`cuemod:theme` (music cue; its stream id when its archive is composed)" &&
+              merged.patches[1].value == "`cuemod:tours` (0x80BF)",
+          "the report values of cue cells");
+    std::vector<ReportLine> lines;
+    Check(ParsePatchFile("[[table]]\nschema = \"stage.music\"\nrow = 3\nset = { track = \"cuemod:none\" }\n",
+                         "patches/n.patch.toml", "cuemod", catalog, lines, &g_ids).empty() &&
+              HasLine(lines, "the bgm namespace has the game's names"),
+          "a name the resolver does not know is refused" + Dump(lines));
 }
 
 void Collect() {
@@ -663,21 +735,7 @@ void DiscChecks() {
     Check(field("character.start_exp", 0, "exp") == 300 && field("character.start_exp", 16, "exp") == 90000 &&
               field("character.start_exp", 23, "exp") == 14400,
           "start exp: Luffy 300, Eneru 90000, Zeff 14400");
-    // The namespaces are the DOL's code tables.
-    if (const Namespace* stage = catalog.FindNamespace("stage")) {
-        for (const auto& [name, id] : stage->names) {
-            char code[10] = {};
-            memory.Read(0x802EF790u + 9 * static_cast<uint32_t>(id), reinterpret_cast<uint8_t*>(code), 9);
-            Check(name == code, "stage " + std::to_string(id) + " is '" + code + "' in main.dol, not '" + name + "'");
-        }
-    }
-    if (const Namespace* character = catalog.FindNamespace("character")) {
-        for (const auto& [name, id] : character->names) {
-            char code[5] = {};
-            memory.Read(0x802EF490u + 4 * static_cast<uint32_t>(id), reinterpret_cast<uint8_t*>(code), 4);
-            Check(name == code, "character " + std::to_string(id) + " is '" + code + "' in main.dol, not '" + name + "'");
-        }
-    }
+    // The stage and character codes are the registries' (opga_registry_tests checks them against main.dol).
     if (bgm) {
         // The 85 halfwords of the Music menu table 0x8031A9B8 are the bgm namespace's ids.
         std::vector<int64_t> menu, names;
@@ -695,7 +753,7 @@ void DiscChecks() {
     std::vector<ReportLine> report;
     std::vector<PatchRow> rows = ParsePatchFile(
         "[[table]]\nschema = \"stage.music\"\nkey = \"vanilla:fsm_a\"\nset = { track = \"vanilla:bgm_tours\" }\n",
-        "patches/d.patch.toml", "mod-d", catalog, report);
+        "patches/d.patch.toml", "mod-d", catalog, report, &g_ids);
     MergeResult merged = Merge(rows, &memory);
     const ApplyResult applied = Apply(merged.cells, memory, merged.patches);
     Check(applied.log == std::vector<std::string>({"[mods] table stage.music row 0 track = 0x80BF (mod-d)"}) &&
@@ -741,6 +799,7 @@ int main() {
     MergeAndConflicts();
     KeyColumn();
     ApplyToMemory();
+    CueValues();
     Collect();
     DiscChecks();
     fs::remove_all(g_base, ec);

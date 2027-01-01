@@ -234,8 +234,10 @@
 // `table-relocated` (phase 4 step 2; in `all` and `game`): fixture game-table-relocated (table-relocated:
 // character.start_stats Luffy level 9, every stage.music row bgm_tours 0x80BF; both tables relocated). Run 1 is the
 // fresh-save route: the quick-start save's record holds 9 at +0xD08 + 0xC (InitDefaults 80076610 read the copy through
-// site 80076648), the probe shows the copy's row 0 level 9 and the DOL's table (vanilla:) level 1 at both moments, and
-// the report's Tables section lists both copies. Run 2 is the battle route with the fixture: slot 0 plays 0x80BF.
+// site 80076648), the probe shows the copy's row 0 level 9 and the DOL's table (vanilla:) level 1 at both moments, the
+// stage.music copy's row 0 0x80BF at the first frame, and the report's Tables section lists both copies. Since phase 4
+// step 7 the battle route with the fixture (slot 0 plays 0x80BF) is its own case, `table-relocated-battle` (a Versus
+// battle, about 200 s), which the phase-end runs take; the table assertions come from the probe.
 //
 // `guard` (phase 4 step 2, docs/mod-system-phase4.md G17; only in the guard mode, exe build/guard/native by default,
 // tools/build.ps1 -TableGuard): the guard build over the fresh-save route (boot, title, the quick-start save) and the
@@ -314,6 +316,16 @@
 //     repair line per loaded record (the boot load fills record 0 and record 1) and one report row. Run F (A's vanilla GCI, a new root, registry-probe on, no store): no repair, nothing restored, and
 //     the record a re-save would write equals the golden fresh save's 0x2218 record bytes (play time masked; the
 //     card copy's 0x1D8-byte compare-copy tail is the record's start after a load, zero in a new save: vanilla).
+// Phase 4 step 7 (docs/mod-system-phase4.md step 7: table patches on registry ids):
+//   - tables-registry (headless; fixtures table-ids, registry-probe, registry-other off; the check writes table-ids'
+//     theme.wav): the report's Table patches rows name registry-probe's entries (character.start_stats / start_exp row
+//     32 `registry-probe:probe`, stage.music row 64 `registry-probe:arena` = the stream cue `table-ids:tours` 0x80BF),
+//     a file cue waiting for oga_bgm.afs, `key = 1` taken with a warning naming vanilla:zor; errors for an entry the mod
+//     does not add, an entry of a mod that is off, an extended id as a number and a cue that is not music.
+//   - table-registry (game; fixtures game-table-registry + registry-probe, headless, ends at the first frame): the probe
+//     shows copy row 0x20 of character.start_stats level 9 and of start_exp 4321 after the DOL load, Luffy's row 0 at 1 /
+//     300, the copies' vanilla rows equal to the DOL's (only own_supports' moved terminator differs), and "after the music
+//     cues" stage.music row 64 = the file cue's stream id (0x836E, oga_bgm.afs entry 878).
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -653,6 +665,42 @@ test('table patches (phase 2 step 5): planned at boot, the later mod wins a cell
   if ((res.report.match(/^\| `(stage\.music|arena\.ladder)` \|/gm) ?? []).length !== 4) p.push('the report does not list exactly 4 table values');
   if (!/- \*\*error\*\* `table-a`: patches\/music\.patch\.toml:\d+: no schema 'stage\.sounds' \(this runtime has arena\.ladder, character\.start_exp, character\.start_stats, stage\.music\); row skipped/.test(res.report)) p.push('no error for the unknown schema');
   if (!/- \*\*error\*\* `table-b`: patches\/override\.patch\.toml:\d+: stage\.music track = 0x7000 is out of range 0x8000 to 0x9FFF; cell skipped/.test(res.report)) p.push('no error for the track out of range');
+  return [p, res];
+});
+
+// Phase 4 step 7: a music cue's WAV for a fixture (the file is not in the repository).
+function writeThemeWav(file) {
+  const tau = 2 * Math.PI, notes = [261.63, 329.63, 392.0, 523.25];
+  fs.writeFileSync(file, soundWav(44100, 2, 4.0, (t, c) => {
+    const n = notes[Math.min(3, Math.floor(t))], local = t - Math.floor(t);
+    return 0.35 * Math.exp(-1.5 * local) * Math.sin(tau * n * t + c * 0.5) + 0.1 * Math.sin(tau * (n / 2) * t);
+  }));
+}
+
+test('tables-registry (phase 4 step 7): patches name registry entries and music cues; numbers of vanilla entries warn, unknown names and extended numbers are errors', () => {
+  const p = [];
+  const { userData, mods } = makeRoot('tables-registry', ['table-ids', 'registry-probe', 'registry-other'], ['registry-probe', 'table-ids']);
+  writeThemeWav(path.join(mods, 'table-ids', 'content', 'sounds', 'theme.wav'));
+  const res = run(userData);
+  common(res, 0, p);
+  expectRow(res.report, 'table-ids', 'on', p);
+  for (const row of [
+    '| `character.start_stats` | 32 (`registry-probe:probe`) | `level` | 9 | `table-ids` | the game\'s value |',
+    '| `character.start_exp` | 32 (`registry-probe:probe`) | `exp` | 4321 | `table-ids` | the game\'s value |',
+    '| `stage.music` | 64 (`registry-probe:arena`) | `track` | `table-ids:tours` (0x80BF) | `table-ids` | the game\'s value |',
+    '| `stage.music` | 10 (`vanilla:arb_a`) | `track` | `table-ids:theme` (music cue; its stream id when its archive is composed) | `table-ids` | the game\'s value |',
+    '| `character.start_stats` | 1 | `hp` | 2 | `table-ids` | the game\'s value |',
+  ]) if (!res.report.includes(`\n${row}\n`)) p.push(`report has no row ${row}`);
+  if ((res.report.match(/^\| `(stage\.music|character\.start_\w+|arena\.ladder)` \|/gm) ?? []).length !== 5) p.push('the report does not list exactly 5 table values');
+  const line = (level, text) => new RegExp(`^- \\*\\*${level}\\*\\* \`table-ids\`: patches/ids\\.patch\\.toml:\\d+: ${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'm');
+  for (const [level, text] of [
+    ['warning', 'character.start_stats key 1 is a number, the phase 2 form; "vanilla:zor" names this entry (taken)'],
+    ['error', "character.start_stats key 'registry-probe:nobody': mod 'registry-probe' adds no character 'nobody' (its character entries: registry-probe:probe)"],
+    ['error', "character.start_stats key 'registry-other:other': no mod 'registry-other' is on, so the character registry has no such entry"],
+    ['error', "character.start_stats key 32 (0x20) is the extended id of 'registry-probe:probe' in this installation only"],
+    ['error', "stage.music track 'table-ids:bell' is a cue of kind effect (stream), not a music stream"],
+  ]) if (!line(level, text).test(res.report)) p.push(`report has no ${level} "${text}"`);
+  if (fs.existsSync(path.join(userData, 'USA', 'ModSaves'))) p.push('--mods-check wrote USA/ModSaves');
   return [p, res];
 });
 
@@ -2753,9 +2801,9 @@ gameTest('fresh-save: quick start\'s new save on a fresh card has the golden rec
 const RECORD_LUFFY_LEVEL = 0xD08 + 0xC;
 const probeLevel = (out, moment, item) => (out.match(new RegExp(`^\\[mods\\] table probe \\(${moment}\\) ${item.replace('.', '\\.')} row 0 level = (\\d+)$`, 'm')) ?? [])[1];
 
-gameTest('table-relocated: table-relocated patches the copies of character.start_stats (the fresh save holds Luffy at level 9, the DOL\'s table keeps 1) and stage.music (slot 0 plays 0x80BF in battle)', async () => {
+gameTest('table-relocated: table-relocated patches the copies of character.start_stats (the fresh save holds Luffy at level 9, the DOL\'s table keeps 1) and stage.music (the copy\'s row 0 is 0x80BF at the first frame)', async () => {
   const p = [];
-  const probe = 'character.start_stats:0,vanilla:character.start_stats:0,copies';
+  const probe = 'character.start_stats:0,vanilla:character.start_stats:0,stage.music:0,copies';
   const { res, gci } = await freshSaveRun('table-relocated', { fixture: 'game-table-relocated', enabled: ['table-relocated'],
     extraEnv: { OPGA_TEST_TABLE_PROBE: probe } });
   gameCommon(res, p);
@@ -2781,8 +2829,16 @@ gameTest('table-relocated: table-relocated patches the copies of character.start
   for (const row of ['| `character.start_stats` | `character` | `0x802F0214` |', '| `stage.music` | `stage` | `0x802EE1B0` |']) {
     if (!res.report.includes(`\n${row}`)) p.push(`run 1: the report's Tables section has no row starting ${row}`);
   }
+  // Phase 4 step 7: the stage music the battle reads, from the copy at the first frame (the battle itself: table-relocated-battle).
+  const music = (res.output.match(/^\[mods\] table probe \(first frame\) stage\.music row 0 track = (0x[0-9A-F]+)$/m) ?? [])[1];
+  console.log(`      run 1: stage.music copy row 0 at the first frame ${music ?? '-'}`);
+  if (music !== '0x80BF') p.push(`run 1: the stage.music copy's row 0 is ${music ?? 'not probed'} at the first frame, not 0x80BF`);
+  return [p, res];
+});
 
-  // Run 2: the battle route; the stage's music comes from the relocated stage.music copy.
+gameTest('table-relocated-battle: with table-relocated the battle\'s stage music comes from the relocated stage.music copy (slot 0 plays 0x80BF)', async () => {
+  const p = [];
+  // The battle route; the stage's music comes from the relocated stage.music copy.
   const { userData } = makeGameRoot('table-relocated-battle', 'game-table-relocated', ['table-relocated'], { skipLogos: false, skipMovie: false });
   writeBattleConfig(userData, ['table-relocated']);
   const battle = await runGameTwice(userData, { headless: false, until: BATTLE_OVER, afterMs: 3000, pad: BATTLE_ROUTE, killMs: 260000,
@@ -2794,7 +2850,7 @@ gameTest('table-relocated: table-relocated patches the copies of character.start
   console.log(`      run 2: stage.music track ${track ?? '-'}; music ${slots.map((s) => `slot ${s.slot} ${s.file}`).join(', ') || '-'}; ${battle.seconds.toFixed(1)} s`);
   if (track !== '0x80BF') p.push(`run 2: the stage's track is ${track ?? 'not probed'}, not 0x80BF from the copy`);
   if (!slots.some((s) => s.slot === 0 && s.file === '0x80BF')) p.push('run 2: no AX voice of slot 0 playing file 0x80BF');
-  return [p, { ...res, seconds: res.seconds + battle.seconds }];
+  return [p, battle];
 });
 
 // ---- phase 4 step 3: registries and the installation id map ----
@@ -2888,6 +2944,51 @@ gameTest('registry-probe: a hidden character and stage get 0x20 / 0x40 through U
   if (idMapOf(userData) !== map3) p.push('run 4: ids.toml changed');
   if (!four.report.includes('- File: `USA/ModSaves/ids.toml` (unchanged)')) p.push('run 4: the report does not say the map is unchanged');
   return [p, { ...res, seconds: res.seconds + two.seconds + three.seconds + four.seconds }];
+});
+
+// ---- phase 4 step 7: table patches on registry ids ----
+
+const TABLE_REGISTRY_PROBE = ['character.start_stats:0', 'character.start_stats:0x20', 'character.start_exp:0',
+  'character.start_exp:0x20', 'stage.music:0x40', 'copies'].join(',');
+const probeField = (out, moment, schema, row, column) => (out.match(new RegExp(`^\\[mods\\] table probe \\(${moment}\\) ${schema.replace('.', '\\.')} row ${row} ${column} = (\\S+)$`, 'm')) ?? [])[1];
+
+gameTest('table-registry: table-registry patches the copy rows of registry-probe\'s entries by name (0x20 level 9 / 4321, Luffy unchanged) and stage 0x40\'s music with a file cue once oga_bgm.afs is composed', async () => {
+  const p = [];
+  const { userData, mods } = makeGameRoot('table-registry', 'game-table-registry', ['registry-probe', 'table-registry'], { skipLogos: true, skipMovie: true });
+  fs.cpSync(path.join(FIXTURES, 'registry-probe'), mods, { recursive: true });
+  writeThemeWav(path.join(mods, 'table-registry', 'content', 'sounds', 'theme.wav'));
+  const until = (out) => /^\[mods\] table probe \(first frame\) stage\.music row 64 /m.test(out);
+  until.description = 'the first-frame probe';
+  const res = await runGameTwice(userData, { headless: true, until, afterMs: 500, pad: '', killMs: 60000,
+    extraEnv: { OPGA_TEST_TABLE_PROBE: TABLE_REGISTRY_PROBE } });
+  gameCommon(res, p);
+  if (!res.seen) p.push('no first-frame probe');
+  for (const [kind, id, sid] of [['character', '0x20', 'registry-probe:probe'], ['stage', '0x40', 'registry-probe:arena']]) {
+    if (!registryLine(kind, id, sid, 'assigned').test(res.output)) p.push(`no "[mods] registry ${kind} ${id} = ${sid} (assigned" line`);
+  }
+  const lines = res.output.split(/\r?\n/);
+  for (const line of ['[mods] table character.start_stats row 32 level = 9 (table-registry)', '[mods] table character.start_exp row 32 exp = 4321 (table-registry)']) {
+    if (!lines.includes(line)) p.push(`no readback "${line}"`);
+  }
+  const at = 'after the DOL load';
+  const seen = {
+    level32: probeField(res.output, at, 'character.start_stats', 32, 'level'), level0: probeField(res.output, at, 'character.start_stats', 0, 'level'),
+    exp32: probeField(res.output, at, 'character.start_exp', 32, 'exp'), exp0: probeField(res.output, at, 'character.start_exp', 0, 'exp'),
+    hp32: probeField(res.output, at, 'character.start_stats', 32, 'hp'),
+    musicBefore: probeField(res.output, at, 'stage.music', 64, 'track'),
+    musicAfter: probeField(res.output, 'after the music cues', 'stage.music', 64, 'track'),
+    musicFirst: probeField(res.output, 'first frame', 'stage.music', 64, 'track'),
+  };
+  console.log(`      copy row 0x20 level ${seen.level32 ?? '-'} hp ${seen.hp32 ?? '-'} exp ${seen.exp32 ?? '-'}; Luffy level ${seen.level0 ?? '-'} exp ${seen.exp0 ?? '-'}; stage.music row 0x40 ${seen.musicBefore ?? '-'} -> ${seen.musicAfter ?? '-'} (first frame ${seen.musicFirst ?? '-'})`);
+  if (seen.level32 !== '9' || seen.exp32 !== '4321') p.push(`copy row 0x20: level ${seen.level32}, exp ${seen.exp32} (expected 9, 4321)`);
+  if (seen.hp32 !== '1') p.push(`copy row 0x20 hp ${seen.hp32}, not Luffy's 1 (the base's row under the patch)`);
+  if (seen.level0 !== '1' || seen.exp0 !== '300') p.push(`Luffy's row: level ${seen.level0}, exp ${seen.exp0} (expected the vanilla 1, 300)`);
+  if (seen.musicAfter !== '0x836E' || seen.musicFirst !== '0x836E') p.push(`stage.music row 0x40: ${seen.musicAfter ?? 'no probe after the music cues'} / first frame ${seen.musicFirst ?? '-'}, not the cue's 0x836E`);
+  if (!lines.includes('[mods] table stage.music row 64 track = 0x836E (table-registry) (music cue)')) p.push('no readback "[mods] table stage.music row 64 track = 0x836E (table-registry) (music cue)"');
+  const differ = [...res.output.matchAll(/^\[mods\] table probe \(after the DOL load\) copy (\S+) differs from the vanilla table in (\d+) row\(s\): (.*)$/gm)].map((m) => `${m[1]}:${m[3]}`);
+  if (differ.join(' ') !== 'character.own_supports:24') p.push(`the copies whose vanilla rows differ: ${differ.join(', ') || 'none'} (only own_supports' terminator row may)`);
+  if (!res.report.includes('\n| `stage.music` | 64 (`registry-probe:arena`) | `track` | `table-registry:theme` (0x836E) | `table-registry` |')) p.push('the report\'s Table patches row of stage.music 64 does not show the cue\'s stream id');
+  return [p, res];
 });
 
 // ---- phase 4 step 4: widened bounds and quirk flags ----

@@ -1,0 +1,6 @@
+[mod]
+id = "table-registry"
+name = "Table registry"
+version = "1.0.0"
+api = "1"
+description = "Game check (phase 4 step 7): table patches on the rows of registry-probe's extended entries, and a music cue."

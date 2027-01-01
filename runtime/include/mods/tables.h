@@ -7,7 +7,9 @@
 // A schema names a table the game reads: where it is, its row size and row count, its typed columns and how its rows
 // are addressed. The schemas are TOML files in runtime/src/mods/schemas/, embedded in the executable at build time
 // (runtime/cmake/EmbeddedSchemas.cmake writes embedded_schemas.cpp into the build tree). A file holds [[schema]] rows
-// and [namespace.<name>] tables:
+// and [namespace.<name>] tables (the bgm names: bgm.toml). The registries of mods/registry.h (character, stage, ...) are
+// namespaces too, but their ids come from the registries (phase 4 step 7: no second id table), and a schema file may not
+// define a namespace with a registry's name:
 //
 //   [[schema]]
 //   name = "stage.music"
@@ -16,15 +18,16 @@
 //                                                     # resolve to its copy; { pack, entry } parses but is refused
 //   row_size = 2
 //   rows = 34
-//   key = { namespace = "stage" }                     # rows by id: the row index is the id; or { column = "<name>" }
+//   key = { namespace = "stage" }                     # rows by id (a registry or a namespace): the row index is the
+//                                                     # id; or { column = "<name>" }
 //   columns = [
 //     { name = "track", type = "u16", offset = 0, id = "bgm", range = [0x8000, 0x9FFF], hex = true },
 //   ]
 //
-//   [namespace.stage]
-//   page = "references/character-ids (Stages)"
-//   [namespace.stage.names]
-//   fsm_a = 0
+//   [namespace.bgm]
+//   page = "references/character-ids (Music)"
+//   [namespace.bgm.names]
+//   bgm_tours = 0x80BF
 //
 // Column types: u8, u16, u32, s8, s16, s32, f32, big-endian in guest RAM. `shift` and `width` make a bit field of the
 // value (`shift` = its lowest bit). `id` makes an id column: its values may be names of that namespace. `range` is an
@@ -34,10 +37,19 @@
 //
 //   [[table]]
 //   schema = "stage.music"
-//   key = "vanilla:arb_a"          # or row = 10; a key is "vanilla:<name>" of the schema's key namespace, or a number
-//   set = { track = "vanilla:bgm_tours" }   # or a number
+//   key = "vanilla:arb_a"          # or row = 10 (a vanilla row); a key is an id of the schema's key namespace
+//   set = { track = "vanilla:bgm_tours" }   # or a number, or a music cue "<mod>:<cue>"
 //
-// Ids in phase 2 are the vanilla names, "vanilla:<name>", and numbers; registry ids of mod content come in phase 4.
+// Ids (phase 4 step 7). In a registry's namespace (character, stage, ...; mods/registry.h) a key or an id value is an
+// entry's string id, "vanilla:<code>" or "<mod>:<name>" of an entry that a mod that is on adds, resolved through the
+// live registries (IdResolver) to its id. A number there is the phase 2 form: a vanilla entry's id is taken with a
+// warning naming its string id; any other number (an extended id, which differs between installations, or no entry) is
+// refused. In another namespace (bgm) "vanilla:<name>" is a name of the schema files and a number is taken as written;
+// in bgm "<mod>:<cue>" names a music cue of content/sounds (mods/sound_service.h): a stream cue gives its stream id at
+// once, a file cue's stream id is known only when the DVD layer composes oga_bgm.afs (PatchCell::cue; mods::Boot writes
+// that cell then). A schema that is a whole relocated id table (RelocateSchemas, mods/tables_layout.h) has the rows of
+// its copy: a key of an extended entry (from the registry's first extended id up to the copy's capacity) names a row of
+// the copy; without relocation that key is refused. `row = <n>` names vanilla rows only.
 // An unknown schema, row or key, or a schema in a pack entry, skips the row; an unknown column, a value of the wrong
 // type or out of range skips that cell. Each is a report error; the rest applies.
 //
@@ -51,6 +63,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -61,6 +74,9 @@ inline constexpr const char* kModPatchesFolder = "patches";
 inline constexpr const char* kPatchFileSuffix = ".patch.toml";
 // The id prefix of the game's own names (design 8.1).
 inline constexpr const char* kVanillaIdPrefix = "vanilla:";
+// The namespaces whose ids are registry entries (mods/registry.h KindName; opga_registry_tests checks the list).
+inline constexpr const char* kRegistryNamespaces[] = {"character", "stage",     "support",
+                                                     "special_game", "belonging", "enemy_group"};
 
 namespace tables {
 
@@ -98,9 +114,25 @@ struct Schema {
     std::vector<Column> columns;
     std::string keyNamespace;         // key = { namespace }: the row index is the id
     std::string keyColumn;            // key = { column }: the row whose column holds the key
+    // Phase 4 step 7 (RelocateSchemas, mods/tables_layout.h): a schema that is a whole relocated id table also has the
+    // rows of its copy from `extendedFrom` (the key's first extended id) up to `capacity`, at `copy` + row * rowSize.
+    // copy 0: not relocated (the vanilla rows only).
+    uint32_t capacity = 0;
+    uint32_t extendedFrom = 0;
+    uint32_t copy = 0;
 
     const Column* FindColumn(std::string_view column) const;
-    uint32_t RowAddress(int64_t row) const { return address + static_cast<uint32_t>(row) * rowSize; }
+    bool Relocated() const { return copy != 0 && capacity > rows; }
+    // A row a patch may name and a read may reach: a vanilla row, or an extended row of a relocated schema.
+    bool HasRow(int64_t row) const {
+        return (row >= 0 && row < static_cast<int64_t>(rows)) ||
+               (Relocated() && row >= static_cast<int64_t>(extendedFrom) && row < static_cast<int64_t>(capacity));
+    }
+    // A vanilla row is at the DOL's table (a RelocatedView maps it to the copy); an extended row is in the copy.
+    uint32_t RowAddress(int64_t row) const {
+        const uint32_t base = row < static_cast<int64_t>(rows) || copy == 0 ? address : copy;
+        return base + static_cast<uint32_t>(row) * rowSize;
+    }
 };
 
 struct Namespace {
@@ -115,6 +147,7 @@ struct Namespace {
 struct Catalog {
     std::map<std::string, Schema> schemas;
     std::map<std::string, Namespace> namespaces;
+    std::set<std::string> registries;         // namespaces whose ids an IdResolver gives (kRegistryNamespaces)
 
     const Schema* FindSchema(std::string_view name) const;
     const Namespace* FindNamespace(std::string_view name) const;
@@ -123,8 +156,8 @@ struct Catalog {
 // One schema file: its [[schema]] rows and [namespace.<name>] tables go into `catalog`. Problems go to `errors`
 // ("<file>:<line>: <text>"), and a schema or namespace with a problem is left out.
 void ParseSchemaFile(std::string_view text, const std::string& file, Catalog& catalog, std::vector<std::string>& errors);
-// After every file: the namespaces that columns and keys name exist, and a key column exists. A schema that fails is
-// removed.
+// After every file: the namespaces that columns and keys name exist (in the files or in catalog.registries), and a key
+// column exists. A schema that fails is removed; a namespace with a registry's name is refused.
 void CheckCatalog(Catalog& catalog, std::vector<std::string>& errors);
 
 struct EmbeddedFile {
@@ -134,9 +167,34 @@ struct EmbeddedFile {
 };
 // The files of runtime/src/mods/schemas/, by name (the generated embedded_schemas.cpp).
 std::vector<EmbeddedFile> EmbeddedSchemaFiles();
-Catalog LoadCatalog(const std::vector<EmbeddedFile>& files, std::vector<std::string>& errors);
-// The catalog of the embedded files, parsed once; `errors` (when given) receives its problems.
+Catalog LoadCatalog(const std::vector<EmbeddedFile>& files, std::vector<std::string>& errors,
+                    const std::set<std::string>& registries = {});
+// The catalog of the embedded files with the registries of kRegistryNamespaces, parsed once; `errors` (when given)
+// receives its problems. Its schemas are not relocated (mods/tables_layout.h RelocateSchemas).
 const Catalog& EmbeddedCatalog(std::vector<std::string>* errors = nullptr);
+
+// ---- ids ----
+
+// What an IdResolver says about an id as written.
+struct IdAnswer {
+    std::optional<int64_t> id;        // the id
+    std::string cue;                  // a music cue whose stream id is known only later (id empty): "<mod>:<cue>"
+    std::string error;                // why it is refused (id and cue empty)
+    std::string warning;              // taken, with this warning
+    bool Known() const { return id.has_value() || !cue.empty() || !error.empty(); }
+};
+
+// The ids the catalog does not hold (phase 4 step 7): registry entries and music cues. mods::Boot gives one over the
+// live registries and sound cues (mods/registry.h PatchIds); without one a registry id is refused.
+class IdResolver {
+public:
+    virtual ~IdResolver() = default;
+    // `text` ("vanilla:<code>", "<mod>:<name>") of namespace `ns`, written by `mod`. For a registry every name is asked;
+    // for another namespace only names without the vanilla prefix, and an answer that is not Known() means "not mine".
+    virtual IdAnswer Name(std::string_view ns, const std::string& text, const std::string& mod) const = 0;
+    // A number of a registry's namespace.
+    virtual IdAnswer Number(std::string_view ns, int64_t number) const = 0;
+};
 
 // ---- patches ----
 
@@ -144,6 +202,7 @@ struct PatchCell {
     const Column* column = nullptr;
     uint32_t bits = 0;                // the field's value: its low Bits() bits (two's complement; f32: the float's bits)
     std::string text;                 // as written: "vanilla:bgm_tours", "60"
+    std::string cue;                  // a file music cue "<mod>:<cue>": `bits` is its stream id once its archive is composed
     int line = 0;
 };
 
@@ -160,10 +219,12 @@ struct PatchRow {
 
 // One patch file's rows, in file order; problems are report errors of `mod`.
 std::vector<PatchRow> ParsePatchFile(std::string_view text, const std::string& shown, const std::string& mod,
-                                     const Catalog& catalog, std::vector<ReportLine>& report);
+                                     const Catalog& catalog, std::vector<ReportLine>& report,
+                                     const IdResolver* ids = nullptr);
 // Every *.patch.toml of <mod>/patches in file-name order. Other files and folders there are warnings.
 std::vector<PatchRow> CollectPatches(const std::filesystem::path& patchesDirectory, const std::string& mod,
-                                     const Catalog& catalog, std::vector<ReportLine>& report);
+                                     const Catalog& catalog, std::vector<ReportLine>& report,
+                                     const IdResolver* ids = nullptr);
 
 // Guest RAM as the apply step sees it.
 class GuestMemory {
@@ -201,6 +262,7 @@ struct Cell {
     int64_t row = -1;
     const Column* column = nullptr;
     uint32_t bits = 0;
+    std::string cue;                  // the value is this file music cue's stream id (PatchCell::cue); bits 0 until then
     std::string mod;
     std::vector<size_t> patches;      // the MergeResult::patches rows of this cell, in order; the last one is its value
 };
@@ -221,8 +283,9 @@ struct ApplyResult {
     size_t written = 0;
 };
 
-// Writes the cells, then reads every one back from `memory` for its log line. Sets `was` of the cell's patches to the
-// value the cell held before (the game's, as the DOL was loaded) and `applied` on its last one.
+// Writes the cells (a cue cell needs its stream id in `bits` first), then reads every one back from `memory` for its
+// log line. Sets `was` of the cell's patches to the value the cell held before (the game's, as the DOL was loaded) and
+// `applied` on its last one.
 ApplyResult Apply(const std::vector<Cell>& cells, GuestMemory& memory, std::vector<TablePatch>& patches);
 
 }  // namespace tables

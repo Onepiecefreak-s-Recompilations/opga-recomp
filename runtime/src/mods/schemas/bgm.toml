@@ -1,86 +1,9 @@
-# Id namespaces of the table schemas (mod system phase 2 step 5; runtime/include/mods/tables.h). A patch writes a name
-# as "vanilla:<name>" (for example key = "vanilla:arb_a", track = "vanilla:bgm_tours"); a number works as well.
-# Registry ids of mod content come in phase 4. Every name below was checked against main.dol and the disc
-# (runtime/tests/tables_tests.cpp does it again when the extracted disc is there).
-
-# Stage ids: the code table of main.dol at 0x802EF790, 9 bytes per id (getter 80073710), 42 codes. Ids 0-0x13 are the
-# selectable stages, 0x14-0x21 the special-game stages, 0x22-0x29 debug codes with no files or tables.
-[namespace.stage]
-page = "references/character-ids (Stages); entities/stage-select"
-
-[namespace.stage.names]
-fsm_a = 0x00
-fsm_b = 0x01
-brt_a = 0x02
-brt_b = 0x03
-arp_a = 0x04
-arp_b = 0x05
-lgt_a = 0x06
-lgt_b = 0x07
-drm_a = 0x08
-drm_b = 0x09
-arb_a = 0x0A
-arb_b = 0x0B
-mrj_a = 0x0C
-mrj_b = 0x0D
-sky_a = 0x0E
-sky_b = 0x0F
-mxm_a = 0x10
-mxm_b = 0x11
-sfx_a = 0x12
-sfx_b = 0x13
-sp_sou = 0x14
-sp_dnt = 0x15
-sp_grk = 0x16
-sp_det_a = 0x17
-sp_det_b = 0x18
-sp_shp_a = 0x19
-sp_shp_b = 0x1A
-sp_twn_a = 0x1B
-sp_twn_b = 0x1C
-sp_mry_a = 0x1D
-sp_mry_b = 0x1E
-sp_mrf_a = 0x1F
-sp_mrf_b = 0x20
-sp_rac = 0x21
-db0 = 0x22
-db1 = 0x23
-db2 = 0x24
-db3 = 0x25
-db4 = 0x26
-db5 = 0x27
-db6 = 0x28
-db7 = 0x29
-
-# Character ids: the code table of main.dol at 0x802EF490, 4 bytes per id (getter 80073784), 24 characters.
-[namespace.character]
-page = "references/character-ids (Characters)"
-
-[namespace.character.names]
-luf = 0
-zor = 1
-nam = 2
-uso = 3
-snj = 4
-cho = 5
-smk = 6
-syn = 7
-bon = 8
-crc = 9
-nic = 10
-bgy = 11
-kro = 12
-krk = 13
-mhk = 14
-arn = 15
-enl = 16
-ace = 17
-orm = 18
-wpo = 19
-bib = 20
-tsg = 21
-kui = 22
-zef = 23
+# The bgm id namespace of the table schemas (mod system phase 2 step 5; format: runtime/include/mods/tables.h). A patch
+# writes a track as "vanilla:<name>" (track = "vanilla:bgm_tours"), as a number, or as "<mod>:<cue>", a music cue of
+# content/sounds (phase 4 step 7). The character and stage ids are no longer listed here: they are the vanilla entries
+# of the registries (runtime/src/mods/registries/*.toml, phase 4 step 7), which replaced this file's other namespaces.
+# Every name below was checked against main.dol and the disc (runtime/tests/tables_tests.cpp does it again when the
+# extracted disc is there).
 
 # Music: stream id 0x8000 + n plays entry n of oga_bgm.afs (references/afs). The names are the 85 tracks of the Music
 # menu (the halfword table 0x8031A9B8), each the name of its AFS entry without ".adx"; any other entry is its number.

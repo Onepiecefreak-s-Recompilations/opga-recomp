@@ -190,6 +190,27 @@ uint32_t TexManSlot(uint32_t group) {
     return kTexManSlots + 4u * group;
 }
 
+size_t RelocateSchemas(Catalog& catalog, const Layout* layout) {
+    size_t extended = 0;
+    if (layout == nullptr) return extended;
+    for (auto& [name, schema] : catalog.schemas) {
+        if (!schema.inGuestRam || schema.keyNamespace.empty()) continue;
+        for (uint32_t i = 0; i < layout->count; ++i) {
+            const TableCopy& table = layout->tables[i];
+            if (table.address != schema.address || table.stride != schema.rowSize || table.rows != schema.rows ||
+                table.fill != Fill::Id || schema.keyNamespace != table.key || table.capacity <= table.rows) {
+                continue;
+            }
+            schema.capacity = table.capacity;
+            schema.extendedFrom = std::max(FirstExtendedId(table.key, table.capacity), table.rows);
+            schema.copy = table.copy;
+            ++extended;
+            break;
+        }
+    }
+    return extended;
+}
+
 uint32_t FirstExtendedId(std::string_view key, uint32_t capacity) {
     if (key == "character") return std::min<uint32_t>(0x20u, capacity);
     if (key == "stage" || key == "support") return std::min<uint32_t>(0x40u, capacity);

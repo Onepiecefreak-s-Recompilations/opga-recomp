@@ -11,7 +11,7 @@ description = "The level and six stats a character starts with in a new save."
 location = { address = 0x802F0214 }
 row_size = 7
 rows = 24
-key = { namespace = "character" }
+key = { namespace = "character" }        # the character registry: "vanilla:<code>" or "<mod>:<name>" (phase 4 step 7)
 columns = [
   { name = "level", type = "u8", offset = 0, range = [1, 100] },
   { name = "hp", type = "u8", offset = 1, range = [0, 20] },
@@ -31,7 +31,7 @@ description = "The experience a character starts with in a new save."
 location = { address = 0x802F02BC }
 row_size = 4
 rows = 24
-key = { namespace = "character" }
+key = { namespace = "character" }        # the character registry: "vanilla:<code>" or "<mod>:<name>" (phase 4 step 7)
 columns = [
   { name = "exp", type = "u32", offset = 0 },
 ]

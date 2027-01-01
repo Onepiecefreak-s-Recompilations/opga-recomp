@@ -239,6 +239,13 @@ FillResult FillCopies(const Layout& layout, GuestMemory& memory, const std::vect
 // 0x80003100-0x817FFFFF (^inferred: a code, data or string pointer; no vanilla id, count, flag word or float lies there).
 std::vector<uint32_t> PointerColumns(const TableCopy& table, const std::vector<uint8_t>& bytes);
 
+// Phase 4 step 7: every schema of `catalog` that is a whole relocated id table (its address, row size and rows are the
+// table's, it is keyed by the table's registry, and the table's fill is `id`) gets the copy's rows: from the key's
+// first extended id (FirstExtendedId) up to the copy's capacity, so a patch can name an extended entry's row. Without a
+// layout nothing changes. Returns the schemas extended. (mods::Boot's table patches and probe use the embedded catalog
+// relocated by the linked layout.)
+size_t RelocateSchemas(Catalog& catalog, const Layout* layout);
+
 // A view of guest memory in which the vanilla rows of every relocated table are their copy's rows: the phase 2
 // schemas (mods/tables.h) read and write the copies through it, so a patch reaches the game and the vanilla table
 // stays unpatched. An access that starts inside a relocated table and ends outside it is refused.

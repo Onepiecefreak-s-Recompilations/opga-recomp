@@ -316,10 +316,11 @@ add_test(NAME opga_tables_relocation_tests COMMAND opga_tables_relocation_tests)
 set_tests_properties(opga_tables_relocation_tests PROPERTIES TIMEOUT 60)
 
 # The registries (runtime/src/mods/registry.cpp, docs/mod-system-phase4.md step 3): the embedded vanilla entries against
-# main.dol (OPGA_TEST_DISC_DOL; skipped without it) and the phase 2 namespaces, content files, adds and edits with their
+# main.dol (OPGA_TEST_DISC_DOL; skipped without it) as the schemas' registry namespaces, content files, adds and edits with their
 # refusals, flags (from a base, edits, the mask-flag refusal), extended-id allocation through the id map (load order,
 # the 0x40-0x5F gap, the 65th character, reserved ids, a re-added mod), the map's round trip and a refused map, the
-# rows FillCopies gives extended entries, Limit and MaskBits.
+# rows FillCopies gives extended entries, Limit and MaskBits; table patches on registry ids (phase 4 step 7: keys and
+# values by string id, the relocated schemas' extended rows, numbers and unknown names).
 add_executable(opga_registry_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/registry_tests.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/registry.cpp"

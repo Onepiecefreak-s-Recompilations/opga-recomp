@@ -81,6 +81,10 @@ void RecordSaveRow(SaveRow row);
 // code runs (the static constructors run from the game's own __init_cpp): it merges again with guest RAM, writes the
 // cells, logs "[mods] table <schema> row <r> <column> = <value> (<mod>)" for each, read back from guest RAM, and
 // rewrites the report with the game's values. With no patches it writes nothing.
+// Phase 4 step 7: Boot plans the patches after the registries (keys and id values name their entries, registry::PatchIds,
+// through the embedded schemas relocated by tables::RelocateSchemas, whose relocated id tables have their copy's rows). A cell whose value is a
+// file music cue waits: RecordArchiveEntries (the DVD layer composed oga_bgm.afs, the cue has its stream id) writes it,
+// logs "[mods] table ... (<mod>) (music cue)" and probes "after the music cues".
 void ApplyTablePatches();
 // Phase 4 step 2 (mods/tables_layout.h, docs/mod-system-phase4.md G6): SystemBridge::Initialize calls FillTableCopies
 // right after InitializeDataSections and before ApplyTablePatches. It fills the copies of the relocated tables from the
@@ -96,7 +100,8 @@ void FillTableCopies();
 // the extended entries their rows (tables::FillCopies).
 // Tests only: OPGA_TEST_TABLE_PROBE=<item>[,...] logs "[mods] table probe (<moment>) <item> row <r> <column> = <value>"
 // for every column of those rows. An item is <schema>[:<row>] or table:<schema>[:<row>] (the rows the game reads: a
-// relocated table's copy), vanilla:<schema>[:<row>] (the table as the DOL loaded it), or "copies" (one line per copy
+// relocated table's copy; phase 4 step 7: an extended row of a relocated schema, such as character.start_stats:0x20),
+// vanilla:<schema>[:<row>] (the table as the DOL loaded it), or "copies" (one line per copy
 // whose vanilla rows differ from the table, then "copies: <n> of <n> equal to the vanilla rows"), or (phase 4 step 3)
 // rows:<table>:<first>[-<last>] (a relocated table's copy rows as hex: "[mods] table probe (<moment>) rows <table> row
 // 0x<r> copy <hex> dol <hex>", dol = the bytes at the vanilla row's address, past the table for rows from its end). ApplyTablePatches

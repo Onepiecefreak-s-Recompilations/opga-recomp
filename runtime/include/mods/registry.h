@@ -281,6 +281,24 @@ WordsResult WriteWords(const tables::Words& words, const Set& set, const tables:
 // The entries FillCopies gives rows (every added entry of character, stage and support).
 std::vector<tables::ExtendedEntry> ExtendedEntries(const Set& set);
 
+// ---- phase 4 step 7: table patches on registry ids (mods/tables.h "Ids") ----
+
+// The registry ids a table patch names, from `set`: "vanilla:<code>" and "<mod>:<name>" of an entry give its id (an
+// added entry's extended id, hidden or not); a name that is no entry is refused, saying whether its mod is off (and its id
+// reserved in the id map) or has no such entry. A number that is a vanilla entry's id is taken with a warning that names
+// the entry; any other number is refused (an extended id differs between installations). Namespaces that are no registry
+// are not its (an answer that is not Known()). `modsOn`: the ids of the mods that are on.
+class PatchIds : public tables::IdResolver {
+public:
+    PatchIds(const Set& set, std::vector<std::string> modsOn) : set_(set), modsOn_(std::move(modsOn)) {}
+    tables::IdAnswer Name(std::string_view ns, const std::string& text, const std::string& mod) const override;
+    tables::IdAnswer Number(std::string_view ns, int64_t number) const override;
+
+private:
+    const Set& set_;
+    std::vector<std::string> modsOn_;
+};
+
 // The set of this start (mods::Boot), read by FillTableCopies and the Mods page.
 const Set& Live();
 void SetLive(Set set);
