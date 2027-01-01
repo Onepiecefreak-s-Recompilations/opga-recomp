@@ -463,6 +463,8 @@ As built: (to be filled when committed)
 
 Goal: the character select lists every costume of a fighter, five rows at a time, and the pick reaches the battle.
 
+Note from step 6 (b3eac9e): step 6 already wraps `UpdateRandomPick` `801B7850` (the Y random pick) to advance the rand seed past draws that would land on a hidden open fighter, and leaves the Tournament CPU roll `StateRandomFillCpu` `801BE6BC` unwrapped. Step 5 must fold its own changes into that existing wrap (one wrap per site; keep the seed skip) and wrap `801BE6BC` so it also skips hidden fighters.
+
 - `select.costume_list` on `OpenCostumeList` `801B3F68` (five items at work +0x32730 + 0xDC x player, five label
   sprites; window moved by the runtime, labels from `costume.label`: `eng_str.tpl` 0-4 or the costume's picture or a
   text-service label); the random pick `801B7850` and the Tournament roll `801BE6BC` over `costume.list` /
