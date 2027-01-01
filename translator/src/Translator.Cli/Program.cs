@@ -110,6 +110,7 @@ return command switch
     "translate-recursive" => RunTranslateRecursive(firstCommandArgument),
     "emit-build-shards" => RunEmitBuildShards(),
     "check-sites" => RunCheckSites(),
+    "check-tables" => RunCheckTables(),
     _ => ShowHelp(command)
 };
 
@@ -232,6 +233,67 @@ int RunCheckSites()
     }
 }
 
+// check-tables (mod system phase 4, step 1; tools/check-tables.mjs runs it): the rows of tables.toml against the code
+// (the translator's own fold, MAP.txt, the SDA bases) and the runtime sources' literals. Reads the DOL only: unlike the
+// translation it writes nothing (no RuntimeConfig.h).
+int RunCheckTables()
+{
+    var loaded = RequireProject();
+    var tablesPath = optionValues.GetValueOrDefault("--tables") ?? loaded.Runtime.Tables;
+    if (string.IsNullOrWhiteSpace(tablesPath))
+    {
+        Console.Error.WriteLine("[translator] check-tables needs --tables or runtime.tables in the project.");
+        return 2;
+    }
+    var mapPath = optionValues.GetValueOrDefault("--map") ?? loaded.Translation.FunctionMapPath;
+    if (string.IsNullOrWhiteSpace(mapPath))
+    {
+        Console.Error.WriteLine("[translator] check-tables needs --map or translation.function_map in the project.");
+        return 2;
+    }
+    try
+    {
+        var (sda1Base, sda2Base) = loaded.RequireSdaBases();
+        var dol = dolFile.Value;
+        var checkImage = new ProgramImageBuilder().Build(dol, loaded.Memory.Base, loaded.Memory.Size);
+        var map = string.Equals(Path.GetFullPath(mapPath), loaded.Translation.FunctionMapPath is { } configured ? Path.GetFullPath(configured) : null,
+            StringComparison.OrdinalIgnoreCase) && functionMap is not null
+            ? functionMap
+            : FunctionMap.Load(mapPath);
+        var code = Translator.Core.Tables.GuestCode.FromMap(
+            checkImage, dol.ExecutableSections.Select(static section => section.Range).ToArray(), map, sda1Base, sda2Base);
+        var result = Translator.Core.Tables.TablesChecker.Check(new Translator.Core.Tables.TablesCheckOptions(
+            Path.GetFullPath(tablesPath),
+            code,
+            optionValues.GetValueOrDefault("--runtime-src") ?? Path.Combine(root, "runtime", "src")));
+        if (enabledFlags.Contains("--json"))
+        {
+            Console.WriteLine(Translator.Core.Tables.TablesChecker.Json(result));
+        }
+        else
+        {
+            foreach (var row in result.Rows.Where(row => enabledFlags.Contains("--list") || !row.Ok))
+                Console.WriteLine(Translator.Core.Tables.TablesChecker.ListLine(row));
+            foreach (var fold in result.Unlisted)
+                Console.WriteLine(Translator.Core.Tables.TablesChecker.UnlistedLine(fold));
+            foreach (var problem in result.Problems)
+                Console.WriteLine($"BAD {problem}");
+            if (enabledFlags.Contains("--table-audit"))
+            {
+                foreach (var line in Translator.Core.Tables.TablesChecker.AuditLines(result))
+                    Console.WriteLine(line);
+            }
+            Console.WriteLine(Translator.Core.Tables.TablesChecker.SummaryJson(result));
+        }
+        return result.Bad == 0 ? 0 : 1;
+    }
+    catch (Exception ex) when (ex is IOException or InvalidDataException)
+    {
+        Console.Error.WriteLine($"[translator] check-tables failed: {ex.Message}");
+        return 2;
+    }
+}
+
 int RunInfo()
 {
     var asm = Assembly.GetExecutingAssembly();
@@ -255,6 +317,22 @@ int RunTranslateRecursive(string? firstCommandArgument)
     }
 
     var startAddr = ParseAddress(firstCommandArgument);
+    // runtime.tables (docs/mod-system-phase4.md G1, G2): the relocation map is parsed on every translation, so a bad key
+    // or row fails the build; step 1 emits nothing from it (the generated tree is unchanged).
+    if (RequireProject().Runtime.Tables is { } tablesPath)
+    {
+        try
+        {
+            var tables = Translator.Core.Tables.TablesManifest.Load(tablesPath);
+            Console.WriteLine($"[translator] tables: {tables.Tables.Count} tables ({tables.RelocatedCount} relocated), " +
+                $"{tables.Bounds.Count} bounds, {tables.Quirks.Count} quirks, {tables.Unmapped.Count} unmapped ({Path.GetFileName(tablesPath)}; not emitted yet)");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"[translator] runtime.tables {tablesPath}: {ex.Message}");
+            return 1;
+        }
+    }
     var allowUnsupportedInstructions = RequireProject().Translation.AllowUnsupportedInstructions;
     var outDir = optionValues.GetValueOrDefault("--outdir") ?? RequireProject().Output.Functions;
     var outputMetadataPath = optionValues.GetValueOrDefault("--output-metadata");
@@ -1996,7 +2074,8 @@ static string[] KnownCommands() => new[]
     "generate-data-init",
     "translate-recursive",
     "emit-build-shards",
-    "check-sites"
+    "check-sites",
+    "check-tables"
 };
 
 /// <summary>
@@ -2033,6 +2112,15 @@ static (string? Positional, CommandOption[] Options)? CommandSpec(string command
         new("--mkw-map", "path"),
         new("--vault", "path"),
         new("--list"),
+        new("--json")
+    }),
+    "check-tables" => (null, new CommandOption[]
+    {
+        new("--tables", "path"),
+        new("--runtime-src", "path"),
+        new("--map", "path"),
+        new("--list"),
+        new("--table-audit"),
         new("--json")
     }),
     _ => null

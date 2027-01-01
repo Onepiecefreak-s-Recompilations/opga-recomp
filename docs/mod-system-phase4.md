@@ -1,8 +1,7 @@
 # Mod system phase 4: saves and ids
 
-Status: planned (committed 2027-01-01; work starts once phase 3 is complete, design 17.7, because its checks use phase 3's
-battle and pause routes). The open questions at the end are settled with their recommendations (the user asked that the
-phases run back to back); see "Decisions taken".
+Status: in progress (started 2027-01-01, after phase 3 completed: design 17.7). The open questions at the end are
+settled with their recommendations (the user asked that the phases run back to back); see "Decisions taken".
 
 Phase 4 of `docs/mod-system-design.md` 18.1 adds the following on branch `feature/mod-system`, one commit per verified
 step, on top of phase 3:
@@ -219,6 +218,84 @@ lookups, not a restart of the closed research loop.
 - RQ1: each refused or non-folding row (expected few: R5j's `audit_sites.py` already ran the same scan) is
   classified as site, anchor, `[[unmapped]]` or not an id site. Results go to references/character-ids,
   entities/stage-select and the other pages the row cites.
+
+As built (`translator/src/Translator.Core/Tables/TablesManifest.cs`, `GuestCode.cs`, `GuestWords.cs`, `GuestProofs.cs`,
+`TablesChecker.cs`; `FunctionTranslator.BuildLinearIrForAnalysis`; `check-tables` in `Translator.Cli`;
+`tools/check-tables.mjs`; tests `TablesManifestTests`, `TablesCheckerTests`; `recomp.yml` `runtime.tables`; the
+`fresh-save` case of `tools/mods-check.mjs`):
+
+- **Format 1.** The header of `projects/opga/tables.toml` is the format reference; `[format] version = 1`. The parser
+  reuses the strict TOML subset reader of `sites.toml` and refuses an unknown key, a key the row kind or the quirk's
+  test does not take, a wrong type or value, a missing field, a duplicate table / record field name or bound address,
+  with the line. `translate-recursive` parses the file when `runtime.tables` is set (a bad row fails the translation)
+  and emits nothing from it: the generated tree is unchanged. `Serialize` writes a canonical text that parses back to
+  the same rows.
+- **Fields added while freezing.** `fill` (G3). `[[limit]] word`: Password::Decode `8007CB78` compares two registers,
+  the limit being a stack copy of the data word `0x802F051C`; the check reads the word from the DOL. A tree's `flag`
+  may be `a|b` (one flag per exit). The `fill` values given: `searched` for `character.own_supports`, `stage.hooks`,
+  `support.enemy_health`, `support.object_type` (G3's four) and `item.type_records` (records looked up by their type
+  field, copied by count); `order` for the two select grids, `character.treasure_order`, `stage.select_order`,
+  `special_game.order`, `character.unread_order`, `character.roster_order`; `zero` for `texman.slots`; every other
+  relocated table `id`.
+- **The fold.** `GuestFoldIndex` lifts every `MAP.txt` function (9,599) with the translator's own front end (no leaf
+  inlining), converts it to SSA and folds like `BuildKnownUIntConstants`, with two differences: r13 / r2 used before
+  any write are the SDA bases, and a call ends r0 and r3-r12 (the emitter's fold carries them across calls, because
+  the lifted `IrCall` defines no register; a fold that survives here also folds there, with the same value). Each
+  guest instruction's IR precedes its `IrTracePpc`, so a fold belongs to the next trace. A value is a `Value` (add /
+  sub / or into a GPR) or an `EffectiveAddress` (load / store); `lis` / `li` results are not listed (the `lis` is never
+  touched). The whole check takes about a second.
+- **The matching rule.** A fold inside a table is accepted when the table lists the instruction (site, anchor, end
+  site), when it is a load or store inside a `reader` function of a `relocate = false` table, or when it steps from a
+  register that already points into the table or up to 0x10 below it (a site's register, the base - 4 of an `lwzu`
+  loop). Everything else is `unlisted` and fails. A value equal to a table's end, in no table, at an instruction that
+  is not an end site, is an `end_constants` warning (54: the start of the next object or string, reviewed in R5).
+- **The proofs (G9).** `eq`: the compare holds `vanilla_id` and a path walk from it finds only `beq` / `bne` readers
+  of its CR field until the field is written again (a call ends a volatile field's paths). `tree`: a small Gekko
+  interpreter runs the span for ids 0-0xFF (and around the ids above 0xFF, the `object_type` trees); an exit that is
+  an unconditional `b` is its target; the ids outside `vanilla_id` must share one exit and the others must be exactly
+  `vanilla_id`; a single flag needs a single true exit. A call inside the span is refused, except a second call of the
+  getter that produced the id right before the span (the eight `support_actor` trees call `GetObjType` `800C9260`
+  before each compare). `split` / `range`: the same run from the compare to its first branch on its field. `arith`:
+  the straight line after the `subfic` must leave a register that is 1 exactly for `vanilla_id` (or for every other
+  id). `mask`: an `slw` of a known 1, and an `and.` / `andi.` / `andis.` / `rlwinm` of its result with `mask` in the
+  next 16 instructions (the `and` operand's value from the fold), `mask` = the bits of `vanilla_id`.
+- **Rows fixed (RQ1, Ghidra project `opga` read-only).** Nothing was reclassified as `[[unmapped]]`; every change is a
+  row shape:
+  - `[[limit]]` `0x203C` held three values: split into `0x203C` (`801258D0`), `0x203D` (`801258D8`) and `0x203E` (the
+    four `li r4`).
+  - The `eq` rows `800992A4` / `800997FC` (`vanilla_id = [8, 9]`) are two compares, each after its own `GetStageId`
+    call: four `eq` rows, `800992B0` and `80099808` the compares with 9.
+  - Tree `8011DD18`: only 0x28 takes its own path (`8011DD30`); the compare with 0x21 branches to the default, so the
+    row is `as:0x28`, `vanilla_id = [0x28]`. Tree `800B6530`: 5 leaves like every other id, so `vanilla_id = [4]`.
+  - Tree spans that stopped before their last branch: `8004FDE4` (to `8004FE08`), `80006BF4` (to `80006C08`),
+    `8001EAFC` (to `8001EB10`). Tree `801E2930` has two true exits: flag `as:0x1D-0x1E|as:0x1F-0x20`.
+  - Sites and anchors that fold outside their table: the 13 base anchors (`0x80314670`) of `captain.area_order` and
+    `801799C8` of `captain.joins` are `character.unread_order`'s; the `address - 4` bases of the `lwzu` copies
+    (`80179EE0` in `captain.joins`, `80177BCC`, `80177C20`, `801764A0` / `801764AC`) are not sites of their in-place
+    tables (their steps are relative); `80161BB4` (`0x80311980`) is in no table.
+  - The rows R5ab could not fold fold in the translator's SSA: `801260A0` (the `item.hit_types` end site, through
+    `or r5,r4,r4`), `8015DF68` (`addi r3,r31,0`, a step from the anchor `8015DF5C`) and `8016CEDC`.
+  - A `[[table]] no_mod` key became a comment.
+- **Result.** `node tools/check-tables.mjs`: 80 tables (67 relocated, 13 in place), 65 bounds, 140 quirks, 118
+  unmapped, 17 limits, 5 record fields, 294 sites, 36 anchors, 1 end site; 425 rows ok, 0 bad, 0 unlisted; 69 warnings
+  (54 end constants, 14 quirk rows that share an instruction with another, the site `80178310` listed by both
+  `stage.unlock_events` and the in-place `campaign.stage_unlocks`).
+- **Runtime literals.** Eight hex literals in `runtime/src` lie inside a mapped table: `0x803E3248` (`texman.slots`)
+  in `hle/opga/menu_pictures.cpp`, `mods/bundled/adventure-autosave.cpp`, `mods/bundled/mouse-menus.cpp`,
+  `mods/points/menu.h`; `0x803FD1F8` (`card.set_count`) in `mods/bundled/mouse-menus.cpp`; `0x802EE1B0`
+  (`stage.music`) in `mods/points/stage.h`; `0x80344090` in `hle/gx/gx_internal.h` and `0x803434E0` in
+  `hle/storage/dvd.cpp` fall inside `item.hit_types` by value only (upstream constants, not game-table reads)
+  ^[inferred]. Step 2 moves each to `mods::tables::Address` or marks its line `tables: vanilla`.
+- **Not in step 1.** The region check against `mod_ram.h` (G4) needs the layout, which step 2 emits. The fold does not
+  see leaf-inlined copies (TQ1, step 2).
+- **The golden fresh save (G12).** `node tools/mods-check.mjs game` with `OPGA_MODS_CHECK_ONLY=fresh-save` (also in
+  `all`): two runs, each on a root of its own under `build/mods-check-tmp` with no card, no mods, quick-start's
+  `auto_load_save` on, headless, ending 3 s after "quick start: new save written". The record bytes (GCI `0x2090`,
+  0x23F0 bytes) with +0x21A8 (total play time) zeroed hash to
+  `ed95981b933286532646574838bad2c12269d4838b7890a445e2497d54fcc802` (`FRESH_SAVE_GOLDEN` in `tools/mods-check.mjs`,
+  used by steps 2-6 through `freshSaveHash`). Two pairs of runs wrote the same record, play time 0 in all four; between
+  two runs only the GCI header's modification time (file `0x28`-`0x2B`; seen `0x2A`-`0x2B` and `0x2B`) and the seconds
+  of comment 2's date (`0x71`-`0x72`) differed, both outside the record. The mask stays for a slower save.
 
 ### Step 2: table relocation
 

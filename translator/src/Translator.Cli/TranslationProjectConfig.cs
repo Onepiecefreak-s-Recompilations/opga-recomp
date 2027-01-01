@@ -82,7 +82,8 @@ internal sealed class TranslationProjectConfig
             dto.Translation?.AllowUnsupportedInstructions ?? false);
 
         var runtime = new ProjectRuntime(
-            dto.Runtime?.Sites is { } sites ? ResolvePath(workspaceRoot, sites) : null);
+            dto.Runtime?.Sites is { } sites ? ResolvePath(workspaceRoot, sites) : null,
+            dto.Runtime?.Tables is { } tables ? ResolvePath(workspaceRoot, tables) : null);
         var outputRoot = ResolvePath(workspaceRoot, dto.Output?.Root ?? "generated");
         var output = new ProjectOutput(
             outputRoot,
@@ -354,13 +355,15 @@ internal sealed class TranslationProjectConfig
     private sealed class RuntimeDto
     {
         public string? Sites { get; init; }
+        public string? Tables { get; init; }
 
         public static RuntimeDto From(YamlSection section)
         {
-            section.RejectUnknown("sites");
+            section.RejectUnknown("sites", "tables");
             return new RuntimeDto
             {
                 Sites = section.Scalar("sites"),
+                Tables = section.Scalar("tables"),
             };
         }
     }
@@ -473,8 +476,10 @@ internal sealed record ProjectTranslation(
     string? FunctionMapPath,
     bool AllowUnsupportedInstructions);
 // runtime.sites: projects/<project>/sites.toml, every address where host code meets a guest function (mod system
-// phase 0); null for a project without host code (a generic DOL).
-internal sealed record ProjectRuntime(string? Sites = null);
+// phase 0); null for a project without host code (a generic DOL). runtime.tables: projects/<project>/tables.toml, the
+// relocation map of the mod system (docs/mod-system-phase4.md G1); parsed and checked by every translate, emitted from
+// phase 4 step 2; null for a project without one.
+internal sealed record ProjectRuntime(string? Sites = null, string? Tables = null);
 internal sealed record ProjectOutput(
     string Root,
     string Functions,

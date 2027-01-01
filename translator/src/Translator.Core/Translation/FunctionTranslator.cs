@@ -206,6 +206,18 @@ public sealed class FunctionTranslator
             entryPoint, functionName, instructions, basicBlocks, irFunction, ssa, options, metrics, total);
     }
 
+    /// <summary>
+    /// The linear IR of one function exactly as <see cref="Translate"/> builds it before leaf inlining and SSA (decode,
+    /// blocks, lifting; every guest instruction's IR follows its <see cref="IrTracePpc"/>). For analyses that read the
+    /// translator's own view of the code without emitting it (check-tables, docs/mod-system-phase4.md step 1).
+    /// </summary>
+    public IrFunction BuildLinearIrForAnalysis(uint entryPoint, TranslationOptions? options = null)
+    {
+        options ??= TranslationOptions.Default;
+        using var disassembler = new PpcDisassembler();
+        return BuildLinearIr(disassembler, entryPoint, options, metrics: null, out _, out _)!;
+    }
+
     /// <summary>Front-end stages (decode, blocks, lifting, linear IR), reused so a leaf-inlining
     /// candidate goes through the exact same pipeline as the caller.</summary>
     /// <param name="boundaryProbes">Records every "not a boundary" answer so the result can later be

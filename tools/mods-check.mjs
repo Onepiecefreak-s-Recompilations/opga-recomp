@@ -218,10 +218,22 @@
 //     taken, the word set (was 0) and a second thunk taken after the boot; the report (rewritten by mods::RecordModRam)
 //     must list both thunks and 2 for the owner. The modram case checks that without the switch no thunk is taken.
 //
+// `fresh-save` (phase 4 step 1, docs/mod-system-phase4.md G12; in `all` and `game`): the golden fresh save. Two runs,
+// each on a fresh root of its own (no card file), no mods, the bundled quick-start with auto_load_save, skip_logos and
+// skip_opening_movie on, headless: the boot load finds no save and quick-start lets the game write a new one (the
+// record's defaults, vault entities/memory-card-dialogs). Each run ends 3 s after "quick start: new save written". The
+// GCI (USA/Card A/AF-GOQE-ONE PIECE_GRAND ADVENTURE.gci, 0x6040 bytes) must exist; the record bytes (file offset 0x2090,
+// 0x23F0 bytes, CreateSaveBuffer's copy, vault entities/save-record "On the memory card") with the masked fields of
+// FRESH_SAVE_MASKS set to zero are hashed (SHA-256). Both runs must give the same hash, no record byte outside the masks
+// may differ between them, and the hash must equal FRESH_SAVE_GOLDEN, recorded with the pre-relocation build (phase 4
+// step 1). The bytes of the whole file that differ between the two runs are printed as ranges. Steps 2-6 of phase 4
+// compare their no-mod saves with the same function (freshSaveHash).
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
 // failed.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -2320,6 +2332,88 @@ gameTest('sound-battle: stage.music returns sound-script\'s theme cue and oga_bg
     `${themeReads.length > distinct.size ? 'read again: it loops' : 'never read again'}`);
   if (!themeReads.length) p.push('the theme entry was never read');
   return [p, res];
+});
+
+// ---- phase 4 step 1: the golden fresh save (G12) ----
+
+// The hash of the fresh save's record bytes with the masked fields zeroed, recorded with the pre-relocation build of
+// phase 4 step 1 (2027-01-01: two pairs of runs gave the same record bytes, play time 0 in all four; between two runs
+// only the GCI header's modification time (file 0x28-0x2B, seen 0x2A-0x2B and 0x2B) and the seconds of comment 2's
+// date (0x71-0x72) differed, both outside the record).
+// Only the hash is kept, never game bytes. A later no-mod run must give the same.
+const FRESH_SAVE_GOLDEN = 'ed95981b933286532646574838bad2c12269d4838b7890a445e2497d54fcc802';
+const FRESH_SAVE_GCI = path.join('USA', 'Card A', 'AF-GOQE-ONE PIECE_GRAND ADVENTURE.gci');
+const FRESH_RECORD_OFFSET = 0x2090;
+const FRESH_RECORD_SIZE = 0x23F0;
+// Record fields that vary between runs: [record offset, bytes, name]. Total play time in seconds (+0x21A8), brought up
+// to date by CreateSaveBuffer 80076554 when the save is made (vault entities/save-record).
+const FRESH_SAVE_MASKS = [[0x21A8, 4, 'total play time']];
+
+// The record bytes of a save file with the masks zeroed, and their SHA-256.
+function freshSaveHash(gci) {
+  const record = Buffer.from(gci.subarray(FRESH_RECORD_OFFSET, FRESH_RECORD_OFFSET + FRESH_RECORD_SIZE));
+  for (const [offset, size] of FRESH_SAVE_MASKS) record.fill(0, offset, offset + size);
+  return { record, sha256: crypto.createHash('sha256').update(record).digest('hex') };
+}
+
+// Byte ranges where two buffers differ: "0x40-0x52" style, with the record offset when inside the record.
+function differingRanges(a, b, inFile = true) {
+  const ranges = [];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if (a[i] === b[i]) continue;
+    const last = ranges.at(-1);
+    if (last && last[1] >= i - 1) last[1] = i; else ranges.push([i, i]);
+  }
+  return ranges.map(([from, to]) => {
+    const inRecord = inFile && from >= FRESH_RECORD_OFFSET && from < FRESH_RECORD_OFFSET + FRESH_RECORD_SIZE;
+    return `0x${from.toString(16).toUpperCase()}-0x${to.toString(16).toUpperCase()}${inRecord ? ` (record +0x${(from - FRESH_RECORD_OFFSET).toString(16).toUpperCase()})` : ''}`;
+  });
+}
+
+const NEW_SAVE_WRITTEN = /quick start: new save written/;
+
+// One fresh-card run: a root without a card, quick start creating the save; returns the run and the GCI bytes (or null).
+async function freshSaveRun(name) {
+  const { userData } = makeGameRoot(name, null, [], { skipLogos: true, skipMovie: true });
+  fs.writeFileSync(path.join(userData, 'Config.toml'),
+    `# Written by tools/mods-check.mjs (${name}: the fresh save)\n[paths]\ndvd_root = "${DISC.replaceAll('\\', '/')}"\nmods_root = "../mods"\n\n` +
+    '[mods]\ndisabled = []\nenabled = []\n\n[mods.quick-start]\nauto_load_save = true\nskip_logos = true\nskip_opening_movie = true\n\n' +
+    '[video]\nwindow_width = 1280\nwindow_height = 960\n');
+  const card = path.join(userData, FRESH_SAVE_GCI);
+  if (fs.existsSync(card)) throw new Error(`${card} exists before the run`);
+  const res = await runGameTwice(userData, { headless: true, until: NEW_SAVE_WRITTEN, afterMs: 3000, pad: '', killMs: 60000 });
+  return { res, gci: fs.existsSync(card) ? fs.readFileSync(card) : null };
+}
+
+gameTest('fresh-save: quick start\'s new save on a fresh card has the golden record hash (two runs agree)', async () => {
+  const p = [];
+  const runs = [await freshSaveRun('fresh-save-1'), await freshSaveRun('fresh-save-2')];
+  const hashes = [];
+  runs.forEach(({ res, gci }, i) => {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`run ${i + 1}: no "quick start: new save written"`);
+    if (!gci) { p.push(`run ${i + 1}: no ${FRESH_SAVE_GCI}`); return; }
+    if (gci.length !== 0x6040) p.push(`run ${i + 1}: the GCI is 0x${gci.length.toString(16)} bytes, not 0x6040`);
+    if (gci.subarray(0, 6).toString('latin1') !== 'GOQEAF') p.push(`run ${i + 1}: the GCI is not GOQEAF`);
+    if (gci.subarray(0x2080, 0x2084).toString('latin1') !== 'GANB') p.push(`run ${i + 1}: no "GANB" at 0x2080`);
+    if (gci.readUInt32BE(FRESH_RECORD_OFFSET) !== 0x2218) p.push(`run ${i + 1}: the record's first word is not 0x2218`);
+    const playTime = gci.readUInt32BE(FRESH_RECORD_OFFSET + 0x21A8);
+    const { sha256 } = freshSaveHash(gci);
+    hashes.push(sha256);
+    console.log(`      run ${i + 1}: record sha256 ${sha256}, play time ${playTime} s (masked), ${res.seconds.toFixed(1)} s`);
+  });
+  if (runs.every((r) => r.gci)) {
+    const [a, b] = runs.map((r) => r.gci);
+    const whole = differingRanges(a, b);
+    console.log(`      bytes that differ between the two runs: ${whole.join(', ') || 'none'}`);
+    const recordA = freshSaveHash(a).record, recordB = freshSaveHash(b).record;
+    const unmasked = differingRanges(recordA, recordB, false);
+    if (unmasked.length) p.push(`record bytes outside the masks differ between the runs (record offsets ${unmasked.join(', ')})`);
+    if (hashes[0] !== hashes[1]) p.push('the two runs give different record hashes');
+    if (FRESH_SAVE_GOLDEN === 'PENDING') p.push(`no golden hash recorded yet (measured ${hashes[0]})`);
+    else if (hashes[0] !== FRESH_SAVE_GOLDEN) p.push(`record hash ${hashes[0]} is not the golden ${FRESH_SAVE_GOLDEN}`);
+  }
+  return [p, { ...runs[1].res, seconds: runs[0].res.seconds + runs[1].res.seconds }];
 });
 
 let failed = 0;

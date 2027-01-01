@@ -1,26 +1,104 @@
-# projects/opga/tables.toml - R5 id-site audit DRAFT (design 8.3, docs/mod-system-design.md)
+# projects/opga/tables.toml - the relocation map of the mod system (docs/mod-system-design.md 8.3,
+# docs/mod-system-phase4.md G1-G3). Format version 1, frozen in phase 4 step 1.
 #
-# Status: draft of task R5a (characters) and R5g (table 0x802E97F4), 2026-12-30. Not read by the translator yet.
-# Source: Ghidra project opga, main.dol, read-only; sites found by instruction search for the low halves of every
-# table base after its lis (lis 0x802F / 0x8030 / 0x8032 / 0x8034 / 0x8035), byte search for 32-bit data words that
-# point into the tables, and decompiles of the accessors. Ghidra cross-references were not used (incomplete for tables).
-# Facts and their pages: wiki/references/character-ids.md ("How the code reaches the character tables"),
-# wiki/entities/treasure-menu.md, wiki/references/command-charts.md.
+# Read by the translator (recomp.yml runtime.tables; translator/src/Translator.Core/Tables/TablesManifest.cs): every
+# translate parses it and fails on an unknown key, a key that is not valid for its row kind (or for the quirk's test),
+# a wrong type or value, a missing field or a duplicate name. Phase 4 step 1 emits nothing from it; step 2 relocates the
+# tables. `node tools/check-tables.mjs` checks every row against main.dol (TablesChecker.cs): see that file's header.
+# Source of the rows: tasks R5a-R5ad (docs/mod-research-loop.md), Ghidra project opga, main.dol read-only; facts and
+# their pages: wiki/references/character-ids.md, wiki/entities/stage-select.md, wiki/entities/save-record.md and the
+# pages each section names. Addresses are guest addresses; every code address is a 4-aligned instruction inside a
+# MAP.txt function. Integers may be written in hex.
 #
-# Limits of this draft (open in R5i / R5j, docs/mod-research-loop.md):
-# - interior addresses (table + k for k > 0) were searched only for the tables at 0x802EF140-0x802F031C and
-#   0x802E97F4; for the 0x8030 / 0x8032 / 0x8034 / 0x8035 tables only the base low half was searched; (R5j has since
-#   scanned every folded constant and effective address of the program, programs/ModResearch/r5j/audit_sites.py)
-# - bounds marked "context" were classified from the instructions around the compare, not from a decompile; (R5r has since decompiled and classified every [[bound]] row: fields over and body)
-# - `li rX, 0x18` / `mtctr` loop counts and unrolled loops were not searched; (R5j: searched, rows at the end)
-# - `1 << id` mask sites were found only where they were met (BuildBattleParam, InitDefaults, CollectEntrantMasks).
+# [format]          version = 1 (required).
 #
-# Extra fields this draft uses beyond the 8.3 example (proposed in design 8.3):
-# - [[table]] anchors: instructions whose folded value equals an address inside the table but that only serve as the
-#   base of a further addi into another object; the translator must leave them unchanged and must not fail on them.
-# - [[quirk]] test: "eq" (one compare feeding beq / bne), "tree" (a compiled range tree over several compares; `at`
-#   is the first compare, `span` the instructions the tree covers), "mask" (`slw` of 1 by the id, then and / andis.
-#   with an immediate set mask; `at` is the slw, `mask` the immediate).
+# [[table]]         A per-id table at a constant address (design 8.3 "The relocation map").
+#   name            unique table name, "<key>.<what>"
+#   key             the registry (or id space) whose ids index the rows
+#   address         first byte of row 0; the table is the half-open range [address, address + rows * stride)
+#   stride, rows    bytes per row, vanilla rows (both > 0)
+#   capacity        rows of the copy in mod RAM (>= rows); with relocate = false it equals rows
+#   writable        true when the game writes the table (a missed site is then fatal in the guard build, G17)
+#   relocate        optional, default true; false = the table stays in place and has no copy (the campaign tables):
+#                   its `readers` are replaced by hooks, and the matching rule accepts the loads inside them
+#   fill            optional, relocated tables only (G3): how the runtime fills the copy
+#                     "id" (default)  rows by id; gap rows below the first extended id hold the vanilla bytes past the
+#                                     table, gap rows between id blocks a copy of row 0 (design 8.3 R5m)
+#                     "searched"      the game searches the rows by content: vanilla rows, then the extended rows,
+#                                     then the terminator row (if any) moved behind them
+#                     "order"         a dense order or grid table: extended entries are appended by their system's
+#                                     hook, so the copy holds the vanilla rows only
+#                     "zero"          a table the game clears and fills itself (writable = true): the copy starts zeroed
+#   sites           the instruction that completes every address the code forms in the table: the addi / subi / ori /
+#                   addic / addic. of a lis pair, a D-form load or store off a lis, an SDA access off r13 / r2; each
+#                   must fold to a value or effective address inside the table (required; [] for none)
+#   end_sites       instructions that form address + rows * stride (a loop end), reviewed by hand (required)
+#   data_refs       32-bit words in the DOL's data that hold an address inside the table (required)
+#   anchors         optional: instructions whose folded value lies in the table but only serve as the base of another
+#                   object (an addi from them that lands in a mapped table is that table's site); never rewritten
+#   readers         optional, relocate = false only: addresses inside the functions that read the table in place
+#
+# [[bound]]         A compare or count against the vanilla size of a key (8.3 "widens each bound").
+#   at              the instruction: cmpwi / cmplwi rX, vanilla; li rX, vanilla (a count); addi rX, rY, vanilla
+#                   (a count, 80126040); or mtctr of a li vanilla in the straight line before it
+#   key, vanilla    the key and the immediate the instruction holds today
+#   delta           immediate = registry size + delta (a "cmpwi 0x17 / ble" loop has delta = -1)
+#   over            "ids" (widen to highest id + 1), "entries" (widen to the entry count), "split" (values from the
+#                   vanilla count up mean something else: never widened as one range) (R5r)
+#   body            "order", "read" (gap-safe), "write" (needs its side block, G7), "fixed" (not a count of the key)
+#   step_bytes      optional, with row_bytes: the count is of copy steps of step_bytes, the rows are row_bytes wide
+#
+# [[limit]]         A compare or loop end against a fixed limit that is never widened (R5d, R10e).
+#   at              array of instructions (the same forms as a bound)
+#   key, vanilla    the limit's key and value
+#   word            optional: the instruction compares two registers and the limit is a copy of this data word,
+#                   which must hold vanilla (Password::Decode 8007CB78 reads 0x802F051C)
+#
+# [[quirk]]         A hard-coded test of one id (or a few) that becomes a flag (8.3 "turns each quirk into data").
+#                   The translator proves each row on the code before it rewrites it (G9).
+#   at, key, flag   the instruction, the key, the flag name; "a|b" names one flag per exit of a multi-case tree,
+#                   "as:<id>" = "plays as vanilla <id>" (stage code, section "stages" below)
+#   test            "eq"       one cmpwi / cmplwi of vanilla_id whose CR field feeds only beq / bne
+#                   "tree"     a compiled compare tree over `span`; the ids that leave by another exit than the
+#                              default one must be exactly vanilla_id (a list); one exit per flag of `flag`
+#                   "mask"     an slw of 1 by the id at `at`, ANDed with `mask` (and. / andi. / andis. / rlwinm.) in
+#                              the 16 instructions after it; mask = the bits of vanilla_id (ids below 0x20)
+#                   "split"    a compare with vanilla_id whose `branch` outcome ("lt", "le", "gt", "ge") holds for
+#                              ranges[0] in vanilla code; the rewrite makes it hold for every range of `ranges`
+#                              ([start, end], end -1 = the registry limit)
+#                   "range"    a one-sided compare `cmpwi v, lo` whose >= exit means inside; rewritten to
+#                              lo <= v < hi (no vanilla_id)
+#                   "arith"    equality computed without a compare: `at` is subfic rD, id, vanilla_id, and the straight
+#                              line after it computes id == vanilla_id (cntlzw / srwi 5) or its negation (or / srwi 31)
+#                   "encoding" a compare with vanilla_id inside an encoding (event speaker bytes, 12.5): checked only,
+#                              never rewritten
+#   vanilla_id      eq, encoding, arith, split: one integer; tree, mask: an integer or a list
+#   span            tree only: [first, end), the instructions of the tree (at lies inside)
+#   mask, form      mask only: the AND mask; optional form of the test ("and.", "andi.", "andis.", "rlwinm.")
+#   ranges, branch  split only
+#   lo, hi          range only (lo < hi)
+#
+# [[unmapped]]      A per-id use the map cannot rewrite; a hook handles it (8.3 "Address forms").
+#   at              the instruction the use is seen at
+#   key, reason     the key, and why no table row can serve it
+#   fallback        "hook" (a wrap or provider row of sites.toml, design 9.1) or "extended_record" (a record accessor,
+#                   8.3 "The save record is the exception")
+#   hook            the hook point's name
+#   entry           the MAP.txt function start the hook wraps
+#   proto           its prototype, or "raw"
+#   kind            "internal", "list", "provider", "filter", "data-only" or "record_route"
+#   no_mod          what the function does with no mod
+#
+# [[record_field]]  An id-valued field of the save record that the sanitiser rewrites (design 13, G15).
+#   name            unique field name
+#   key             the key of the ids it holds
+#   offset, stride  record offset of row 0 and bytes per row
+#   rows, count     rows, and fields per row
+#   width           bytes per field (1, 2 or 4)
+#   empty           the field's empty value, or "none"; the last row must end inside the 0x2218-byte record
+
+[format]
+version = 1
 
 # ---------------------------------------------------------------- characters: PrjRoot tables at 0x802EF140-0x802F031C
 
@@ -32,6 +110,7 @@ stride = 0x20
 rows = 25                            # 24 rows + terminator row at 0x802EF440 (word 0 = -1); the search stops at word 0 < 0
 capacity = 257
 writable = false
+fill = "searched"
 sites = [0x800737D4, 0x800737EC]
 end_sites = []
 data_refs = []
@@ -267,6 +346,7 @@ stride = 4
 rows = 24
 capacity = 256
 writable = false
+fill = "order"
 sites = [0x801BD528]                 # followed by subi 4 (801BD53C) for the lwzu loop: uses the register, no rewrite
 end_sites = []
 data_refs = []
@@ -280,6 +360,7 @@ stride = 4
 rows = 28
 capacity = 260
 writable = false
+fill = "order"
 sites = [0x801BD560]                 # subi 4 at 801BD568 as above
 end_sites = []
 data_refs = []
@@ -292,6 +373,7 @@ stride = 4
 rows = 24
 capacity = 256
 writable = false
+fill = "order"
 sites = [0x801DDDD0, 0x801DDE08, 0x801DDE64, 0x801DDEC0, 0x801DDEF8, 0x801DE5E0, 0x801DF134, 0x801DF224,
          0x801DF318, 0x801DF4B0, 0x801DF7E4, 0x801DFADC, 0x801ED5AC, 0x801EF18C, 0x801EF270]
 end_sites = []
@@ -916,7 +998,7 @@ no_mod = "base body when every entrant has a vanilla id"
 
 # ================================================================ stages (R5b, 2026-12-30)
 #
-# Status: draft of task R5b (docs/mod-research-loop.md). Not read by the translator yet.
+# Source: task R5b (docs/mod-research-loop.md).
 # Source: Ghidra project opga, main.dol, read-only. Sites found by instruction search for the low half of every table
 # base (the completing addi / subi after its lis), byte search for 32-bit data words equal to each base (none found),
 # and the callers of the two stage-id getters BattleParam::GetStageId 8005A67C (40 calls) and Stage::GetStageId
@@ -930,7 +1012,7 @@ no_mod = "base body when every entrant has a vanilla id"
 # and 0x14 the "no stage drawn" result of PrjRoot::PickRoundStage 80070B04; 0x2B / 0x2C / 0x2D are state ids that
 # PrjRecord::GetStageState 800758FC answers as open. Extended stage ids from 0x40 collide with none of them.
 #
-# Limits of this draft (open in R5k): interior addresses (table + k) were searched only where a getter forms them;
+# Limits of the R5b audit (closed by R5k): interior addresses (table + k) were searched only where a getter forms them;
 # the trees in the stage-object code are listed by their first compare; `span` is given only where the whole tree
 # was read, and the id sets of the other trees were not all followed;
 # `li 0x22` loop counts were searched (only the two hook-table loops count stages), `li 0x14` / `li 0x13` counts not.
@@ -990,6 +1072,7 @@ stride = 0x4C
 rows = 34
 capacity = 256
 writable = false
+fill = "searched"
 sites = [0x80064194, 0x800641B8, 0x80064550, 0x80064574]   # Stage::ChangeStage 80064154, Stage::Init 80064394 (search base, then base + 0x4C * index)
 end_sites = []
 data_refs = []                      # no word 0x8032A0xx-0x8032AAxx in the DOL
@@ -1102,6 +1185,7 @@ stride = 4
 rows = 20
 capacity = 256
 writable = false
+fill = "order"
 sites = [0x801C95DC]                # KSStageSelect::BuildStageList 801C95CC; copied to a stack array (see [[unmapped]] 801C95CC)
 end_sites = []
 data_refs = []
@@ -1222,10 +1306,10 @@ vanilla_id = 0x21
 test = "eq"
 
 [[quirk]]
-at = 0x8011DD18                     # same function: 0x28 (db6) beq, then 0x21
-key = "stage"
-flag = "as:0x21"
-vanilla_id = [0x21, 0x28]
+at = 0x8011DD18                     # same function: 0x28 (db6) beq 8011DD30 (an extra call 800C8884), bge and the cmpwi 0x21 beq / b all go to 8011DD3C:
+key = "stage"                       # only 0x28 takes a path of its own (check-tables, phase 4 step 1; Ghidra opga)
+flag = "as:0x28"
+vanilla_id = [0x28]
 test = "tree"
 span = [0x8011DD18, 0x8011DD2C]
 
@@ -1290,15 +1374,29 @@ test = "eq"
 [[quirk]]
 at = 0x800992A4                     # PickIntroVoice: Drum stages 8 / 9 pick another line (second compare 800992B0)
 key = "stage"
-flag = "as:0x8|as:0x9"
-vanilla_id = [8, 9]
+flag = "as:0x8"
+vanilla_id = 8
+test = "eq"
+
+[[quirk]]
+at = 0x800992B0                     # PickIntroVoice: cmpwi 9 / bne, after a second GetStageId call; both compares reach 800992B8
+key = "stage"
+flag = "as:0x9"
+vanilla_id = 9
 test = "eq"
 
 [[quirk]]
 at = 0x800997FC                     # PickWinVoice: the same (second compare 80099808)
 key = "stage"
-flag = "as:0x8|as:0x9"
-vanilla_id = [8, 9]
+flag = "as:0x8"
+vanilla_id = 8
+test = "eq"
+
+[[quirk]]
+at = 0x80099808                     # PickWinVoice: cmpwi 9 / bne, after a second GetStageId call; both compares reach 80099810
+key = "stage"
+flag = "as:0x9"
+vanilla_id = 9
 test = "eq"
 
 [[quirk]]
@@ -1307,12 +1405,12 @@ key = "stage"
 flag = "as:0x1B|as:0x1C|as:0x1F|as:0x20"
 vanilla_id = [0x1B, 0x1C, 0x1F, 0x20]
 test = "tree"
-span = [0x8004FDE4, 0x8004FE04]
+span = [0x8004FDE4, 0x8004FE08]      # to the bge of the cmpwi 0x21 (8004FE04); 0x1F-0x20 fall through to 8004FE08
 
 [[quirk]]
 at = 0x801E2930                     # CheckSweptHit (Boat Race objects): >= 0x1F, >= 0x1D
 key = "stage"
-flag = "as:0x1D-0x20"
+flag = "as:0x1D-0x1E|as:0x1F-0x20"   # two exits: 801E2950 (0x1D-0x1E), 801E2968 through the b at 801E294C (0x1F-0x20)
 vanilla_id = [0x1D, 0x1E, 0x1F, 0x20]
 test = "tree"
 span = [0x801E2930, 0x801E294C]      # R5k: 0x1D-0x1E one case, 0x1F-0x20 (second compare 0x21 at 801E2944) the other
@@ -1377,8 +1475,8 @@ span = [0x800B62DC, 0x800B62F0]
 [[quirk]]
 at = 0x800B6530                     # StageArp Update: 5 / 4 tree; only 4 runs the body, 5 takes the exit like any other id (R5k)
 key = "stage"
-flag = "as:0x4|as:0x5"
-vanilla_id = [4, 5]
+flag = "as:0x4"                     # check-tables: 5 leaves by 800B668C like every other id, so the tree tests 4 only
+vanilla_id = [4]
 test = "tree"
 span = [0x800B6530, 0x800B6544]
 
@@ -1588,7 +1686,7 @@ kind = "filter"
 no_mod = "base body"
 
 # ================================================================ R5c: supports, belongings, special games, cards, statuses
-# Draft of task R5c (2026-12-30), same method and limits as the character section: Ghidra project opga, read-only;
+# Task R5c (2026-12-30), same method and limits as the character section: Ghidra project opga, read-only;
 # instruction search for the low halves after lis, byte search ("?? ?? lo lo") for D-form / SDA displacements, byte
 # search for data words; no interior offsets beyond row 0, no li / mtctr census. Facts and their pages:
 # wiki/references/character-ids.md "Id-site audit of supports, belongings and special games (R5c)",
@@ -1620,6 +1718,7 @@ stride = 8
 rows = 55                            # 54 rows + terminator at 0x8033B4B8 (-1, health 0); rows are not in id order
 capacity = 257
 writable = false
+fill = "searched"
 sites = [0x8006164C, 0x80061698]     # Stage::UpdateEnemySpawner 80060ADC: loop base, then row = base + 8 * i
 end_sites = []                       # 0x8033B4C0 (= end) is the level-factor table (subi 0x4B40 at 80061648): not an end site
 data_refs = []
@@ -1822,6 +1921,7 @@ stride = 4
 rows = 8
 capacity = 8
 writable = false
+fill = "order"
 sites = [0x801725D4]                 # KSSpgameSel::BuildGameList 8017258C, then 8 unrolled lwz into a stack array (see [[unmapped]])
 end_sites = []
 data_refs = []
@@ -2033,6 +2133,7 @@ stride = 0xD0
 rows = 117
 capacity = 512
 writable = false
+fill = "searched"
 sites = [0x80126070]                 # StageObjType::LoadStageTable 80126014
 end_sites = []
 data_refs = []                       # not searched
@@ -2129,9 +2230,9 @@ relocate = false
 sites = []                           # only D-form loads off the shared base (base + 0x9C4 .. base + 0xB00)
 end_sites = []
 data_refs = []
-anchors = [0x80170D70, 0x801719DC, 0x801750F0, 0x80175778, 0x801765BC, 0x80176F2C, 0x80177638,
-           0x80178B10, 0x80179034, 0x80179520, 0x801799C8, 0x80188750, 0x80189C1C,   # addi rX, 0x4670 (base 0x80314670)
-           0x801786E8]               # R5ab: BelongingTable::Find 801786B8: subi r4,r7,4 = belonging.records - 4 (lwzu loop, li 0x3E8), in this table's last row
+anchors = [0x801786E8]               # R5ab: BelongingTable::Find 801786B8: subi r4,r7,4 = belonging.records - 4 (lwzu loop, li 0x3E8), in this table's last row
+                                     # (the 13 addi rX, 0x4670 that form the shared base 0x80314670 are anchors of character.unread_order,
+                                     # whose row 0 that is: check-tables, phase 4 step 1)
 readers = [0x80179028, 0x80179514, 0x80178B04, 0x801799BC, 0x80170D5C, 0x801719C4,     # GetAreaIndex, GetAreaAt, SetAreaOpen,
            0x801750E8, 0x80175770, 0x801765A4, 0x80176F1C, 0x80177628, 0x80188738, 0x80189C04]  # GetJoiningMember, CalcRecordRate,
            # KSAdvEnd::Init, DrawSelectedPointInfo, DrawPointGrid, UpdateCursorSprites, StateSelectPoint, BuildPointGrid,
@@ -2146,14 +2247,15 @@ rows = 4
 capacity = 4
 writable = false
 relocate = false
-sites = [0x80179EE0, 0x80179F04, 0x80179F28, 0x80179F4C,   # Luffy branch: addi rX, base, 0x1F0 / 0x268 / 0x2E0 / 0x358 (address - 4, lwzu loops)
+sites = [0x80179F04, 0x80179F28, 0x80179F4C,               # Luffy branch: addi rX, base, 0x268 / 0x2E0 / 0x358 (address - 4, lwzu loops); its first,
+                                                           # 80179EE0 addi r7,r16,0x1F0, forms 0x80314860 = address - 4, below the table (the lwzu
+                                                           # loop's steps from it are accepted as relative; GetJoiningMember is the reader)
          0x8017A074, 0x8017A098, 0x8017A0BC, 0x8017A0E0,   # R5ab: smk branch 8017A06C: addi r7,r16, 0x5B0 / 0x628 / 0x6A0 / 0x718 (row 2 - 4, r16 = base 0x80314670)
          0x8017A208, 0x8017A22C, 0x8017A250, 0x8017A274,   # crc branch 8017A200: 0x790 / 0x808 / 0x880 / 0x8F8 (row 3 - 4)
          0x8017A39C, 0x8017A3C0, 0x8017A3E4, 0x8017A408]   # bgy branch 8017A394: 0x3D0 / 0x448 / 0x4C0 / 0x538 (row 1 - 4)
 end_sites = []
 data_refs = []
-anchors = [0x801799C8,               # GetJoiningMember: r16 = base 0x80314670
-           0x801764A0]               # R5ab: DrawPointGrid 80175704: addi r4,r31,0x970 = captain.complete_counts - 4 for its lwzu loop, inside this table's last row
+anchors = [0x801764A0]               # R5ab: DrawPointGrid 80175704: addi r4,r31,0x970 = captain.complete_counts - 4 for its lwzu loop, inside this table's last row
 readers = [0x801799BC]               # GetJoiningMember; branches 8017A06C (smk, lwzu 8017A078), 8017A200 (crc, 8017A20C), 8017A394 (bgy, 8017A3A0) copy their blocks the same way (R5n)
 
 [[table]]
@@ -2563,7 +2665,7 @@ no_mod = "vanilla() runs the base body for captains 0-4"
 # (character.adv_select_voice / adv_levelup_voice): rows in the section "characters: completion" at the end (R5o).
 
 # ================================================================ save_record (R5e, 2026-12-30)
-# Draft of task R5e (docs/mod-research-loop.md). Ghidra project opga, read-only; facts and their addresses:
+# Task R5e (docs/mod-research-loop.md). Ghidra project opga, read-only; facts and their addresses:
 # wiki/entities/save-record.md "Id sites (R5e)".
 # The record is a heap block reached only through the SDA word r13-0x77B0 (0x803F85F0; 159 instructions, all in
 # 80073C2C-80076ED8, no lis form, no data word), root +0x1A28 / +0x1A2C and GetCurrent 80076ED0. No instruction holds
@@ -2980,6 +3082,7 @@ no_mod = "base body when the pool holds vanilla stages only"
 at = [0x8007CB78]                    # Password::Decode: decoded character < limit word 0x802F051C (24); kept
 key = "character"
 vanilla = 0x18
+word = 0x802F051C                    # cmplw r3,r0: r0 is the stack copy of this word (check-tables reads it from the DOL)
 
 [[quirk]]
 at = 0x801B307C                      # KSCharSelectCHGraph::RequestCharacter: v >= 0x18 -> DATA slot (v - 0x18) & 0xFF
@@ -3103,7 +3206,8 @@ rows = 5
 capacity = 5
 writable = false
 relocate = false
-sites = [0x80177BCC]                 # BuildPointGrid 80177620 copies 0x803172E0 + 4 .. (lwzu, 0x12 passes) to its stack; R5ab: addi r6,r31,0x2C70 off the base 0x80314670
+sites = []                           # BuildPointGrid 80177620 copies 0x803172E0 + 4 .. (lwzu, 0x12 passes) to its stack: addi r6,r31,0x2C70 80177BCC forms
+                                     # 0x803172E0 = address - 4 off the base 0x80314670, below the table; the lwzu steps are relative (check-tables)
 end_sites = []
 data_refs = []
 anchors = [0x80177C20]               # R5ab: BuildPointGrid: addi r4,r31,0x2D08 = captain.world_map_lines - 4 for its lwzu loop, inside this table's last row
@@ -3117,7 +3221,8 @@ rows = 5
 capacity = 5
 writable = false
 relocate = false
-sites = [0x80177C20]                 # BuildPointGrid copies 0x80317378 + 4 .. (lwzu, 0x1F passes) to its stack; R5ab: addi r4,r31,0x2D08 off the base 0x80314670
+sites = []                           # BuildPointGrid copies 0x80317378 + 4 .. (lwzu, 0x1F passes) to its stack: addi r4,r31,0x2D08 80177C20 forms address - 4
+                                     # off the base 0x80314670 (it lies in captain.world_map_grid's last row, where it is an anchor); the lwzu steps are relative
 end_sites = []
 data_refs = []
 
@@ -3130,7 +3235,8 @@ rows = 5
 capacity = 5
 writable = false
 relocate = false
-sites = [0x801764A0, 0x801764AC]     # DrawPointGrid stack copy: addi r4,r31,0x970 (base - 4, R5ab), lwzu loop 801764AC-801764BC, index row x 16 + position
+sites = []                           # DrawPointGrid stack copy: addi r4,r31,0x970 801764A0 = address - 4 (an anchor of captain.joins, in its last row), lwzu
+                                     # loop 801764AC-801764BC (relative steps), index row x 16 + position
 end_sites = []
 data_refs = []
 
@@ -3168,7 +3274,7 @@ kind = "filter"
 no_mod = "base body; then the handler rewrites the 0x13-word line at menu +0x1874 + 0x4C x position of every crew id >= 0x18"
 
 # ================================================================ characters: completion (R5j, R5o, R5s; 2026-12-30)
-# Draft of tasks R5j / R5o / R5s (docs/mod-research-loop.md). Not read by the translator yet.
+# Tasks R5j / R5o / R5s (docs/mod-research-loop.md).
 # Source: main.dol read with programs/ModResearch/r5j (constant-tracking scan audit_sites.py, compare sweeps
 # fiddfs.py / idcmp.py, loop counts loops.py / unrolled.py / li18.py, widths widths.py / idfields.py) and Ghidra
 # project opga, read-only (function names; decompile of Support::Init 80123AC4). Facts and their pages:
@@ -3190,6 +3296,7 @@ stride = 4
 rows = 24
 capacity = 24                        # nothing reads it: no copy is needed; the row exists for its anchors
 writable = false
+fill = "order"
 sites = []
 end_sites = []
 data_refs = []
@@ -3203,6 +3310,7 @@ stride = 1
 rows = 24
 capacity = 256
 writable = false
+fill = "order"
 sites = [0x8017E6F4]                 # BuildRoster 8017E6E0: addi r9,r4,0x484C, then six lwz 0..0x14(r9) (8017E6FC-8017E714) to the stack
 end_sites = []
 data_refs = []
@@ -3508,7 +3616,7 @@ test = "eq"
 
 # ================================================================ R5k / R5l / R5v / R5w: audit completion (2026-12-30)
 #
-# Draft of tasks R5k (stages), R5l (supports, cards, special games, hit types, belongings), R5v (count and copy
+# Tasks R5k (stages), R5l (supports, cards, special games, hit types, belongings), R5v (count and copy
 # sites of R5r) and R5w (TexMan slot table), docs/mod-research-loop.md. Source: Ghidra project opga, main.dol,
 # read-only (decompiles of 80062600, 8006173C, 80051864, 801248EC, 80161B9C, 801DD5A8, 802CC2B4), plus a
 # full-text census over main.dol with a small PowerPC decoder (programs/ModResearch/r5k: every lis + addi / D-form
@@ -3627,6 +3735,7 @@ stride = 8
 rows = 54
 capacity = 256
 writable = false
+fill = "searched"
 sites = [0x80125874, 0x80125894, 0x80125DF8, 0x80125E18]   # StageObjType::SetupSupportEntries 80125848, GetSupportType 80125DF0 (loop base, then base + 8 * i)
 end_sites = []                       # 0x8030E868 (= end) is the string "[StageObjType] ..." (FindInfo's message): not an end site
 data_refs = []
@@ -3886,7 +3995,8 @@ writable = false
 sites = [0x80161C38]                 # PauseRecord::Init 80161B9C: addi r28,r31,0x40 from the anchor below
 end_sites = []
 data_refs = []
-anchors = [0x80161BB4]               # r31 = 0x80311980 (the four CompareBy* pointers; +0xA0 the "pMan_Record" string at 80161BC4, +0 the comparator at 80161D08)
+anchors = []                         # 80161BB4 forms r31 = 0x80311980 (the four CompareBy* pointers; +0xA0 the "pMan_Record" string at 80161BC4, +0 the comparator
+                                     # at 80161D08), below the table and in no table: no anchor is needed (check-tables)
 
 [[quirk]]
 at = 0x801BD6F8                      # KSCharSelect::BuildCellList: blt = character cell, else DATA slot 0x18-0x1B
@@ -3991,6 +4101,7 @@ stride = 4
 rows = 72
 capacity = 256
 writable = true                      # Open / Close / Init write it
+fill = "zero"
 sites = [0x802CBF84, 0x802CC0A0, 0x802CC0B8, 0x802CC15C, 0x802CC178, 0x802CC1AC, 0x802CC210, 0x802CC244, 0x802CC2E8, 0x802CC414, 0x802CC458]   # all in TexMan 802CBF4C-802CC4FC
 end_sites = []
 data_refs = []
@@ -4120,7 +4231,7 @@ kind = "list"
 no_mod = "base body for the vanilla page (captains 0-4, RESET at position 5)"
 
 # ================================================================ R5z / R5ac: the AI's character tests (2026-12-30)
-# Draft of tasks R5z / R5ac (docs/mod-research-loop.md). Source: main.dol read with programs/ModResearch/r5z/sx.py
+# Tasks R5z / R5ac (docs/mod-research-loop.md). Source: main.dol read with programs/ModResearch/r5z/sx.py
 # and r5j/d.py, Ghidra project opga, read-only (decompiles of 800073B4, 80006BB0, 8001E4C4, 8001F52C, 80011708,
 # 8001B83C, 801B0FB4; xrefs to the AI queries). Facts: wiki/references/character-ids.md "Signed fields and the AI's
 # character tests (R5z, R5ac)". AI_MAN +8 is the fighter's id as a word (extsh of fighter +0xC, InitAiMan 8001FC28).
@@ -4153,7 +4264,7 @@ key = "character"
 flag = "ai_attack8_motion_gate|ai_attack1_motion_gate"
 vanilla_id = [0xE, 1]
 test = "tree"                        # cmpwi 0xE beq (80006C30) / blt, cmpwi 1 beq (80006C00); default 80006C54
-span = [0x80006BF4, 0x80006C04]
+span = [0x80006BF4, 0x80006C08]      # to the beq 80006C04 of the cmpwi 1; 80006C08 b 80006C54 is the default
 
 [[quirk]]
 at = 0x80010D48                      # CpuAI::SelectAttack 80010390: Usopp skips choice 2 (action 0xF, attack 8) of the second rotation pass
@@ -4217,7 +4328,7 @@ key = "character"
 flag = "ai_low_hp_target_mode_2|ai_item_8000_seeker"
 vanilla_id = [9, 3]
 test = "tree"                        # cmpwi 9 beq / blt, cmpwi 3 beq (8001EB08); default 8001EC1C
-span = [0x8001EAFC, 0x8001EB0C]
+span = [0x8001EAFC, 0x8001EB10]      # to the beq 8001EB0C of the cmpwi 3; 8001EB10 b 8001EC1C is the default
 
 [[quirk]]
 at = 0x8001F064                      # AiPlan::ChooseTargetAndAttack 8001EC98: Crocodile HP test (IsChara9PartBit2Visible gets the AI status, 8001F080 / 8001F098)
@@ -4369,9 +4480,19 @@ key = "object_type"
 vanilla = 0x2025
 
 [[limit]]
-at = [0x801258D0, 0x801258D8, 0x800611DC, 0x8006195C, 0x80062620, 0x8012B5DC]   # placeholder ids 0x203C / 0x203D (SetupSupportEntries, li r31) and 0x203E (li r4: UpdateEnemySpawner, ChooseEnemySpawnPoint, InitEnemySpawner, LoadObjPack); not tests, reserved, never a support type
+at = [0x801258D0]                    # placeholder ids 0x203C / 0x203D (SetupSupportEntries, li r31) and 0x203E (the next rows); not tests, reserved, never a support type
 key = "object_type"
 vanilla = 0x203C
+
+[[limit]]
+at = [0x801258D8]                    # SetupSupportEntries: li r31,0x203D (check-tables, phase 4 step 1: one row per value)
+key = "object_type"
+vanilla = 0x203D
+
+[[limit]]
+at = [0x800611DC, 0x8006195C, 0x80062620, 0x8012B5DC]   # li r4,0x203E: UpdateEnemySpawner, ChooseEnemySpawnPoint, InitEnemySpawner, LoadObjPack
+key = "object_type"
+vanilla = 0x203E
 
 # ---------------------------------------------------------------- R5af: readers of the side-blocked arrays (vault: references/character-ids, "Readers of the side-blocked arrays (R5af)")
 
@@ -4387,7 +4508,7 @@ sites = [0x801617F4]                 # PauseRecord::Draw 80161688: lis r3,0x8031
 end_sites = []
 data_refs = []
 anchors = []                         # the block starts at 0x80311980 (CompareBy* pointers), anchor of PauseRecord::Init 80161BB4; Init does not read +0x10
-no_mod = "rows of extended ids name pictures the pause.record_rows handler provides (group 0xB has 0xBD slots, 0x60-0x77 are the vanilla names)"
+# no mod: rows of extended ids name pictures the pause.record_rows handler provides (group 0xB has 0xBD slots, 0x60-0x77 are the vanilla names)
 
 [[unmapped]]
 at = 0x801EF088

@@ -29,6 +29,9 @@ runtime:
   # Hook sites (docs/mod-system-design.md 9.1, docs/mod-system-phase0.md section C): the translator's only view of
   # host code. tools/check-sites.mjs compares them with the runtime sources.
   sites: projects/opga/sites.toml
+  # The relocation map of the mod system (docs/mod-system-design.md 8.3, docs/mod-system-phase4.md G1): parsed by every
+  # translate (a bad row fails it) and checked against the code by tools/check-tables.mjs; emitted from phase 4 step 2.
+  tables: projects/opga/tables.toml
 
 output:
   root: generated
