@@ -1,0 +1,651 @@
+# Mod system phase 6: characters
+
+Status: plan (2027-01-01). Started after phase 5 (design `docs/mod-system-design.md` 18.1, plan
+`docs/mod-system-phase5.md`). The decisions below are taken (the user asked that the phases run back to back); see
+"Decisions taken". Each step gets an "As built" note when it is committed.
+
+Phase 6 of `docs/mod-system-design.md` 18.1 adds the following on branch `feature/mod-system`, one commit per verified
+step, on top of phase 5:
+
+- **fighters with their own ids** (12.2, 12.2.1): a `character` registry entry with its id (0x20-0x3F, then
+  0x60-0x7F), an optional `base`, its own code in the tables and every file the game forms from that code, its stats,
+  own supports and default state, playable in every Grand Battle mode through the character select;
+- **file roles** (12.2 `[files]`, 12.2.1 `[files.menu]`): the battle packs `a` / `b` / `c` / `d`, the select portraits,
+  the Grand Battle portraits, the versus picture, the Command Chart names and the Secret Attack model, each a whole
+  file, a derived pack (a vanilla or mod pack with pack entry edits) or the base's file;
+- **costumes as their own content** (12.2.8): the `costume` registry, `content/costumes/*.toml` for any fighter,
+  vanilla or extended, the `costume.*` hook points, the five-slot row readers (`fighter.model`,
+  `fighter.head_offset`, `fighter.part_records`, `fighter.costume_branch`) and the scrolling costume picker of the
+  character select;
+- **voice sets** (12.2.5): event kinds mapped to sound cues through `fighter.voice`;
+- **AI providers** (12.2.6, A.12): `ai.tick`, `ai.choose_command`, `ai.select_mode`, `ai.choose_target`;
+- **the Command Chart** of a new fighter (12.2.3 "Command Chart"): its 27 name pictures from a file or from `lang/`;
+- **character select pages** (12.1 item 5, A.4 `select.characters`): the vanilla page as it is, Z to runtime pages of
+  visible extended fighters;
+- the base-keyed switches and special slots that make a based fighter behave as its base (`fighter.special.*`,
+  `character.support_class`, `character.flag_set`, `character.entrant_masks`, the voice and AI switches);
+- `tools/chara-status.mjs`: `_status.bin` as `status.toml` and back (12.2.3 level 1, the first of the moveset codecs).
+
+Phases 4 and 5 built what this phase stands on (design 17.8; `docs/mod-system-phase4.md`, `docs/mod-system-phase5.md`):
+
+- the `character` registry (24 vanilla entries, extended ids 0x20-0x3F / 0x60-0x7F in `USA/ModSaves/ids.toml`),
+  `content/characters/<name>/character.toml` (`base`, `save_fallback`, `visible`, `[flags]`), entries hidden until this
+  phase; `visible = true` honoured for stages since phase 5 step 9, still a note for characters;
+- the 27 relocated character tables filled from the base (17.8 item 11): `character.code` `0x802EF490` and
+  `character.code_copy` `0x80317D18`, `character.attributes` `0x802EF460`, `character.model_number` `0x80300DF0`,
+  `character.part_visibility` `0x802E97F4`, `character.head_offset_y` `0x803025F8`, `character.special_hooks`
+  `0x803009D8`, `character.table_entry` `0x80302448` (the voice bank word), `character.sound_id_offset`
+  `0x80302568`, `character.secret_attack_files` `0x80348020`, `character.own_supports` `0x802EF140` (searched),
+  `character.start_stats` / `start_exp`, the select grids `0x803180A8` / `0x80318108`, the BattleData body tables and
+  `texman.slots` (256 slots; `texture_slot`: extended index i to slot 0x48 + i in the select);
+- the widened bounds, the quirk flags of every character `eq` / `tree` / `mask` / `split` row (copied from the base),
+  the `data_slot` split quirks that keep 0x18-0x1B the DATA cells with extended ids from 0x20;
+- the extended record (character results, progress, costume art, states routed from 0x18), the mod save store with the
+  costume owned bits by costume string id (`Store::CostumeOwned` / `SetCostumeOwned`), the sanitiser (`save_fallback`
+  of an added fighter in the five `[[record_field]]` rows);
+- table patches on registry ids (`character.start_stats` by `"<mod>:<name>"`);
+- phase 5's patterns, reused here: a base as the template of an extended entry (H1), canonical file names composed into
+  `oga2.apf` (H2, H3), thunks written into a relocated table instead of a wrap (H7), base-keyed providers that run the
+  base body with the id swapped for the call (H6), runtime-owned texture indexes served by a runtime-tier handler on
+  `TexMan::Get` `802CC200` (phase 5 step 9 RQ10), runtime select pages with an indicator and a mouse-menus view (H11),
+  direct test entries and probes (H14);
+- phase 3's text service (pictures of group 0xB keys 0x110-0x1FF) and sound service (cues: streams in `oga_bgm.afs`
+  0x8000 + i and in `eventeng.afs` 0xA000 + i, `game_sound` ids below 0x4000).
+
+Memory rule (user decision; phase 3 F15). This is a PC recompilation with no memory limit. Nothing in this phase
+measures, budgets or fits memory: packs, costume records, pictures, thunks and side blocks take what they need.
+
+## Facts this plan rests on (Ghidra project `opga`, read-only, 2027-01-01)
+
+Read for this plan through the ghidra-mcp agent and one disassembly; step 1 files the new ones in the vault.
+
+- **File names from the code.** Every per-character file but three is formed from `PrjRoot::GetCharaCode` `80073784`
+  (`0x802EF490 + 4 x id`, no range check), so the relocated code row names them:
+
+  | File | Function | Format | `GetCharaCode` call |
+  |---|---|---|---|
+  | `chara/%s%s%s_%s%dp_%s.pac` | `MakeCharaPacPathVariant` `8003FD64`, `MakeCharaPacPath` `8003FE64`, `CharaLoad::RequestCharaPac` `80040000` | `0x802EDF80` | `8003FE14`, `8003FEE8`, `800400E8` |
+  | `battle/pause/cmd_%s.pac_%s` | `CommandListLoad::Update` `80161D70` (second `%s` the language) | `0x8031210C` | `80161DCC` |
+  | `battle/vs/eng_%s_%dp.pac` | `VSCall::StartLoad` `8007B09C` | `0x802F0728` | `8007B170`, `8007B214`, `8007B2BC` |
+  | `BUFF/char/char_sel_%s.pac` | `KSCharSelect::LoadCostumePac` `801BA25C` | `0x803181B8` | `801BA3D4` |
+  | `BUFF/char/%s/sp_%s.pac` | `KSBattleMenu` `LoadPortraits` (`801B08B0`), `OpenPortraits` (`801B1694`) | `0x80318008` | `801B0898` / `801B08A4`, `801B167C` / `801B1688` |
+  | `BUFF/char/char_sel_%s.pac` | party select `StateSelectFighter` `801810FC`, `OpenDetailPanel` `8018F7A0` | `0x8031794C` | `801810F0`, `8018F794` |
+  | `BUFF/nskill/%s_nskill.pac` | `LoadStateNewSkillPac` (`801875F4`, level-up) | `0x80317A0C` | `801875E8` |
+
+  Not from the code: `secret_msg/char%02d.pac` (`SecretMsg::Init` `801F44C8`, `0x8031B460`: the first notice index
+  0-0x17 that `IsNoticeQueued` reports), the Secret Attack files (`EsotericDataload::RequestSecretFiles` `80148604`:
+  name pointers `0x80348020` + 0xC x id, a second table `0x80348140` + 8 x id and a sound table `0x80348200`, the last
+  two not rows of `tables.toml`) and `support/%s.pac` (`RequestSupportPac` `8003FCF0`, name from `GetSupportEntry`).
+  No loader of `battle/window/<chr>_1p.pac` exists: `BtlWndLoad::Update` `800B0D20` loads only `btl_wnd.pac` and no
+  `_1p` string is in `main.dol` (the vault's HUD line, entities/battle-flow-and-hud, is not backed by code).
+- **Battle load.** `Chara::UpdateLoad` `80023228` (step machine on fighter +0x90) requests `RequestCharaPac(fighter
+  +0x94, slot, +0xC id, +0x10 costume, flags)` for slot 2 (`c`), slot 0 (`a`), then slot 1 (`b`) or slot 3 (`d`), then
+  the support pack unless fighter +0x14 is 0x37. Flags 1 / 2 from `BattleParam::GetPlayerFieldB4` (`_w` / `s`), 4 from
+  `GetPlayerFieldA4` (`_e`).
+- **A missed id test in the path builders.** `MakeCharaPacPath` `8003FE64` sets n = model variant + 1
+  (`bl 80098678` `8003FE90`, `addi r29,r3,1` `8003FE98`), then for letter 1 (`b`) runs a compare tree on the character
+  id r28 (`8003FEB4`-`8003FED4`: `cmpwi 2`, `cmpwi 0`, `cmpwi 5`) that keeps n for ids 0, 1, 3, 4 and writes n = 1
+  (`8003FED8`) for every other id, and n = 1 for letter 2 (`c`, `8003FEE0`). No `tables.toml` row covers it (the R5j
+  sweep followed fighter +0xC, not a path builder's argument); `MakeCharaPacPathVariant` and `RequestCharaPac`
+  (`cmpwi r23,1` `8004007C`) carry the same test. An extended fighter therefore always loads `_1p_b`.
+- **CharaSpecial.** `CharaSpecial::Init` `8008229C`, `Release` `80082258`, `Update` `80082214` are `void f(Fighter*)`,
+  load `0x803009D8 + 0xC x fighter[+0xC]` +0 / +4 / +8, test the word for 0 before `bctrl` (Init at `800822BC` /
+  `800822C0`) and check no bound. Callers: `SetupFighter` `800365FC`, `ReleaseFighter` `80035C04`, `UpdatePreAction`
+  `80035AAC`.
+- **Voices.** `CharaParam::PlayVoice(fighter, slot)` `80097834`: id = `PickVoiceId(fighter +0x1E8, slot)` `80091F68`
+  (`80097860`; `_status.bin` +0x40 + 4 x slot, one of two ids), return on 0xFFFF, then **always** + `GetCharaSoundIdOffset
+  (+0xC, +0x1C)` (`8009787C`, u16 `0x80302568 + 6 x id + 2 x variant`), a 4-slot 60-frame repeat guard,
+  `BattleSound::PlayPositionalWithOption` `80097940` -> `PlayPositional` `800A6264` (category `GetSoundCategory`
+  `800A6594`). A stream id such as 0xA581 falls to category 0 (`id >> 7` = 0x14B hits the default), so `BattleSound::
+  Update` `800A7CDC` plays it with `Sound::PlayWithVolPan` `80231928`, which tries `LsStream::Play(id, 1, -1)`
+  first: a cue stream id reaches the stream player on this path, shifted by the fighter's offset. The intro and win
+  lines: `SetPhase` `800217B8` calls `PickWinVoice` `80099468` (`80021B84`) and `PickIntroVoice` `80098F8C`
+  (`80021C50`, `80021D78`) and the adventure pickers `80098764` / `8009891C` / `80098B44` / `80098CE0`, and plays each
+  result with `BattleSound::PlayVoiceStream(fighter +0x6878, id)` `800A7154` (`80021B90`, `80021C5C`, `80021D84`):
+  a type-3 entry, `LsStream::Play(id, 1, -1)` with no offset. For an id above 0x17 the switches take their default: a
+  random line of `_status.bin` +0xE0 (8) or +0xF0 (3, both fighters with +0x118 bit 0) for the intro, +0xA0 (6) or
+  +0xAC (4) for the win, -1 for an empty list.
+- **AI.** `AISystem::SetAiMode(mode)` `8002000C` writes the globals `0x803F7DF0` / `0x803F7DF4` / `0x803F7DF8` = mode
+  and `0x803F7DFC` / `0x803F7E00` = 1 (not a per-fighter field; callers `SetupFighter` `8003633C`-`8003639C` (9 calls),
+  `SetCpuBehavior` `800A9448`-`800A9498`, `HandleArmorDamage`, `Init` `800AC62C`). Per frame: the Chara task update
+  `80022E80` -> `UpdatePreAction` `80034E4C` (`80035748`) -> `AISystem::UpdateAiMan` `80020564` (AI_MAN fighter
+  +0x1D8; only while the round is in play and AI +0x18 != 0; applies a pending mode) -> `CpuAI::Update` `800177A0`
+  (`800205E4`) -> `UpdateActionStep` `80008BB0` (`80018368`, `80018480`). `CpuAI::SelectAttack(ai, opp, mode)`
+  `80010390` and `SelectChaseAttack(ai, opp)` `80010F4C` return 1 / 0 and on success write the u16 AI attack id at ai
+  +0x20, the next step at ai +0x34 (0xB, 0xE or 0x12) and 0 at ai +0x14, checking `CharaParam::HasActionEntry(ai +0x9C,
+  action)`; the pairs come from `0x803F7DA4`-`0x803F7DE0`. Callers: `UpdateAttackDecision` (4), `DecideNormal`
+  `80014F2C`, `UpdateActionStep` (6); `UpdateChase` `8000BB5C`. The AI's tests of the **opponent's** id (AI status
+  +0xAA: 22 calls of `AiPlan::IsExemptAttack` `8001F52C`, `SelectAttack` `800105E0` / `8001071C`, `SelectChaseAttack`
+  `80010FBC` / `800110B4` / `80011178`, `IsChasePreferred` `8001C9A8` ...) have no rows (vault:
+  references/character-ids "Signed fields and the AI's character tests").
+- **Character select.** Pad record `0x80392430 + 0x34 x port` (held +4, trigger +8, repeat +0x10). The grid
+  (`KSCharSelectCursor::UpdateGrid` `801B6E40`, state 0) reads trigger A 0x8000 (`801B6FE0`), Y 0x40000 (`801B709C`), X
+  0x20000 (`801B70C8`), B 0x10000 (`801B754C`), held 0x10 (analog L, the hidden L) with A (`801B6FF4`) and the
+  directions; no `rlwinm.` test of Z 0x80000, digital L 0x100000 or digital R 0x200000 is in `801B2D98`-`801C1218`.
+  Cells: 0x2C bytes at select work +0x31F88 (+0 value, +4 picture id, +8 state); `BuildCellList` `801BD518` takes
+  every value from 0x18 up without a record check. Faces: index id + 0x38 (`StatePlaceCells` `801BF9A0`; locked: picture
+  id + 0x38 `801BF92C`; DATA id + 0x39 `801BF964`; "?" 0x55). Name: `KSCharSelectCHGraph::SetCharacter` `801B2D98`
+  sprite +0x10 = id + 0x56 (`801B2E5C`, `801B2FC8`); portrait graph +0x44 = 6, +0x4C = id (`801B2F34`); in the costume
+  state `UpdateGrid` sets +0x44 = id + 0xD (`801B741C`, `801B7454`) and the name id + 0x56 (`801B74E8`).
+  `LoadCostumePac` `801BA25C`: `TexMan::Open(0xD + id, 5)` (`801BA2C4`), closes the other groups 0xD + i of ids
+  0-0x17, no range check. An extended id at these sites reads another picture (face 0x38 + 0x20 = 0x58 is a vanilla
+  name) or another texture group.
+
+## Decisions (where this plan narrows or fixes the design)
+
+- **I1. A based fighter is its base under a new id; a base is optional.** Phase 4 fills every character table row, the
+  quirk flags and the extended record of an added fighter from its base. Phase 6 adds the fighter's own code, files,
+  names, stats, supports, voices and costumes over those rows (I2-I9) and makes the base's behaviour complete for the
+  new id (I11, I12). A fighter **without** a `base` takes the body rows (height, offsets, BattleData words, the part
+  records) of the documented template `vanilla:luf`, no quirk flag, no CharaSpecial word, support class 0 and attribute
+  count 0 (its costumes fill the slots, I5); it must give the file roles `a`, `b`, `c` and at least one costume, or it
+  is refused with a report error naming the missing key. The report lists every row a base-less fighter took from the
+  template.
+- **I2. Canonical code.** The runtime writes `x<id>` (lower-case hex, `x20`) into the fighter's rows of
+  `character.code` and `character.code_copy`, so every code-formed name of the facts table is canonical: `chara/x20_
+  <n>p_<lod>.pac`, `battle/pause/cmd_x20.pac_eng`, `battle/vs/eng_x20_<n>p.pac`, `buff/char/char_sel_x20.pac`,
+  `buff/char/x20/sp_x20.pac`. No vanilla code starts with `x`; three characters and a zero fit the 4-byte row. The
+  content's `code` key is an authoring name shown in the report, never written. Why: as H2, a mod's own letters could
+  collide with another mod's and would change every file name of the fighter.
+- **I3. File roles, each always served.** `[files]` `a` / `b` / `c` / `d` and `[files.menu]` `select_portrait`,
+  `menu_portrait` (`sp_`), `vs`, `command_chart`, `secret_model` each take a path in the mod (a whole file), a table `{
+  from = "vanilla:<code>" | "<path>", edits = "<file>.pack.toml" }` (a derived pack, phase 2 pack entry edits) or
+  nothing. A role left out is served under the canonical name with the base's bytes (the composer adds the name as a
+  second entry over the base's data), so code-formed names never miss. Per costume the roles that carry n (`a`, `d`,
+  `b` for a fighter with `pack_b_per_costume`, `vs`, `secret_model`) come from the costume (I5). `new_skill`
+  (`nskill`, Grand Adventure level-up), the party select portrait and the unlock notice are phase 7 roles; the content
+  may name them, they are kept and reported as "read in phase 7".
+- **I4. The missed path-builder tests become quirk rows.** Step 1 adds a `tree` row for `8003FEB4`-`8003FED4` and the
+  equal trees of `MakeCharaPacPathVariant` and `RequestCharaPac`, flag `pack_b_per_costume` (vanilla 0, 1, 3, 4),
+  copied from the base and settable in `[flags]`, after a census (RQ1) of the character-id compares the R5j sweep could
+  not see: ids passed as arguments (path builders, BattleData getters, the voice pickers' default lists, the select's
+  `801B70F0`-style `>= 0x18` tests that are not DATA tests) and per-id tables outside the map (`0x80348140`,
+  `0x80348200`). Each hit becomes a row, or a `kept` line with its reason.
+- **I5. Costumes as in 12.2.8, in full for the character select and the battle.** `content/costumes/<id>.toml` (or
+  under the fighter's folder) with the keys of 12.2.8; the `costume` registry (vanilla `vanilla:<code>/<index>`); an
+  extended fighter's costumes fill its slots 0-4 in list order (rows of its relocated model-number, part-visibility and
+  head-offset tables; attribute count = slots filled), further costumes and every mod costume of a vanilla fighter
+  take index 5 up (model number index + 1); hook points `costume.list`, `owned`, `model`, `files`, `label`, `logic`,
+  `unlock`; wraps `fighter.model` `80098678`, `fighter.head_offset` `800AD3F0`, `fighter.part_records` (five inline
+  readers, `InitShapeTable` `80036B48` with the one-shot for `SetShapeVisibility` `8003643C`), `fighter.costume_branch`
+  (`CmdBranch` `80023E50`, condition 0x21). Owned bits of extended costumes are store fields (phase 4 API). Files are
+  served as `chara/<code>_<n>p_<lod>.pac`, `battle/vs/eng_<code>_<n>p.pac`, `esoteric/<name>_<n>p.pac`.
+- **I6. Pickers in this phase: the character select, its random pick and the Tournament roll.** `select.costume_list`
+  on `OpenCostumeList` `801B3F68` (five rows, the window scrolls, labels from `costume.label`), the random pick
+  `801B7850` and the Tournament CPU roll `801BE6BC` read `costume.list` / `costume.owned`; `select.costume_pac` on
+  `LoadCostumePac` `801BA25C` loads an extended fighter's portrait pack into slot 0x48 + i (`texture_slot`) and a
+  costume's own select picture. `adventure.party_costumes` (party select) is phase 7, the Treasure viewer's Z and the
+  Arena / Costume Art pictures phase 8: there an extended costume is not offered, a vanilla costume works as before.
+- **I7. Voice sets are cues.** `[voices]` in `character.toml` maps event kinds (`intro`, `intro.<opponent>`, `win`,
+  `win.<opponent>`, `continue`, and the 24 `_status.bin` slots by name: `attack1` ... `hurt`, `ko`, `super`,
+  `secret`, `taunt`, from the R2b slot names) to cue ids of the phase 3 sound service (a stream cue, a `game_sound` id
+  of a loaded bank, or `vanilla:<name>`). `fighter.voice` is a provider keyed by fighter with two parts: the **line
+  pickers** (`PickIntroVoice` `80098F8C`, `PickWinVoice` `80099468`; their answer goes to `PlayVoiceStream` as it is)
+  and the **slot pick** (a wrap of `PickVoiceId` `80091F68`, context the slot; an answered stream id has the
+  fighter's `GetCharaSoundIdOffset` subtracted, so the add at `8009787C` gives the cue's own id). `vanilla()` is the
+  game's body. The default provider reads the voice set; with none the game runs. The four adventure pickers are
+  wrapped with the same point but only reached in Grand Adventure (phase 7 checks them). **Not in phase 6:** the MusyX
+  mod bank writer (a fighter keeps its base's `c` bank or ships a whole `c` pack it built itself; a new bank needs a
+  free group 0x5F-0x7F, vault references/musyx-banks "Writing a new sound") and `treasure.voice_group` (phase 8).
+- **I8. AI providers on the traced entries, a profile later.** `ai.tick` (event after the base body of
+  `AISystem::UpdateAiMan` `80020564`, per CPU fighter, read-only view of AI_MAN), `ai.choose_command` (provider keyed
+  by the AI's fighter on `SelectAttack` `80010390` / `SelectChaseAttack` `80010F4C`: answer an AI attack id and next
+  step from the pairs table, or `vanilla()`; an answer the fighter has no action entry for is refused with a script
+  error and the game's pick runs), `ai.select_mode` (provider keyed by fighter where the pending mode is applied per
+  AI_MAN inside `UpdateAiMan`, RQ6; `SetAiMode` itself writes globals, so it is not the key), `ai.choose_target`
+  (provider keyed by fighter on `ChooseTarget` `8001E4C4` / `ChooseTargetAndAttack` `8001EC98`, whose default is the
+  base's case by the I12 swap). The data **AI profile** of 12.2.6 (mode weights per level, preferred commands) is not
+  built: a script provider is the profile until the data format is designed on real providers (listed in 17.10).
+- **I9. Command Chart.** Role `command_chart` (a whole `cmd_x20.pac_eng`, a derived pack, or nothing); when the mod
+  gives `lang/` keys `chart.<fighter>.0` ... `.24` instead, a runtime-tier handler on `TexMan::Get` answers the chart's
+  group (the free group `CommandList_Load_Init` opened, pause work +0xD4) with text-service pictures for indexes 0-24
+  (25 / 26 stay the file's or the base's "Cannot be used." / "? ? ?"); group 0xB (the pause font) is loaded in the
+  battle pause, so the service can draw. The command ids of the support, Super and Secret rows are the fighter's
+  `_status.bin` (+0x12-+0x19); `third_super` is the phase 4 flag copied from the base.
+- **I10. Character select pages.** The vanilla page is unchanged. `select.characters` (list over `BuildCellList`
+  `801BD518`, after the base body) can hide vanilla cells (value -1, state 4, face flag 0x2000000 as `select.stages`)
+  and move them; the DATA row stays. Visible extended fighters fill runtime pages of the same 4 x 6 grid in registry
+  order; **Z** (menu bit 0x80000, read nowhere in the select) switches vanilla -> 1 .. n -> vanilla while every cursor
+  is in state 0 and idle; an indicator is drawn by the runtime and mouse-menus' character select view gets the page
+  arrows. A runtime cell holds value = id (open) or -1 (locked), +4 = id, state from the extended record. Pictures: the
+  face, name and portrait of an extended id get runtime-owned indexes of their groups (RQ8 settles the free range of
+  group 5 and of the portrait group) served by a runtime-tier `TexMan::Get` handler, the name index of `SetCharacter`
+  `801B2D98` and of `UpdateGrid` `801B74E8` moved to them by a wrap (the game's id + 0x56 would show a vanilla
+  picture). Sources: `[files.menu]` PNGs `face`, `name`, or the base's pictures, or a text-service name picture.
+- **I11. Base-keyed character switches** (the H6 pattern). `PickIntroVoice` / `PickWinVoice` (jump tables on the
+  id), `ChooseTarget` / `ChooseTargetAndAttack` (AI_MAN +8) run their base's case for an extended fighter: the wrap
+  writes the base id into the id word for the length of the base body and restores it (RQ9 confirms no callee keeps
+  or writes it). `character.support_class` answers the registry field (copied from the base), `character.flag_set` the
+  `pirate` field, `character.entrant_masks` the mask fields. Without an extended fighter in the battle every wrap is its
+  base body.
+- **I12. Special slots are thunks in the relocated table** (the H7 pattern). `fighter.special.init` / `release` /
+  `update` are providers keyed by fighter; for each (fighter, slot) with a provider the runtime writes a thunk into the
+  fighter's row of the `character.special_hooks` copy before the first guest instruction; `vanilla()` runs the word
+  the row held (the base's function) or nothing for 0 (the game tests 0 itself). No wrap, no codegen change.
+- **I13. Stats, supports, default state.** `[stats]` writes the fighter's `character.start_stats` / `start_exp` rows
+  (the phase 4 table patch path); `supports = ["vanilla:<support>", ...]` writes its `character.own_supports` record
+  (searched, up to the vanilla row length); `[unlock] default = "open" | "locked" | "hidden"` sets the extended
+  record's default state. Adventure conditions (`adventure.level:...`), unlock events and the extended notice
+  (`record.unlock_notice`) are phase 7: unlocking happens in Grand Adventure; a script may call `opga.record` only
+  from phase 7. `visible = true` is honoured for characters from step 7 on (the pages exist).
+- **I14. Supports stay vanilla in phase 6.** A fighter names vanilla supports (I13). Extended supports (`support.toml`
+  written as `.spd`, the `object_type` flag `support_actor`, `select.supports` pages, `support.icon`) move to phase 9
+  with the statuses and items their attacks use (R10d-f). Phase 4 17.8 item 24 named phase 6 for the `object_type`
+  registry; this plan moves it (Decisions taken 11).
+- **I15. Moveset text: `status.toml` first, offline.** `tools/chara-status.mjs` is a Node port of
+  `programs/ModResearch/r2/r2st.py` (`_status.bin` <-> `status.toml`, the 79 vanilla files byte for byte). A mod ships
+  the `.bin` it built into a derived `a` pack (`edits`), as phase 5's tools did. `moves.toml`, `hits.toml`,
+  `firearm.toml`, `hurt.toml` and their runtime compile stay design (17.10 "Not built"), as do the rule filters
+  `fighter.command_*`, `fighter.action` and `fighter.variant`: they serve new moves, not new fighters, and the raw
+  entries of a derived pack already carry any moveset.
+- **I16. Test entry and probe** (docs/test-entry.md "Adding an entry"), each added by the step that needs it:
+  `p1=<mod>:<name>` / `p2=...` string ids (step 1), `p1costume=<costume id>` (step 4), `OPGA_TEST_CHARA_PROBE=<frames>`
+  (step 1): the pack requests of `RequestCharaPac` (slot, letter, path, served from), then at the fight anchor + N per
+  fighter: +0xC, +0x10, the code row, `GetModelVariant`, `GetCharaHeadOffsetY`, the part record words, the three
+  CharaSpecial words, the `table_entry` word, `sound_id_offset`, the quirk flags set for the id; and each voice played
+  (`PlayVoice` slot and id, `PlayVoiceStream` id) and each AI pick (`SelectAttack` results) as they happen. The
+  Command Chart is reached with the existing `DIRECT_CHART_PAD` presses after the `versus` anchor; the costume list
+  with a `+s:A` press on `fighter_select`.
+
+## Steps
+
+Each step ends with the **fast tier**:
+
+- the translate stage only when codegen changes (`tables.toml` rows, a new `sites.toml` wrap); `dotnet test` only when
+  the translator changed;
+- `node tools/check-tables.mjs`, `node tools/check-sites.mjs`;
+- `tools/build.ps1` build, `ctest -R '^opga_'` through `build/all.ps1`;
+- `node tools/mods-check.mjs headless`;
+- the m1 gate;
+- only the game cases the step adds, and those whose route it touches (named in the step, `OPGA_MODS_CHECK_ONLY` per
+  case);
+- one commit; one ledger point, verified by opga-verifier.
+
+No whole-suite run in this phase (user, 2027-01-01: areas phase 6 does not touch, such as the title-screen file
+replacement, are not rerun). Step 13 runs the **phase tier** once.
+
+Game cases go straight to their test point: `OPGA_TEST_ENTER=versus:p1=<mod>:<name>,...` with
+`OPGA_TEST_CHARA_PROBE` and `OPGA_TEST_FORCE=ko:p2@frames=N`, `fighter_select` with `+s` presses for the select and
+costume cases, `stage_select` where the route passes the select, the `DIRECT_CHART_PAD` presses for the chart; never a
+menu replay. Headless cases (`--mods-check`, report rows, unit tests, probes) are preferred over screenshots; a
+screenshot case runs 3 times and compares a region, never the whole frame. Roots are under `build/mods-check-tmp/`
+with fresh test cards; nothing reads or writes `build/native/UserData` or the user's card. Ghidra is read-only in
+project `opga` (through the ghidra-mcp agent); RQ = Ghidra question, TQ = runtime or translator question. Each RQ is
+a small lookup for its step, filed in the vault by that step.
+
+Steps are sized for one worker of about 30-60 minutes. **Parallel groups**: the steps of one wave touch disjoint
+files except additive hunks in `mods/boot.cpp`, `projects/opga/sites.toml`, `tools/mods-check.mjs`,
+`docs/test-entry.md` and `runtime/tests/mods/README.md`, which the orchestrator merges by hand; each runs in its own
+worktree. A wave starts when the waves it depends on are merged.
+
+| Wave | Steps (parallel) | Depends on |
+|---|---|---|
+| W1 | 1, 12 | phase 5 |
+| W2 | 2, 3 | W1 (step 1) |
+| W3 | 4, 6 | W2 (4: 2 + 3; 6: 1) |
+| W4 | 5, 8 | W3 (5: 4; 8: 2) |
+| W5 | 7, 9 | W4 (7: 5 + 6; 9: 1) |
+| W6 | 10, 11 | W1 (both only need step 1; scheduled last for review load) |
+| W7 | 13 | all |
+
+### Step 1: the extended fighter plays as its base
+
+Goal: `versus:p1=<mod>:<name>` with a hidden fighter based on `vanilla:luf` runs a round as Luffy does, and the
+path-builder tests of I4 hold for the new id.
+
+- RQ1 (census, offline with the R5k / R5j decoders or the ghidra-mcp agent): every compare with an immediate 0-0x17
+  or 0x18 / 0x1C of a register that holds a character id passed as an argument or loaded from a non-fighter object in
+  `CharaLoad` `8003FBF4`-`80040000`, `BattleData` `800AD3B4`-`800AD450`, `VSCall`, `BattleTitle`, `EsotericDataload`,
+  the voice pickers `80098764`-`800994E4`, `CharaStateFx` and `KSCharSelect`; every per-id table a function indexes
+  with the id (`mulli` / `rlwinm` + `add`) outside the map, starting with `0x80348140` and `0x80348200` of
+  `RequestSecretFiles` `80148604`. Each hit is a `[[quirk]]` / `[[table]]` row or a `kept` line.
+- `projects/opga/tables.toml`: the rows of I4 and RQ1; `pack_b_per_costume` as a registry field (named in
+  `runtime/src/mods/registries/character.toml`'s header, derived by the translator from the tree).
+- `versus:p1=` / `p2=` string ids (`mods/test_entry.cpp`), `OPGA_TEST_CHARA_PROBE` (`mods/chara_probe.{h,cpp}`, armed
+  in `mods/boot.cpp` beside the stage probe).
+- Checks:
+  - check-tables: the new rows proven, 0 unlisted; unit `TablesFlagsTests` sees `pack_b_per_costume`,
+    `opga_registry_tests` copies it from the base;
+  - game `chara-base` (fixture `chara-base`: `chara-base:luf` 0x20 base luf, `chara-base:uso` 0x21 base uso; headless):
+    `versus:p1=chara-base:luf`, probe at fight frame 180: P1 +0xC 0x20, the code row `luf`, requests `chara/luf_1p_c.pac`,
+    `_1p_a`, `_1p_b` (costume 0) in that order, the CharaSpecial words and body rows equal id 0's, the flags of id 0;
+    `ko:p2@frames=600`, `battle.end`; a second run `p1costume=1` asks for `luf_2p_b.pac` (the new row: it asked for
+    `_1p_b` before);
+  - game `chara-base-cpu` (same fixture): `p2=chara-base:uso` as the CPU, the round runs 600 frames without a fault,
+    Usopp's `firearm_own_slot` flag set for 0x21, `ko:p2`.
+- Fast tier with translate; game cases `chara-base`, `chara-base-cpu`, `fresh-save`, `registry-probe`,
+  `hidden-select` (its route reads the select's character rows).
+
+As built: (to be filled when committed)
+
+### Step 2: canonical code and file roles
+
+Goal: a mod fighter with its own `a` / `b` / `c` packs and menu files plays on its own files; a fighter without a
+base is accepted with every role given and refused without.
+
+- `character.toml` keys of I1-I3 and I13 (`name`, `code`, `[files]`, `[files.menu]`, `[stats]`, `supports`,
+  `[unlock] default`) parsed by a character plan (`mods/chara_content.{h,cpp}`, as `stage_content`); the phase 4
+  warnings for these keys go.
+- `FillTableCopies`: the canonical code into `character.code` / `character.code_copy`, the template rows for a
+  base-less fighter, stats, own supports; `secret_model` as a runtime string pointer in the `character.secret_attack_
+  files` row (plus the RQ1 table rows, if any).
+- `ComposeApf` step 3e: `chara/x<id>_<n>p_<lod>.pac` for every costume slot the fighter has (n from I5; step 2 uses
+  the base's slots), `battle/pause/cmd_x<id>.pac_eng`, `battle/vs/eng_x<id>_<n>p.pac`, `buff/char/char_sel_x<id>.pac`,
+  `buff/char/x<id>/sp_x<id>.pac`, `esoteric/x<id>_<n>p.pac`: mod file, derived pack, or the base's bytes (I3).
+- RQ2: the battle unpackers (`CharaUnpac::UnpackUserBin` `800438CC`, `UnpackUserHit` `80043834`, `UnpackSoundWave`
+  `80043AE8`, the model and motion callbacks) find entries by type and key only, so a pack named `x20` with entries
+  named `luf_*` loads; the same for the portrait and chart packs.
+- Report: a "Characters" section (string id, id, code, base or template, roles with source, stats, supports).
+- Checks:
+  - headless `characters` (fixture `chara-files`, plus `chara-bad`): report rows, canonical names, refusals (no base
+    and no `a`, a path outside the mod, a pack edit on a missing entry, a costume-less base-less fighter);
+  - unit `opga_chara_tests` (new): row writing per key, the template fill, canonical names, role resolution;
+  - game `chara-files` (headless, `versus:p1=chara-files:red`): requests `chara/x20_1p_c.pac`, `_a`, `_b`, the file log
+    serves them from the mod (derived `a` with one texture painted), `cmd_x20.pac_eng` served with the base's bytes
+    on pause (`DIRECT_CHART_PAD`), `ko:p2@frames=600`;
+  - game `chara-look` (windowed, 3 runs + one base run): the fighter's painted texture covers a region of the capture
+    2 s after the round runs (`p2cpu=0`), agreeing between the runs and absent on the base run.
+- Fast tier, no translate (unless RQ1 added a table); game cases `chara-files`, `chara-look`, `chara-base`, `archive`,
+  `archive-many`, `fresh-save`.
+
+As built: (to be filled when committed)
+
+### Step 3: the costume registry and its list points
+
+Goal: costumes of any fighter are registry entries with indexes, owned state and labels, readable by scripts;
+nothing draws them yet.
+
+- `runtime/src/mods/registries/costume.toml` (the vanilla costumes: 5 for ids 0-5 and 0xA, 2 for the others, checked
+  against `0x802EF460` by `opga_registry_tests`), `content/costumes/*.toml` and `content/characters/<name>/costumes/
+  *.toml` (keys of 12.2.8), the index rule of I5 (slots 0-4 of an extended fighter, then 5 up; `order` anchors, tier
+  then load order), the attribute count byte of an extended fighter.
+- Points `costume.list` (list, key fighter), `costume.owned` (filter; vanilla: the `GetCostumeFlags` bits, extended:
+  the store), `costume.label` (provider), `costume.unlock` (action; `80075B5C` or the store), script bindings.
+- Report: a "Costumes" section (fighter, index, model number, base, files, label, unlock).
+- Checks:
+  - headless `costumes` (fixtures `costume-add`: two mods adding to `vanilla:luf`, one to `vanilla:zor`, one extended
+    fighter with three; `costume-bad`): indexes and numbers, order anchors, conflicts (same id; two `costume.model`
+    replacements of one vanilla costume), refusals (index past 255, unknown fighter);
+  - unit `opga_costume_tests` (new): index assignment, owned bits through the store, `save_fallback`;
+  - game `fresh-save` (the golden hash: no costume reaches the card).
+- Fast tier, no translate; game case `fresh-save`, `record-store`.
+
+As built: (to be filled when committed)
+
+### Step 4: the five-slot row readers and costume files in battle
+
+Goal: an extended costume of a vanilla fighter and the costumes of an extended fighter load their own model files,
+part records and head offset in a battle.
+
+- Wraps `fighter.model` (`GetModelVariant` `80098678`), `fighter.head_offset` (`800AD3F0`), `fighter.part_records`
+  (`80095AE0`, `800982F8`, `800983D0`, `800984EC`, `800985B8`, `InitShapeTable` `80036B48` + the one-shot at
+  `SetShapeVisibility` `80036894`), `fighter.costume_branch` (`CmdBranch` `80023E50`); providers `costume.model`,
+  `costume.files` (served through step 2's composer under n), `costume.logic`; costume records in mod RAM.
+- `versus:p1costume=<costume id>` (I16).
+- RQ3: which vanilla motion scripts use branch condition 0x21 and which variants they test (18.2 "Costumes"), to set
+  the `costume.logic` default; the Secret Attack favourite `8014A470` and the same-fighter mark `8007143C` read the
+  costume word only as a number (no per-costume array).
+- Checks:
+  - unit `opga_costume_tests`: each reader's answer for indexes 0-4 (the relocated row) and 5 up (the record);
+  - game `costume-battle` (headless, fixture `costume-add`): `versus:p1=0,p1costume=costume-add:sun-vest`: probe
+    `GetModelVariant` 5, requests `chara/luf_6p_a.pac` / `_6p_b.pac` served from the mod, part record words and head
+    offset of the content, the round ends by `ko:p2`; a run with `p1costume=1` shows the vanilla path unchanged
+    (`luf_2p_*`, the table's record);
+  - game `costume-extended` (same fixture): the extended fighter's third costume (slot 2) loads `chara/x20_3p_a.pac`;
+  - game `costume-look` (windowed, 3 runs): the new costume's painted texture in a region, absent with costume 0.
+- Fast tier with translate (wraps); game cases `costume-battle`, `costume-extended`, `costume-look`, `chara-base`,
+  `quirk-chart` (its route draws the chart with `third_super`), `battle`.
+
+As built: (to be filled when committed)
+
+### Step 5: the scrolling costume picker, random pick and Tournament roll
+
+Goal: the character select lists every costume of a fighter, five rows at a time, and the pick reaches the battle.
+
+- `select.costume_list` on `OpenCostumeList` `801B3F68` (five items at work +0x32730 + 0xDC x player, five label
+  sprites; window moved by the runtime, labels from `costume.label`: `eng_str.tpl` 0-4 or the costume's picture or a
+  text-service label); the random pick `801B7850` and the Tournament roll `801BE6BC` over `costume.list` /
+  `costume.owned`; `select.costume_pac` (`LoadCostumePac` `801BA25C`: the portrait of an extended costume from its
+  `select_picture`; an extended id's pack in slot 0x48 + i and its loaded flag in a side block).
+- RQ4 (18.2 "Costumes"): the arrays sized by five in `801B7850`, `801BE6BC` and `LoadCostumePac`, and how the portrait
+  of costume k is picked from group 0xD + id (index per costume), so an extended costume's portrait gets a runtime index.
+- Checks:
+  - game `costume-picker` (windowed, 3 runs, fixture `costume-add`): `fighter_select` with `+1:A:0.2` on Luffy's cell
+    and DOWN x6: the label band shows rows 2-6 (the window scrolled), the portrait region shows the costume's picture;
+  - game `costume-pick` (headless): the same presses, then A: `stage_select` route, `+0.5:A:0.2`, the battle's probe
+    shows +0x10 = 5 and `luf_6p_a.pac`;
+  - game `costume-random` (headless): Y on the grid with a fixture whose only owned Luffy costumes are 0 and 5: the
+    random pick's costume is logged 0 or 5 over 10 tries (the roll's list).
+- Fast tier with translate (wraps); game cases the three above, `hidden-select`, `stage-select-entry`.
+
+As built: (to be filled when committed)
+
+### Step 6: `select.characters` on the vanilla page
+
+Goal: mods hide and move vanilla fighters on the select grid.
+
+- Wrap `select.characters` on `BuildCellList` `801BD518` (list of the 24 fighter cells in grid order, ids
+  `vanilla:<code>`; the DATA row is not an entry): hide = value -1, state 4, face flag 0x2000000 (the layout kept),
+  move within the page; adds refused with a note ("extended fighters come on runtime pages", step 7); script binding
+  as `select.stages`.
+- RQ5: how `ListMoveVertical` `801C35F8` / `ListMoveHorizontal` `801C3B58` and the cursor's start cell (the last
+  battle's fighters, `StateSetupCursor`-like code of the select) treat a state-4 cell and a start fighter that left
+  the page; which button bits `UpdateGrid` tests with `andi.` (the Q1 search covered `rlwinm.` only): Z must stay free.
+- Checks:
+  - unit `opga_mod_points_tests` `CharacterList` (harness site);
+  - game `chara-select-list` (windowed, 3 runs + no-mod run, fixture `chara-select-list`: hide `vanilla:syn`, swap
+    `vanilla:luf` / `vanilla:zor`): the face band per cell differs from the no-mod run at the three cells only and
+    agrees between runs; mouse-menus' `CellListView` lists the hidden cell as no target (headless log);
+  - game `chara-select-pick` (headless): `fighter_select` with the cursor moved onto the swapped cell, A, A (costume),
+    A (support): the block's fighter is Zolo.
+- Fast tier with translate (wrap); game cases the two above, `hidden-select`, `stage-select-entry`.
+
+As built: (to be filled when committed)
+
+### Step 7: runtime pages of extended fighters
+
+Goal: visible extended fighters are picked on runtime pages of the character select and play.
+
+- `mods/chara_pages.{h,cpp}` (+ a pure layout file and the indicator in the overlay): the pages of I10, Z switch (all
+  cursors in state 0, lists idle), indicator, runtime cells (value, +4, state from the extended record), the runtime
+  indexes of face / name / portrait served by a runtime-tier `TexMan::Get` handler; a wrap of
+  `KSCharSelectCHGraph::SetCharacter` `801B2D98` (and the costume-state name at `801B74E8`) that moves an extended
+  id's name index; `visible = true` honoured for characters; mouse-menus' character select view follows the page.
+- RQ8: the groups and sizes behind the faces (id + 0x38), names (id + 0x56) and portraits (graph +0x44 / +0x4C, group
+  0xD + id): which group each sprite draws from, its `TexMan::Open` count, the highest vanilla index, so the runtime
+  indexes are free and drawable (phase 5 RQ10 did the same for group 8).
+- Pictures: `[files.menu]` `face` (40 x 47), `name` (PNG), else the base's pictures, else a text-service name picture.
+- Checks:
+  - headless `chara-pages` (unit `opga_chara_pages_tests`): layout for 0, 1, 24, 25, 64 visible fighters;
+  - game `chara-pages` (windowed, 3 runs + no-mod, fixture `chara-pages`: two visible fighters on the step 2
+    pattern): `fighter_select`, `+0.5:Z:0.1`; the two face cells show the fixture's faces (region mean against the
+    PNG), the name sprite the fixture's name; after `+2:Z:0.1` the vanilla page equals the no-mod band; one pointer run
+    clicks the indicator;
+  - game `chara-pages-pick` (headless): Z, A on the first cell, A, A: the battle's probe shows P1 +0xC 0x20 and the
+    canonical packs; `ko:p2@frames=300`;
+  - game `chara-pages-locked` (headless): the second fighter has state 2 in the extended record: A gives sound 6, no
+    pick.
+- Fast tier with translate (wraps); game cases the four above, `chara-select-list`, `hidden-select`.
+
+As built: (to be filled when committed)
+
+### Step 8: the Command Chart of a new fighter
+
+Goal: the chart of an extended fighter shows its own names and command rows.
+
+- Role `command_chart` (step 2 serves it); the text-service path of I9 (`lang/` keys `chart.<name>.0`-`.24`) through a
+  runtime-tier `TexMan::Get` handler on the chart's group while the chart's load task for an extended fighter ran
+  (`CommandListLoad::Update` `80161D70` opened it; the group at pause work +0xD4).
+- RQ7: the chart's group opening (`TexMan::Open(-1, 0x1B)` in `80161F6C`), whether the draw `80162E50` reads the
+  record per frame (as `KSSprite::Draw` does) and what `8016202C` indexes for the support row (support id in group
+  0xB, `eng_str_cmd_support.tpl` 0x86 + id) so a fighter's own support rows stay vanilla supports (I14).
+- Checks:
+  - game `chart-own` (windowed, 3 runs, fixture `chart-own`: a fighter with `lang/` chart names, one with a shipped
+    `cmd` pack): `versus:p1=...` and `DIRECT_CHART_PAD`; the name column region differs from the base's chart and
+    agrees between runs; the pack fighter's region equals a run of its pack's source;
+  - game `chart-base` (headless): an extended fighter without the role: the file log serves `cmd_x20.pac_eng` with the
+    base's bytes, the chart opens (`CommandList_Init` logged), no fault.
+- Fast tier, no translate; game cases `chart-own`, `chart-base`, `quirk-chart`, `pause-item`.
+
+As built: (to be filled when committed)
+
+### Step 9: voice sets
+
+Goal: a fighter's intro, win and in-battle lines come from its voice set.
+
+- `fighter.voice` (provider keyed by fighter): wraps of `PickIntroVoice` `80098F8C`, `PickWinVoice` `80099468` (and
+  the four adventure pickers, not exercised), and `PickVoiceId` `80091F68` with the offset compensation of I7; the
+  default provider reading `[voices]`; the base-keyed swap of I11 for the two pickers; script bindings (context:
+  fighter, opponent, slot or kind; answer a cue id or `vanilla()`).
+- RQ9: `PickVoiceId`'s callers besides `PlayVoice` (a second caller would see the compensation); no callee of the two
+  pickers writes or keeps fighter +0xC (the swap); `GetCharaSoundIdOffset` has no other caller that plays a voice.
+- Checks:
+  - unit `opga_voice_tests` (new): kind names, cue resolution, the offset compensation for a Luffy-based fighter
+    (offset 0x780 on variant 2);
+  - game `voice-set` (headless, fixture `voice-set`: stream cues for intro, win and `hurt`): `versus:p1=voice-set:v`,
+    the probe logs the intro `PlayVoiceStream` id = the cue's stream id and its LsStream slot, the `hurt` slot's cue
+    id from `PlayVoice` when the CPU's first hit lands, then `ko:p2@frames=600` and the win cue after the KO;
+  - game `voice-identity` (headless, no mod): the same route logs the game's own ids (Luffy's intro from its switch).
+- Fast tier with translate (wraps); game cases `voice-set`, `voice-identity`, `sound-battle`, `battle`.
+
+As built: (to be filled when committed)
+
+### Step 10: AI providers
+
+Goal: a script can pick a CPU fighter's attacks and mode and watch its AI, keyed by fighter.
+
+- `ai.tick` (after `UpdateAiMan` `80020564`), `ai.choose_command` (`SelectAttack` `80010390`, `SelectChaseAttack`
+  `80010F4C`), `ai.select_mode` (RQ6's entry), `ai.choose_target` (`8001E4C4`, `8001EC98`, with the base-keyed default
+  of I11) in `mods/points/ai.{h,cpp}`; script bindings (AI_MAN fields named from the vault: attack id +0x20, step
+  +0x34, level, mode).
+- RQ6: where the per-fighter AI mode lives in AI_MAN and where `UpdateAiMan` applies a pending mode (AI +0x18 and the
+  globals `0x803F7DF0`-`0x803F7E00` of `SetAiMode` `8002000C`); the reader of ai +0x20 (what turns the AI attack id
+  into a command), so a provider's answer is one the state machine runs.
+- Checks:
+  - unit `opga_mod_points_tests` `Ai` (harness sites);
+  - game `ai-script` (headless, fixture `ai-script`: `ai.choose_command` answers attack 1 for the CPU
+    `vanilla:luf` only, `ai.tick` counts): `versus:p2cpu=4`, 600 fight frames: the probe's AI picks are all attack 1
+    for P2 and the tick count equals the CPU's updates; P1 (human, idle) gets no tick; `ko:p2`;
+  - game `ai-identity` (headless, no mod): the same route logs the game's own picks (more than one attack id);
+  - game `ai-extended` (headless, fixture `chara-base`): the CPU `chara-base:uso` runs Usopp's `ChooseTarget` case
+    (the swap logged) for 600 frames without a fault.
+- Fast tier with translate (wraps); game cases the three above, `battle`.
+
+As built: (to be filled when committed)
+
+### Step 11: special slots and the base-keyed character switches
+
+Goal: a based fighter keeps its base's special code, support class and flag sets; a script can add special logic.
+
+- `fighter.special.init` / `release` / `update` (I12) in `mods/chara_special.{h,cpp}`: thunks in the
+  `character.special_hooks` copy, `vanilla()` the saved word; report rows.
+- Wraps `character.support_class` (`Support::Init` `80123AC4`), `character.flag_set` (`IsCharaInFlagSet` `800736E0`),
+  `character.entrant_masks` (`CollectEntrantMasks` `80070988`) answering the registry fields.
+- Checks:
+  - unit `opga_chara_special_tests` (new): thunk writing on a fake copy, null words, exclusivity;
+  - game `chara-special` (headless, fixture `chara-special`: a fighter based on Kuro (0xC) with an `update` provider
+    that counts and calls `vanilla()`): the count equals the fighter's updates, the base's word ran each time, the
+    copy's other rows equal the DOL's;
+  - game `support-class` (headless, fixture `chara-base`): `versus:p1=chara-base:luf,p1support=<Luffy's support>`, the
+    support called once (pad press): the logged class is Luffy's 1, not the default 0;
+  - game `special-identity` (no mod): `0 thunk(s) written`, the table probe of `character.special_hooks` equals the DOL.
+- Fast tier with translate (wraps); game cases the three above, `chara-base`.
+
+As built: (to be filled when committed)
+
+### Step 12: `tools/chara-status.mjs`
+
+Goal: a modder writes a fighter's `_status.bin` as text.
+
+- `tools/chara-status.mjs`: read (`.bin` or a pack entry) to `status.toml` with the names of 12.2.3 and back; a port of
+  `programs/ModResearch/r2/r2st.py`; sound ids written as numbers or cue ids (resolved by the mod's `[voices]` only at
+  run time, so the tool keeps the number).
+- Checks: headless `chara-status-tool`: all 79 vanilla `_status.bin` of `oga2.apf` round-trip byte for byte, a field
+  edit changes exactly its bytes, the unused fields are copied; unit-free (Node).
+- Fast tier, no translate, no game case (an offline tool).
+
+As built: (to be filled when committed)
+
+### Step 13: docs
+
+- `docs/mod-system-design.md`:
+  - 17.10 "Phase 6 as built": I1-I16 and what changed while building;
+  - pointers from 8.1 (the `character` and `costume` rows), 8.3, 12.1 item 5, 12.2 / 12.2.1-12.2.8, A.4
+    `select.characters`, A.9, A.12, A.17 and 18.1 (the phase 6 row marked done, with a pointer to 17.10);
+  - 18.2 "Checks left for implementation": the costume reads (steps 4-5) and the MusyX pop fix with a mod fighter bank
+    (still open: no mod bank, I7);
+  - the "Not built" list: the AI profile data (I8), the MusyX bank writer (I7), the moveset compilers and rule filters
+    (I15), extended supports (I14, phase 9), the party select costumes, nskill, notices, unlock conditions and the GA
+    voice pickers (phase 7), the Treasure, pause record and Arena rows (phase 8).
+- README, STATUS and CONTRIBUTING: character content (`character.toml` keys, roles, canonical names, pages, Z),
+  costume content, voice sets, the new points, `tools/chara-status.mjs`, the test entry keys and
+  `OPGA_TEST_CHARA_PROBE`.
+- Shared vault `@recomp`: a phase 6 entry on `projects/opga.md`; the canonical-code pattern (a relocated code table
+  renames every code-formed file) and the stream-id offset compensation on their concept pages; `obsidian-wiki memory
+  sync --vault @recomp`.
+- OPGA vault: RQ1-RQ9 filed by their steps; this step checks `index.md`, `log.md` and `hot.md` were synced.
+- **The phase tier**, once: build, `ctest -R '^opga_'`, `dotnet test` (if the translator changed), check-tables,
+  check-sites, the m1 gate, `mods-check headless`, every game case phase 6 added, plus the cases of the areas it
+  touches: fighter and battle (`battle`, `table-relocated-battle`, `quirk-chart`, `pause-item`), AI (`battle` with
+  its `ai.level` lines), character and stage select (`hidden-select`, `stage-select-entry`, `stage-pages-pick`),
+  sound / voice (`sound-battle`), tables / registries (`registry-probe`, `quirk-edit`, `table-registry`, the
+  `registries*` headless cases), saves (`fresh-save`, `record-store`, `card-dropin`, `gci-check`: the costume store),
+  files (`archive`, `archive-many`, `pack`), and `mods-check guard` with a `guard-chara` case (the guard build with the
+  step 1 and step 2 fixtures on `versus:p1=<fighter>`, 0 misses), because the character steps change which tables the
+  game reads. Credits, cli, controls, m3 and m10 only if a step changed what they cover (none planned: Z is a game
+  pad bit, not a prompt).
+
+## Uncertainties
+
+- RQ1 may find more argument-borne id tests than the three path-builder trees; each is a row, and tests inside a
+  base's own code are reached only when that fighter is a base (as phase 5 step 1 found for stages).
+- The AI's tests of the opponent's id (AI status +0xAA) have no rows: a CPU facing an extended fighter treats it as
+  "no special case" in those 30-odd branches, not as its base. I11 does not cover them; if a game run shows a
+  visible difference, the rows come from the census method of RQ1 (kept as a risk, not a step).
+- A derived `a` pack depends on phase 2's pack editor reaching every entry type of a fighter pack (the six moveset
+  entries, models, motions, particles); an entry it cannot write falls back to a whole pack built offline.
+- Base-less fighters rest on the template rows: BattleData floats of Luffy may not suit a very different body, and the
+  content's `[model]` keys only cover the rows 12.2.2 names.
+- The runtime pages need free, drawable indexes in the select's groups (RQ8); if a group is full, the pages use a
+  texture group of their own and the sprites' group word is rewritten (phase 5 RQ10's rejected option).
+- A Secret Attack of a based fighter loads its base's scene data by the relocated name pointers; the heap-5 swap
+  (phase 3, R6d) is unchanged, but no step runs a Secret Attack (no scripted route reaches one, phase 3 item 26).
+
+## Decisions taken (2027-01-01)
+
+Taken by the planning worker because the design, phases 4-5 or the standing rules point the way (phases run back to
+back without asking). Any can be reopened.
+
+1. **Canonical code `x<id>`** (I2), over the content's own letters: the code names six files and a collision between
+   mods would rename them; phase 5 H2 took the same choice for stage files.
+2. **Base optional with a documented template** (I1): 18.1 asks for "optional bases"; a template for the body rows
+   and required file roles make a base-less fighter well defined instead of zero rows.
+3. **Every code-formed role is always served** (I3): a missing name would fail a load the vanilla code does not
+   expect to fail; serving the base's bytes keeps a role optional.
+4. **Path-builder tests as quirk rows** (I4), the mechanism phases 4-5 proved, rather than a wrap of three path
+   builders.
+5. **Costumes in full for the select and battle, other pickers with their phases** (I5, I6): 12.2.8 names the party
+   select (Grand Adventure, phase 7) and the Treasure viewer (phase 8); they cannot be tested before their direct
+   entries exist.
+6. **Voices through cues, with the offset compensated** (I7): the sound service already composes streams, and the
+   ADX path reaches `LsStream` (fact above); a MusyX bank writer is a separate project (DSP-ADPCM encoder, id ranges)
+   no fighter needs to have lines of its own.
+7. **AI providers without a data profile** (I8): the providers are the hook; a profile format designed before any
+   provider runs would be guessed.
+8. **Z for the page switch** (I10): the only button the grid reads nowhere besides digital L / R, and digital L also
+   raises the analog-L bit the hidden L reads.
+9. **Base-keyed switches and thunks in the special table** (I11, I12): phase 5 H6 and H7 patterns; no codegen change
+   for the special slots, base behaviour by default.
+10. **Unlocks and notices to phase 7** (I13): every unlock source of the game is Grand Adventure; phase 4 G16 keeps
+    the notice guard until then.
+11. **Extended supports to phase 9** (I14), although 17.8 item 24 named phase 6 for the `object_type` registry: 18.1
+    lists no supports for phase 6, and a new support's attacks, statuses and hit types are phase 9's registries.
+12. **Only `status.toml` as a tool** (I15): it is the entry that holds a fighter's voices and command ids (what phase
+    6 content needs); the other codecs are ports of the same kind and can follow without a phase.
+13. **Steps split and waved** to fit one worker each, two at a time: the design's one "characters" phase becomes 13
+    steps in 7 waves.
+
+## Open questions (with recommendations)
+
+None that needs the user. The scope moves (decisions 5, 6, 7, 10, 11, 12) follow 18.1's row and the test points that
+exist; each can be reopened.
