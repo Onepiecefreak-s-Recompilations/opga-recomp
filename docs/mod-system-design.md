@@ -2034,6 +2034,7 @@ pack_a = "chara/luf_sunvest_a.pac"    # served as chara/luf_<n>p_a.pac (pack rol
 pack_d = "chara/luf_sunvest_d.pac"    # served as chara/luf_<n>p_d.pac
 pack_b = "chara/luf_sunvest_b.pac"    # only where pack b follows the costume: ids 0, 1, 3, 4, and extended fighters that say so; pack c is always 1
 select_picture = "pictures/select.tpl"
+label_picture = "pictures/label.png"  # the list label as a picture (as built: a PNG, drawn 29 px high; phase 6 P198)
 vs_picture = "battle/vs/sunvest.pac"  # served as battle/vs/eng_luf_<n>p.pac
 secret_model = "esoteric/sunvest.pac" # optional: served as esoteric/luf_<n>p.pac; default the base's file
 arena_portrait = "arena/sunvest.pac"

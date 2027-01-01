@@ -28,6 +28,7 @@
 #include "mods/bundled.h"
 #include "mods/points/input.h"
 #include "mods/points/menu.h"
+#include "mods/chara_pages.h"
 #include "mods/stage_pages.h"
 #include "mods/tables_layout.h"
 #include "mouse_pointer.h"
@@ -481,7 +482,9 @@ void CellListView(uint32_t list, unsigned ports, float w, float h, const std::fu
 
 // KSCharSelect cursor update (801B8FD4, r3 = cursor task; vault character-select "Cursors, input and hit areas").
 // Cursor work: +8 done, +0xC busy, +0x2C picker, +0x44 its list, +0x70 items, +0xFC the select work (+0xE4 human
-// pickers, +0xE8 picks done, +0x31F88 the grid cells). Faces are 40 x 47 pixels around the cell centres.
+// pickers, +0xE8 picks done, +0x31F88 the grid cells). Faces are 40 x 47 pixels around the cell centres. With runtime
+// pages of extended fighters (mods/chara_pages.h, phase 6 step 7) the page indicator follows the cells as one more item:
+// a click presses Z (the runtime switches the page; the cells are read from guest memory each frame).
 void CharSelectCursor(uint32_t task) {
     const uint32_t cursor = R32(task + 0x14);
     const uint32_t work = R32(cursor + 0xFC);
@@ -494,7 +497,16 @@ void CharSelectCursor(uint32_t task) {
     if (!active || R32(cursor + 0xC) != 0 || S32(list + 0x70) < 0) return;
     const unsigned ports = 1u << (pickers == 1 ? 0 : std::clamp(picker, 0, 3));
     if (R32(list + 0x2C) == work + 0x31F88) {
-        CellListView(list, ports, PxX(40), PxY(47));
+        const mods::chara_pages::Indicator pages = mods::chara_pages::Current();
+        CellListView(list, ports, PxX(40), PxY(47), [&](View& v) {
+            if (!pages.shown || pages.work != work) return;
+            const size_t cells = v.items.size();
+            v.presses.assign(cells, 0);
+            v.items.push_back({pages.box[0], pages.box[1], pages.box[2], pages.box[3]});
+            v.presses.push_back(PAD_TRIGGER_Z);
+            const auto step = v.step;
+            v.step = [step, cells](int from, int to) { return to >= static_cast<int>(cells) ? uint16_t{0} : step(from, to); };
+        });
     } else {
         // Costume, support and DATA lists (labels near the cursor positions).
         CellListView(list, ports, 0.16f, 0.07f);

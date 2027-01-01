@@ -662,6 +662,43 @@ void CharacterList() {
     Memory::Write32(kCursor + 0x40, 5);  // the sixth frame: no draw, the seed is left
     Call(0x801B7850u, cpu);
     Check(drawnId == 7 && Memory::Read32(0x803F8488u) == seed, "select.characters: a frame without a draw keeps the seed");
+    // P187: a draw whose first open id is already shown keeps the seed and the game's pick.
+    uint32_t shownSeed = 1;
+    while (firstOpen(shownSeed) == 7) shownSeed = next(shownSeed);
+    Memory::Write32(0x803F8488u, shownSeed);
+    Memory::Write32(kCursor + 0x40, 9);  // the tenth frame: a draw
+    Call(0x801B7850u, cpu);
+    Check(drawnId == firstOpen(shownSeed) && Memory::Read32(0x803F8488u) == shownSeed,
+          "select.characters: a draw whose first pick is shown keeps the seed and the pick");
+
+    // The Tournament roll (801BE6BC): an entrant the body committed as the hidden Shanks is drawn again among the fighters
+    // shown, with costume 0; the others keep their words. The body commits three entrants as CommitEntrant does.
+    Memory::Write32(kMenu + 0x7F4, 2);
+    Memory::Write32(kWork + 0xE8, 1);
+    g_bodyHooks[0x801BE6BCu] = [&](CpuContext*) {
+        const uint32_t ids[3] = {9, 7, 0};
+        for (uint32_t k = 0; k < 3; ++k) {
+            const uint32_t n = 1 + k, entrant = kMenu + 0x108 + 0x64 * n;
+            Memory::Write32(entrant, ids[k]);
+            Memory::Write32(entrant + 4, 1);
+            Memory::Write32(entrant + 8, 0x12);
+            Memory::Write32(kWork + (n + 0xD) * 0xB4 + 0x238, ids[k] + 0xBD);
+        }
+        Memory::Write32(kMenu + 4, 0);
+        Memory::Write32(kWork + 0xE8, 4);
+    };
+    Memory::Write32(0x803F8488u, seed);
+    cpu.gpr[3] = kWork;
+    Call(0x801BE6BCu, cpu);
+    const uint32_t redrawn = Memory::Read32(kMenu + 0x108 + 0x64 * 2);
+    Check(redrawn != 7 && redrawn < 24 && redrawn != 6 && redrawn != 0x10 && Memory::Read32(kMenu + 0x108 + 0x64 * 2 + 4) == 0 &&
+              Memory::Read32(kMenu + 0x108 + 0x64 * 2 + 8) == 0x12 && Memory::Read32(kWork + (2 + 0xD) * 0xB4 + 0x238) == redrawn + 0xBD,
+          "select.characters: the Tournament roll draws the hidden Shanks again (a shown open fighter, costume 0, its face)");
+    Check(Memory::Read32(kMenu + 0x108 + 0x64) == 9 && Memory::Read32(kMenu + 0x108 + 0x64 * 3) == 0 &&
+              Memory::Read32(kMenu + 0x108 + 0x64 + 4) == 1 && Memory::Read32(0x803F8488u) != seed,
+          "select.characters: the roll's other entrants keep their words");
+    Memory::Write32(kMenu + 0x7F4, 0);
+    cpu.gpr[3] = kCursor;
 
     // No edit: the game's page stays, word for word; no open fighter left: the game's page is kept.
     edit = false;
@@ -670,6 +707,13 @@ void CharacterList() {
     bool same = true;
     for (uint32_t c = 0; c < 28; ++c) same = same && drawn(c) && item(c, 8) != 4;
     Check(same && item(2, 0) == 0 && item(7, 0) == 7, "select.characters: a subscriber that edits nothing leaves the page");
+    // P187: with nothing hidden a draw frame keeps the seed and the game's pick (Shanks).
+    Memory::Write32(0x803F8488u, seed);
+    Memory::Write32(kCursor + 0x40, 4);
+    cpu.gpr[3] = kCursor;
+    Call(0x801B7850u, cpu);
+    Check(drawnId == 7 && Memory::Read32(0x803F8488u) == seed, "select.characters: a draw frame with nothing hidden keeps the seed and the pick");
+    cpu.gpr[3] = kWork;
     removeAllOpen = true;
     Call(0x801BD518u, cpu);
     same = true;

@@ -7,6 +7,8 @@
 //
 //   mods::stage_pages    the stage select's runtime pages (group 8, phase 5 step 9)
 //   mods::command_chart  the Command Chart names of extended fighters (the chart's own group, phase 6 step 8)
+//   mods::costume_picker the labels of rows past the vanilla pictures (group 5) and added costumes' select pictures
+//                        (group 0xD + id, phase 6 step 5)
 //
 // A handler runs on the game thread for every TexMan::Get call, so it returns 0 at once for a group it does not serve.
 

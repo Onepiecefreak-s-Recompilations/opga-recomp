@@ -1,0 +1,6 @@
+[mod]
+id = "chara-costumes"
+name = "Character page costumes"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 P219, with chara-pages): seven costumes of chara-pages:one (0x20), so its costume list holds more than five and the picker takes it; the portrait follows the costume on the cursor's row."

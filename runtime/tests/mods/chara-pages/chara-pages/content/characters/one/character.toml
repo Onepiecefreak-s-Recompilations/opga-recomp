@@ -1,0 +1,11 @@
+# A visible test fighter (0x20 on a fresh map; docs/mod-system-phase6.md step 7): Zolo's rows and files under x20, on
+# the character select's runtime page 1 (cell 0). Its face and name picture are PNGs tools/mods-check.mjs writes at test
+# time (menu/face.png solid magenta, menu/name.png solid cyan); its costume pack is char_sel_x20.pac (Zolo's bytes).
+[character]
+base = "vanilla:zor"
+save_fallback = "vanilla:zor"
+visible = true
+
+[files.menu]
+face = "menu/face.png"
+name = "menu/name.png"

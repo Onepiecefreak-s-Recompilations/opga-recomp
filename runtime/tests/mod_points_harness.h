@@ -132,9 +132,11 @@ extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
     X(79, 0x80099468u, "game.CharaParam::PickWinVoice", game_CharaParam__PickWinVoice) \
     /* phase 9 step 1: fighter.param_reset */ \
     X(80, 0x800936B4u, "game.CharaParam::Create", game_CharaParam__Create) \
-    X(81, 0x8009333Cu, "game.CharaParam::Reset", game_CharaParam__Reset)
+    X(81, 0x8009333Cu, "game.CharaParam::Reset", game_CharaParam__Reset) \
+    /* phase 6 step 5: select.costume_list on the Tournament roll */ \
+    X(82, 0x801BE6BCu, "game.KSCharSelect::StateRandomFillCpu", game_KSCharSelect__StateRandomFillCpu)
 
-constexpr size_t kSiteCount = 82;
+constexpr size_t kSiteCount = 83;
 
 namespace mods::detail {
 SiteEntry opga_site_slots[kSiteCount] = {};

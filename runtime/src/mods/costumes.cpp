@@ -1149,7 +1149,7 @@ std::vector<std::pair<std::string, ArchiveFiles>> CostumeArchiveFiles(const Plan
         // The roles the content gives: files of the costume's mod.
         for (const FileRole& role : c.files) {
             const std::string path = RoleArchivePath(role.role, code, n);
-            if (path.empty()) continue;  // select_picture, arena_portrait, costume_art: step 5 and phase 8
+            if (path.empty()) continue;  // select_picture, label_picture, arena_portrait, costume_art: step 5 and phase 8
             if (role.role == "pack_b" && !bFollows) continue;  // pack b is n = 1 for this fighter
             ApfStageFile file;
             file.path = path;

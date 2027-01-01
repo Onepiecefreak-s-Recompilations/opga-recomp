@@ -509,8 +509,8 @@ void TestAddAndEdit() {
     const BuildResult result = Run({probe, arena, wrongBase, modBase, badFallback, twice, edit1, edit2, maskEdit, modEdit,
                                     unknownEdit, special});
     const Entry* added = Find(result, Kind::Character, "mod-a:probe");
-    Check(added != nullptr && added->id == 0x20 && added->base == 0 && added->saveFallback == 0 && !added->visible,
-          "add: mod-a:probe is 0x20, base luf, fallback luf, hidden");
+    Check(added != nullptr && added->id == 0x20 && added->base == 0 && added->saveFallback == 0 && added->visible,
+          "add: mod-a:probe is 0x20, base luf, fallback luf, visible (phase 6 step 7)");
     Check(added != nullptr && added->Flag("third_super") == 1 && added->Flag("duck_race_mount") == 0x23 &&
               added->Flag("default_hidden") == 1 && added->flags.count("no_such_flag") == 0,
           "add: its flags: the base's, then its own (third_super set again by mod-b's edit)");
@@ -528,8 +528,10 @@ void TestAddAndEdit() {
           "add: a non-vanilla save_fallback is an error, the entry keeps the empty value");
     Check(Has(result.report, "mod-a:probe refused: a second character of that name", ReportLine::Level::Error),
           "add: a second entry of one name is refused");
-    Check(Has(result.report, "stays hidden (visible = false) until phase 6", ReportLine::Level::Note),
-          "add: visible = true is noted and overridden");
+    // Phase 6 step 7 (mods/chara_pages.h): a character's visible = true is honoured (the character select's runtime pages).
+    Check(Find(result, Kind::Character, "mod-a:probe") != nullptr && Find(result, Kind::Character, "mod-a:probe")->visible &&
+              !Has(result.report, "stays hidden (visible = false)", ReportLine::Level::Note),
+          "add: a character's visible = true is honoured");
     Check(Has(result.report, "'no_such_flag' is not a character flag of tables.toml", ReportLine::Level::Warning),
           "flags: an unknown field is a warning");
     Check(Has(result.report, "'duck_race_mount' is a value field (a number)", ReportLine::Level::Warning),

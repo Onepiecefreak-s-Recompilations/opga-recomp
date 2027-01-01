@@ -33,7 +33,7 @@ void TexManGetEntry(CpuContext* cpu) {
 
 void Add(Handler handler, const char* /*name*/) {
     if (Handlers().empty()) {
-        HookHub::AttachRuntime(site::game_TexMan__Get, &TexManGetEntry, "runtime:texman (stage pages, command chart)");
+        HookHub::AttachRuntime(site::game_TexMan__Get, &TexManGetEntry, "runtime:texman (stage pages, command chart, costume picker)");
     }
     Handlers().push_back(handler);
 }

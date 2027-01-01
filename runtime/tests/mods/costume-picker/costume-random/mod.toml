@@ -1,0 +1,12 @@
+[mod]
+id = "costume-random"
+name = "Costume random"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 5, with costume-add): only Luffy is on the select page and only his costumes 0 and costume-add:straw-coat (index 5) are owned, so each random pick draws Luffy in one of the two."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

@@ -18,7 +18,8 @@
 //   c = { from = "vanilla:luf" }
 //   stage_flag = "red_flag.png"         # P194: its own pirate flag on stage 0x12 (a PNG or a GX TPL; mods/chara_stage_flag.h)
 //
-//   [files.menu]                       # select_portrait, menu_portrait, vs, command_chart, secret_model the same way;
+//   [files.menu]                        # select_portrait, menu_portrait, vs, command_chart, secret_model the same way;
+//   face = "menu/face.png"              # the runtime pages' pictures (step 7): a PNG face (40 x 47) and name picture
 //   command_chart = { from = "vanilla:luf" }   # new_skill, party_portrait and unlock_notice are kept for phase 7
 //
 //   [stats]                             # character.start_stats / start_exp (a table patch row, phase 4 step 7)
@@ -114,6 +115,8 @@ struct Content {
     std::string name;                 // a text id as written
     std::string code;                 // the authoring code as written (report only)
     std::array<FileSpec, kRoles> roles;
+    // [files.menu] face / name (phase 6 step 7, mods/chara_pages.h): PNG pictures of the character select's runtime pages.
+    std::filesystem::path facePicture, namePicture;
     std::vector<std::string> later;   // phase 7 roles the content names ("new_skill", ...)
     std::map<std::string, int64_t> stats;  // "level", "hp", ... "exp"
     int statsLine = 0;

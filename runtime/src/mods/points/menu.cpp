@@ -45,6 +45,7 @@ OPGA_SITE(game_KSStageSelect__BuildStageList)     // 801C95CC
 OPGA_SITE(game_KSCharSelect__BuildCellList)       // 801BD518
 OPGA_SITE(game_KSCharSelect__StatePlaceCells)     // 801BF874
 OPGA_SITE(game_KSCharSelectCursor__UpdateRandomPick) // 801B7850
+OPGA_SITE(game_KSCharSelect__StateRandomFillCpu)   // 801BE6BC
 OPGA_SITE(game_KSAdvPartySel__StateSelectFighter) // 80180EC0
 OPGA_SITE(game_PauseMenu__UpdateItemLayout)       // 8016046C
 OPGA_SITE(game_KSAdvWorldMap__StateSelectPoint)   // 80176F10
@@ -625,6 +626,53 @@ void UpdateRandomPickAdapter(CpuContext* cpu) {
     Sites::Base(site::game_KSCharSelectCursor__UpdateRandomPick)(cpu);
 }
 
+// The Tournament's "Leave it to CPU" (StateRandomFillCpu 801BE6BC, r3 = work; phase 6 step 5): for each CPU entrant it
+// draws id = rand() % 24 until open, a costume and an own support, and CommitEntrant 801B56B0 copies the block's side 0
+// (+4 id, +8 costume, +0xC support) to the entrant (block +0x108 + 0x64 n) and sets its face (sprite + (n + 0xD) x 0xB4 +
+// 0x228, index id + 0xBD). No cell is looked up, so the draw can name a hidden open fighter: after the base each such
+// entrant is drawn again among the open fighters shown (the game's rand), with costume 0 (costume.owned's draw is the
+// costume picker's, mods/costume_picker.h, the layer over this one) and the support it drew.
+constexpr uint32_t kCharEntrants = 0x108, kCharMode = 0x7F4, kCharPicks = 0xE8, kTournamentMode = 2;
+constexpr uint32_t kEntrantFace = 0x228, kTournamentFace = 0xBD;
+
+void StateRandomFillCpuAdapter(CpuContext* cpu) {
+    const uint32_t work = cpu->gpr[3];
+    const bool known = Memory::Contains(work, kCharSelSize);
+    const uint32_t first = known ? Memory::Read32(work + kCharPicks) : 0;
+    Sites::Base(site::game_KSCharSelect__StateRandomFillCpu)(cpu);
+    const CharacterPageState page = CurrentCharacterPage();
+    if (!known || characters.SubscriberCount() == 0 || page.work != work || page.openShown == 0 || page.open == page.openShown) return;
+    const uint32_t block = Memory::Read32(work + kCharBlock), end = Memory::Read32(work + kCharPicks);
+    if (!Memory::Contains(block + kCharMode, 4) || Memory::Read32(block + kCharMode) != kTournamentMode || end <= first || end - first > 16) return;
+    std::vector<uint32_t> shown;
+    for (uint32_t id = 0; id < kCharFighters; ++id) {
+        if ((page.openShown >> id & 1u) != 0) shown.push_back(id);
+    }
+    uint32_t seed = Memory::Read32(kRandSeed);
+    int redrawn = 0;
+    for (uint32_t n = first; n < end; ++n) {
+        const uint32_t entrant = block + kCharEntrants + 0x64 * n;
+        if (!Memory::Contains(entrant, 8)) break;
+        const uint32_t id = Memory::Read32(entrant);
+        if (id >= kCharFighters || (page.open >> id & 1u) == 0 || (page.openShown >> id & 1u) != 0) continue;
+        seed = seed * 0x41C64E6Du + 0x3039u;
+        const uint32_t pick = shown[((seed >> 16) & 0x7FFFu) % shown.size()];
+        Memory::Write32(entrant, pick);
+        Memory::Write32(entrant + 4, 0);
+        const uint32_t face = work + (n + 0xD) * kSpriteSize + kEntrantFace + 0x10;
+        if (Memory::Contains(face, 4)) Memory::Write32(face, pick + kTournamentFace);
+        if (n + 1 == end && Memory::Read32(block + 4) == id) {
+            Memory::Write32(block + 4, pick);
+            Memory::Write32(block + 8, 0);
+        }
+        ++redrawn;
+    }
+    if (redrawn != 0) {
+        Memory::Write32(kRandSeed, seed);
+        std::fprintf(stderr, "[mods] select.characters: the Tournament roll drew %d hidden fighter(s) again\n", redrawn);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------- textures
 
 void TexManGetAdapter(CpuContext* cpu) {
@@ -1076,6 +1124,8 @@ void mods::points::BindMenu() {
                       {&menu::characters});
     HookHub::BindSite(site::game_KSCharSelectCursor__UpdateRandomPick, &menu::UpdateRandomPickAdapter,
                       "select.characters@801B7850", {&menu::characters});
+    HookHub::BindSite(site::game_KSCharSelect__StateRandomFillCpu, &menu::StateRandomFillCpuAdapter,
+                      "select.characters@801BE6BC", {&menu::characters});
     HookHub::BindSite(site::game_KSTopMenu__Create, &menu::TopMenuCreateAdapter, "menu.top.mode@801CF608", {&menu::topMode});
     HookHub::BindSite(site::game_KSTopMenu__DispatchMode, &menu::DispatchModeAdapter, "menu.top.auto_save@801CEC28",
                       {&menu::topAutoSave});

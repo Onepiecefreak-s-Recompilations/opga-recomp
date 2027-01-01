@@ -10,6 +10,7 @@
 #include "model_outline.h"
 #include "mods_page.h"
 #include "mouse_pointer.h"
+#include "mods/chara_pages.h"
 #include "mods/stage_pages.h"
 #include "audio_categories.h"
 #include "hle/audio/ax_dsp.h"
@@ -1236,6 +1237,8 @@ void Draw() noexcept {
     PersistDisplayModeIfChanged();
     mods::stage_pages::DrawIndicator(g_topBarVisible || g_exitPromptOpen || controller_mapping_wizard::IsActive() ||
                                      StartupScreenVisible());
+    mods::chara_pages::DrawIndicator(g_topBarVisible || g_exitPromptOpen || controller_mapping_wizard::IsActive() ||
+                                     StartupScreenVisible());  // phase 6 step 7 (mods/chara_pages.h)
     MousePointer::Draw(g_topBarVisible || g_exitPromptOpen || controller_mapping_wizard::IsActive() ||
                        StartupScreenVisible());
     UpdateCursorAutoHide();

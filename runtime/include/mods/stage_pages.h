@@ -50,6 +50,8 @@
 // <i> (<value>)" for an A on a runtime page.
 
 #include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -97,6 +99,13 @@ struct Image {
 };
 Image Fit(const Image& source, uint32_t width, uint32_t height);
 std::vector<uint8_t> Rgba8Tiles(const Image& image);
+
+// Shared with the costume picker (phase 6 step 5, mods/costume_picker.h), the other runtime owner of pictures in the
+// select screens: a texture record of `image` in mod RAM for `owner` (the layout of the stage pages' records: format 6
+// RGBA8, no palette) and a PNG read (nullopt when it cannot be read). Each owner answers TexMan::Get through its own
+// module of the runtime tier (mods/texman_runtime.h).
+uint32_t WritePictureRecord(const Image& image, const char* owner, const std::string& what);
+std::optional<Image> ReadPng(const std::filesystem::path& file);
 
 // ---- the product's glue (stage_pages.cpp) ----
 
