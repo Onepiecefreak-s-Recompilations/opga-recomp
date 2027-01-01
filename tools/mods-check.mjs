@@ -426,6 +426,10 @@
 // without the role or names opens its base's chart), described where they are defined.
 // P190: chara-stage-sfx (headless, versus:p1=chara-base:luf,p2=0,stage=0x12): the per-character pirate flags of
 // stage/sfx_a_0.pac (stg_sfx<code>.tpl) load for 0x20 as its base's (mods/chara_stage.h), no unmapped touch.
+// P194: chara-stage-flag (windowed, fixture chara-flag with flag.png written at test time; three runs of
+// versus:p1=chara-flag:flag,p2=1,p2cpu=0,stage=0x12, one of chara-flag:plain and one of vanilla Luffy): the 1P flag (the
+// left WANTED poster) holds the mod's magenta on the three runs (agreeing) and differs from Luffy's; plain's equals
+// Luffy's; the [mods] stage flag line, the Characters row.
 // P192: chara-esoteric (headless, versus:p1=chara-base:luf,p2=0,stage=0xA with OPGA_TEST_FORCE esoteric:p1, three runs and
 // a vanilla Luffy run without a mod): the Secret Attack scene's objects, effect models and particle emitters match as
 // vanilla Luffy's (mods/chara_esoteric.h, the [chara-probe] esoteric lines); esoteric-identity: the same without a mod, no
@@ -4053,6 +4057,88 @@ gameTest('chara-stage-sfx: versus:p1=chara-base:luf,p2=0,stage=0x12 loads the ba
   }
   for (const bad of [/unmapped guest touch/, /GXInitTexObjCI zero size/, /GXLoadTexObj rejected/]) if (bad.test(out)) p.push(`output has ${bad}`);
   return [p, run.res];
+});
+
+// ---- P194: a mod fighter's own pirate flag on stage 0x12 (files.stage_flag, mods/chara_stage_flag.h) ----
+
+// The 1P flag of stage 0x12 is the left WANTED poster behind the ring (sfx_flag1pShape; read from a vanilla capture of
+// versus:p1=0,p2=1,p2cpu=0,stage=0x12 at 1296 x 999: the poster spans about x 265-605, y 175-470, the VS sign from x 600).
+const FLAG_BOX = [0.22, 0.2, 0.45, 0.44];
+const FLAG_SHOT = 3;
+// flag.png (64 x 64): magenta with a green band (rows 28-35), written into the fixture at test time.
+function flagPng() {
+  const width = 64, height = 64;
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; ihdr[9] = 6;
+  const rows = [];
+  for (let y = 0; y < height; y++) {
+    const row = Buffer.alloc(1 + width * 4);
+    for (let x = 0; x < width; x++) row.set(y >= 28 && y < 36 ? [0, 255, 0, 255] : [255, 0, 255, 255], 1 + x * 4);
+    rows.push(row);
+  }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
+function charaFlagRoot(name) {
+  const root = makeGameRoot(name, 'chara-flag', ['chara-flag'], { skipLogos: true, skipMovie: true });
+  fs.writeFileSync(path.join(root.mods, 'chara-flag', 'content', 'characters', 'flag', 'flag.png'), flagPng());
+  writeDirectConfig(root.userData, ['chara-flag']);
+  return root;
+}
+
+gameTest('chara-stage-flag: chara-flag:flag shows its own stage_flag on stage 0x12\'s 1P flag (three runs), chara-flag:plain shows Luffy\'s as vanilla Luffy does', async () => {
+  const p = [];
+  const { userData } = charaFlagRoot('chara-stage-flag');
+  // Both fighters idle (p2cpu=0); the knock-out comes after the capture (the run ends on it).
+  const options = (prefix, p1) => ({ headless: false, until: ROUND_RUNS, shots: { prefix, times: [FLAG_SHOT] }, pad: '', killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: `versus:p1=${p1},p2=1,p2cpu=0,stage=0x12`, OPGA_TEST_FORCE: 'ko:p2@frames=1200' } });
+  const runs = [];
+  for (const [label, p1, prefix] of [['run 1', 'chara-flag:flag', 'chara_flag_1_'], ['run 2', 'chara-flag:flag', 'chara_flag_2_'],
+    ['run 3', 'chara-flag:flag', 'chara_flag_3_'], ['plain', 'chara-flag:plain', 'chara_flag_plain_'], ['vanilla:luf', '0', 'chara_flag_luf_']]) {
+    const res = await runGameTwice(userData, options(prefix, p1));
+    gameCommon(res, p);
+    for (const bad of [/unmapped guest touch/, /GXInitTexObjCI zero size/, /GXLoadTexObj rejected/]) if (bad.test(res.output)) p.push(`${label}: output has ${bad}`);
+    const file = res.captured.find((f) => f.endsWith(`${prefix}${FLAG_SHOT}.png`)) ?? null;
+    if (!res.seen || !file) p.push(`${label}: no capture ${FLAG_SHOT} s after the round runs`);
+    runs.push({ label, p1, res, file, magenta: file ? boxMagenta(file, FLAG_BOX) : null });
+  }
+  const [r1, r2, r3, plain, luf] = runs;
+  const own = [r1, r2, r3];
+  const ownLine = /^\[mods\] stage flag 9:6 \(P1\) of chara-flag:flag: flag\.png, 256 x 256 format 6, entry 0x8[0-9A-F]{7}$/m;
+  for (const run of own) {
+    if (!ownLine.test(run.res.output)) p.push(`${run.label}: no "[mods] stage flag 9:6 (P1) of chara-flag:flag: flag.png, 256 x 256 format 6" line`);
+    if (/^\[mods\] stage flag 9:7 /m.test(run.res.output)) p.push(`${run.label}: the 2P flag (Zolo's) was replaced`);
+  }
+  if (!/^\[mods\] stage texture 9:6 loaded with (.*, )?character 0x21 as luf(, |$)/m.test(plain.res.output)) p.push('plain: no "[mods] stage texture 9:6 loaded with ... character 0x21 as luf" line');
+  for (const run of [plain, luf]) if (/^\[mods\] stage flag /m.test(run.res.output)) p.push(`${run.label}: a "[mods] stage flag" line`);
+  if (!/^\[test-entry\] versus: result .* settings .*\+0xE4=0x12( |$)/m.test(r1.res.output)) p.push('run 1: the versus settings do not hold stage 0x12 (+0xE4)');
+  const row = characterRow(r1.res.report, 'chara-flag:flag');
+  if (!row || !row.join(' | ').includes('stage_flag `flag.png` (the pirate flag of stage 0x12, 9:6 / 9:7)')) p.push('the Characters row of chara-flag:flag does not name stage_flag');
+  // The flag region: the mod's colour on the three runs (agreeing), none on plain and vanilla Luffy; plain equals Luffy.
+  for (const run of runs) {
+    if (!run.file) continue;
+    const diff = luf.file ? boxDifference(run.file, luf.file, FLAG_BOX) : null;
+    run.diff = diff;
+    console.log(`      ${run.label} (${run.p1}): ${run.magenta.magenta} magenta of ${run.magenta.size} pixels in the 1P flag box, ` +
+      `difference to vanilla:luf ${diff === null ? '-' : diff.toFixed(1)}; ${run.file}; ${run.res.seconds.toFixed(1)} s`);
+  }
+  for (const run of own) {
+    if (!run.magenta) continue;
+    if (run.magenta.magenta < 0.5 * run.magenta.size) p.push(`${run.label}: only ${run.magenta.magenta} of ${run.magenta.size} pixels of the flag box are magenta`);
+    if (run.diff !== undefined && run.diff !== null && run.diff < 40) p.push(`${run.label}: the flag box differs from vanilla:luf's by ${run.diff.toFixed(1)} only`);
+  }
+  for (const run of [plain, luf]) if (run.magenta && run.magenta.magenta > 0.01 * run.magenta.size) p.push(`${run.label}: ${run.magenta.magenta} magenta pixels in the flag box`);
+  if (plain.diff !== undefined && plain.diff !== null && plain.diff > 8) p.push(`plain: the flag box differs from vanilla:luf's by ${plain.diff.toFixed(1)}`);
+  const counts = own.filter((r) => r.magenta).map((r) => r.magenta.magenta);
+  if (counts.length === 3 && Math.max(...counts) - Math.min(...counts) > 0.1 * Math.max(...counts)) p.push(`the three runs disagree: ${counts.join(', ')} magenta pixels`);
+  return [p, { ...r1.res, seconds: runs.reduce((s, r) => s + r.res.seconds, 0) }];
 });
 
 // ---- P192: Secret Attack scenes of extended fighters (mods/chara_esoteric.h) ----

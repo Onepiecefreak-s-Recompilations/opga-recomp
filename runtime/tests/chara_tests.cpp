@@ -3,11 +3,13 @@
 // character.toml key and its problems, the refusals of registry::Build (no base without a / b / c or a costume), the
 // template fill, the rows WriteRows gives relocated copies on a buffer (code, code copy, attributes, special hooks, own
 // supports, the secret name), the stats patch rows, the archive files and alias rules, and ConfirmFiles (a role served by
-// its alias, the code written back when nothing is served) and the stage code swap of UnpackStageTextures (P190).
+// its alias, the code written back when nothing is served), the stage code swap of UnpackStageTextures (P190) and the
+// stage flag role (P194: files.stage_flag parsed and refused, the PNG / TPL texture, the mod RAM block, the record).
 #include "gx_guest_write.h"
 #include "hle/audio/ax_internal.h"
 #include "memory.h"
 #include "mods/chara_content.h"
+#include "mods/chara_stage_flag.h"
 #include "mods/registry.h"
 #include "mods/tables.h"
 #include "mods/tables_layout.h"
@@ -416,6 +418,144 @@ void TestContent() {
           "rows: the report row of red");
 }
 
+// ---- P194: files.stage_flag ----
+
+void Put32(std::vector<uint8_t>& out, size_t at, uint32_t v) {
+    for (int k = 0; k < 4; ++k) out[at + k] = static_cast<uint8_t>(v >> (24 - 8 * k));
+}
+
+// A GX TPL with one image (format, w x h, texels of `size` bytes of `fill`), with a 16-entry palette when `palette`.
+std::vector<uint8_t> Tpl(uint32_t format, uint16_t width, uint16_t height, uint32_t size, uint8_t fill, bool palette) {
+    std::vector<uint8_t> out(0x80 + size + (palette ? 0x40 : 0), 0);
+    Put32(out, 0, 0x0020AF30u);
+    Put32(out, 4, 1);
+    Put32(out, 8, 0xC);
+    Put32(out, 0xC, 0x20);                      // image header
+    Put32(out, 0x10, palette ? 0x50 : 0);       // palette header
+    out[0x20] = static_cast<uint8_t>(height >> 8); out[0x21] = static_cast<uint8_t>(height);
+    out[0x22] = static_cast<uint8_t>(width >> 8); out[0x23] = static_cast<uint8_t>(width);
+    Put32(out, 0x24, format);
+    Put32(out, 0x28, 0x80);                     // data
+    Put32(out, 0x2C, 1);                        // wrap S repeat (kept as written)
+    Put32(out, 0x34, 1);
+    Put32(out, 0x38, 1);
+    if (palette) {
+        out[0x50] = 0; out[0x51] = 16;          // 16 entries
+        Put32(out, 0x54, 2);                    // RGB5A3
+        Put32(out, 0x58, 0x80 + size);
+        for (uint32_t i = 0; i < 0x20; ++i) out[0x80 + size + i] = 0xAB;
+    }
+    for (uint32_t i = 0; i < size; ++i) out[0x80 + i] = fill;
+    return out;
+}
+
+void TestStageFlag() {
+    using namespace mods::chara_stage;
+    Check(TextureBytes(14, 256, 256, 1) == 32768 && TextureBytes(6, 256, 256, 1) == 262144 && TextureBytes(9, 8, 4, 1) == 32 &&
+              TextureBytes(14, 16, 16, 2) == 128 + 32 && TextureBytes(7, 8, 8, 1) == 0,
+          "flag: texture bytes (stg_sfx<code>.tpl: 256 x 256 CMPR = 0x8000)");
+
+    // The role in character.toml.
+    const fs::path root = test::RunTempDir("opga_chara_tests") / "flag";
+    fs::remove_all(root);
+    const fs::path mod = root / "f";
+    const std::string png = std::string("\x89PNG\r\n\x1A\n", 8) + std::string(8, '\0');
+    WriteText(mod / "content/characters/own/character.toml", "[character]\nbase = \"vanilla:luf\"\n[files]\nstage_flag = \"flag.png\"\n");
+    WriteText(mod / "content/characters/own/flag.png", png);
+    WriteText(mod / "content/characters/tpl/character.toml", "[character]\nbase = \"vanilla:zor\"\n[files]\nstage_flag = \"flag.tpl\"\n");
+    const std::vector<uint8_t> cmpr = Tpl(14, 8, 8, 32, 0x5A, false);
+    WriteText(mod / "content/characters/tpl/flag.tpl", std::string(cmpr.begin(), cmpr.end()));
+    WriteText(mod / "content/characters/bad/character.toml", "[character]\nbase = \"vanilla:luf\"\n[files]\nstage_flag = \"flag.txt\"\n");
+    WriteText(mod / "content/characters/bad/flag.txt", "not a picture");
+    WriteText(mod / "content/characters/gone/character.toml", "[character]\nbase = \"vanilla:luf\"\n[files]\nstage_flag = \"gone.png\"\n");
+    WriteText(mod / "content/characters/out/character.toml", "[character]\nbase = \"vanilla:luf\"\n[files]\nstage_flag = \"../../../../x.png\"\n");
+    WriteText(mod / "content/characters/num/character.toml", "[character]\nbase = \"vanilla:luf\"\n[files]\nstage_flag = 3\n");
+    WriteText(mod / "content/characters/none/character.toml", "[character]\nbase = \"vanilla:luf\"\n");
+    std::vector<ReportLine> collected;
+    const std::vector<Declaration> declarations = CollectContent(mod, "f", collected);
+    const BuildResult built = Run(declarations);
+    std::vector<ReportLine> report;
+    const characters::Plan plan = BuildPlan(built.set, {{"f", mod}}, report);
+    const auto fighter = [&](const std::string& name) -> const Fighter* {
+        for (const Fighter& f : plan.fighters) if (f.content.stringId == "f:" + name) return &f;
+        return nullptr;
+    };
+    const Fighter* own = fighter("own");
+    const Fighter* tpl = fighter("tpl");
+    Check(plan.fighters.size() == 7 && own && tpl, "flag: seven fighters" + Dump(built.report));
+    if (!own || !tpl) return;
+    Check(own->content.stageFlag == (mod / "content/characters/own/flag.png").lexically_normal() && own->content.stageFlagWritten == "flag.png" &&
+              own->content.stageFlagLine == 4 && tpl->content.stageFlagWritten == "flag.tpl",
+          "flag: the role's file (a PNG, a TPL)");
+    for (const char* name : {"bad", "gone", "out", "num", "none"}) {
+        const Fighter* f = fighter(name);
+        Check(f && f->content.stageFlag.empty(), std::string("flag: ") + name + " keeps the base's flag");
+    }
+    Check(Has(report, "files.stage_flag: 'flag.txt' is neither a PNG nor a TPL (ignored; the base's flag stays)", ReportLine::Level::Error) &&
+              Has(report, "files.stage_flag: 'gone.png' is missing", ReportLine::Level::Error) &&
+              Has(report, "files.stage_flag: '../../../../x.png' leaves the mod's folder", ReportLine::Level::Error) &&
+              Has(report, "files.stage_flag must be the path of a PNG or a TPL", ReportLine::Level::Error) &&
+              !Has(report, "stage_flag is not a file role", ReportLine::Level::Warning),
+          "flag: the problems" + Dump(report));
+    const std::vector<CharacterRow> rows = Rows(plan);
+    const auto ownRow = std::find_if(rows.begin(), rows.end(), [](const CharacterRow& row) { return row.stringId == "f:own"; });
+    Check(ownRow != rows.end() && ownRow->files.find("; stage_flag `flag.png` (the pirate flag of stage 0x12, 9:6 / 9:7)") != std::string::npos,
+          "flag: the report row names the role");
+
+    // A PNG's pixels: 2 x 2 magenta, fitted to 256 x 256 RGBA8 (4 x 4 tiles: the AR pairs, then the GB pairs).
+    stage_pages::Image image;
+    image.width = image.height = 2;
+    for (int i = 0; i < 4; ++i) image.rgba.insert(image.rgba.end(), {255, 0, 255, 255});
+    const FlagTexture rgba = FlagFromRgba(image);
+    Check(rgba.width == 256 && rgba.height == 256 && rgba.format == 6 && rgba.texels.size() == 262144 && rgba.palette.empty() &&
+              rgba.texels[0] == 255 && rgba.texels[1] == 255 && rgba.texels[32] == 0 && rgba.texels[33] == 255 &&
+              rgba.texels[262144 - 1] == 255 && rgba.header.size() == 0x24 && Be32(rgba.header.data() + 0x14) == 1 && Be32(rgba.header.data() + 0xC) == 0,
+          "flag: a PNG's texture (256 x 256 RGBA8, clamp, linear)");
+
+    // A TPL: its first image as written.
+    std::string why;
+    const auto fromTpl = FlagFromTpl(cmpr, why);
+    Check(fromTpl && fromTpl->width == 8 && fromTpl->height == 8 && fromTpl->format == 14 && fromTpl->texels.size() == 32 &&
+              fromTpl->texels[31] == 0x5A && fromTpl->palette.empty() && Be32(fromTpl->header.data() + 0xC) == 1,
+          "flag: a TPL's image 0 (" + why + ")");
+    const auto ci = FlagFromTpl(Tpl(9, 8, 4, 32, 7, true), why);
+    Check(ci && ci->format == 9 && ci->palette.size() == 0xC && ci->paletteData.size() == 32 && ci->paletteData[0] == 0xAB,
+          "flag: a C8 TPL with its palette (" + why + ")");
+    const std::vector<std::pair<std::vector<uint8_t>, std::string>> bad = {
+        {std::vector<uint8_t>(0x20, 0), "not a TPL"},
+        {Tpl(9, 8, 4, 32, 7, false), "colour-indexed but has no palette"},
+        {Tpl(7, 8, 8, 32, 7, false), "GX format 7"},
+        {[] { auto t = Tpl(14, 8, 8, 32, 1, false); t.resize(0x90); return t; }(), "run past the file's end"},
+        {Tpl(14, 0, 8, 32, 1, false), "is 0 x 8"},
+    };
+    for (const auto& [bytes, part] : bad) {
+        why.clear();
+        Check(!FlagFromTpl(bytes, why) && why.find(part) != std::string::npos, "flag: a bad TPL is refused: " + part + " (" + why + ")");
+    }
+
+    // The block in mod RAM and the record.
+    constexpr uint32_t kBase = 0x81800000u;
+    const std::vector<uint8_t> block = FlagBlock(rgba, kBase);
+    Check(block.size() == kFlagData + 262144 && Be32(block.data()) == kBase + kFlagHeader && Be32(block.data() + 4) == 0 &&
+              Be32(block.data() + kFlagHeader + 8) == kBase + kFlagData && block[kFlagHeader + 1] == 0 && block[kFlagHeader] == 1 &&
+              Be32(block.data() + kFlagHeader + 4) == 6 && block[kFlagData] == 255,
+          "flag: the RGBA8 block (entry, header at +0x20, texels at +0x60)");
+    const std::vector<uint8_t> ciBlock = FlagBlock(*ci, kBase);
+    Check(Be32(ciBlock.data() + 4) == kBase + kFlagPaletteHeader && Be32(ciBlock.data() + kFlagPaletteHeader + 8) == kBase + kFlagData + 32 &&
+              Be32(ciBlock.data() + kFlagPaletteHeader + 4) == 2 && ciBlock[kFlagPaletteHeader + 1] == 16 && ciBlock[kFlagData + 32] == 0xAB &&
+              ciBlock.size() == kFlagData + 64,
+          "flag: the C8 block (palette header at +0x48, its data after the texels)");
+    tables::BufferMemory memory(0x80000000u, 0x1000);
+    PutWord(memory, 0x80000100u, 0x80500020u);  // the game's entry (the base's chunk)
+    PutWord(memory, 0x80000104u, 0x80500000u);  // the chunk's block, freed by TexMan::Close
+    PutWord(memory, 0x8000010Cu, 14);
+    PutWord(memory, 0x80000114u, 0x12345678u);
+    Check(ApplyFlag(memory, 0x80000100u, kBase, rgba) && Word(memory, 0x80000100u) == kBase && Word(memory, 0x80000104u) == 0x80500000u &&
+              Word(memory, 0x8000010Cu) == 6 && Word(memory, 0x80000110u) == 0x01000100u && Word(memory, 0x80000114u) == 0x12345678u,
+          "flag: the record points at the block, +4 and +0x14 kept");
+    Check(!ApplyFlag(memory, 0x90000000u, kBase, rgba), "flag: a record outside memory is refused");
+}
+
 }  // namespace
 
 int main() {
@@ -423,6 +563,7 @@ int main() {
     TestNames();
     TestRefusals();
     TestContent();
+    TestStageFlag();
     if (g_failures != 0) {
         std::cerr << g_failures << " failure(s)\n";
         return 1;
