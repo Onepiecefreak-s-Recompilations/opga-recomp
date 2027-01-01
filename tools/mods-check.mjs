@@ -13,7 +13,9 @@
 // nor the game, so a case must end within 30 s, print the report path and write no crash artifacts.
 //
 // `all` adds the game cases (step 3), `game` runs only them. They start the game itself, one instance at a time, each
-// on a root of its own under build/mods-check-tmp (the repo's drive, so the 111 MB movie is a hard link, not a copy):
+// on a root of its own under build/mods-check-tmp/<pid>-<start time> (the repo's drive, so the 111 MB movie is a hard
+// link, not a copy; each mods-check process has a folder of its own there, so two of them in one worktree never clear
+// each other's roots, P197; a folder whose process is gone is removed at the next start):
 // UserData/Config.toml with [paths] dvd_root = the repo's data/extract and mods_root, [mods] enabled, [mods.quick-start]
 // auto_load_save = false, and the shader caches copied from build/native/UserData/Cache. The boot's memory-card question
 // (no save on the fresh card: "cancel load?", then "Cancelled") is answered by OPGA_PAD_SCRIPT (LEFT, A, A from 8 s
@@ -1269,7 +1271,25 @@ test('hsdc (phase 5 step 7): --check rebuilds the 47 collision files of the stag
 });
 
 
-const GAME_BASE = path.join(ROOT, 'build', 'mods-check-tmp');
+// build/mods-check-tmp holds one folder per mods-check process (P197): <pid>-<start ms>. This process's is created
+// when its game cases start and removed when they pass; the folders of processes that are gone (a failed run's roots,
+// a killed run) and the roots of the layout before P197 (case folders directly under build/mods-check-tmp) are removed
+// then too. A folder whose process still runs is never touched.
+const GAME_TMP = path.join(ROOT, 'build', 'mods-check-tmp');
+const GAME_BASE = path.join(GAME_TMP, `${process.pid}-${Date.now()}`);
+const processAlive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+};
+function clearStaleGameRoots() {
+  if (!fs.existsSync(GAME_TMP)) return;
+  for (const name of fs.readdirSync(GAME_TMP)) {
+    const owner = name.match(/^(\d+)-\d+$/);
+    if (owner && (Number(owner[1]) === process.pid || processAlive(Number(owner[1])))) continue;
+    try { fs.rmSync(path.join(GAME_TMP, name), { recursive: true, force: true }); } catch (error) {
+      console.log(`mods-check: could not remove the stale root ${name} (${error.code ?? error})`);
+    }
+  }
+}
 const SHOTS = path.join(ROOT, 'build', 'logs', 'mods-check');
 const DISC = path.join(ROOT, 'data', 'extract');
 const DEV_USER_DATA = path.join(path.dirname(EXE), 'UserData');
@@ -5309,7 +5329,8 @@ if (games.length) {
     console.error(`mods-check: the game cases need the extracted disc at ${DISC}`);
     process.exit(2);
   }
-  fs.rmSync(GAME_BASE, { recursive: true, force: true });
+  clearStaleGameRoots();
+  fs.mkdirSync(GAME_BASE, { recursive: true });
   const before = snapshot(DEV_USER_DATA);
   for (const c of games) {
     let problems, res;
