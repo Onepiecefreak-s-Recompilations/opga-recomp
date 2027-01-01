@@ -1166,7 +1166,7 @@ source    = "mods/points/menu.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["bundled:mouse-menus"]
+users     = ["bundled:mouse-menus", "runtime:chara-pages"]
 vault     = "entities/character-select"
 
 [[site]]
@@ -1178,7 +1178,7 @@ source    = "mods/points/menu.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["runtime:scripts"]
+users     = ["runtime:scripts", "runtime:chara-pages"]
 vault     = "entities/character-select"
 
 [[site]]
@@ -1190,7 +1190,7 @@ source    = "mods/points/menu.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["runtime:scripts"]
+users     = ["runtime:scripts", "runtime:chara-pages"]
 vault     = "entities/character-select"
 
 # Phase 6 step 5 (docs/mod-system-phase6.md step 5; mods/costume_picker.h): the costume picker, the random pick's and
@@ -1265,6 +1265,46 @@ signature = "raw"
 effects   = "full"
 thread    = "game"
 users     = ["runtime:costume-picker", "runtime:scripts"]
+vault     = "entities/character-select"
+
+# Phase 6 step 7 (docs/mod-system-phase6.md step 7; mods/chara_pages.h): the character select's runtime pages of extended
+# fighters: the portrait and name plate of an extended id, its costume pack in its own group, the groups closed with the
+# select. The pages also take the runtime tier of BuildCellList 801BD518, StatePlaceCells 801BF874 and
+# KSCharSelectCursor::Update 801B8FD4 (rows above) and answer through the costume picker's LoadCostumePac / UpdateGrid.
+[[site]]
+address   = 0x801B2D98
+name      = "game.KSCharSelectCHGraph::SetCharacter"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/chara_pages.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:chara-pages"]
+vault     = "entities/character-select"
+
+[[site]]
+address   = 0x801B9984
+name      = "game.KSCharSelect::ReleaseResources"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/chara_pages.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:chara-pages"]
+vault     = "entities/character-select"
+
+[[site]]
+address   = 0x801BA120
+name      = "game.KSCharSelect::OnCostumePacLoaded"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/chara_pages.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:chara-pages"]
 vault     = "entities/character-select"
 
 [[site]]

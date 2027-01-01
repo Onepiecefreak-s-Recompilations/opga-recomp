@@ -44,9 +44,10 @@
 //   StateRandomFillCpu 801BE6BC(work)           after the base (select.characters' hidden-fighter redraw is the layer
 //                                               under it): each entrant the roll committed (block +0x108 + 0x64 x n, +0
 //                                               id, +4 costume) of such a fighter gets a drawn costume.
-//   LoadCostumePac 801BA25C(work, id, side)     select.costume_pac: an extended id (0x18 up) loads nothing (one note); its
-//                                               pack (slot 0x48 + i, a loaded flag in a side block) comes with the runtime
-//                                               pages that first bring an extended fighter to the select (step 7).
+//   LoadCostumePac 801BA25C(work, id, side)     select.costume_pac: an id from 0x18 goes to the runtime pages (step 7,
+//                                               mods/chara_pages.h: an extended fighter's pack in its own group 0x48 + i,
+//                                               another id loads nothing); UpdateGrid's handler ends with the pages'
+//                                               portrait of an extended fighter's costume list (chara_pages::AfterUpdateGrid).
 
 #include <cstdint>
 #include <optional>

@@ -674,8 +674,9 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
         entry.file = declaration.file;
         entry.line = declaration.line;
         // Phase 5 step 9 (docs/mod-system-phase5.md H4, H11): a stage's visible = true is honoured (the runtime stage
-        // select pages show it); the other kinds stay hidden until their phase.
-        entry.visible = declaration.kind == Kind::Stage && declaration.visible.value_or(false);
+        // select pages show it), and a character's since phase 6 step 7 (the character select's runtime pages,
+        // mods/chara_pages.h); the other kinds stay hidden until their phase.
+        entry.visible = (declaration.kind == Kind::Stage || declaration.kind == Kind::Character) && declaration.visible.value_or(false);
         // Phase 5 step 2 (docs/mod-system-phase5.md H1): a stage plays as its base, one of the 34 stages with a hook
         // record (ids 0-0x21); db0-db7 have neither a record nor files.
         if (declaration.kind == Kind::Stage && declaration.base.empty()) {
@@ -730,7 +731,7 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
                 entry.saveFallback = fallback->id;
             }
         }
-        if (declaration.visible.value_or(false) && declaration.kind != Kind::Stage) {
+        if (declaration.visible.value_or(false) && declaration.kind != Kind::Stage && declaration.kind != Kind::Character) {
             result.report.push_back({ReportLine::Level::Note, declaration.mod,
                                      where + ": " + stringId + " stays hidden (visible = false) until " + info.phase +
                                          " makes added " + info.name + " entries playable"});

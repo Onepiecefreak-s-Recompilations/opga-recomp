@@ -445,6 +445,17 @@ target_compile_features(opga_stage_pages_tests PRIVATE cxx_std_20)
 add_test(NAME opga_stage_pages_tests COMMAND opga_stage_pages_tests)
 set_tests_properties(opga_stage_pages_tests PROPERTIES TIMEOUT 60)
 
+# The character select's runtime pages (runtime/src/mods/chara_pages_layout.cpp, docs/mod-system-phase6.md step 7): the
+# page layout for 0, 1, 24, 25 and 64 fighters, the Z ring, the fighter cells of both grids, the pack groups and the
+# picture indexes. The guest side (chara_pages.cpp) runs in the game cases chara-pages, chara-pages-pick, chara-pages-locked.
+add_executable(opga_chara_pages_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/chara_pages_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/chara_pages_layout.cpp")
+target_include_directories(opga_chara_pages_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_compile_features(opga_chara_pages_tests PRIVATE cxx_std_20)
+add_test(NAME opga_chara_pages_tests COMMAND opga_chara_pages_tests)
+set_tests_properties(opga_chara_pages_tests PROPERTIES TIMEOUT 60)
+
 # The Command Chart's names (runtime/src/mods/command_chart_names.cpp, docs/mod-system-phase6.md step 8): the lang/ keys
 # chart.<name>.0-24, the names collected, the size of a text picture at the chart's 23-px names, the report's index list.
 # The guest side (command_chart.cpp) runs in the game cases chart-own and chart-base.

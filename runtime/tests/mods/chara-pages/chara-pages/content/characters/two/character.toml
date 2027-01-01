@@ -1,0 +1,12 @@
+# A visible test fighter (0x21 on a fresh map), locked in a new record: cell 1 of the runtime page shows its face
+# (menu/face.png solid green, written at test time) darkened, and A on it is refused with sound 6.
+[character]
+base = "vanilla:nam"
+save_fallback = "vanilla:nam"
+visible = true
+
+[files.menu]
+face = "menu/face.png"
+
+[unlock]
+default = "locked"

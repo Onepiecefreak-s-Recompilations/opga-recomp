@@ -294,6 +294,21 @@ Content ParseContent(std::string_view text, const registry::Entry& entry, const 
         for (const auto& [name, value] : table.as_table()) {
             const std::string what = std::string(menu ? "files.menu." : "files.") + name;
             if (!menu && name == "menu") continue;
+            if (menu && (name == "face" || name == "name")) {
+                // The runtime pages' pictures (phase 6 step 7, mods/chara_pages.h): a PNG in the mod.
+                std::string why;
+                const auto file = value.is_string() ? InsideMod(content.folder, modFolder, value.as_string(), why) : std::nullopt;
+                if (!value.is_string()) {
+                    warn(ValueLine(value), what + " must be the path of a PNG (ignored; the base's picture is shown)");
+                } else if (!file) {
+                    warn(ValueLine(value), what + ": " + why + " (ignored; the base's picture is shown)");
+                } else if (!fs::is_regular_file(*file)) {
+                    warn(ValueLine(value), what + ": '" + value.as_string() + "' is missing (ignored; the base's picture is shown)");
+                } else {
+                    (name == "face" ? content.facePicture : content.namePicture) = *file;
+                }
+                continue;
+            }
             size_t index = kRoles;
             for (size_t r = 0; r < kRoles; ++r) {
                 if (name == kRoleNames[r] && MenuRole(static_cast<Role>(r)) == menu) index = r;

@@ -31,6 +31,7 @@
 #include "mods/tables_layout.h"
 #include "mods/stage_content.h"
 #include "mods/chara_content.h"
+#include "mods/chara_pages.h"
 #include "mods/command_chart.h"
 #include "mods/stage_gimmicks.h"
 #include "mods/stage_pages.h"
@@ -304,6 +305,10 @@ void PlanCharacters(BootResult& result) {
                           fighter.files[static_cast<size_t>(characters::Role::CommandChart)].set});
     }
     for (const std::string& line : command_chart::Configure(charts, result.plan.report)) std::fprintf(stderr, "%s\n", line.c_str());
+    // Phase 6 step 7 (mods/chara_pages.h I10): the visible extended fighters on the character select's runtime pages.
+    if (const std::string note = chara_pages::Configure(); !note.empty()) {
+        result.plan.report.push_back({ReportLine::Level::Note, "", note});
+    }
 }
 
 // Phase 5 step 2 (mods/stage_content.h): the stage.toml keys of every added stage of the live registries.
@@ -555,6 +560,7 @@ void Boot(const BootOptions& options) {
     points::BindCostume();   // phase 6 step 3: costume.list / owned / label (mods/points/costume.h)
     costume_battle::Attach();  // phase 6 step 4: the five-slot row readers (mods/costume_battle.h)
     costume_picker::Attach();  // phase 6 step 5: the costume picker, random pick and Tournament roll (mods/costume_picker.h)
+    chara_pages::Attach();     // phase 6 step 7: the character select's runtime pages (mods/chara_pages.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);

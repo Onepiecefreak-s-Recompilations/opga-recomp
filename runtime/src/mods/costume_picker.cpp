@@ -4,6 +4,7 @@
 #include "mods/costume_picker.h"
 
 #include "guest_abi/cpu_context.h"
+#include "mods/chara_pages.h"
 #include "memory.h"
 #include "mods/costumes.h"
 #include "mods/hook_hub.h"
@@ -361,7 +362,7 @@ void SetPortrait(uint32_t work, uint32_t side, uint32_t fighter, uint32_t index)
 }
 
 // UpdateGrid 801B6E40(cursor r3) in the costume state.
-void UpdateGridEntry(CpuContext* cpu) {
+void UpdateGridPicker(CpuContext* cpu) {
     const SiteEntry next = HookHub::Next(site::game_KSCharSelectCursor__UpdateGrid);
     const uint32_t cursor = cpu->gpr[3];
     if (!Memory::Contains(cursor, 0x10C) || R32(cursor + kCursorState) != kStateCostume || R32(cursor + kCursorBusy) != 0 ||
@@ -524,15 +525,22 @@ void StateRandomFillCpuEntry(CpuContext* cpu) {
 
 // LoadCostumePac 801BA25C(work r3, id r4, side r5): the loaded flag (work +0x18 + 4 id) and the group (0xD + id) exist for
 // the vanilla ids only.
+// The picker, then the character select's runtime pages (phase 6 step 7, mods/chara_pages.h): an extended fighter's
+// costume list shows its own pack.
+void UpdateGridEntry(CpuContext* cpu) {
+    const uint32_t cursor = cpu->gpr[3];
+    UpdateGridPicker(cpu);
+    chara_pages::AfterUpdateGrid(cursor);
+}
+
+// LoadCostumePac 801BA25C(work, id, side): an id from 0x18 is the runtime pages' (phase 6 step 7: an extended fighter's
+// pack in its own group, mods/chara_pages.h); a vanilla id the game's, noted for the pages' callback.
 void LoadCostumePacEntry(CpuContext* cpu) {
     const SiteEntry next = HookHub::Next(site::game_KSCharSelect__LoadCostumePac);
-    const uint32_t id = cpu->gpr[4];
-    if (id >= kFirstExtendedId && id != 0xFFFFFFFFu) {
-        Once("select.costume_pac: LoadCostumePac for id " + Hex(id) +
-             " loads nothing (the pack of an extended fighter comes with its runtime pages, phase 6 step 7)");
-        return;
-    }
+    const uint32_t work = cpu->gpr[3], id = cpu->gpr[4], side = cpu->gpr[5];
+    if (chara_pages::LoadCostumePac(cpu, work, id, side)) return;
     next(cpu);
+    chara_pages::AfterGameLoad(work, id, side);
 }
 
 }  // namespace

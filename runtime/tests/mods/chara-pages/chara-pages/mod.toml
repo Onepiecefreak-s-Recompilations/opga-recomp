@@ -1,0 +1,6 @@
+[mod]
+id = "chara-pages"
+name = "Character pages"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 7): two visible extended fighters on the character select's runtime page (Z): one open with its own face and name picture, one locked."

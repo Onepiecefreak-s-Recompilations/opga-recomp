@@ -892,7 +892,114 @@ Goal: visible extended fighters are picked on runtime pages of the character sel
     pick.
 - Fast tier with translate (wraps); game cases the four above, `chara-select-list`, `hidden-select`.
 
-As built: (to be filled when committed)
+As built (`runtime/include/mods/chara_pages.h`, `runtime/src/mods/chara_pages.cpp` (six runtime-tier handlers and a module of
+the `TexMan::Get` runtime tier, owner `runtime:chara-pages`), `runtime/src/mods/chara_pages_layout.cpp` (pages, ring, grid
+cells, pack groups: pure), `runtime/src/chara_pages_overlay.cpp` (the indicator) and its call in `settings_overlay.cpp`;
+`LoadCostumePac` / `UpdateGrid` of `mods/costume_picker.cpp` hand extended ids to the pages; `[files.menu] face` / `name`
+in `mods/chara_content.{h,cpp}`; a character's `visible = true` honoured in `mods/registry.cpp`; mouse-menus' grid view;
+three new `wrap` rows and the pages as a user of three more in `projects/opga/sites.toml`; test `opga_chara_pages_tests`
+(new), `opga_registry_tests` (visible honoured); fixture `runtime/tests/mods/chara-pages`; the headless case `chara-pages`
+and the game cases `chara-pages`, `chara-pages-pick`, `chara-pages-locked` of `tools/mods-check.mjs` (and `registry-bad`'s
+row now `yes`); `docs/test-entry.md`):
+
+- **RQ8** (Ghidra `opga`, read-only, 2027-01-01, through the ghidra-mcp agent).
+  - **Group 5** is opened by `KSCharSelect::Create` 801C13B4 with `TexMan::Open(5, 0xFF)` (801C1478; 6 at 801C1484, 7 at
+    801C1490, 0xD + i for i < 0x18 at 801C14A4, all 0xFF) and filled by `BUFF/char_sel_main.pac` (`StateLoad` 801C0060,
+    `TexMan::LoadGroup(entry, 0)` 802CCE24 with the pack's group and start attributes). Indexes the select asks for: 0 label,
+    1-5 costume labels (`SetupSprites` 801B92F4), 1-0x20 Tournament tags (801BA590 / 801BA59C), 0x20-0x2A the level label and
+    digits (`ShowLevelStats` 801BD0FC), 0x2B-0x2D the DATA menu (`OpenDataSlotMenu` 801B3AF0), 0x30-0x31 progress data
+    (`OpenProgressDataMenu` 801B378C), 0x38-0x4F faces, 0x51-0x54 DATA, 0x55 "?", 0x56-0x6D names, 0x6E, 0x6F the empty
+    portrait, 0x71-0x83 support tabs and list (`KSSupportList::Init` 801BBF20), 0x84 the empty entrant, 0x85-0xBB support
+    names (`BuildOwnSupportItems` 801BBAD0), 0xBC All Support, 0xBD-0xD4 the Tournament faces (801BA548). So 0xD5-0xF4 is
+    free (no store to a sprite's index was scanned exhaustively: inferred from the setup callers); the pages take 0xD5-0xEE,
+    the picker already has 0xF5-0xFE. An extended id at the game's formulas collides: id + 0x38 is a name, id + 0x56 a
+    support tab, id + 0xBD inside the free range (the Tournament's entrant face of an extended fighter: not handled).
+  - **Group 6** (801C1484, 0xFF) holds `char_sel_cos_def.pac` (`LoadDefaultCostumePictures` 801BA208, FSM type 0x20,
+    `LoadGroup(entry, 6)`): picture id of each vanilla fighter. The graph sprites are work +0x228 + (2 side + 6) x 0xB4 (flat,
+    `StateCreateCursors` 801BF72C-801BF738); `KSCharSelectCHGraph::Update` 801B3128 copies +0x40 / +0x48 into sprite 0 and
+    +0x44 / +0x4C into sprite 1; they draw through `KSSprite::Draw` 801C5CE4 > `DrawPicture` (801C5D54) > `TexMan::Get` at
+    801C84C4. No `TexMan::Get` call lies in 801B2D98-801C1218; KSSprite's are `SetNodeTexture` 801C518C, `DrawQuad` 801C82F0,
+    `DrawPicture` 801C84C4 (and `GetPictureHeight` 801C8960, `GetPictureWidth` 801C89C4, `GetTextureWidth` 801C89FC).
+  - **`SetCharacter` 801B2D98**(graph r3, id r4, state r5): id -1 gives +0x3C -1, +0x44 5, +0x4C 0x6F, +0x10 1 (no name);
+    state 2 sets bit 0x20 of sprite +0xB4, colour 0x14 and +0x10 1; else colour 0x7F, +0x10 0; then +0x3C = id, +0x44 = 6,
+    +0x4C = id (801B2F30-801B2F44). The name plate is work +0x31E18 + 0xB4 side (work = graph +0x24, side = graph +0x18),
+    index id + 0x56 while +0x10 is 0 (801B2E5C / 801B2FC8). Callers: `RequestCharacter` 801B3108 (ids >= 0x18 are DATA slots
+    at 801B307C, the split quirk keeps 0x20 up a fighter) and `RefreshCharacter` 801B2D78; `RequestCharacter`'s callers
+    `UpdateHoverInfo` 801BE424 (cell +4 / +8), `HandleDecide` 801B6E18, `StateDecodePassword` 801BEB2C.
+  - **`UpdateGrid` in the costume state** (801B73C8-801B7548): state 2, id = block +4 + 0x64 side (801B7400), graph, then
+    `TexMan::IsOpened(id + 0xD)` (801B7424) and the side's pending flag 0 (801B7444) gate the writes +0x3C id, +0x44 id + 0xD
+    (801B7460), +0x4C cursor +0xB4 (801B7464) and the name id + 0x56 (801B74E8).
+  - **The costume pack.** `LoadCostumePac` 801BA25C(work, id, side) returns at once when the side's pending flag (+0x32718 +
+    4 side, 801BA284) or the id's loaded flag (+0x18 + 4 id) is set; `Open(id + 0xD, 5)` (801BA2C4) runs only for a closed
+    slot; the close loop over 0-0x17 keeps the id, both sides' block fighters and the other cursor's cell and closes /
+    reopens the rest (801BA3A8 / 801BA3B4); then `GetCharaCode` (801BA3D4), the path from 0x803181B8,
+    `FsmArchive::SetExtTypeCallback(0x21, 801BA120, work)` (80252638, at 801BA400) and `SnFileLoad::Load(path, 1)` (801555D0,
+    at 801BA40C; returns the task handle, kept at +0x32720 + 4 side); pending and loaded = 1. `KSCharSelect::Update` clears
+    handle and pending when `SnFileLoad::IsDone` (80154D24, at 801C04D0) reports done. `OnCostumePacLoaded` 801BA120(entry,
+    work) (called by `FsmArchive::ProcessAll` 80252704, void): attr = entry +0x10 (the FSM directory entry's second attribute
+    word), group = attr + 0xD (801BA14C), `IsOpened` (801BA158) or return, `LoadGroup(entry, &word)` (801BA16C; low half the
+    group, high half the first index), done flag work +0x78 + 4 attr (801BA188-801BA194). So for an id from 0x20 the flags
+    land on other fields (id 0x20's loaded flag +0x98 is id 8's done flag; attr 0x20's done flag would be +0xF8, the side-0
+    graph task), which is why the pages load the pack themselves. `ReleaseResources` 801B9984 (from `Destroy` 801B9E90 at
+    801B9EB8) closes 5, 6, 7 and the open groups 0xD-0x24 (bound 801B99DC) only.
+  - **TexMan.** `IsOpened` 802CC16C (slot != 0), `Open(g, n)` 802CC2B4 (g < 0 takes a free slot of 0x30-0x3F; no
+    already-open check: it replaces the pointer), `Close` 802CC228 (destroys each record's TexObj, frees the block, clears
+    the slot; a closed slot is a no-op), `LoadGroup(entry, word*)` 802CCE24 (null word: the entry's own group / start).
+- **The pages** (I10, runtime tier, attached always; `Configure` after `PlanCharacters`). The visible extended fighters of the
+  character registry (a character's `visible = true` is honoured now: no "stays hidden" note) fill pages of 24 fighter cells
+  in cell order (the Versus grid's DATA row stays); each cell from `KSRecordQuery::GetCharaState` 80193908 at
+  `BuildCellList`: 0 / 1 value = +4 = id, state 1; 2 value -1, +4 id, state 2 (darkened face); 3 / 4 value -1, +4 -1, state 3
+  ("?" face 0x55); no fighter: value -1, +4 -1, state 4 and the face's no-draw flag. **Z** (pad trigger bit 0x80000 of port 0,
+  and port 1 with two humans or in the Tournament) is taken on the first cursor's update (`KSCharSelectCursor::Update`
+  801B8FD4) while no cursor is in a list (states 0 and 5 only) and every grid cursor rests; the vanilla words are saved at
+  the first switch and put back on the vanilla page; each resting cursor's list gets its arrival flag so the game refreshes
+  the big picture and name; sound 2. On a runtime page Y is dropped from the trigger word (UpdateRandomPick would store a -1
+  cell index). A Restart (`StatePlaceCells` from the words still there) gets the page's faces back.
+- **Pictures.** Faces: index 0xD5 + cell, answered by the pages' module of the TexMan::Get runtime tier (lookups from TexMan's
+  own code 802CBF4C-802CD400 are not answered) with a record of `[files.menu] face` fitted to 40 x 47 (owner
+  `runtime:chara-pages`), else the base's face record. `SetCharacter`'s wrap turns an extended id's portrait index (group 6)
+  into its base's and its name plate into 0xED + side (a record of `[files.menu] name`, else the text service's `name`, else
+  the base's name 0x56 + base). The handler reads guest memory only (no guest call), so it needs no reentrancy guard.
+- **The costume pack** of an extended fighter: `LoadCostumePac` (the picker's handler asks the pages first) opens group
+  `PackGroup(id)` = 0x48 + i (`texman.slots` has 256 rows) with 0xFF records and starts the game's own load of
+  `BUFF/char/char_sel_x20.pac` (the path from `GetCharaCode`, the canonical code; step 2 serves it with the base's bytes or the
+  `select_portrait` role) with the side's pending flag and handle, so `KSCharSelect::Update` ends it as its own. The wrap of
+  `OnCostumePacLoaded` sends an entry to that group with `LoadGroup(entry, &word)` when a runtime load is in flight and no
+  game load of the entry's attribute is (the picker's handler notes every game load after its body); the game's body runs
+  otherwise. After `UpdateGrid` in the costume state the portrait graph gets (group, cursor +0xB4) with the game's cross
+  fade once per change and the name plate its picture. `ReleaseResources`' wrap closes the pages' groups first.
+  Logged: `[mods] chara pages: P1 loads the costume pack of 0x20 chara-pages:one: BUFF/char/char_sel_x20.pac into group
+  0x48 (handle ...)`, `the costume pack of 0x20 (entry attribute 0x1) is loaded into group 0x48` (seen: the canonical file
+  with Zolo's bytes carries attribute 1, Zolo's id), `the costume list of chara-pages:one shows group 0x48`.
+- **Indicator and pointer.** "Z  Fighters 2 / 2" in a dark box (0.42-0.68 x 0.075-0.115 of the picture, above the grid right of the title; a first box at 0.105-0.15 covered the top row's faces) while a
+  select with runtime pages took input in the last 0.2 s; mouse-menus adds it as item 28 (24 / 28 cells first) that presses Z.
+- **Not handled** (noted for later steps): the Tournament's entrant faces of an extended fighter (id + 0xBD), the party
+  select (phase 7), a costume picker-taken extended fighter's portrait index (the pages show costume k's picture k).
+- **Checks** (2027-01-01, `programs/Recomp-p5` on `mod-p6-int` after the step 8 merge 0a547a7; translator unchanged, so no
+  `dotnet test`): translate 8.3 s (three wrap rows); build 41 s (new files, CMake glob) / 18-23 s incremental; ctest `^opga_`
+  50/50 5.5 s (`opga_chara_pages_tests` new; a first run of the merge had `opga_host_file_recovery_tests` fail once under
+  `-j 12` and pass alone and on the rerun); check-tables 482/482, 0 unlisted, 0 open runtime literals 1.3-1.6 s; check-sites
+  366/366 1.1 s; m1 gate FINISHED 1.9 s; `mods-check` headless 47/47 6.3 s (`chara-pages` new; `registry-bad`'s row now
+  `yes`).
+  - game `chara-pages` (windowed, 64 s: three runs, one pointer run, one without the mod): page 1 cells `0:0x20/1 1:-1/2`,
+    the rest `-1/4`; cell 0 mean 230/2/224 (magenta), cell 1 about 2000 of 3843 pixels dark green (mean 45/26/12); 20,362 cyan
+    pixels of the name picture (0 without the mod; `name plate lookup 0xED from 0x801C84C8`, `KSSprite::DrawPicture`); 158
+    white pixels of the indicator text (0); the runs agree within 1.4; after the second Z every cell within 1.3 of the no-mod
+    page; the pointer run clicks item 28 and opens page 1. First tries: the name plate address was wrong (the plate is work
+    +0x31E18 + 0xB4 side; 0x31E98 reads an unused sprite) and the first indicator box covered the top row's faces (cells 7 /
+    14 differed by 13).
+  - game `chara-pages-pick` (headless, 49 s): `A on cell 0 (0x20) of page 1`, the pack `BUFF/char/char_sel_x20.pac` into group
+    0x48 (entry attribute 0x1), the costume list on group 0x48; P1 +0xC 0x20 costume 0x4 code x20 model 0x4, requests
+    `chara/x20_1p_c.pac`, `x20_5p_a.pac`, `x20_5p_b.pac`; P2 0x9 crc; `ko:p2`. A first try stalled: the CPU's cursor stood
+    on an empty runtime cell (Crocodile's cell 23), so the case presses Z back to the vanilla page after P1's pick.
+  - game `chara-pages-locked` (headless, 13 s): `A on cell 1 (-1, refused, locked 0x21) of page 1`, no pack load, no list.
+  - routes: `chara-select-pick` 46 s, `costume-pick` 48 s, `stage-select-entry` 38 s (headless); `chara-select-list` 36 s,
+    `hidden-select` 16 s, `costume-picker` 39 s (windowed). P196 (`fighter_select:stage=0xA`) not touched: the pick route
+    keeps RANDOM.
+  - Not reached in a run: a page switch with two human pickers, the Tournament (its entrant faces), a Restart back from the
+    stage select onto a runtime page, a second extended fighter's pack in the same select; the `ReleaseResources` close line
+    is not checked by a case (the character select may be suspended, not destroyed, for the stage select:
+    `SuspendForStageSelect` 801C138C).
 
 ### Step 8: the Command Chart of a new fighter
 

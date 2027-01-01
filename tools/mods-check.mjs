@@ -1249,9 +1249,10 @@ test('registries-bad: refused and warned declarations (unknown base, non-vanilla
     ['error', "files.a: 'chara/fbk_a.pac' is missing (ignored; the base's file stays)"],
     ['warning', "'type' is read by phase 6 (ignored in phase 4)"],
   ]) if (!reportLine(res.report, level, mod, part)) p.push(`no ${level} "${part}"`);
-  if (!noteLine(res.report, 'registry-bad:fallback stays hidden (visible = false) until phase 6')) p.push('no note for visible = true');
+  // Phase 6 step 7: a character's visible = true is honoured (the character select's runtime pages), so no note.
+  if (noteLine(res.report, 'registry-bad:fallback stays hidden (visible = false)')) p.push('visible = true of a character is still noted as hidden');
   const fallback = entryRow(res.report, 'registry-bad:fallback'), helper = entryRow(res.report, 'registry-bad:helper');
-  if (!fallback?.startsWith('| `registry-bad:fallback` | `character` | `0x20` | `vanilla:crc` | empty value | no (hidden) |')) p.push(`entry row: ${fallback}`);
+  if (!fallback?.startsWith('| `registry-bad:fallback` | `character` | `0x20` | `vanilla:crc` | empty value | yes |')) p.push(`entry row: ${fallback}`);
   if (!helper?.startsWith('| `registry-bad:helper` | `support` | `0x40` | `vanilla:kjg` | empty value | no (hidden) |')) p.push(`entry row: ${helper}`);
   if (entryRow(res.report, 'registry-bad:nobase')) p.push('the refused entry has a row');
   for (const row of ['| `registry-bad:fallback` | `third_super` | true | the base\'s value false | `registry-bad` |',
@@ -1523,6 +1524,37 @@ test('stage-pages (phase 5 step 9): visible = true gives the fixture\'s two stag
   else {
     const u = spawnSync(unit, [], { encoding: 'utf8', timeout: 30000 });
     if (u.status !== 0 || !/opga_stage_pages_tests: pass/.test(u.stdout)) p.push(`opga_stage_pages_tests: ${(u.stdout + u.stderr).trim().split('\n').slice(-3).join(' / ')}`);
+  }
+  return [p, res];
+});
+
+// Phase 6 step 7 (docs/mod-system-phase6.md I10): the character select's runtime pages (fixture chara-pages; its PNGs
+// are written by the case: solid faces 40 x 47, a solid name picture).
+const CHARA_PAGES_FACES = { one: [255, 0, 255, 255], two: [0, 255, 0, 255] };
+function writeCharaPagesPictures(mods) {
+  const fighters = path.join(mods, 'chara-pages', 'content', 'characters');
+  for (const [name, colour] of Object.entries(CHARA_PAGES_FACES)) {
+    fs.mkdirSync(path.join(fighters, name, 'menu'), { recursive: true });
+    fs.writeFileSync(path.join(fighters, name, 'menu', 'face.png'), solidPng(40, 47, colour));
+  }
+  fs.writeFileSync(path.join(fighters, 'one', 'menu', 'name.png'), solidPng(160, 24, [0, 255, 255, 255]));
+}
+test('chara-pages (phase 6 step 7): visible = true gives the fixture\'s two fighters a runtime page of the character select (the report note), no error or warning; opga_chara_pages_tests (page layouts for 0, 1, 24, 25, 64 fighters, the grids, the groups) passes', () => {
+  const p = [];
+  const { userData, mods } = makeRoot('chara-pages', ['chara-pages'], ['chara-pages']);
+  writeCharaPagesPictures(mods);
+  const res = run(userData);
+  common(res, 0, p);
+  const note = res.report.split('\n').find((l) => l.includes('chara pages: 2 visible extended fighter(s) on 1 runtime page(s) of the character select (Z): '));
+  if (!note) p.push('no "chara pages: 2 visible extended fighter(s) on 1 runtime page(s)" note');
+  else if (!/chara-pages:one 0x20, chara-pages:two 0x21/.test(note)) p.push(`the note lists ${note}`);
+  if (/stays hidden \(visible = false\)/.test(res.report)) p.push('a character is still noted as hidden');
+  if (/\*\*(error|warning)\*\* `chara-pages`/.test(res.report)) p.push('chara-pages has errors or warnings');
+  const unit = path.join(path.dirname(EXE), 'opga_chara_pages_tests.exe');
+  if (!fs.existsSync(unit)) p.push(`${unit} is missing (build the tests)`);
+  else {
+    const u = spawnSync(unit, [], { encoding: 'utf8', timeout: 30000 });
+    if (u.status !== 0 || !/opga_chara_pages_tests: pass/.test(u.stdout)) p.push(`opga_chara_pages_tests: ${(u.stdout + u.stderr).trim().split('\n').slice(-3).join(' / ')}`);
   }
   return [p, res];
 });
@@ -3857,6 +3889,162 @@ gameTest('chara-select-pick: on the page of chara-select-list, picking Zolo in L
   if (probe.p1.id !== '0x1' || probe.p1.code !== 'zor') p.push(`P1 is ${probe.p1.id} ${probe.p1.code}, not Zolo (0x1 zor)`);
   if (probe.p2.id !== '0x9' || probe.p2.code !== 'crc') p.push(`P2 is ${probe.p2.id} ${probe.p2.code}, not Crocodile (0x9 crc)`);
   if (!res.seen) p.push('no battle.end (ko:p2@frames=300)');
+  return [p, res];
+});
+
+// ---- phase 6 step 7: the character select's runtime pages (docs/mod-system-phase6.md I10, step 7; fixture chara-pages) ----
+
+// "[mods] chara pages: page <k> of <p>: cells 0:0x20/1 1:-1/2 ..." (fighter cells in cell order).
+const CHARA_PAGE_SWITCH = /^\[mods\] chara pages: page (\d+) of (\d+): cells (.*)$/gm;
+const charaPageLines = (out) => [...out.matchAll(CHARA_PAGE_SWITCH)].map((m) => ({ page: Number(m[1]), pages: Number(m[2]), cells: m[3] }));
+// The window point of the indicator (its box 0.42-0.68 x 0.075-0.115 of the picture; 1280 x 960, the picture fills it).
+const CHARA_INDICATOR = [Math.round(1280 * 0.55), Math.round(960 * 0.095)];
+// Pixels of a box that pass `test(r, g, b)`.
+function boxCount(file, [fx0, fy0, fx1, fy1], test) {
+  const { width, height, channels, pixels } = readPng(file);
+  const x0 = Math.floor(width * fx0), x1 = Math.ceil(width * fx1), y0 = Math.floor(height * fy0), y1 = Math.ceil(height * fy1);
+  let n = 0, all = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = (y * width + x) * channels;
+    all++;
+    if (test(pixels[i], pixels[i + 1], pixels[i + 2])) n++;
+  }
+  return { n, all };
+}
+// Cyan pixels (the fixture's name picture) in a box.
+function boxCyan(file, [fx0, fy0, fx1, fy1]) {
+  const { width, height, channels, pixels } = readPng(file);
+  const x0 = Math.floor(width * fx0), x1 = Math.ceil(width * fx1), y0 = Math.floor(height * fy0), y1 = Math.ceil(height * fy1);
+  let n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = (y * width + x) * channels;
+    if (pixels[i] <= 80 && pixels[i + 1] >= 170 && pixels[i + 2] >= 170) n++;
+  }
+  return n;
+}
+function charaPagesRoot(name) {
+  const root = makeGameRoot(name, 'chara-pages', ['chara-pages'], { skipLogos: true, skipMovie: true });
+  writeCharaPagesPictures(root.mods);
+  writeDirectConfig(root.userData, ['chara-pages']);
+  return root;
+}
+// Z opens page 1 at +4.5, UP x2 takes the 1P cursor from Luffy's cell 2 to cell 0 (chara-pages:one), Z at +8 goes back.
+const CHARA_PAGES_PAD = '+4.5:Z:0.1;+5.2:UP:0.1;+5.6:UP:0.1;+8:Z:0.1';
+const CHARA_PAGES_TIMES = [7, 9.5];
+
+gameTest('chara-pages: Z opens the runtime page of the fixture chara-pages (cell 0 the magenta face of 0x20, cell 1 the dark green of the locked 0x21, the other fighter cells empty) and the indicator, the 1P cursor on cell 0 shows its cyan name picture, the same on three runs; Z goes back to the vanilla page, equal to the no-mod run; a click on the indicator (mouse-menus) opens the page', async () => {
+  const p = [];
+  const root = charaPagesRoot('chara-pages');
+  const options = (prefix, pad = CHARA_PAGES_PAD) => ({ headless: false, until: DIRECT_SELECT, shots: { prefix, times: CHARA_PAGES_TIMES }, pad, killMs: 90000,
+    extraEnv: { OPGA_TEST_ENTER: 'fighter_select' } });
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(root.userData, options(`charapages_${i}_`)));
+  const pointer = await runGameTwice(root.userData, { headless: false, until: DIRECT_SELECT, shots: { prefix: 'charapages_ptr_', times: [7] }, pad: '',
+    input: `+5:MOVE_${CHARA_INDICATOR[0]}_${CHARA_INDICATOR[1]};+5.4:MOUSE_LEFT:0.15`, killMs: 90000,
+    extraEnv: { OPGA_TEST_ENTER: 'fighter_select', OPGA_PAD_ISOLATE: '0' } });
+  writeDirectConfig(root.userData, []);
+  const off = await runGameTwice(root.userData, options('charapages_off_'));
+  const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
+  for (const [label, res] of [...runs.map((r, i) => [`run ${i + 1}`, r]), ['pointer run', pointer], ['no mod', off]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: the character select was not entered`);
+  }
+  const first = runs[0].output;
+  if (!/^\[mods\] chara pages: character select 0x[0-9A-F]+, 1 runtime page\(s\); 0x20 state 0, 0x21 state 2$/m.test(first)) p.push('no "chara pages: character select .., 1 runtime page(s); 0x20 state 0, 0x21 state 2" line');
+  for (const [i, r] of runs.entries()) {
+    const lines = charaPageLines(r.output);
+    console.log(`      run ${i + 1}: pages ${lines.map((l) => l.page).join(' -> ') || 'none'}${i === 0 && lines[0] ? `; page 1 cells ${lines[0].cells}` : ''}`);
+    if (lines.map((l) => l.page).join(',') !== '1,0') p.push(`run ${i + 1}: pages ${lines.map((l) => l.page).join(',')} (1, 0 expected: Z, Z)`);
+    const cells = lines[0]?.cells.split(' ') ?? [];
+    if (cells[0] !== '0:0x20/1' || cells[1] !== '1:-1/2') p.push(`run ${i + 1}: page 1 starts ${cells.slice(0, 2).join(' ')} (0:0x20/1 1:-1/2 expected)`);
+    if (cells.length !== 24 || cells.slice(2).some((c) => !c.endsWith(':-1/4'))) p.push(`run ${i + 1}: page 1 has other cells than empty ones after cell 1`);
+  }
+  const pointerPages = charaPageLines(pointer.output).map((l) => l.page).join(',');
+  console.log(`      pointer run: ${pointer.output.match(/mouse: CellListView [0-9A-F]{8} click on item \d+.*$/m)?.[0] ?? 'no click line'}; pages ${pointerPages || 'none'}`);
+  if (!/mouse: CellListView [0-9A-F]{8} click on item 28/.test(pointer.output)) p.push('pointer run: the pointer adapter took no click on item 28 (the indicator)');
+  if (pointerPages !== '1') p.push(`pointer run: pages ${pointerPages} (1 expected: the click on the indicator)`);
+  if (charaPageLines(off.output).length || /\[mods\] chara pages:/.test(off.output)) p.push('no mod: a chara pages line');
+  const offTargets = cellListItems(off.output);
+  const files = runs.map((r, i) => CHARA_PAGES_TIMES.map((t) => shot(r, `charapages_${i}_`, t)));
+  const offFiles = CHARA_PAGES_TIMES.map((t) => shot(off, 'charapages_off_', t));
+  const pointerFile = shot(pointer, 'charapages_ptr_', 7);
+  if (files.flat().some((x) => !x) || offFiles.some((x) => !x) || !pointerFile || !offTargets) p.push('a capture (or the no-mod cell boxes) is missing');
+  else {
+    const fmt = (v) => v.map((c) => c.toFixed(0)).join('/');
+    const box = (c) => faceCore(offTargets[c]);
+    for (const [i, f] of files.entries()) {
+      const one = boxMean(f[0], box(0)), two = boxMean(f[0], box(1));
+      // The darkened green face (colour 0x14 of 0x7F): green pixels well above red and blue.
+      const green = boxCount(f[0], box(1), (r, g, b) => g >= 20 && g > r + 12 && g > b + 12);
+      const white = (file) => boxCount(file, [0.42, 0.06, 0.68, 0.13], (r, g, b) => r >= 200 && g >= 200 && b >= 200).n;
+      const cyan = boxCyan(f[0], [0, 0, 1, 1]), offCyan = boxCyan(offFiles[0], [0, 0, 1, 1]);
+      const indicator = white(f[0]), offIndicator = white(offFiles[0]);
+      console.log(`      run ${i + 1}, page 1: cell 0 mean ${fmt(one)}, cell 1 mean ${fmt(two)} (green ${green.n} of ${green.all}); cyan pixels ${cyan} (no mod ${offCyan}); white pixels of the indicator band ${indicator} (no mod ${offIndicator})`);
+      if (!(one[0] > 2 * one[1] + 20 && one[2] > 2 * one[1] + 20)) p.push(`run ${i + 1}: cell 0 is not the magenta face (${fmt(one)})`);
+      if (green.n < green.all * 0.3 || two[1] > 160) p.push(`run ${i + 1}: cell 1 is not the dark green face (${green.n} of ${green.all} green pixels, mean ${fmt(two)})`);
+      if (cyan < offCyan + 500) p.push(`run ${i + 1}: the name picture (cyan) is not shown (${cyan} cyan pixels, no mod ${offCyan})`);
+      if (indicator < offIndicator + 80) p.push(`run ${i + 1}: no indicator text (${indicator} white pixels, no mod ${offIndicator})`);
+    }
+    const clicked = boxMean(pointerFile, box(0));
+    console.log(`      pointer run, after the click: cell 0 mean ${fmt(clicked)}`);
+    if (!(clicked[0] > 2 * clicked[1] + 20 && clicked[2] > 2 * clicked[1] + 20)) p.push(`pointer run: after the click cell 0 is not the magenta face (${fmt(clicked)})`);
+    const between = [1, 2].map((k) => [0, 1].map((c) => boxDifference(files[0][0], files[k][0], box(c))));
+    console.log(`      page 1, run 1 vs runs 2 / 3 at cells 0 / 1: ${between.map((r) => r.map((d) => d?.toFixed(1)).join(' / ')).join(', ')}`);
+    if (between.flat().some((d) => d === null || d > 10)) p.push('the mod runs disagree at cells 0 / 1 of page 1');
+    // Back on the vanilla page: every cell of the grid as without the mod (the cursor on Kuina's cell 0 in both).
+    const cellsOff = Object.keys(offTargets).map(Number);
+    const vsOff = files.map((f) => cellsOff.map((c) => boxDifference(f[1], offFiles[1], box(c))));
+    console.log(`      vanilla page after Z, run 1 vs no mod, worst cell: ${Math.max(...vsOff[0]).toFixed(1)}`);
+    for (const [r, row] of vsOff.entries()) for (const [k, d] of row.entries()) if (d === null || d > 10) p.push(`run ${r + 1}: after Z, cell ${cellsOff[k]} differs from the no-mod page by ${d?.toFixed(1)}`);
+  }
+  return [p, { ...runs[0], seconds: [...runs, pointer, off].reduce((t, r) => t + r.seconds, 0) }];
+});
+
+// Z, UP x2 onto chara-pages:one (0x20, Zolo-based), A, DOWN, A (its second owned costume), A (support); the CPU's
+// cursor on Crocodile: Z back to the vanilla page (P1 is done, state 5), A x3 (one press spare); the stage select's A on
+// RANDOM.
+const CHARA_PAGES_PICK_PAD = '+4.5:Z:0.1;+5.0:UP:0.1;+5.4:UP:0.1;+6.0:A:0.15;+7.2:DOWN:0.1;+7.8:A:0.15;+8.8:A:0.15;+10:Z:0.1;+11:A:0.15;+12:A:0.15;+13:A:0.15;+14:A:0.15;+17:A:0.15;+18:A:0.15';
+
+gameTest('chara-pages-pick: on the runtime page, chara-pages:one (0x20) picked with its second costume reaches the battle as P1 +0xC 0x20 with the canonical packs of that costume; its costume list shows its own char_sel_x20.pac', async () => {
+  const p = [];
+  const { userData } = charaPagesRoot('chara-pages-pick');
+  const env = { OPGA_TEST_ENTER: 'fighter_select', OPGA_TEST_FORCE: 'ko:p2@frames=300', OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_CHARA_PROBE: '60' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1000, pad: CHARA_PAGES_PICK_PAD, killMs: 120000, extraEnv: env });
+  gameCommon(res, p);
+  const out = res.output;
+  const probe = charaProbe(out);
+  const load = out.match(/^\[mods\] chara pages: P1 loads the costume pack of 0x20 chara-pages:one: BUFF\/char\/char_sel_x20\.pac into group 0x48 \(handle 0x[0-9A-F]+\)$/m);
+  const into = out.match(/^\[mods\] chara pages: the costume pack of 0x20 \(entry attribute (0x[0-9A-F]+)\) is loaded into group 0x48$/m);
+  console.log(`      ${charaPageLines(out).map((l) => `page ${l.page}`).join(', ') || 'no page'}; ${out.match(/^\[mods\] chara pages: A on .*$/m)?.[0] ?? 'no A line'}`);
+  console.log(`      ${[...out.matchAll(/^\[mods\] chara pages: P\d shows .*$/gm)].map((m) => m[0]).join('; ') || 'no portrait line'}; ${out.match(/^\[mods\] chara pages: name plate lookup .*$/m)?.[0] ?? 'no name plate lookup'}`);
+  console.log(`      ${load?.[0] ?? 'no pack load line'}; ${into?.[0] ?? 'no pack loaded line'}; ${out.match(/^\[mods\] chara pages: the costume list of .*$/m)?.[0] ?? 'no costume list line'}`);
+  console.log(`      P1 +0xC ${probe.p1.id ?? '-'} costume ${probe.p1.costume ?? '-'} code ${probe.p1.code ?? '-'} model ${probe.p1.model ?? '-'}; requests ${probe.p1.requests.join(', ') || '-'}; P2 ${probe.p2.id ?? '-'} ${probe.p2.code ?? '-'}; ${res.seconds.toFixed(1)} s`);
+  if (charaPageLines(out)[0]?.page !== 1) p.push('Z did not open page 1');
+  if (!/^\[mods\] chara pages: A on cell 0 \(0x20\) of page 1$/m.test(out)) p.push('no "chara pages: A on cell 0 (0x20) of page 1" line');
+  if (!load) p.push('no "P1 loads the costume pack of 0x20 chara-pages:one: BUFF/char/char_sel_x20.pac into group 0x48" line');
+  if (!into) p.push('the costume pack of 0x20 was not loaded into group 0x48');
+  if (!/^\[mods\] chara pages: the costume list of chara-pages:one shows group 0x48$/m.test(out)) p.push('the costume list did not show group 0x48');
+  if (probe.p1.id !== '0x20' || probe.p1.code !== 'x20') p.push(`P1 is ${probe.p1.id} ${probe.p1.code}, not 0x20 x20`);
+  const costume = probe.p1.costume;
+  if (!costume || costume === '0x0') p.push(`P1 costume ${costume} (the second owned costume expected, not 0)`);
+  const n = costume ? Number(probe.p1.model ?? costume) + 1 : null;
+  if (!probe.p1.requests.some((r) => new RegExp(`^0x20 chara/x20(_e|_w|s)?_${n}p_a\\.pac$`).test(r))) p.push(`no request of chara/x20_${n}p_a.pac (${probe.p1.requests.join(', ')})`);
+  if (!res.seen) p.push('no battle.end (ko:p2@frames=300)');
+  return [p, res];
+});
+
+gameTest('chara-pages-locked: A on the locked chara-pages:two (0x21, cell 1 of the runtime page) is refused as on a locked vanilla fighter: no costume list, no pack load within 4 s', async () => {
+  const p = [];
+  const { userData } = charaPagesRoot('chara-pages-locked');
+  const A_LINE = /^\[mods\] chara pages: A on cell 1 \(-1, refused, locked 0x21\) of page 1$/m;
+  const res = await runGameTwice(userData, { headless: true, until: A_LINE, afterMs: 4000, pad: '+4.5:Z:0.1;+5.2:UP:0.1;+6.2:A:0.15', killMs: 90000,
+    extraEnv: { OPGA_TEST_ENTER: 'fighter_select' } });
+  gameCommon(res, p);
+  const out = res.output;
+  console.log(`      ${charaPageLines(out).map((l) => `page ${l.page}`).join(', ') || 'no page'}; ${out.match(/^\[mods\] chara pages: A on .*$/m)?.[0] ?? 'no A line'}; ${res.seconds.toFixed(1)} s`);
+  if (!res.seen) p.push('no "chara pages: A on cell 1 (-1, refused, locked 0x21) of page 1" line');
+  if (/chara pages: P\d loads the costume pack of 0x21/.test(out)) p.push('the locked fighter\'s costume pack was loaded');
+  if (/chara pages: the costume list of chara-pages:two/.test(out)) p.push('the locked fighter\'s costume list opened');
   return [p, res];
 });
 
