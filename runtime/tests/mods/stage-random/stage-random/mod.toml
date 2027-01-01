@@ -1,0 +1,12 @@
+[mod]
+id = "stage-random"
+name = "Script: random stage pool"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 10): stage.random_pool keeps only this mod's stage (hidden, based on Alabasta A), so RANDOM and VARIOUS draw it."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

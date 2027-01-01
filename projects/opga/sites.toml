@@ -77,6 +77,18 @@ users     = ["runtime:scripts"]
 vault     = "entities/battle-flow-and-hud"
 
 [[site]]
+address   = 0x800524B0
+name      = "game.Battle::PickNextStage"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/stage.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:stage-pool"]
+vault     = "entities/stage-select"
+
+[[site]]
 address   = 0x8005A3F4
 name      = "game.BattleParam::GetPlayerCpuLevel"
 kind      = "wrap"
@@ -111,6 +123,18 @@ effects   = "full"
 thread    = "game"
 users     = ["bundled:quick-start"]
 vault     = "entities/boot-and-title"
+
+[[site]]
+address   = 0x80071848
+name      = "game.PrjRoot::PickStage"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/stage.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:stage-pool", "runtime:scripts"]
+vault     = "entities/stage-select"
 
 [[site]]
 address   = 0x80071DCC
@@ -855,6 +879,18 @@ effects   = "full"
 thread    = "game"
 users     = ["bundled:adventure-autosave"]
 vault     = "entities/grand-adventure"
+
+[[site]]
+address   = 0x801ADA80
+name      = "game.KSBattleMenu::ApplyExitSettings"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/stage.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:stage-pool", "runtime:scripts"]
+vault     = "entities/training-mode"
 
 [[site]]
 address   = 0x801B0234

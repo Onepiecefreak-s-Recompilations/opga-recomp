@@ -1,0 +1,3 @@
+# A hidden test stage (0x40 on a fresh map): Alabasta A's hook record, files and quirk flags.
+[stage]
+base = "vanilla:arb_a"

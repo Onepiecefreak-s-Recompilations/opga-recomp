@@ -499,6 +499,17 @@ target_compile_features(opga_stage_slots_tests PRIVATE cxx_std_20)
 add_test(NAME opga_stage_slots_tests COMMAND opga_stage_slots_tests)
 set_tests_properties(opga_stage_slots_tests PROPERTIES TIMEOUT 60)
 
+# The RANDOM / VARIOUS draw of stage.random_pool (runtime/src/mods/stage_pool.cpp, docs/mod-system-phase5.md step 10):
+# the game's bag rule bit for bit without extended stages, no repeat until both bags are empty, the weight of the two
+# bags, a pool without vanilla stages, an empty pool.
+add_executable(opga_stage_pool_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/stage_pool_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/stage_pool.cpp")
+target_include_directories(opga_stage_pool_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+target_compile_features(opga_stage_pool_tests PRIVATE cxx_std_20)
+add_test(NAME opga_stage_pool_tests COMMAND opga_stage_pool_tests)
+set_tests_properties(opga_stage_pool_tests PROPERTIES TIMEOUT 60)
+
 # Gimmicks (runtime/src/mods/stage_gimmicks.cpp, docs/mod-system-phase5.md step 5) on fake guest memory with the real
 # thunk pool, hub and stage slot writer: the gimmick files, the checks, one thunk per provided callback, the slot 0
 # thunk of a gimmick stage, the registration after the base's Load (its words saved, the report notes), the search order
@@ -527,6 +538,8 @@ set(MKW_MOD_POINT_SOURCES)
 foreach(group IN ITEMS scene menu card battle fighter ai stage adventure gfx input heap)
     list(APPEND MKW_MOD_POINT_SOURCES "${MKW_TEST_RUNTIME_DIR}/src/mods/points/${group}.cpp")
 endforeach()
+# stage.random_pool draws through mods/stage_pool.h (phase 5 step 10)
+list(APPEND MKW_MOD_POINT_SOURCES "${MKW_TEST_RUNTIME_DIR}/src/mods/stage_pool.cpp")
 add_executable(opga_mod_points_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/mod_points_tests.cpp"
     ${MKW_MOD_POINT_SOURCES}

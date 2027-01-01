@@ -108,9 +108,12 @@ extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
     X(57, 0x800A7364u, "game.BattleSound::PlayStream", game_BattleSound__PlayStream) \
     X(58, 0x8004BEA8u, "game.Battle::GetStageLightColor", game_Battle__GetStageLightColor) \
     X(59, 0x800F8280u, "game.StageObjHit::IsDamageIgnoredByStage", game_StageObjHit__IsDamageIgnoredByStage) \
-    X(60, 0x801C95CCu, "game.KSStageSelect::BuildStageList", game_KSStageSelect__BuildStageList)
+    X(60, 0x801C95CCu, "game.KSStageSelect::BuildStageList", game_KSStageSelect__BuildStageList) \
+    X(61, 0x80071848u, "game.PrjRoot::PickStage", game_PrjRoot__PickStage) \
+    X(62, 0x800524B0u, "game.Battle::PickNextStage", game_Battle__PickNextStage) \
+    X(63, 0x801ADA80u, "game.KSBattleMenu::ApplyExitSettings", game_KSBattleMenu__ApplyExitSettings)
 
-constexpr size_t kSiteCount = 61;
+constexpr size_t kSiteCount = 64;
 
 namespace mods::detail {
 SiteEntry opga_site_slots[kSiteCount] = {};

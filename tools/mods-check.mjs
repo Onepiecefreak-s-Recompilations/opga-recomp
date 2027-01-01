@@ -3827,6 +3827,115 @@ gameTest('guard-fresh-save: the guard build boots, reaches the title and writes 
   return [p, res];
 });
 
+// ---- phase 5 step 10: random pools, round draws and the Training stage (docs/mod-system-phase5.md H12, H13) ----
+
+// Fixture stage-random: stage-random (stage-random:docks 0x40, base arb_a; its script removes every vanilla stage from
+// stage.random_pool and adds docks) and stage-random-two (stage-random-two:drum 0x41, base drm_a; adds drum). Both
+// stages are hidden, so only the scripts put them in the pool; a pool of one stage makes the draw deterministic, and
+// with two the VARIOUS bag gives the other one in the second round.
+const poolDraws = (out) => [...out.matchAll(/^\[mods\] stage\.random_pool: mode (\d) draws (0x[0-9A-F]+) \(n (\d+) of (\d+)/gm)]
+  .map((m) => ({ mode: Number(m[1]), stage: m[2], n: Number(m[3]), count: Number(m[4]) }));
+const forceLines = (out) => [...out.matchAll(/^\[test-entry\] force: ko P(\d) .*round (\d+)\): .*; stage (0x[0-9A-F]+) StageMan (0x[0-9A-F]+)$/gm)]
+  .map((m) => ({ player: Number(m[1]), round: Number(m[2]), stage: m[3], stageMan: m[4] }));
+async function poolRun(name, fixture, enabled, env, options = {}) {
+  const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, enabled);
+  const res = await runGameTwice(userData, { headless: true, until: options.until ?? BATTLE_OVER, afterMs: options.afterMs ?? 1500, pad: '',
+    killMs: 150000, extraEnv: { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_STAGE_PROBE: String(STAGE_PROBE_FRAMES), ...env } });
+  const probe = stageProbe(res.output);
+  console.log(`      ${name}: draws ${poolDraws(res.output).map((d) => `${d.mode}:${d.stage} (${d.n}/${d.count})`).join(', ') || '-'}; ` +
+    `round draws ${[...res.output.matchAll(/^\[mods\] stage\.round_drawn: (0x[0-9A-F]+)/gm)].map((m) => m[1]).join(', ') || '-'}; ` +
+    `stage ${probe.stage ?? '-'} (parameter ${probe.param ?? '-'}); KOs ${forceLines(res.output).map((f) => `r${f.round} ${f.stage}/${f.stageMan}`).join(', ') || '-'}; ${res.seconds.toFixed(1)} s`);
+  return { res, probe };
+}
+
+gameTest('stage-random: a stage.random_pool that keeps only stage-random:docks (hidden, base arb_a) makes RANDOM (versus:stage_mode=2) play 0x40', async () => {
+  const p = [];
+  const { res, probe } = await poolRun('stage-random', 'stage-random', ['stage-random'], { OPGA_TEST_ENTER: 'versus:stage_mode=2', OPGA_TEST_FORCE: 'ko:p2@frames=300' });
+  gameCommon(res, p);
+  const out = res.output;
+  if (!registryLine('stage', '0x40', 'stage-random:docks', 'assigned').test(out)) p.push('no "[mods] registry stage 0x40 = stage-random:docks (assigned" line');
+  const draws = poolDraws(out);
+  if (draws.length !== 1 || draws[0].mode !== 2 || draws[0].stage !== '0x40' || draws[0].count !== 1) p.push(`the draws ${JSON.stringify(draws)}, not one mode 2 draw of 0x40 from a pool of 1`);
+  if (!/stage\.random_pool mode 2: \d+ stage\(s\) in, \d+ vanilla removed, docks true; pool stage-random:docks$/m.test(out)) p.push('no script line "stage.random_pool mode 2: ... docks true; pool stage-random:docks"');
+  if (probe.stage !== '0x40' || probe.param !== '0x40') p.push(`StageMan +4 ${probe.stage} / parameter +0x10 ${probe.param}, not 0x40`);
+  if (!probe.requests.includes('0x40 0 stage/arb_a_0.pac')) p.push(`the loader did not ask for stage/arb_a_0.pac with 0x40 (${probe.requests.join(', ') || 'no request'})`);
+  if (!res.seen) p.push('no battle.end (ko:p2@frames=300)');
+  return [p, res];
+});
+
+gameTest('stage-various: with stage-random-two\'s drum in the pool too, VARIOUS (versus:stage_mode=3,wins=2) plays one added stage in round 1 and the other after the round draw, which sets battle flag 0x800', async () => {
+  const p = [];
+  const { res, probe } = await poolRun('stage-various', 'stage-random', ['stage-random', 'stage-random-two'],
+    { OPGA_TEST_ENTER: 'versus:stage_mode=3,wins=2', OPGA_TEST_FORCE: 'ko:p2@frames=300' });
+  gameCommon(res, p);
+  const out = res.output;
+  for (const [id, sid] of [['0x40', 'stage-random:docks'], ['0x41', 'stage-random-two:drum']]) {
+    if (!registryLine('stage', id, sid, 'assigned').test(out)) p.push(`no "[mods] registry stage ${id} = ${sid} (assigned" line`);
+  }
+  const draws = poolDraws(out);
+  const ids = new Set(['0x40', '0x41']);
+  // The first draw is BuildBattleParam's, the second the round draw after round 1; the game draws once more after the
+  // deciding round too (seen in the game run; no round uses it).
+  if (draws.length < 2 || draws.some((d) => d.mode !== 3 || !ids.has(d.stage)) || draws[0].stage === draws[1].stage || draws[0].count !== 2 || draws[1].count !== 1) {
+    p.push(`the draws ${JSON.stringify(draws)}: not two mode 3 draws of the two added stages (2, then the 1 left)`);
+  }
+  const round = out.match(/^\[mods\] stage\.round_drawn: (0x[0-9A-F]+), battle flag 0x800 set$/m)?.[1];
+  if (!draws[1] || round !== draws[1].stage) p.push(`stage.round_drawn ${round ?? 'missing'}, not the second draw ${draws[1]?.stage}`);
+  if (probe.stage !== draws[0]?.stage) p.push(`round 1 runs on ${probe.stage}, not the first draw ${draws[0]?.stage}`);
+  const kos = forceLines(out).filter((f) => f.player === 2);
+  if (kos.length < 2) p.push(`${kos.length} forced KO(s) of P2, not 2`);
+  else if (kos[1].stageMan !== draws[1]?.stage) p.push(`the second round runs on StageMan ${kos[1].stageMan} (parameter ${kos[1].stage}), not ${draws[1]?.stage}`);
+  if (!res.seen) p.push('no battle.end after two rounds');
+  return [p, res];
+});
+
+const TRAINING_RUNS = /^\[test-entry\] training: type (0x[0-9A-F]+) stage (0x[0-9A-F]+) wins (0x[0-9A-F]+) time (0x[0-9A-F]+) p1 (0x[0-9A-F]+) p2 (0x[0-9A-F]+) flags (0x[0-9A-F]+)$/m;
+const TRAINING_KO = /^\[test-entry\] force: ko P2 /m;
+gameTest('stage-training: the training entry starts Training on stage-training:arena (0x40, base arb_a), the stage training.stage answers: battle type 0, one win, the CPU at level 1, health refilled (a KO leaves the round running)', async () => {
+  const p = [];
+  const { res, probe } = await poolRun('stage-training', 'stage-training', ['stage-training'], { OPGA_TEST_ENTER: 'training', OPGA_TEST_FORCE: 'ko:p2@frames=300' },
+    { until: TRAINING_KO, afterMs: 4000 });
+  gameCommon(res, p);
+  const out = res.output;
+  if (!/^\[test-entry\] training: training\.stage = 0x40$/m.test(out)) p.push('no "[test-entry] training: training.stage = 0x40" line');
+  if (!/training\.stage: vanilla 0xC, got 0xC -> arena$/m.test(out)) p.push('no script line "training.stage: vanilla 0xC, got 0xC -> arena"');
+  if (!/^\[test-entry\] training: result \d+ -> 10, settings .*\+0xE4=0x40/m.test(out)) p.push('no "training: result .. -> 10" line with +0xE4=0x40');
+  const run = out.match(TRAINING_RUNS);
+  if (!run) p.push('no "[test-entry] training: type .." line at the fight anchor');
+  else {
+    if (run[1] !== '0x0' || run[2] !== '0x40' || run[3] !== '0x1' || run[5] !== '0x0' || run[6] !== '0x1') p.push(`Training's parameter words: ${run[0]}`);
+    if ((parseInt(run[7], 16) & 0x68000000) !== 0x68000000) p.push(`flags ${run[7]} without 0x8000000 (no time limit) and 0x20000000 / 0x40000000 (Training's refills)`);
+  }
+  // Training's refill: a deadly hit leaves 1 HP (CharaParam::ChangeHp 80092F88; vault entities/training-mode).
+  const ko = out.match(/^\[test-entry\] force: ko P2 .*: hp taken (-?\d+) -> (-?\d+) of (-?\d+);/m);
+  console.log(`      ${run?.[0] ?? 'no parameter line'}; ${ko?.[0] ?? 'no KO line'}`);
+  if (!ko || Number(ko[2]) !== Number(ko[3]) - 1) p.push(`the forced KO ${ko?.[0] ?? 'missing'}: not 1 HP left`);
+  if (probe.stage !== '0x40' || probe.param !== '0x40') p.push(`StageMan +4 ${probe.stage} / parameter +0x10 ${probe.param}, not 0x40`);
+  if (!res.seen) p.push('no forced KO of P2 at fight frame 300');
+  if (BATTLE_OVER.test(out)) p.push('battle.end in Training (a KO ends no Training round)');
+  return [p, res];
+});
+
+gameTest('stage-pool-identity: without a mod RANDOM draws a vanilla stage by the game\'s own code (no stage.random_pool line, id below 0x14) and the training entry plays Eden Rock (0xC)', async () => {
+  const p = [];
+  const random = await poolRun('stage-pool-identity', null, [], { OPGA_TEST_ENTER: 'versus:stage_mode=2', OPGA_TEST_FORCE: 'ko:p2@frames=300' });
+  const training = await poolRun('stage-pool-identity-training', null, [], { OPGA_TEST_ENTER: 'training', OPGA_TEST_FORCE: 'ko:p2@frames=300' },
+    { until: TRAINING_KO, afterMs: 1500 });
+  for (const r of [random, training]) {
+    gameCommon(r.res, p);
+    if (/^\[mods\] stage\.(random_pool|round_drawn):|^\[mods\] training\.stage:/m.test(r.res.output)) p.push('a stage pool line without a mod');
+  }
+  const id = random.probe.stage ? parseInt(random.probe.stage, 16) : NaN;
+  if (!(id < 0x14) || random.probe.param !== random.probe.stage) p.push(`RANDOM played ${random.probe.stage} (parameter ${random.probe.param}), not a vanilla id below 0x14`);
+  if (!random.res.seen) p.push('RANDOM: no battle.end');
+  const run = training.res.output.match(TRAINING_RUNS);
+  if (!run || run[1] !== '0x0' || run[2] !== '0xC') p.push(`Training: ${run?.[0] ?? 'no parameter line'} (type 0, stage 0xC expected)`);
+  if (training.probe.stage !== '0xC') p.push(`Training: StageMan +4 ${training.probe.stage}, not 0xC`);
+  if (/^\[test-entry\] training: training\.stage = /m.test(training.res.output)) p.push('Training: training.stage changed the stage without a mod');
+  return [p, { ...random.res, seconds: random.res.seconds + training.res.seconds }];
+});
+
 // ---- phase 5 step 8: the stage_select entry and select.stages on the vanilla page (docs/mod-system-phase5.md step 8) ----
 
 const STAGE_SELECT_UP = /^\[test-entry\] stage_select: the stage select takes input \(work (0x[0-9A-F]+), cursor item (-?\d+) value (0x[0-9A-F]+)\); items (.*)$/m;

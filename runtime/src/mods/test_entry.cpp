@@ -53,6 +53,7 @@
 #include "mods/points/battle.h"
 #include "mods/points/menu.h"
 #include "mods/points/scene.h"
+#include "mods/points/stage.h"
 #include "mods/registry.h"
 
 #include <algorithm>
@@ -76,6 +77,8 @@ constexpr uint32_t kMenuBranch = 0x40;
 constexpr uint32_t kSettings = 0x8BC;          // rootWork +0x8BC: the Grand Battle menu's settings block
 constexpr uint32_t kSettingsSize = 0x104;
 constexpr uint32_t kResultVersus = 6;
+constexpr uint32_t kResultTraining = 10;     // phase 5 step 10: router case 8006E7D0 as 6, SetupMenuBattle: series type 3
+constexpr uint32_t kAdventureCopy = 0x9C0;     // ReportBattleResult case 10 falls into 0xB: the block at root +0x9C0 too
 constexpr uint32_t kResultMainMenu = 0xC;      // router case 8006E9BC: (3, 6, 0)
 constexpr uint32_t kResultNothing = 0xFF;      // above 0xE: the router queues nothing (bgt 8006EC88)
 constexpr uint32_t kFighters = 0x803F7E18;
@@ -90,7 +93,7 @@ constexpr uint32_t kCharSelState = 0x39F74, kCharSelIdle = 0x801BEC38, kCharSelM
 constexpr uint32_t kCharSelCursors = 0xF0, kCursorGrid = 0x801B8B18;  // KSCharSelectCursor::UpdateActiveGrid
 constexpr uint32_t kStageSelItems = 0x1864, kStageSelIndex = 0x22C0;  // KSStageSelect work: 0x2C-byte items, list selected
 
-enum class Target { None, Versus, FighterSelect, StageSelect, MainMenu, CaptainSelect, Dump };
+enum class Target { None, Versus, FighterSelect, StageSelect, MainMenu, CaptainSelect, Training, Dump };
 
 struct Entry {
     Target target = Target::None;
@@ -139,6 +142,7 @@ Entry ParseEntry(const char* text) {
     else if (name == "stage_select") e.target = Target::StageSelect;
     else if (name == "main_menu") e.target = Target::MainMenu;
     else if (name == "captain_select") e.target = Target::CaptainSelect;
+    else if (name == "training") e.target = Target::Training;
     else if (name == "dump") e.target = Target::Dump;
     else if (!name.empty()) Line("unknown scene '" + name + "' in OPGA_TEST_ENTER (ignored)");
     if (colon == std::string::npos) return e;
@@ -240,6 +244,28 @@ void WriteVersusSettings(uint32_t root, const Entry& e) {
     Memory::Write32(s + 0xE8, static_cast<uint32_t>(e.Key("stage_mode", fixedStage ? 0 : 2)));
 }
 
+// Phase 5 step 10 (H13, H14): the Training block as KSBattleMenu::ApplyExitSettings 801ADA80 leaves it for request 10
+// (801ADE90-801ADEBC: +0xCC = 1, +0xD4 = 3 no time limit, +0xD0 = 1 win, +0x74 = 1 the CPU's level, +0xE4 = 0xC, +0xE8 =
+// 0; the menu work's +0 is the request), with the stage training.stage answers (mods/points/stage.h TrainingStage) and
+// copied to root +0x8BC and +0x9C0 as ReportBattleResult(3, 10, block) 80072138 does (0x104 bytes of it here).
+void WriteTrainingSettings(uint32_t root, const Entry& e) {
+    Entry versus = e;
+    versus.keys.erase("stage");
+    versus.texts.erase("stage");
+    WriteVersusSettings(root, versus);
+    const uint32_t s = root + kSettings;
+    Memory::Write32(s + 0x0, kResultTraining);
+    Memory::Write32(s + 0xCC, 1);
+    Memory::Write32(s + 0xD0, 1);
+    Memory::Write32(s + 0xD4, 3);
+    Memory::Write32(s + 0x74, static_cast<uint32_t>(e.Key("p2cpu", 1)));
+    const uint32_t stage = ::mods::points::stage::TrainingStage(0xC);
+    Memory::Write32(s + 0xE4, stage);
+    Memory::Write32(s + 0xE8, 0);
+    for (uint32_t o = 0; o < kSettingsSize; o += 4) Memory::Write32(root + kAdventureCopy + o, Memory::Read32(s + o));
+    if (stage != 0xC) Line("training: training.stage = " + Hex(stage));
+}
+
 std::string SettingsText(uint32_t root) {
     std::string text;
     for (uint32_t o = 0; o < kSettingsSize; o += 4) {
@@ -283,6 +309,11 @@ void BeforeResult(scene::Result& end) {
         WriteVersusSettings(end.root, g_entry);
         end.result = kResultVersus;
         Line("versus: result " + std::to_string(was) + " -> 6, settings" + SettingsText(end.root));
+        break;
+    case Target::Training:
+        WriteTrainingSettings(end.root, g_entry);
+        end.result = kResultTraining;
+        Line("training: result " + std::to_string(was) + " -> 10, settings" + SettingsText(end.root));
         break;
     case Target::FighterSelect:
     case Target::StageSelect:
@@ -422,12 +453,26 @@ uint32_t ParamWord(uint32_t offset) {
     return v;
 }
 
+// StageMan *(0x803F85B0) +4: the stage the battle runs (phase 5 step 10: the round draw changes it, label 8).
+uint32_t StageManStage() {
+    uint32_t man = 0, v = 0;
+    if (!Memory::TryRead32(0x803F85B0u, man) || man == 0 || !Memory::TryRead32(man + 4, v)) return 0xFFFFFFFFu;
+    return v;
+}
+
 // battle.tick: the fight anchor, then the forced knock-outs.
 void OnTick(battle::Tick& tick) {
     if (!g_fight) {
         if ((ParamWord(0x180) & 1u) == 0) return;
         g_fight = true;
         Line("versus: the round is running");
+        if (g_entry.target == Target::Training) {
+            // The battle parameter words of a Training battle (vault entities/battle-flow-and-hud): +4 type (0), +0x10
+            // stage, +0x18 wins, +0x54 time limit, +0x7C / +0x80 P1 / P2 controlled by (0 human, else the CPU level),
+            // +0x180 flags (0x8000000 no time limit, 0x20000000 / 0x40000000 health and gauge refilled).
+            Line("training: type " + Hex(ParamWord(4)) + " stage " + Hex(ParamWord(0x10)) + " wins " + Hex(ParamWord(0x18)) +
+                 " time " + Hex(ParamWord(0x54)) + " p1 " + Hex(ParamWord(0x7C)) + " p2 " + Hex(ParamWord(0x80)) + " flags " + Hex(ParamWord(0x180)));
+        }
         OpgaPad::SetScriptAnchor();
     }
     if ((ParamWord(0x180) & 1u) != 0) ++g_fightFrames;
@@ -447,7 +492,8 @@ void OnTick(battle::Tick& tick) {
         const int16_t after = static_cast<int16_t>(Memory::Read16(cp + 0x122));
         Line("force: ko P" + std::to_string(f.player + 1) + " (" + f.condition + " " + std::to_string(now) + ", fight frame " +
              std::to_string(g_fightFrames) + ", round " + std::to_string(round) + "): hp taken " + std::to_string(taken) +
-             " -> " + std::to_string(after) + " of " + std::to_string(maxHp));
+             " -> " + std::to_string(after) + " of " + std::to_string(maxHp) + "; stage " + Hex(ParamWord(0x10)) + " StageMan " +
+             Hex(StageManStage()));
         break;
     }
 }
@@ -470,7 +516,7 @@ void Arm() {
         scene::frame.Subscribe(owner, &OnStageSelectFrame);
         menu::update.Subscribe(owner, &OnStageSelectInput);
     }
-    if (g_entry.target == Target::Versus || !g_forces.empty()) {
+    if (g_entry.target == Target::Versus || g_entry.target == Target::Training || !g_forces.empty()) {
         battle::tick.Subscribe(owner, &OnTick);
         battle::damage.Subscribe(owner, nullptr, [](battle::Damage& d) {
             if (d.cp == 0 || !Memory::Contains(d.cp + 0x132, 2) || d.vanilla >= 0) return;

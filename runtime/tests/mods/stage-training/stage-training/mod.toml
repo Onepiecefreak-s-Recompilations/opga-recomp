@@ -1,0 +1,12 @@
+[mod]
+id = "stage-training"
+name = "Script: Training stage"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 10): training.stage moves Training from Eden Rock (0xC) to this mod's hidden stage (based on Alabasta A)."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

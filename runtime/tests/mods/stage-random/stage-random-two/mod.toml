@@ -1,0 +1,12 @@
+[mod]
+id = "stage-random-two"
+name = "Script: a second pooled stage"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 10): adds a second hidden stage (based on Drum A) to stage.random_pool, so VARIOUS has two added stages to draw."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

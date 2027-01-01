@@ -951,6 +951,85 @@ mod stage.
   - identity: without a mod the `training` entry plays stage 0xC and `versus:stage_mode=2` draws only ids below 0x14.
 - Fast tier with translate (wrap sites); game cases: the four above, `battle` (Versus route through `PickStage`).
 
+As built (`stage.random_pool`, `stage.round_drawn` and `training.stage` in `mods/points/stage.{h,cpp}` with three `wrap`
+rows of `projects/opga/sites.toml` (`PrjRoot::PickStage` 80071848, `Battle::PickNextStage` 800524B0,
+`KSBattleMenu::ApplyExitSettings` 801ADA80; check-sites 338 -> 341); the draw in `mods/stage_pool.{h,cpp}`; the stage
+catalogue set by `PlanStages` in `mods/boot.cpp`; the `training` entry in `mods/test_entry.{h,cpp}` and
+`docs/test-entry.md`; tests `opga_stage_pool_tests` (new) and `opga_mod_points_tests` `StagePool` (harness sites 61-63);
+fixtures `runtime/tests/mods/stage-random` (two mods) and `stage-training`; the game cases `stage-random`,
+`stage-various`, `stage-training` and `stage-pool-identity` of `tools/mods-check.mjs`):
+
+- **RQ11** (Ghidra `opga`, read-only, through the ghidra-mcp agent). `PickStage` modes 2 and 3 run the same code on
+  root +0x1990 (RANDOM) / +0x1998 (VARIOUS): build the open set of ids 0-0x13 (`PrjRecord::GetStageState` 800758FC,
+  open = state 0 or 1, `PrjRecord::IsStateOpen` 80076F0C), AND the bag with it and store it (`800719FC`-`80071A04` /
+  `80071B44`-`80071B4C`), refill an empty bag with the open set (`80071A14` / `80071B5C`), n = ((rand() >> 3) & 0xFFF) %
+  count (`bl 80226D54` at `80071A80` / `80071BC8`, `rlwinm r3,r3,29,20,31`, `divw` / `mullw` / `subf`), take the n-th
+  set bit from bit 0 and clear it (`andc` / `stw` `80071B04`-`80071B08`, `80071C40`-`80071C50`). Nothing keeps the last
+  stage from coming again right after a refill, and no open stage at all divides by zero. rand 80226D54 is the game's
+  one LCG (seed word `0x803F8488` = r13-0x7918, seed * 0x41C64E6D + 0x3039, returns (seed >> 16) & 0x7FFF), shared by
+  about 200 callers. `PickStage` has two callers: `BuildBattleParam` 80070BB0 (`bl` at `80070BD0`, entry root +0x70,
+  result at entry +0x810; reached from the router's results 6 / 9 / 10 `8006E7EC`, the Adventure `8006EA5C`, the
+  Tournament's match child `8006EC08`, the Arena `8006FC68` and `StartNextSeriesGame` `800708D4`) and `PickRoundStage`
+  80070B04 (`80070B90`, only when root +0x840 == 3, else 0x14). `Battle::PickNextStage` has one caller, `800A368C` in
+  the round task's update 800A2EBC, behind `cmpwi r3,1` (`BattleParam::GetBattleType`, `800A3648`): **the Tournament
+  (battle type 4) never draws between rounds; its VARIOUS takes one stage per match from the same bag +0x1998 of the
+  same root** (`SetupTournamentBattle` 80070FBC copies block +0x660 / +0x664 to entry +0x7CC / +0x7D0), and the bags
+  survive every mode (both setups clear only root +0x70..+0x8B8). The Arena's fights draw RANDOM (ApplyExitSettings
+  writes +0xE4 = 0, +0xE8 = 2 for it).
+- **The pool** (H12). `stage.random_pool` is `ListPoint<Pool, uint32_t>` (context `mode`, `root`) on a runtime-tier
+  handler (`runtime:stage-pool`, always attached: the registries are planned after the freeze). For modes 2 / 3 with a
+  subscriber or a visible added stage it builds the list (the open vanilla stages, then the visible open added ones),
+  runs the subscribers, resolves every item by its string id (`list:add(id, any)`: an add carries no id of its own;
+  any stage with a hook record may be added, hidden ones too; other ids are dropped with a note) and draws with
+  `stage_pool::DrawStage`: the game's rule over the game's word and a runtime bag of added ids, refilled together when
+  both are empty, n over both (vanilla bits first, then added ids in pool order), one rand() call. Without added stages
+  the draw is the game's bit for bit (the unit test runs a copy of the game's code on the same rand sequence: the same
+  300 stages and bag words). An empty pool runs the game's own draw (a note). Logged `[mods] stage.random_pool: mode 2
+  draws 0x40 (n 0 of 1; pool 0 vanilla 0x00000, 1 added; bag left 0x00000)`. On this branch added stages are still
+  hidden (`visible = true` comes with step 9), so a pool holds an added stage only when a script adds it.
+- **Not wrapped: `StartNextSeriesGame` 80070308** (H12 named it): its only caller `8006DEC0` (router, series type 5)
+  runs it only when root +0x8B4 bit 7 is clear, and `SetupMenuBattle` sets that bit for series types 4 and 5, so no menu
+  reaches it (the Boat Race series leftover, vault entities/special-games "Leftovers"). Its `[[unmapped]]` row keeps
+  `hook = "stage.random_pool"` as the point a later wrap would serve.
+- **`stage.round_drawn`**: after `PickNextStage`'s base the handler sets flag 0x800 of `*(0x803F8590)` +0 when +0x7AC
+  holds an id 0x40-0x7F (logged `[mods] stage.round_drawn: 0x41, battle flag 0x800 set`); vanilla ids and 0x14 ("none")
+  stay the game's. The round change (label 8) then loads the added stage like any other (`stage-various`).
+- **`training.stage`** (H13): `FilterPoint<Training, uint32_t>` (field `vanilla`, 0xC); the handler on
+  `ApplyExitSettings` runs after the base only for request 10 with +0xE4 = 0xC and a subscriber, writes the answer into
+  the block and into both root copies (+0x8BC, +0x9C0; the root found by `Task::FindByPriority(0x10)` 802587C8 +0x14,
+  each copy written only if it holds request 10 and 0xC). An answer with no hook record (not 0-0x21 and no added
+  stage) keeps 0xC (a note). Scripts return an id or a string id (a bare name is a stage of the script's mod). Training
+  is battle type 0 (series type 3, `BuildBattleParam`'s table `0x8033BA48`); its block (`801ADE90`-`801ADEBC`): +0xCC 1,
+  +0xD4 3 (no time limit), +0xD0 1 win, +0x74 1 (P2's CPU level), +0xE4 0xC, +0xE8 0, selected by `cmpwi r31,0xA` at
+  `801ADB84` (r31 = `KSTopMenu::GetResult`, stored at block +0).
+- **The `training` entry** (H14) writes that block with `TrainingStage(0xC)` (the filter with the handler's check), copies
+  it to +0x8BC and +0x9C0 and gives the router result 10. The handler on `ApplyExitSettings` itself runs only on the
+  menu route, so it is checked by `opga_mod_points_tests` `StagePool` (request 10 and 6, both root copies, an answer
+  without a record), not by a game case. Training's "reset (label 7)" after a KO is not checked: a Training round has
+  no end (a deadly hit leaves 1 HP; vault entities/training-mode), so `stage-training` checks `hp taken 0 -> 2399 of
+  2400` and no `battle.end` instead.
+- **Test entry** (`mods/test_entry.cpp`): the force line ends with `; stage <parameter +0x10> StageMan <+4>`, so the
+  second round's stage shows; the Training anchor logs the battle parameter words. The VARIOUS run shows a third draw
+  after the deciding round (the game draws a stage no round uses).
+- **Checks** (2027-01-01, `programs/Recomp-p5c`, branch `mod-p5-s10` from 2da9a34; no translator change, so no `dotnet
+  test`):
+  - translate 6.7 s (three wrap sites); build 21.7 s (the first, after two compile errors in a 12.6 s try), then 4-17 s
+    incremental; ctest `-R '^opga_'` 45/45 4.5 s (`opga_stage_pool_tests` new, `StagePool` in `opga_mod_points_tests`);
+    check-tables 466/466, 0 unlisted 1.2 s; check-sites 341/341 0.8 s; m1 gate FINISHED 0.9 s; `mods-check` headless
+    41/41 5.1 s.
+  - game `stage-random` 33.3 s: one mode 2 draw `0x40 (n 0 of 1)`, the script's line, StageMan +4 and parameter +0x10
+    0x40, the loader asks for `stage/arb_a_0.pac` with 0x40, `battle.end`.
+  - game `stage-various` 46.2 s: draws `0x40 (0/2)`, `0x41 (0/1)` (and `0x40 (0/2)` after the deciding round), round
+    draw 0x41 with flag 0x800, the KOs on 0x40 / 0x40 in round 0 and 0x41 / 0x41 in round 1, `battle.end`. A first run
+    (47.1 s) failed only on the check's count of exactly two draws.
+  - game `stage-training` 19.3 s: `training.stage = 0x40`, the block +0xE4=0x40, `type 0x0 stage 0x40 wins 0x1 time 0x0
+    p1 0x0 p2 0x1 flags 0x68000001` (no time limit 0x8000000, the refills 0x20000000 / 0x40000000), StageMan +4 0x40,
+    the KO leaves 1 HP, no `battle.end`. A first run (19.1 s) read P2's word at +0x7C (P1's).
+  - game `stage-pool-identity` 49.9 s (no mod): RANDOM played 0x12 by the game's code (no pool line), Training 0xC.
+  - routes this step touches: `stage-select-entry` 37.3 s, `stage-reskin` 38.3 s, `fresh-save` 11.2 s (golden hash).
+    `battle` was not run (the speed rule of 2027-01-01 names these three routes; `stage-pool-identity` covers the
+    Versus RANDOM draw without a mod).
+
 ### Step 11: docs
 
 - `docs/mod-system-design.md`:

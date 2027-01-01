@@ -17,13 +17,15 @@ the game's damage call.
 | `versus` | the Versus settings block is written to root work +0x8BC and the router gets result 6: `SetupMenuBattle` 8007143C and `BuildBattleParam` 80070BB0 build the battle as after the Grand Battle menu | the first `battle.tick` with the round running (parameter +0x180 bit 1) |
 | `fighter_select` | the same block, then the Versus character select (3, 8) through the root's ring | the scene change to (3, 8) |
 | `stage_select` | the same as `fighter_select`; once the character select has idled for 30 frame points with its first cursor on the grid, the runtime ends the picks the way `KSCharSelectCursor::HandleDecide` 801B59AC does (each cursor +0x18 = 5, +0x1C = 3, +8 = 1, +0x108 = 0; work +0xE8 = the picks, the state +0x39F74 = `StateMoveCursorsOut` 801BF16C) and the game runs its own exit: the lists drop, the faces fade and `StateFinishAndExit` 801BEC3C calls `OnCharSelectDecided` 801AE330, which opens `KSStageSelect` with the block. The cursor starts where the block says (`stage_mode` 2, the default: RANDOM). Each Grand Battle result 6 afterwards logs the block's stage and mode | the stage select's input state 801C9CCC (`menu.update`, screen StageSelect), about 5 s after the first PADRead |
+| `training` | the Training block `KSBattleMenu::ApplyExitSettings` 801ADA80 leaves for request 10 (801ADE90-801ADEBC: +0 = 10, +0xCC = 1, +0xD0 = 1 win, +0xD4 = 3 no time limit, +0x74 = 1 the CPU's level, +0xE4 = 0xC, +0xE8 = 0) with the stage the filter `training.stage` answers (phase 5 step 10), written to root work +0x8BC and +0x9C0 (`ReportBattleResult` 80072138 case 10 falls into case 0xB), and router result 10: the case of 6, where `SetupMenuBattle` makes series type 3 and `BuildBattleParam` battle type 0 | as `versus`; it also logs `[test-entry] training: type .. stage .. wins .. time .. p1 .. p2 .. flags ..` (battle parameter +4, +0x10, +0x18, +0x54, +0x7C, +0x80, +0x180) |
 | `main_menu` | router result 0xC: the main menu (3, 6) | the scene change to (3, 6) |
 | `captain_select` | the main menu; the anchor is set when the top menu takes input, so `+0.3:A:0.2` opens the captain select by the game's own input. With `reset=1` the runtime then decides on RESET (KSCapSel work +0x53C = 5 and the latched A) once the list stopped | the main menu taking input |
 | `dump` | nothing changes; each Grand Battle result (6-10) logs the settings block: record what the menus write before adding a new entry | none |
 
 Keys of `versus`, `fighter_select` and `stage_select`: `p1`, `p2` (character ids), `p1cpu`, `p2cpu` (0 human, 1-4), `p1support`,
 `p2support`, `p1costume`, `p2costume`, `wins` (1-3), `time` (60, 99, 0 none, 10, 30), `stage` (an id, decimal or `0x..`; the stage
-mode becomes 0, fixed), `stage_mode` (0 fixed, 2 random, 3 random each round), `items`, `gauge`. The defaults are the block the menus
+mode becomes 0, fixed), `stage_mode` (0 fixed, 2 random, 3 random each round), `items`, `gauge`. `training` takes the keys of the fighters (`p1`, `p2`, `p1cpu`, `p2cpu`, the supports and costumes); wins, time and stage are
+Training's own. A Training round has no end: a deadly hit leaves 1 HP (`ko:p2` gives `hp taken 0 -> max - 1`). The defaults are the block the menus
 wrote on the old battle route (recorded with `dump`): Luffy against the CPU's Crocodile (level 1, support 0x12), one win,
 60 s, random stage.
 
@@ -37,7 +39,8 @@ is; the registry fills its table rows, hook record and quirk flags from its base
 `OPGA_TEST_FORCE=<action>@<condition>[;...]`: `ko:p1` / `ko:p2` calls `CharaParam::ChangeHp` 80092F88(cp, -max HP, 0, 0,
 0) for that fighter, so `battle.damage` sees the hit, `BattleMain::CheckKnockout` 800A2958 ends the round and
 `battle.ko` / `battle.end` fire as after any lethal hit. Conditions, from the fight anchor: `frames=N`, `p1hits=N`,
-`p2hits=N` (damage calls with a negative amount). The first entry whose condition holds acts, once per round and player.
+`p2hits=N` (damage calls with a negative amount). The first entry whose condition holds acts, once per round and player. Its `[test-entry] force: ko ..` line ends with the
+stage the battle runs (`stage` battle parameter +0x10, `StageMan` +4; phase 5 step 10, so a VARIOUS round change shows).
 
 `OPGA_PAD_SCRIPT` presses written `+seconds:BUTTON:duration` count from the anchor (`hle/opga/pad_script.h`); plain times
 still count from the first PADRead. Each entry logs `[test-entry] ...` lines a check can wait for; `PAD: script anchor at
@@ -73,6 +76,7 @@ subscribes only its own part.
 | stage-base, stage-base-drm | `versus:stage=0x40` / `0xA` / `0x41`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s a run |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, a capture 3 s after the round runs, windowed | (new in phase 5) | about 17 s a run |
+| stage-random, stage-various, stage-training, stage-pool-identity | `versus:stage_mode=2` / `versus:stage_mode=3,wins=2` (fixture `stage-random`), `training` (fixture `stage-training`) and both without a mod, `ko:p2@frames=300` (Training: until the KO line), `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5 step 10) | 33 s, 46 s, 19 s, 50 s |
 | stage-hazard | `versus:stage=0` (no mod) and `versus:stage=0x40` (fixture `stage-hazard`, base fsm_a), both with `p2cpu=0` (two idle players), `ko:p2@frames=400`, `OPGA_TEST_FIGHTER_PROBE=1,120,300`, `MKW_PERF_STATS=1`; the mod run ends at the script's exit line; headless | (new in phase 5 step 4) | about 35 s a run |
 | stage-collision | `versus:stage=0xA,p2cpu=0` and `versus:stage=0x40,p2cpu=0` (fixture `stage-collision`, base arb_a, a collision built by `tools/hsdc.mjs`), `ko:p2@frames=600`, `OPGA_TEST_FIGHTER_PROBE` every 20 fight frames, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5 step 7) | about 37 s a run |
 | stage-script, stage-script-vanilla, stage-slots-identity | `versus:stage=0x40` with `ko:p2@frames=600` until the stage's Exit (`[stage-slots] exit of ...`, which follows `battle.end` without a pad press); `versus:stage=0` / `1` with `ko:p2@frames=120`; the identity run ends at the `OPGA_TEST_TABLE_PROBE=rows:stage.hooks:0-0x22` lines after the DOL load; headless | (new in phase 5 step 3) | 38 s, 29 s a run, 0.4 s |
@@ -104,7 +108,7 @@ missed, and the menus on the way are part of what they read.
    801C063C); no check presses it.
 6. Candidates for later phases: Grand Adventure (results 0xB captain chosen and 0xD adventure battle: `800711C4`
    reads root +0xBE0 / +0x9C0), the Arena (result 7, `8006FD9C`), the Tournament (result 8, (4, ...)), the special games
-   (result 9 with the special-game block at +0xEC of the settings), the Training (result 10), the Grand Battle list and
+   (result 9 with the special-game block at +0xEC of the settings), the Grand Battle list and
    its sub-screens ((3, 7)-(3, 0xD) through `QueueScene`), Options / Treasure / Card Collection (from the main menu
    entry), time-up (the clock float at round controller +0xC, `battle.clock`) and a round end by pause (BattlePause work
    +0 request bits 0x20 / 0x40 / 0x80).
