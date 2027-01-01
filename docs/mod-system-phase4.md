@@ -1,0 +1,489 @@
+# Mod system phase 4: saves and ids
+
+Status: planned (committed 2027-01-01; work starts once phase 3 is complete, design 17.7, because its checks use phase 3's
+battle and pause routes). The open questions at the end are settled with their recommendations (the user asked that the
+phases run back to back); see "Decisions taken".
+
+Phase 4 of `docs/mod-system-design.md` 18.1 adds the following on branch `feature/mod-system`, one commit per verified
+step, on top of phase 3:
+
+- `projects/opga/tables.toml` as a real translator input, with a check of the map against the code (design 8.3
+  "Matching rule");
+- table relocation: the instructions that form a table address point at a copy in mod RAM (8.3 "The relocation map",
+  "Address forms", "Emitted code");
+- registries with namespaced string ids and extended numeric ids, and a persisted id map (8.1, 8.2);
+- widened bounds and quirk flags (8.3 "widens each bound", "turns each quirk into data");
+- the extended record, i.e. the `record.route` and `record.mirror` wraps (8.3 "The save record is the exception",
+  A.17);
+- the mod save store under `USA/ModSaves`, with extended costumes' owned state as store fields (13, 12.2.8 "Saves");
+- sanitising and load-time repair, so the memory card stays a valid vanilla card (13);
+- phase 2 table patches on registry ids.
+
+R5 is settled (18.2). Nothing in phase 4 makes new content playable. Fighters, stages, supports and costumes become
+playable through the `[[unmapped]]` hooks of phases 5-9. Phase 4 builds the id machinery under them and proves it with
+hidden test entries.
+
+Memory rule (user decision; phase 3 F15). This is a PC recompilation with no memory limit. Copies live in mod RAM only
+because translated code must be able to address them. There are no budgets, no fitting and no headroom checks. The
+copies take about 0.95 MiB of the 8 MiB (sum of `capacity x stride` over the 67 relocated tables); that figure is for
+information only.
+
+## Decisions (where this plan narrows or fixes the design)
+
+- **G1. The map is opt-in per build, and inert without it.** `recomp.yml` gets `runtime.tables:
+  projects/opga/tables.toml`.
+  - Without that key, or with `--no-tables`, the translator emits byte-identical code to the step-1 tree. That is the
+    check that the codegen change does nothing on its own.
+  - With the key, codegen differs at every site. So identity with no mods is proven by behaviour (G12), not by bytes.
+- **G2. Format frozen in step 1.** `tables.toml` grew fields beyond the 8.3 example: `anchors`, `relocate` / `readers`,
+  `[[limit]]`, `[[record_field]]`, the quirk tests `range` / `split` / `encoding` / `arith`, `ranges`, `branch`,
+  `span`, `lo` / `hi`, `step_bytes` / `row_bytes`, `form`, `over` / `body`.
+  - The header comment becomes the format spec, and the "DRAFT / not read by the translator" lines go.
+  - An unknown key, or a key that is not valid for the row kind, fails the build.
+  - The header gets `[format] version = 1`.
+- **G3. A new `fill` field on `[[table]]`** (the map has no field for this yet; 14 rows say "searched" only in
+  comments). Values:
+  - `id` (default): rows by id, gap rules of 8.3 R5m;
+  - `searched`: vanilla rows, then extended rows, then the terminator moved behind them (hook records `0x8032A0F0`,
+    enemy-health pairs, own supports `0x802EF140`, `0x8030E6B8`);
+  - `order`: dense; extended entries are appended by their system hook, so phase 4 copies the vanilla rows only;
+  - `zero`: a BSS table the game clears itself (`texman.slots`).
+- **G4. One tables region at a fixed base.** The translator lays out every copy, and the registry words and flag
+  tables (G7, G8), from `0x81800000`, 32-byte aligned. It writes `generated/.../tables_layout.{h,cpp}` with the base,
+  size, copy addresses, flag and word indexes, and the vanilla flag sets.
+  - The runtime arena (`mods::modram`) reserves that range under the owner `runtime:tables` before any `Allocate`, so
+    the bundled blocks move up. They are reached through `BlockBase()`; only the phase-3 check expectations change.
+  - `check-tables` compares the region with `mod_ram.h` (inside the arena, clear of the thunk pool), the way
+    `check-sites` checks `[thunks]`.
+- **G5. Relocation happens in the emitter, keyed by the guest address of the completing instruction.** The fold of
+  `BuildKnownUIntConstants` gives the value `v`. A site whose value does not fold, or folds outside its table's
+  `[address, address + rows * stride)`, fails the build. The forms:
+  - `addi` / `subi` / `ori` sites emit `rD = copy + (v - address)`;
+  - D-form loads and stores take that constant as their effective address;
+  - SDA sites: `v` = `sda_base` / `sda2_base` + offset, since r13 / r2 do not fold;
+  - `addic` / `addic.`: CA comes from the original operands and is unchanged; the result and CR0 come from the new
+    value;
+  - `end_sites` become `copy + limit * stride`, with the limit read from the key's word.
+  - The `lis` is never touched (8.3).
+
+  Inlined copies of a leaf are rewritten wherever they land, if the lifted IR keeps the origin address (TQ1).
+- **G6. Fill before the patches.** `SystemBridge::Initialize` runs, in this order:
+  1. `InitializeDataSections`;
+  2. `mods::tables::FillCopies()`: vanilla rows, gap rows, extended rows and terminators, plus `data_refs` (none
+     today, built and tested anyway);
+  3. `ApplyTablePatches()`;
+  4. the static constructors.
+
+  A schema whose `location` lies inside a relocated table resolves to the copy (patches and `OPGA_TEST_TABLE_PROBE`).
+  The vanilla table stays in place and unchanged.
+- **G7. One limit word per `[[bound]]` row, not per key.** The runtime writes each word before the first guest
+  instruction:
+  - `ids` / `read`, `entries` / `order`, `entries` / `read`: highest id + 1, or the entry count (R5m, R5r);
+  - `entries` / `write`, `ids` / `write`: the vanilla value until the side-block hook of that row's phase lands; that
+    phase then flips the row's word without retranslating;
+  - `fixed`: never rewritten (left as the immediate);
+  - `split`: a quirk (G8);
+  - `texman.slots` `step_bytes` (`802CC454`): widens with the copy (11 steps, 264 words, R5w).
+- **G8. Flags are byte tables in the tables region, read inline.**
+  - `flag(id)` emits `id < 256 ? mem8[flags + f * 256 + id] : 0`. That gives 0 for the AI-status argument of
+    `part_bit_query` (8.1). A value flag (`duck_race_mount:4`) is its own row.
+  - `mask` quirks emit `mask_bits(id)`: `1 << id` for ids below 0x20 (unchanged), and the per-`at` OR word for
+    extended ids. So **a mask flag of a vanilla entry cannot be edited** (`default_hidden`, `default_locked`,
+    `variant_e_*`, `no_treasure_unlock_3`); an edit is a report warning.
+  - `encoding` rows are never rewritten.
+- **G9. The translator proves each quirk before it rewrites it.** For each kind, it checks:
+  - `eq`: the immediate is `vanilla_id` and the CR field feeds only `beq` / `bne` (else the build fails, 8.3);
+  - `tree` / `split` / `range` / `arith`: it simulates the compare-and-branch span for ids 0-0xFF, takes the two exits
+    as the true and false targets, and requires the true set to equal `vanilla_id` (or `ranges` / `lo`-`hi`);
+  - `mask`: `at` is an `slw` of 1.
+
+  No hand-written branch targets are needed.
+- **G10. Registries in phase 4.** Each registry gets its vanilla entries:
+  - `character` (24, the codes of `0x802EF490`), `stage` (42, `0x802EF790`), `support` (54, `0x802EF508` codes),
+    `special_game`, `belonging`, `enemy_group` (99, numeric names);
+  - from embedded TOML under `runtime/src/mods/registries/`, which replaces `schemas/ids.toml` as the one namespace
+    source (step 7), checked against `main.dol` by the tests as phase 2 did.
+
+  Mods may **add** to `character`, `stage` and `support` (the ids of 8.2), and **edit** any vanilla entry's flags.
+  - Added entries are forced `visible = false`, with a report note, until their system's phase.
+  - Any field other than `id`, `base`, `save_fallback`, `visible` and `[flags]` is a warning naming the phase that
+    reads it.
+  - Files: `content/characters/<name>/character.toml` (`[character]`), `content/characters/<name>.toml` with
+    `edit = "vanilla:<code>"` (8.1, 12.2), and the same for `stages/` and `supports/`.
+- **G11. Id allocation and the id map.**
+  - Ids are fixed at boot, before `FillCopies`. The authoritative map is installation-wide: `USA/ModSaves/ids.toml`
+    (`"<mod>:<name>" = 0x20`). Ids cannot be per save file, because the tables are filled before the card is read.
+  - A known string id keeps its id. A new one takes the lowest free id of its range in load order (characters
+    0x20-0x3F, then 0x60-0x7F; stages and supports 0x40-0x7F).
+  - A removed mod's ids stay reserved (tombstones), so re-adding it restores them.
+  - Only when a range is exhausted is the oldest tombstone reused, with a report warning. Past that, the entry is
+    refused with an error.
+  - `--mods-check` plans ids without writing the map.
+- **G12. Behaviour identity is checked against a golden fresh save.** Step 1 records, with the pre-relocation build,
+  the hash of the record bytes of the save that quick-start creates on a fresh test card: GCI offset `0x2090`, 0x23F0
+  bytes, with play time +0x21A8 masked. Every later no-mod run must give the same hash (vault entities/save-record "On
+  the memory card", entities/memory-card-dialogs: quick start's "no file" path creates and writes the save at boot).
+  Only the hash is committed, never game bytes. A field found to vary between runs is masked and named.
+- **G13. The extended record is the base body on a rebased pointer.** For an extended index, a `record.route` wrap:
+  1. stores into `*(r13-0x77B0)` a base `B` such that `B + off + stride * id` is the extended row of that array;
+  2. runs the base body;
+  3. restores the word.
+
+  Details:
+  - The blocks are one per guest record plus its compare copy (8.3), picked by comparing the word with root
+    +0x1A28 / +0x1A2C.
+  - Accessors that touch two arrays (`CopyCharaTreasureData` `80075C8C`) or hand out pointers (`GetCharaSlot`,
+    `GetAdventureSave`, `GetRankingTable`) get C++ handlers. Which ones is settled by RQ2 / RQ3.
+  - The 21 `record.route` entries of `tables.toml` name ranges. Step 5 enumerates one wrap per accessor function from
+    `MAP.txt`.
+- **G14. The store.**
+  - Files:
+    - `USA/ModSaves/Card A/<gci stem>/` (the stem from aurora `gci_filename`, e.g. `AF-GOQE-ONE PIECE_GRAND ADVENTURE`);
+    - `store.toml` (format 1, the card stamp: GANB sum and size word of the card copy it belongs to);
+    - `ids.toml` (a snapshot of the map at writing);
+    - one `<mod-id>.toml` per mod: extended record rows by string id, sanitised fields with their real value, costume
+      owned bits by costume string id, the mod's own `opga.save` keys (Q5).
+  - Nothing is written into `Card A/`, which stays a plain GCI folder that Dolphin and real hardware tools read.
+  - TOML, not the design's JSON (Q1).
+  - Atomic writes: `.tmp` then rename, `store.toml` last.
+  - A snapshot is taken when the sanitiser runs (the moment the card copy is made) and committed when that task's
+    `CARDWrite` succeeds. A failed task drops it.
+  - `Card B` is read-only: slot B is never saved (vault entities/memory-card-dialogs "Slot B: there are no save
+    texts"; RQ5).
+- **G15. Sanitising follows design 13 exactly.**
+  - A post hook on `CreateSaveBuffer` `80076554` rewrites the five `[[record_field]]` rows in the buffer only. An
+    extended value becomes the entry's `save_fallback` (vanilla), or the field's empty value (`0x19` crew, `0x37`
+    supports).
+  - `record.loaded` (`8007621C`, `800763B8`) writes the real value back where the field still holds the fallback the
+    store expects.
+  - Load repair: a record field holding a value outside the vanilla range, from a hand-edited or foreign card, becomes
+    the field's empty value or `vanilla:luf` for fields without one, and is logged as repaired.
+  - If the store's card stamp does not match the loaded card, the card was written elsewhere: the per-field rule
+    still applies, the extended record still loads, and the report notes it.
+- **G16. No extended notices yet.** `OnUnlock` `80076F2C` gets a guard wrap: an extended id queues no bit (n = id + base
+  is unbounded and would set another notice's bit, R5q) and logs once. The provider `record.unlock_notice` comes with
+  phase 6.
+- **G17. The developer guard is a build variant.** The translator option `--table-guard`, set by
+  `build/all.ps1 -TableGuard` into `build/guard`, emits the 8.3 range tests on every load and store that does not
+  fold. A hit logs once with the instruction and target address; a hit in a `writable` table, or in a gap row of a
+  table whose neighbour is mutable, is fatal. Release builds stay unguarded. Only the `guard` check runs this variant
+  (Q2).
+
+## Steps
+
+Each step ends with:
+
+- `build/all.ps1 build`;
+- ctest through `build/all.ps1`;
+- `dotnet test` when the translator changed;
+- its own check;
+- the regression set (check-sites, mods-check all, credits, cli-check, m1/m3/m10 gates);
+- one commit;
+- one ledger point (`node .claude/hooks/opga-loop.mjs done`), verified by opga-verifier.
+
+Game runs use `OPGA_TEST_USER_DATA_DIR` roots under `build/mods-check-tmp/` with fresh test cards, never
+`build/native/UserData`. Routes go into `tools/mods-check.mjs`. Nothing moves, renames, reads into a test or writes
+the user's dev memory card. Card writes happen only inside the test root.
+
+Ghidra work is read-only in project `opga` (through the ghidra-mcp agent); answers are filed in the vault by the step
+that asks. RQ = Ghidra question, TQ = a question about the translator's or runtime's own code. These are small per-step
+lookups, not a restart of the closed research loop.
+
+### Step 1: `tables.toml` as translator input and `check-tables`
+
+- `Translator.Core/Tables/TablesManifest.cs` parses the frozen format (G2, G3) and adds `fill`. `TablesChecker.cs`
+  holds the checks, and `tools/check-tables.mjs` (with `check-tables` in `Translator.Cli`) prints a JSON summary like
+  `check-sites`.
+- The checks:
+  - rows: each `at` / site / anchor is an instruction inside a `MAP.txt` function, and each `[[unmapped]]` `entry` is a
+    function start;
+  - instructions: each `[[bound]]` holds its `vanilla` immediate in a `cmpwi` / `cmplwi` / `li` / `addi`; each
+    `[[limit]]` holds its immediate;
+  - quirks: proven per G9;
+  - the matching rule (8.3): every folded constant and effective address inside a mapped table's range at an
+    instruction outside `sites` / `anchors` / `readers` fails, and one equal to a table end is a warning;
+  - `--table-audit` prints those as rows ready for `tables.toml`.
+- Runtime source scan: hex literals inside a mapped range in `runtime/src` (HLE that reads a game table directly) are
+  listed. Each must move to `mods::tables::Address(name, row)` in step 2 or be marked as reading vanilla on purpose.
+- The golden fresh save of G12, recorded with this build. New game case `fresh-save` in `tools/mods-check.mjs`, also
+  used by steps 2-6.
+- Unit tests (`TablesManifestTests`, `TablesCheckerTests`):
+  - every row kind and field, bad keys and kinds;
+  - fold matching on small synthetic functions (pair, D-form, SDA r2 and r13, `addic.`, shared `lis`, anchor, end
+    constant);
+  - G9 on a synthetic tree, split, range and arith span, and a mismatch.
+- Check: `node tools/check-tables.mjs` exits 0. It prints the counts: 80 tables (67 relocated, 13 `relocate = false`),
+  65 bounds, 138 quirks, 118 unmapped, 15 limits, 5 record fields, the site total, and 0 unlisted constants.
+  - Any row the check refuses is re-read in Ghidra (RQ1). The fix goes into `tables.toml` and its vault page.
+  - The rows R5ab could not fold (`801260A0`, `8015DF68`, `8016CEDC`) are settled here.
+- RQ1: each refused or non-folding row (expected few: R5j's `audit_sites.py` already ran the same scan) is
+  classified as site, anchor, `[[unmapped]]` or not an id site. Results go to references/character-ids,
+  entities/stage-select and the other pages the row cites.
+
+### Step 2: table relocation
+
+- Translator: the G5 rewrite in `CxxLinearCodeGenerator.EmitInstruction.cs` (per site address), the tables layout
+  emitter (G4), and `--no-tables` / `--table-guard` (G1, G17).
+- Runtime:
+  - `mods/tables_layout` (generated): addresses;
+  - `mods::tables::FillCopies` (G3, G6);
+  - `Address(name, row)`;
+  - the region reservation in `mod_ram`;
+  - schema locations and `OPGA_TEST_TABLE_PROBE` on copies. Probe syntax grows: `table:<name>[:<row>]` reads a copy,
+    `vanilla:<name>[:<row>]` the original.
+
+  The literals found by step 1's source scan move to `Address`.
+- Report: a "Tables" section with name, copy address, rows, capacity, fill and owner; the region's size.
+- TQ1: inlined candidates (`FunctionTranslator.cs:532`) keep `Origin.Address`. If they do not, the rewrite moves to
+  IR collection (`FunctionTranslator.cs:300-304`), as design 8.3 "Emitted code" says.
+- Unit tests:
+  - translator emission per form, a stale-map refusal, `--no-tables` emitting no difference;
+  - runtime (`opga_tables_relocation_tests`): fill per `fill` kind with gap rules (rows 0x18-0x1F = vanilla past-end
+    bytes; between id blocks = row 0; searched terminator moved); a `data_refs` rewrite on a fake DOL; a schema
+    resolving to its copy.
+- Checks:
+  - **Inert:** translating with `--no-tables` gives a generated tree byte-identical to step 1's (the sites digest file
+    excepted). With tables, the changed files are only those holding a site's function or one of its inlined copies,
+    and the count is printed.
+  - **Identity** (`fresh-save`, no mods): the golden hash matches; the title capture matches; `OPGA_TEST_TABLE_PROBE`
+    shows every copy's rows 0..rows-1 equal to the vanilla table.
+  - **Live** (`table-relocated`): phase 2's `character.start_stats` fixture patches Luffy's level. The quick-start
+    save's GCI holds the patched level at `0x2090 + 0xD08 + 0xC`, so `InitDefaults` read the copy through site
+    `80076648`, while the `vanilla:` probe still shows the vanilla byte. The stage-music patch plays on the phase-3
+    battle route (AX trace, file `0x80BF`).
+  - **Guard** (`guard`, `build/guard`): boot, title, a Versus battle and a pause menu log 0 missed sites. Any hit is
+    fixed in `tables.toml` before the commit.
+
+### Step 3: registries and extended ids
+
+- `mods/registry.{h,cpp}`:
+  - registries of G10, with vanilla entries from `runtime/src/mods/registries/*.toml` (embedded like the schemas);
+  - entries (string id, numeric id, base, `save_fallback`, visible, flags), lookups both ways, `Size(key)` = highest
+    id + 1, `Limit(row)` (G7);
+  - content parse of G10, edit merging in load order (later wins, conflicts are report rows as in 7.2);
+  - allocation and the map of G11.
+- `FillCopies` takes the extended rows from the base's rows (8.3 "A `base` is only default data"). An entry without a
+  base gets zero rows, except a pointer column, which gets row 0. Searched tables get a record per extended entry
+  (stage hooks need one, 8.3 "Stages").
+- Flag tables: vanilla bytes from the `vanilla_id` sets of `tables.toml` (via the layout); an edit or a new entry sets
+  its own; the base's flags are copied. Mask OR words per G8. `support_actor` for the support registry's `type` is
+  phase 6's (12.2.7); phase 4 keeps 0x2000-0x203B.
+- Report: a "Registries" section with each entry (string id, id, base, fallback, visible, mod) and each flag that
+  differs from vanilla with its mod; `ids.toml` changes (assigned, kept, tombstoned, reused).
+- Unit tests (`opga_registry_tests`):
+  - vanilla entries against `main.dol` (codes);
+  - add, edit, unknown base, a non-vanilla `save_fallback`, a mask-flag edit warning;
+  - allocation order, the 65th character refused, tombstone keep and reuse, a re-added mod keeping its id;
+  - an id range skipping 0x40-0x5F;
+  - fill from base;
+  - the map round trip, and a corrupt map (refused and rebuilt with a report error; old file kept as `.bad`).
+- Checks:
+  - headless `registries` cases (fixtures `runtime/tests/mods/registry-*`): ids, warnings and errors in the report;
+    `--mods-check` writes no `ids.toml`;
+  - game `registry-probe`: the hidden character `registry-probe:probe` (base `vanilla:luf`) and stage
+    `registry-probe:arena` (base `vanilla:arb_a`);
+    - the log and `ids.toml` show 0x20 and 0x40;
+    - probes: `character.attributes` row 0x20 = Luffy's row, rows 0x18-0x1F = the vanilla past-end bytes, the
+      `stage.hooks` copy holds a 35th record with word 0 = 0x40;
+    - a second run with another fixture loaded before it keeps both ids;
+    - the golden hash still matches (hidden entries change no vanilla result).
+
+### Step 4: widened bounds and quirk flags
+
+- Translator: bounds as a word compare or load (`cmpwi` / `cmplwi` immediate, `li` count, the `addi` count form
+  `80126040`, `step_bytes` copy counts), at the G7 row words; quirks per G8 / G9 (`eq` flag test, `tree` replaced by
+  one test and the two exits, `split` / `range` two-range tests, `arith` at the `subfic`, `mask` via `mask_bits`).
+  `[[limit]]` and `encoding` rows are checked only.
+- Runtime: writes the row words and flag tables before the first guest instruction; the report's "Registries" section
+  gains the row words that differ from vanilla.
+- Unit tests:
+  - translator emission per kind;
+  - refusal of an `eq` whose CR field has another reader;
+  - a tree whose exits do not match;
+  - runtime words for no entries (all vanilla), for hidden entries (`ids` / `read` = 0x21, `write` rows unchanged),
+    and for the texman step count (11).
+- Checks:
+  - **Identity** (no mods): golden hash; the phase-3 Versus route with the same `[AI] P2 cpu level` and clock lines;
+    title capture; `guard` 0 hits.
+  - **Eq quirk** (`quirk-edit`, a vanilla edit): an `eq` quirk whose effect is never saved (a battle- or menu-only
+    flag, chosen from `tables.toml` by the step's worker and named in the as-built note), toggled for one vanilla fighter
+    and observed through a test probe or log line in a run on a fresh test card. Not `default_costume3` (`80076710`):
+    new-save records stay vanilla (design 8.1, 12.2.8 "Counts"), so no quirk check may change the fresh save's GCI.
+  - **Tree quirk:** the same fixture sets `third_super = false` for Luffy (`80162E98`). The phase-3 step-9 pause route
+    opens the Command Chart, and the screenshot lacks the third Super row that the no-mod screenshot shows. If that
+    route cannot reach the chart, the check falls back to a probe of the flag byte and a unit test, and the as-built
+    note says so.
+  - **Hidden entries** (`registry-probe`): `[mods] bounds:` logs the widened rows (character `ids` / `read` = 0x21); the
+    Versus select screenshot equals the no-mod one (hidden entries draw nothing: their select lists are phase-6
+    hooks); `guard` 0 hits over the same route.
+
+### Step 5: the extended record and the mod save store
+
+- Sites: one `wrap` row per record accessor in the 21 `record.route` ranges (enumerated from `MAP.txt`), the
+  `record.mirror` functions (`SnapshotRecord`, `RestoreAdventureSlots`, `HasUnsavedChanges`, `RefreshCompareCopy`,
+  `LoadSave`, `LoadSaveKeepSound`, `InitDefaults`), `record.sanitise` (`80076554`, used in step 6), `record.loaded`
+  (A.6) and the G16 guard (`80076F2C`). Users are `runtime:extended-record`, and `check-sites` grows by that count.
+- `mods/extended_record.{h,cpp}`:
+  - blocks per guest record plus compare copies, in the arena, rows for extended ids only;
+  - the rebase routing of G13 and the C++ handlers RQ2 asks for;
+  - mirrors, so a change only in the extended record also counts as unsaved (`HasUnsavedChanges`, 8.3);
+  - `InitDefaults` for extended rows: the base's defaults, state 3 hidden while `visible = false`;
+  - "hidden" (state 3) for an id no entry has (8.3 R5m);
+  - costume owned bits by costume string id: the API only; the costume registry is phase 6's.
+- `mods/save_store.{h,cpp}` (G14): layout, versioning (a newer `format` is refused read-only with a report error),
+  snapshot and commit on `CARDWrite` success (in `card_bridge`, matched to the game's file name), and the read after
+  `record.loaded`.
+- `opga.save` (Q5): `get` / `set` / `keys` of bool, number and string values for the calling mod, behind the `save`
+  capability (phase 3 F8). It is persisted with the next card write.
+- RQ2: for each routed accessor, the record arrays it reads or writes through the pointer, and whether it calls out
+  (or reloads `-0x77B0(r13)`) between its loads. This decides rebase or handler, per function. Filed in
+  entities/save-record ("Id sites (R5e)").
+- RQ3: the thread each routed accessor and whole-record function runs on (game fiber, card task, unpack thread);
+  a rebase on a non-game thread needs a lock or a handler. Filed in entities/save-record.
+- Test switch `OPGA_TEST_RECORD_PROBE=1` (test only): at the first scene change, through `guest_call.h`, it calls
+  `SetCharaState(0x20, 0)`, `SetExperience(0x20, 1234)`, `SetStageState(0x40, 0)` and reads them back with the
+  getters, logging the values and the block addresses.
+- Unit tests (`opga_extended_record_tests`, a fake record in guest memory):
+  - each routed accessor with a vanilla id (base body, record bytes changed) and an extended id (only the extended
+    row changed, record bytes equal);
+  - the record 0 / 1 choice;
+  - each mirror;
+  - defaults;
+  - the store round trip, an atomic write interrupted (the old files stay), a newer format, a missing mod (its file
+    is kept and not loaded);
+  - a snapshot dropped on a failed write.
+- Checks (`record-store`, fixture `registry-probe`, fresh test card):
+  - run 1: the probe logs 0 / 1234 / 0 read back; the quick-start save writes
+    `USA/ModSaves/Card A/<stem>/registry-probe.toml` with `"registry-probe:probe"` experience 1234; the GCI's record
+    hash equals the golden (an extended write never reaches the card);
+  - run 2 (same root, probe off): after the boot load, a getter probe logs 1234 for 0x20;
+  - run 3 (mod off): the card loads with texts 2 / 5 only, the store file is unchanged, and the report notes the
+    unloaded mod file;
+  - `Card A/` holds only the GCI.
+
+### Step 6: sanitising, load repair and the drop-in card check
+
+- `record.sanitise` and `record.loaded` restore and repair (G15), with the rows from the layout's
+  `[[record_field]]` table; report "Saves": sanitised fields (field, row, real value, fallback, mod), restores and
+  repairs.
+- `tools/gci-check.mjs <file>` checks a GCI against the vault rules (entities/save-record "On the memory card"):
+  - size `0x6040`, `GOQEAF`, file name, banner and icon formats;
+  - "GANB" and the sum (13 x the byte sum of 0x23F0 bytes);
+  - size word `0x2218`;
+  - each `[[record_field]]` value in its vanilla range or empty;
+  - costume owned bits 0-4 only, and every state word 0-4.
+
+  It writes nothing.
+- RQ4 (the 18.2 costume check, save part): does any record field, or the adventure state (0x210 bytes,
+  entities/grand-adventure "Adventure state", which lists no costume field ^[inferred]), hold a chosen costume
+  (accessors `80073C14`-`80076F0C`, `UpdateSaveConfirm` `801A138C`, the party select's costume word)? If one does, it
+  becomes a `[[record_field]]` with the costume's `save_fallback`. If none does, the store fields of G14 are all
+  phase 6 needs. Filed in entities/save-record.
+- RQ5: confirm no path writes record 1 or a slot-B card (mode 4 / 5 step functions, entities/memory-card-dialogs), so
+  `Card B` store files stay read-only.
+- Test switch `OPGA_TEST_RECORD_INJECT=1` (test only): before quick start's save, it writes extended ids into each
+  field kind:
+  - ranking table 0 entry 0 = 0x20 (count byte 1);
+  - captain 0 crew slot 1 = 0x20;
+  - captain 0 support slot 0 = 0x40 (support `registry-probe:helper`, `save_fallback` unset → empty `0x37`);
+  - password slot 0 = 0x20.
+- Unit tests (`opga_sanitiser_tests`):
+  - each field kind with a fallback and with empty;
+  - a vanilla value untouched;
+  - restore only where the fallback is still present;
+  - repair of a foreign value;
+  - the card-stamp mismatch;
+  - the buffer sanitised while the live record is unchanged.
+- Checks (`card-dropin`):
+  - run 1 (inject): `gci-check` passes on the written GCI; its fields hold the fallbacks (`0x00` / `0x19` per field,
+    `0x37`); the store lists the four real values; after the save's copy-back, `record.loaded` restores the live
+    record (a probe logs 0x20 / 0x40 again);
+  - run 2: the same after the boot load;
+  - **vanilla runtime:** the GCI copied into a fresh root and booted with `[mods] enabled = false` loads with texts 2
+    / 5, no error text, and its record equals the sanitised bytes;
+  - **foreign card:** the check builds a GCI from run 1's with one crew byte set to `0x25` and the sum fixed (in the
+    test root). It loads with mods on, the crew byte is repaired to `0x19`, and one repair line is logged;
+  - **vanilla card, mods on:** a no-mod fresh save loaded with `registry-probe` on and no store loads and changes
+    nothing (golden hash after a re-save).
+
+  Real hardware and Dolphin read only `Card A/*.gci`, which `gci-check` validates (Q8).
+
+### Step 7: table patches on registry ids
+
+- `mods/tables`:
+  - keys and id-column values accept `<mod>:<name>` of a registry entry (phase 2 refused them with "registry ids come
+    in phase 4"), for schemas keyed by a registry (`character`, `stage`);
+  - a schema on a relocated table extends its row range to the copy's capacity, so an extended entry's row can be
+    patched;
+  - the namespaces of `schemas/ids.toml` become the registries' vanilla entries (G10), and `ids.toml` is removed.
+  - `bgm` values may name a phase-3 music cue (`content/sounds`), resolved to its stream id.
+- Patches apply after `FillCopies` (G6): an extended row patched by a mod overrides its base defaults.
+- Unit tests: a registry key, a registry value, an unknown `<mod>:<name>`, a key of a mod that is off, an extended row
+  of a non-relocated schema refused, a cue value.
+- Checks:
+  - headless `tables` cases extended;
+  - game `table-registry`: `registry-probe` with `character.start_stats` key `"registry-probe:probe"` level 9. The
+    probe shows copy row 0x20 level 9, Luffy's row unchanged; the step-2 vanilla-key patch still reaches the GCI.
+
+### Step 8: docs
+
+- `docs/mod-system-design.md`:
+  - 17.8 "Phase 4 as built": G1-G17 and what changed while building;
+  - pointers from 8.1-8.3, 12.2.8 "Saves", 13, 18.1;
+  - the "Not built" list: the `[[unmapped]]` hooks by phase, `record.unlock_notice`, visible extended entries;
+  - the `tables.toml` format moved from 8.3's example to a reference to the frozen header.
+- README, STATUS and CONTRIBUTING:
+  - content registries;
+  - `USA/ModSaves` and what to copy when moving saves (the GCI alone is a complete vanilla save; the store adds mod
+    progress);
+  - `check-tables`, `gci-check`, `-TableGuard`;
+  - the new test switches.
+- A modder note in `docs/modding-scripts.md` for `opga.save`, if Q5 is taken.
+- Shared vault `@recomp`:
+  - a phase 4 entry on `projects/opga.md`;
+  - the translator's table relocation (map-driven site rewrite after constant folding, quirk proof by span
+    simulation) and its guard variant as translator patterns on their pages;
+  - then `obsidian-wiki memory sync --vault @recomp`.
+- OPGA vault: RQ1-RQ5 filed by their steps; this step checks that `index.md`, `log.md` and `hot.md` were synced.
+
+## Uncertainties
+
+- TQ1 (inlined copies keep their origin address) decides where the rewrite lives. Both places are named; neither
+  changes the map.
+- Gap rows copy vanilla bytes past each table at fill time. A neighbour the game writes later would differ in the
+  copy. No vanilla read past a table has been seen except the sentinel ids. The guard variant logs gap-row reads.
+- The rebase scheme (G13) depends on RQ2 / RQ3. Worst case, every accessor gets a C++ handler. That is more code, but
+  it is the same hook rows.
+- The golden save assumes the quick-start save is deterministic apart from play time. Step 1 measures this with two
+  runs.
+- The Command Chart screenshot in step 4 needs phase 3's pause route to reach the chart.
+
+## Decisions taken (2027-01-01)
+
+The draft's open questions below are settled with their recommendations; any of them can be reopened later.
+
+## Open questions (with recommendations)
+
+1. **Store file format.** The design says JSON (`<mod-id>.json`, `ids.json`), but the runtime has no JSON library;
+   toml11 reads and writes. Recommend TOML (`.toml` names), with design 13 updated in step 8.
+2. **Developer guard.** Recommend a separate build variant (`-TableGuard`, `build/guard`) used only by the `guard`
+   check, over guard code in every build behind a runtime switch, which would cost a branch on every non-constant
+   load.
+3. **Where the id map lives.** Recommend the installation-wide `USA/ModSaves/ids.toml` as the authority, with a
+   snapshot per save folder. Ids must be known before the card is read.
+4. **Visible extended entries in phase 4.** Recommend forcing `visible = false` until each system's phase. The
+   pickers, file roles and side blocks they need are `[[unmapped]]` hooks of phases 5-9.
+5. **`opga.save` in phase 4.** Recommend including the small `get` / `set` / `keys` binding. The store and the `save`
+   capability exist, and phase 3 F8 deferred the API to "later phases". If time presses, drop it: the store format
+   already has a section for it.
+6. **Tables region placement.** Recommend a fixed base at `0x81800000`, reserved before the arena (the bundled blocks
+   move up; only check expectations change), over the top of mod RAM, where the base would move whenever a capacity
+   changes.
+7. **`write` bounds.** Recommend per-row words kept at the vanilla value until their side-block hooks land (G7), so
+   later phases enable rows without retranslating. The alternative is leaving them as immediates and retranslating
+   then.
+8. **A Dolphin run.** Recommend none in the automated checks: `gci-check` plus the vanilla-runtime cross-load. If the
+   user has Dolphin, one manual load of a `card-dropin` GCI is a nice-to-have, listed in the as-built note.
+9. **Vanilla mask-flag edits** (G8). Recommend refusing them with a warning. Making `mask_bits` honour vanilla edits
+   would change `1 << id` for vanilla ids at shifts that feed several tests (`8007665C`). That is a risk to identity
+   for little gain, since the affected fields are new-save defaults and variant sets.
