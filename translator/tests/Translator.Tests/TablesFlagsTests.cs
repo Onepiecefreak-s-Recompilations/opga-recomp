@@ -21,7 +21,7 @@ public sealed class TablesFlagsTests
         vanilla_id = {vanilla}
         {extra}
 
-        """;
+        """.ReplaceLineEndings("\n");   // LF on a CRLF checkout too: callers edit the text with "...\n" patterns
 
     private static TablesManifest Manifest(string body) => TablesManifest.Parse(Format + body);
 
