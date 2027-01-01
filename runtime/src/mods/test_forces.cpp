@@ -19,12 +19,24 @@
 //   +0x2C |= 0x100 | 0x800000. OnEffectCommand (bl at 80029148) passes StageObj::GetStatusArea2E8 800CD014 (obj +0x194
 //   -> +0x2E8) and StageObj::GetHitObject 800CD030 (obj +0x194 -> +0x10).
 // - CharaAction::ReleaseHeldItem 8002E2DC(fighter, mode) -> 0 without a grab link of kind 3 (HasGrabLink 80053144,
-//   8002E308), 1 with +0x10D4 = 0 (nothing done); it does not clear +0x10D4 (UpdatePreAction 8003582C does).
+//   8002E308), 1 with +0x10D4 = 0 (nothing done); it does not clear +0x10D4 (UpdatePreAction 8003582C does). Its switch
+//   takes modes 0-6 (`cmplwi r29,6` 8002E62C / `bgt` 8002E638, 7 words at 0x80326AF0); others go to the default 8002EE6C.
+// - CharaDamage::ApplyStatusEffect: `cmplwi r28,0x12` 8003B240 / `bgt` 8003B244 to the "no status" exit 8003B34C, so
+//   an extended hit type (0x20-0xFF) gives no status until phase 9 step 4 adds its side block.
+// - StageObj::Create keeps the desc pointer at obj +0x4D4 (800D29CC) when obj +0x24 has bit 0x200000, and (800D29E4)
+//   when the desc is one of the stage's own records (Stage::IsObjectRecord 8005ADD4; never a stack desc). obj +0x24 is
+//   the type record's word +0x14 (StageObjType::CloneToList 8012504C copies record +8 .. +0xD0 to obj +0x18, 801252B8),
+//   ORed with / set to desc +0xC when desc +4 has bit 2 / 8 (800D20E4-800D215C). The records are searched in the heap
+//   tables r13-0x7678 (0x803F8728 base, 0x803F872C count: the stage file's records, then the 117 built-ins),
+//   r13-0x7680 and r13-0x7688; none of the 117 built-ins has 0x200000 (record +0x15 is 0 in all), a stage file's record
+//   may. The desc is read again later through +0x4D4 (StageObj::Respawn 800CEC74, Exit 800D0F20 writes desc +4, class
+//   updates each frame), so a stack desc must not be kept: item: refuses such a type (below).
 #include "mods/test_forces.h"
 
 #include "hle/opga/guest_call.h"
 #include "memory.h"
 #include "mods/registry.h"
+#include "mods/status_content.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -45,6 +57,12 @@ constexpr uint32_t kDescRotation = 0x8010ED34, kObjCreate = 0x800D1F70;
 constexpr uint32_t kPickUpItem = 0x8002EEA8, kReleaseHeldItem = 0x8002E2DC;
 constexpr uint32_t kDescSize = 0x588;
 constexpr uint32_t kHeld = 0x10D4;
+constexpr uint32_t kStatusLast = 0x12;      // the last CharaStatus slot (Set accepts 0x13: the order bytes at +0x104)
+constexpr uint32_t kReleaseModeLast = 6;    // ReleaseHeldItem's switch (8002E62C)
+constexpr uint32_t kObjKeptDesc = 0x4D4, kObjFlags = 0x24, kKeepsDesc = 0x200000;
+constexpr uint32_t kRecordSize = 0xD0, kRecordFlags = 0x14;
+// StageObjType::CloneToList's tables, in its search order: base and count words.
+constexpr uint32_t kTypeTables[3][2] = {{0x803F8728, 0x803F872C}, {0x803F8720, 0x803F8724}, {0x803F8718, 0x803F871C}};
 
 enum class Kind { Status, Hit, ItemEffect, Item, Pickup, Release };
 
@@ -117,39 +135,69 @@ std::optional<uint32_t> Number(const std::string& text) {
     return static_cast<uint32_t>(v);
 }
 
-// <id> in the kinds' live registries (a number stays as it is). Hit types: the status entry's hit_type field.
+// <id> in the kinds' live registries (a number stays as it is). Hit types (P224): the status's hit type as
+// mods::statuses plans it (an added status's own id or its free vanilla value), else the vanilla entry's value
+// Entry::values["hit_type"] (registries/status.toml); not its flags, which hold tables.toml's quirk fields only.
 std::optional<uint32_t> Resolve(const Action& a) {
     if (const auto n = Number(a.id)) return n;
-    std::vector<const char*> kinds;
+    std::vector<registry::Kind> kinds;
     switch (a.kind) {
-    case Kind::Status: case Kind::Hit: kinds = {"status"}; break;
-    case Kind::ItemEffect: kinds = {"item_effect"}; break;
-    case Kind::Item: kinds = {"item", "hazard"}; break;
+    case Kind::Status: case Kind::Hit: kinds = {registry::Kind::Status}; break;
+    case Kind::ItemEffect: kinds = {registry::Kind::ItemEffect}; break;
+    case Kind::Item: kinds = {registry::Kind::Item, registry::Kind::Hazard}; break;
     default: return std::nullopt;
     }
-    bool anyKind = false;
-    for (const char* name : kinds) {
-        const auto kind = registry::KindFromName(name);
-        if (!kind) continue;
-        anyKind = true;
-        const registry::Entry* entry = registry::Live().Of(*kind).Find(a.id);
+    for (const registry::Kind kind : kinds) {
+        const registry::Entry* entry = registry::Live().Of(kind).Find(a.id);
         if (entry == nullptr) continue;
         if (a.kind != Kind::Hit) {
             Line("force: " + a.text + ": " + a.id + " = " + Hex(entry->id));
             return entry->id;
         }
-        if (entry->flags.count("hit_type") == 0) {
+        std::optional<uint32_t> hit = statuses::Live().HitTypeOf(entry->stringId);
+        if (!hit) {
+            if (const std::optional<int64_t> value = entry->Value("hit_type")) hit = static_cast<uint32_t>(*value);
+        }
+        if (!hit) {
             Line("force: " + a.text + ": status " + a.id + " has no hit type; skipped");
             return std::nullopt;
         }
-        Line("force: " + a.text + ": " + a.id + " hit type " + Hex(entry->Flag("hit_type")));
-        return entry->Flag("hit_type");
+        Line("force: " + a.text + ": " + a.id + " hit type " + Hex(*hit));
+        return hit;
     }
-    if (!anyKind) {
-        Line("force: " + a.text + ": '" + a.id + "' is a string id and the registries have no " + kinds[0] +
-             " kind yet (phase 9 step 2); skipped");
-    } else {
-        Line("force: " + a.text + ": '" + a.id + "' is no entry of the " + kinds[0] + " registry; skipped");
+    Line("force: " + a.text + ": '" + a.id + "' is no entry of the " + registry::KindName(kinds[0]) + " registry; skipped");
+    return std::nullopt;
+}
+
+// P224: the flags word (+0x14) of every type record StageObjType::CloneToList could take for `type` that has
+// kKeepsDesc; 0 when none has. A conservative test: any record of the type id in the three tables counts, whatever
+// desc +0x94 / +0x72 pick.
+uint32_t KeepsDescRecord(uint32_t type, uint32_t& flags) {
+    for (const auto& table : kTypeTables) {
+        const uint32_t base = Memory::Read32(table[0]), count = Memory::Read32(table[1]);
+        if (base == 0 || count == 0 || count > 0x1000 || !Memory::Contains(base, count * kRecordSize)) continue;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t record = base + i * kRecordSize;
+            if (Memory::Read32(record + 8) != type) continue;
+            const uint32_t f = Memory::Read32(record + kRecordFlags);
+            if (f & kKeepsDesc) {
+                flags = f;
+                return record;
+            }
+        }
+    }
+    return 0;
+}
+
+// The flags word of the first record of `type` in the first table (for the log line); nothing when none.
+std::optional<uint32_t> FirstRecordFlags(uint32_t type) {
+    for (const auto& table : kTypeTables) {
+        const uint32_t base = Memory::Read32(table[0]), count = Memory::Read32(table[1]);
+        if (base == 0 || count == 0 || count > 0x1000 || !Memory::Contains(base, count * kRecordSize)) continue;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t record = base + i * kRecordSize;
+            if (Memory::Read32(record + 8) == type) return Memory::Read32(record + kRecordFlags);
+        }
     }
     return std::nullopt;
 }
@@ -190,6 +238,15 @@ void SpawnItem(const CpuContext& cpu, const Action& a, uint32_t type, uint32_t f
         Line(head + ": the fighter has no body hit; skipped");
         return;
     }
+    // P224: StageObj::Create keeps the desc pointer at obj +0x4D4 for a type whose record flags have 0x200000
+    // (800D29CC) and reads it again later; this desc is on a stack that is gone after the call, so such a type is
+    // refused rather than left with a dangling pointer.
+    uint32_t keepsFlags = 0;
+    if (const uint32_t record = KeepsDescRecord(type, keepsFlags)) {
+        Line(head + ": type " + Hex(type) + " record " + Hex(record) + " flags " + Hex(keepsFlags) +
+             " has 0x200000: StageObj::Create would keep the stack desc at obj +0x4D4; refused (skipped)");
+        return;
+    }
     const float dx = a.hasNumber ? static_cast<float>(a.number) : 0.0f;
     const float x = ReadFloat(body + 0x178) + dx, y = ReadFloat(body + 0x17C), z = ReadFloat(body + 0x180);
     OpgaGuest::Call(c, kDescClear, {desc});
@@ -200,16 +257,32 @@ void SpawnItem(const CpuContext& cpu, const Action& a, uint32_t type, uint32_t f
     OpgaGuest::Call(c, kDescSetPosition, {desc, pos});
     const uint32_t rotation = OpgaGuest::Call(c, kDescRotation, {desc});
     if (rotation != 0) WriteFloat(rotation + 4, 0.0f);
+    // desc +0xC reaches obj +0x24 when desc +4 has bit 2 or 8 (800D20E4, 800D2144); SetPosition sets +0xC 0x40 only.
+    if (Memory::Read32(desc + 0xC) & kKeepsDesc) {
+        Line(head + ": desc +0xC " + Hex(Memory::Read32(desc + 0xC)) +
+             " has 0x200000: StageObj::Create would keep the stack desc at obj +0x4D4; refused (skipped)");
+        return;
+    }
     const uint32_t obj = OpgaGuest::Call(c, kObjCreate, {desc});
     std::string what = head + " at (" + FloatText(x) + ", " + FloatText(y) + ", " + FloatText(z) + "): ";
     if (obj == 0 || !Memory::Contains(obj + 0x198, 4)) {
         Line(what + "StageObj::Create returned " + Hex(obj));
         return;
     }
+    // Should an init callback (desc +0x3C) have set the bit, the object must not keep this desc: clear the pointer
+    // (its readers test it against 0 first: 800CEBC4, 800D0F20) and say so.
+    std::string kept;
+    if (Memory::Contains(obj + kObjKeptDesc, 4) && Memory::Read32(obj + kObjKeptDesc) == desc) {
+        Memory::Write32(obj + kObjKeptDesc, 0);
+        kept = "; obj +0x4D4 held the stack desc (flags +0x24 " + Hex(Memory::Read32(obj + kObjFlags)) + "): cleared";
+    }
     g_lastObject = obj;
     g_lastType = Memory::Read32(obj + 0x18);
+    const std::optional<uint32_t> recordFlags = FirstRecordFlags(type);
     Line(what + "object " + Hex(obj) + " type " + Hex(g_lastType) + " category " + Hex(Memory::Read32(obj + 0x1C)) +
-         " hit " + Hex(Memory::Read32(obj + 0x194)) + " hit row " + Hex(Memory::Read32(obj + 0x198)));
+         " hit " + Hex(Memory::Read32(obj + 0x194)) + " hit row " + Hex(Memory::Read32(obj + 0x198)) + " flags +0x24 " +
+         Hex(Memory::Read32(obj + kObjFlags)) + " (record " + (recordFlags ? Hex(*recordFlags) : std::string("none")) + ")" +
+         kept);
 }
 
 void Act(const CpuContext& cpu, Action& a, uint32_t fighter, uint32_t cp, const std::string& head) {
@@ -273,6 +346,10 @@ void Act(const CpuContext& cpu, Action& a, uint32_t fighter, uint32_t cp, const 
 }  // namespace
 
 bool Parse(const std::string& action, const std::string& condition, int64_t value) {
+    const auto StatusIdRefusal = [](uint32_t id) {
+        return "status " + Hex(id) + " is above 0x12: the slots are 0-0x12 (CharaStatus::Set 800921F0 takes up to 0x13 at " +
+               "80092200, and 0x13 writes over the order bytes at +0x104)";
+    };
     const std::vector<std::string> t = Split(action);
     Action a;
     const std::string& name = t[0];
@@ -315,7 +392,12 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
         if (stop == nullptr || *stop != '\0') return refuse("'" + rest + "' is no number");
         a.hasNumber = true;
     }
-    if (a.kind == Kind::Release && (!a.hasNumber || a.number < 0 || a.number > 5)) return refuse("release needs a mode 0-5");
+    if (a.kind == Kind::Release && (!a.hasNumber || a.number < 0 || a.number > kReleaseModeLast)) {
+        return refuse("release needs a mode 0-6");
+    }
+    if (a.kind == Kind::Status) {
+        if (const auto n = Number(a.id); n && *n > kStatusLast) return refuse(StatusIdRefusal(*n));
+    }
     g_actions.push_back(a);
     return true;
 }
@@ -335,6 +417,14 @@ void Tick(const CpuContext& cpu, const Clock& clock) {
             a.resolved = Resolve(a);
             if (!a.resolved) {
                 a.dead = true;
+                continue;
+            }
+            if (a.kind == Kind::Status && *a.resolved > kStatusLast) {
+                Line("force: " + a.text + ": status " + Hex(*a.resolved) + " is above 0x12: the slots are 0-0x12 " +
+                     "(CharaStatus::Set 800921F0 takes up to 0x13 at 80092200, and 0x13 writes over the order bytes at " +
+                     "+0x104); skipped");
+                a.dead = true;
+                a.resolved.reset();
                 continue;
             }
         }

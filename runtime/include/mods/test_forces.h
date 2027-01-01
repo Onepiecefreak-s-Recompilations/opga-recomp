@@ -5,7 +5,8 @@
 // calls. mods/test_entry.cpp parses OPGA_TEST_FORCE and hands each action it does not know here; its battle.tick handler
 // runs Tick once per tick from the fight anchor, before the knock-outs of the same tick.
 //
-//   status:<id>:p<n>[:<frames>]        CharaStatus::Set 800921F0(cp, id, frames), frames default 300
+//   status:<id>:p<n>[:<frames>]        CharaStatus::Set 800921F0(cp, id, frames), frames default 300; ids above 0x12 are
+//                                      refused with a line (Set takes 0x13, which writes over the order bytes +0x104)
 //   hit:<hit type>:p<n>                CharaDamage::ApplyStatusEffect 8003B178(fighter, hit type): the path of an
 //                                      attack's word 2, with the stat scaling (GetDamageStatFactor(player, 6))
 //   item_effect:<slot>:p<n>[:<frames>] CharaParam::SetStatusForDuration 8009276C(cp, slot, frames); without frames
@@ -14,16 +15,19 @@
 //                                      8010F148(desc, type, -1, -1, -1), SetPosition 8010EE34(desc, &pos),
 //                                      GetRotationForWrite 8010ED34 (yaw 0), StageObj::Create 800D1F70(desc)) at fighter
 //                                      n's body position (Chara +0x200 -> Hit +0x178 / +0x17C / +0x180; player 1 by
-//                                      default) plus dx along x (default 0); the object is kept for pickup / release
+//                                      default) plus dx along x (default 0); the object is kept for pickup / release.
+//                                      A type whose record flags (+0x14) have 0x200000 is refused with a line:
+//                                      StageObj::Create would keep the stack desc at obj +0x4D4 (800D29CC)
 //   pickup:p<n>                        CharaAction::PickUpItem 8002EEA8(fighter, *(obj +0x194) +0x2E8, *(obj +0x194)
 //                                      +0x10) with the last forced object (the arguments of OnEffectCommand's call at
 //                                      80029148: the object's hit-container entry and its Hit)
-//   release:p<n>:<mode>                CharaAction::ReleaseHeldItem 8002E2DC(fighter, mode), modes 0-5
+//   release:p<n>:<mode>                CharaAction::ReleaseHeldItem 8002E2DC(fighter, mode), modes 0-6
 //
 // <id>, <hit type>, <slot> and <type> take a number or a string id of the registries status / item_effect / item and
-// hazard (a hit type by its status's string id: the entry's hit_type field), resolved when the action first acts; a
-// kind the registries do not have (before phase 9 step 2) logs a line and the action never acts. Conditions as the
-// knock-outs (frames=N, p1hits=N, p2hits=N); each action acts once per round. Every action logs one
+// hazard (a hit type by its status's string id: the status's planned hit type, mods::statuses::Live(), or the
+// vanilla entry's value hit_type), resolved when the action first acts; a string id that is no entry logs a line and
+// the action never acts. Conditions as the knock-outs (frames=N, p1hits=N, p2hits=N; the value must be one whole
+// number, test_entry.cpp refuses "60:120" or "60x"); each action acts once per round. Every action logs one
 // "[test-entry] force: <action> ..." line.
 
 #include "guest_abi/cpu_context.h"

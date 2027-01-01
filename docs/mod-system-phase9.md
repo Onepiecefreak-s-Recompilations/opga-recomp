@@ -382,7 +382,7 @@ running Versus or Training round, and read what happened from probe lines.
     <+0x1C>` and keeps the object for the next two actions;
   - `pickup:p<n>`: `CharaAction::PickUpItem` `8002EEA8` with the last forced object (RQ1a: its arguments, from the
     call in `OnAttackContact` `8003DA7C`);
-  - `release:p<n>:<mode>`: `CharaAction::ReleaseHeldItem` `8002E2DC(fighter, mode)`, modes 0-5 (the table of
+  - `release:p<n>:<mode>`: `CharaAction::ReleaseHeldItem` `8002E2DC(fighter, mode)`, modes 0-6 (P224: its switch, `cmplwi r29,6` at `8002E62C`; the table of
     entities/battle-items "Use").
   `<id>`, `<hit type>`, `<slot>` and `<type>` take a number, or a string id resolved through
   `registry::KindFromName("status" | "item_effect" | "item" | "hazard")` in the live registries (a hit type by its
@@ -454,6 +454,22 @@ As built (2027-01-01, branch `mod-p9-s1`):
 - Checks: translate (four new wraps), check-tables (0 bad), check-sites (381 ok), build, `ctest -R '^opga_'` (51 passed),
   headless mods-check (47/47), the m1 gate; game cases `force-status` (39 s), `force-effect` (45 s), `force-item` (41
   s), `battle` (70 s), `fresh-save` (11 s). `force-status` also forces `status:nomod:none:p2` and asserts the skip line.
+- P224 (the step's verifier's follow-ups, after the step 2 merge): a hit type by string id reads the status's planned
+  hit type (`statuses::Live().HitTypeOf`: an added status's own id or free vanilla value), else the vanilla entry's
+  `Entry::values` `hit_type`, no longer `Entry::flags` (seen: `hit:vanilla:poison:p2` -> hit type 0x2, P2 status 1 for
+  600 frames; `hit:status-add:soaked:p2` -> 0x20, `statuses none -> none`, since `ApplyStatusEffect`'s `cmplwi
+  r28,0x12` 8003B240 / `bgt` sends it to the "no status" exit until step 4). `status:<id>` refuses ids above 0x12, a
+  number when parsed, a string id when resolved (`status:status-add:soaked` 0x20: skipped). `release:` takes modes 0-6
+  (`cmplwi r29,6` 8002E62C, 7 words at 0x80326AF0). A condition value must be one whole number (`ko:p2@frames=60:120`
+  and `frames=60x` are refused with a line; every OPGA_TEST_FORCE string of the checks is a plain number). `item:`
+  refuses a type any of whose type records (the three `StageObjType::CloneToList` tables, r13-0x7678 / -0x7680 /
+  -0x7688) has flags +0x14 bit 0x200000, and a desc +0xC with that bit: `StageObj::Create` would keep the stack desc at
+  obj +0x4D4 (800D29CC) and read it later (Respawn 800CEC74, Exit 800D0F20); none of the 117 built-in records has the
+  bit, a stage file's own record (first in the lookup) can. Refusing was chosen over a desc in mod RAM (no built-in
+  needs it); should the pointer still be the stack desc after Create, the force clears it and says so. The item line
+  ends with `flags +0x24 <obj> (record <record +0x14>)` (seen: meat 0x1013 0xE8008048 / record 0xA8008048, sword 0x1018
+  0xE800804A / 0xA800804A, barrel 0x1000 0xC0008049 / 0x80008049: Create adds 0x40000000). `force-status` gains these
+  refusals, the string-id hit and a second run with `status-add`; `force-item` checks the flags.
 
 ### Step 2: the four registries and their content files
 

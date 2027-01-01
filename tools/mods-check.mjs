@@ -4378,9 +4378,10 @@ gameTest('esoteric-identity: without a mod, vanilla Luffy\'s forced Secret Attac
 // No mod; two idle Luffys on arb_a. The probes read at the start of each battle.tick, before the forces of that tick, so
 // a force at fight frame N shows "at N + 1" (docs/test-entry.md).
 const FORCE_ENTER = 'versus:p1=0,p2=0,p2cpu=0,stage=0xA';
-async function forceRun(name, force, probes) {
-  const { userData } = makeGameRoot(name, null, [], { skipLogos: true, skipMovie: true });
-  writeDirectConfig(userData, []);
+async function forceRun(name, force, probes, fixture = null) {
+  const enabled = fixture ? [fixture] : [];
+  const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, enabled);
   const env = { OPGA_TEST_ENTER: FORCE_ENTER, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', ...probes };
   const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 150000, extraEnv: env });
   fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
@@ -4408,22 +4409,53 @@ function mirrorBit(out, who, word, bit) {
   return { on, off };
 }
 const near = (a, b, slack = 2) => a != null && b != null && Math.abs(a - b) <= slack;
-function forceCommon(label, res, p) {
+// `expected`: the OPGA_TEST_FORCE entries (as written) the case forces to be refused or skipped.
+function forceCommon(label, res, p, expected = []) {
   gameCommon(res, p);
   if (!res.seen) p.push(`${label}: no battle.end`);
-  if (/^\[test-entry\] (unknown action|force: (?!status:nomod:none:).*(\(ignored\)|skipped)$)/m.test(res.output)) p.push(`${label}: a force was refused or skipped`);
+  const refused = [...res.output.matchAll(/^\[test-entry\] (unknown action.*|force: .*(?:\(ignored\)|skipped))$/gm)].map((m) => m[1])
+    .filter((line) => !expected.some((e) => line.startsWith(`force: ${e}:`) || line.startsWith(`force: ${e} `)));
+  if (refused.length) p.push(`${label}: a force was refused or skipped (${refused[0]})`);
   if (!/^\[status-probe\] anchor: the round is running$/m.test(res.output)) p.push(`${label}: no status probe anchor`);
 }
 
-gameTest('force-status: status:0:p2 and hit:2:p1 at fight frame 60 (versus:p1=0,p2=0,p2cpu=0,stage=0xA, no mod): P2 burns 300 frames for 0.5 % of max HP every 20 frames with mirror +0x22C 0x2000000, P1 poisoned for 600 frames (ITM 5 against 5)', async () => {
+// P224: refused entries of force-status (a status id above 0x12, a release mode above 6, conditions with text after the
+// number, which would otherwise knock P2 out at fight frame 60).
+const FORCE_STATUS_REFUSED = ['status:nomod:none:p2', 'status:0x13:p2', 'release:p1:7', 'ko:p2@frames=60:120', 'ko:p2@frames=60x'];
+gameTest('force-status: status:0:p2 and hit:2:p1 at fight frame 60 (versus:p1=0,p2=0,p2cpu=0,stage=0xA, no mod): P2 burns 300 frames for 0.5 % of max HP every 20 frames with mirror +0x22C 0x2000000, P1 poisoned for 600 frames (ITM 5 against 5); hit:vanilla:poison:p2 poisons P2 at 400; status ids above 0x12, release mode 7 and conditions with trailing text are refused; with status-add the string ids resolve (soaked: hit type 0x20, no status before step 4; status:status-add:soaked refused, 0x20 > 0x12)', async () => {
   const p = [];
-  const res = await forceRun('force-status', 'status:nomod:none:p2@frames=30;status:0:p2@frames=60;hit:2:p1@frames=60;ko:p2@frames=700', { OPGA_TEST_STATUS_PROBE: '120,300' });
-  forceCommon('force-status', res, p);
+  const res = await forceRun('force-status', 'status:nomod:none:p2@frames=30;status:0x13:p2@frames=30;release:p1:7@frames=30;ko:p2@frames=60:120;ko:p2@frames=60x;' +
+    'status:0:p2@frames=60;hit:2:p1@frames=60;hit:vanilla:poison:p2@frames=400;release:p1:6@frames=650;ko:p2@frames=700', { OPGA_TEST_STATUS_PROBE: '120,300' });
+  forceCommon('force-status', res, p, FORCE_STATUS_REFUSED);
   const out = res.output;
+  // P224 refusals, each with its line; none acted.
+  const refusals = [
+    [/^\[test-entry\] force: status:0x13:p2: status 0x13 is above 0x12: the slots are 0-0x12 \(CharaStatus::Set 800921F0 takes up to 0x13 at 80092200, and 0x13 writes over the order bytes at \+0x104\) \(ignored\)$/m, 'status:0x13:p2 refused (above 0x12)'],
+    [/^\[test-entry\] force: release:p1:7: release needs a mode 0-6 \(ignored\)$/m, 'release:p1:7 refused (mode 0-6)'],
+    [/^\[test-entry\] force: ko:p2@frames=60:120: the condition value '60:120' is not one whole number \(text after the number is refused\) \(ignored\)$/m, 'ko:p2@frames=60:120 refused'],
+    [/^\[test-entry\] force: ko:p2@frames=60x: the condition value '60x' is not one whole number \(text after the number is refused\) \(ignored\)$/m, 'ko:p2@frames=60x refused'],
+  ];
+  for (const [re, what] of refusals) if (!re.test(out)) p.push(`no line: ${what}`);
+  if (/^\[test-entry\] force: status:0x13:p2 P2/m.test(out)) p.push('status:0x13:p2 acted');
+  if (/^\[test-entry\] force: ko P2 \(frames (?!700)/m.test(out)) p.push('a knock-out fired before frame 700 (a condition with trailing text acted)');
+  if (!/^\[test-entry\] force: hit:vanilla:poison:p2: vanilla:poison hit type 0x2$/m.test(out)) p.push('no "force: hit:vanilla:poison:p2: vanilla:poison hit type 0x2" line');
+  if (!/^\[test-entry\] force: hit:vanilla:poison:p2 P2 \(frames 400, fight frame 400, round 0\): ApplyStatusEffect\(0x[0-9A-F]+, 0x2\): statuses none -> 0x1 dur 600 elapsed 0 order \d+$/m.test(out)) p.push('no "force: hit:vanilla:poison:p2 ... statuses none -> 0x1 dur 600" line');
+  if (!/^\[test-entry\] force: release:p1:6 P1 \([^)]*\): ReleaseHeldItem\(0x[0-9A-F]+, 6\) = \d+;/m.test(out)) p.push('no "force: release:p1:6 ... ReleaseHeldItem(..., 6)" line');
+  // With status-add (soaked 0x20, venom 0x21, slow 0x22): the string ids resolve through the live plan.
+  const mod = await forceRun('force-status-mod', 'hit:status-add:soaked:p2@frames=60;status:status-add:soaked:p2@frames=60;status:vanilla:poison:p1@frames=60;ko:p2@frames=200',
+    { OPGA_TEST_STATUS_PROBE: '120' }, 'status-add');
+  forceCommon('force-status-mod', mod, p, ['status:status-add:soaked:p2']);
+  const mout = mod.output;
+  if (!/^\[test-entry\] force: hit:status-add:soaked:p2: status-add:soaked hit type 0x20$/m.test(mout)) p.push('mod run: no "force: hit:status-add:soaked:p2: status-add:soaked hit type 0x20" line');
+  if (!/^\[test-entry\] force: hit:status-add:soaked:p2 P2 \(frames 60, fight frame 60, round 0\): ApplyStatusEffect\(0x[0-9A-F]+, 0x20\): statuses none -> none$/m.test(mout)) p.push('mod run: no "ApplyStatusEffect(..., 0x20): statuses none -> none" line (no status for an extended hit type before step 4)');
+  if (!/^\[test-entry\] force: status:status-add:soaked:p2: status 0x20 is above 0x12: the slots are 0-0x12 .*; skipped$/m.test(mout)) p.push('mod run: no "force: status:status-add:soaked:p2: status 0x20 is above 0x12 ... skipped" line');
+  if (/^\[test-entry\] force: status:status-add:soaked:p2 P2/m.test(mout)) p.push('mod run: status:status-add:soaked:p2 acted');
+  if (!/^\[test-entry\] force: status:vanilla:poison:p1 P1 \(frames 60, fight frame 60, round 0\): CharaStatus::Set\(cp 0x[0-9A-F]+, 0x1, 300\): statuses 0x1 dur 300 elapsed 0 order \d+$/m.test(mout)) p.push('mod run: no "force: status:vanilla:poison:p1 ... CharaStatus::Set(..., 0x1, 300)" line');
+  res.seconds += mod.seconds;
   if (!/^\[test-entry\] force: status:0:p2 P2 \(frames 60, fight frame 60, round 0\): CharaStatus::Set\(cp 0x[0-9A-F]+, 0x0, 300\): statuses 0x0 dur 300 elapsed 0 order \d+$/m.test(out)) p.push('no "force: status:0:p2 ... statuses 0x0 dur 300 elapsed 0" line');
   if (!/^\[test-entry\] force: hit:2:p1 P1 \(frames 60, fight frame 60, round 0\): ApplyStatusEffect\(0x[0-9A-F]+, 0x2\): statuses none -> 0x1 dur 600 elapsed 0 order \d+$/m.test(out)) p.push('no "force: hit:2:p1 ... statuses none -> 0x1 dur 600" line');
   // A string id resolves through the live registries (the status kind comes with phase 9 step 2): no entry, no call.
-  if (!/^\[test-entry\] force: status:nomod:none:p2: 'nomod:none' is (a string id and the registries have no status kind yet \(phase 9 step 2\)|no entry of the status registry); skipped$/m.test(out)) p.push('no "force: status:nomod:none:p2: ... skipped" line');
+  if (!/^\[test-entry\] force: status:nomod:none:p2: 'nomod:none' is no entry of the status registry; skipped$/m.test(out)) p.push('no "force: status:nomod:none:p2: ... skipped" line');
   if (/^\[test-entry\] force: status:nomod:none:p2 P2/m.test(out)) p.push('status:nomod:none:p2 acted');
   const sets = probeLines(out, STATUS_SET), ends = probeLines(out, STATUS_END);
   const burn = sets.find((s) => s.who === 'P2' && s.id === '0');
@@ -4502,6 +4534,14 @@ gameTest('force-item: meat, sword and barrel spawned on P1 (no mod, items at the
   if (!/^\[test-entry\] force: release:p1:1 P1 \([^)]*\): ReleaseHeldItem\(0x[0-9A-F]+, 1\) = 1;/m.test(out)) p.push('no "force: release:p1:1 ... = 1" line');
   const drop = held.find((h) => h.who === 'P1' && h.what === 'none' && h.at > 560);
   if (!drop) p.push('P1 still holds the barrel after the release');
+  // P224: the type records' flags (+0x14 -> obj +0x24): no spawned type keeps its (stack) desc at obj +0x4D4.
+  const flagLines = [...out.matchAll(/^\[test-entry\] force: (item:\S+) P1 .* type (0x[0-9A-F]+) .* flags \+0x24 (0x[0-9A-F]+) \(record (0x[0-9A-F]+|none)\)(.*)$/gm)];
+  if (flagLines.length !== 3) p.push(`${flagLines.length} item lines with "flags +0x24 ... (record ...)" (3 expected)`);
+  for (const m of flagLines) {
+    if ((parseInt(m[3], 16) & 0x200000) !== 0 || m[4] === 'none' || (parseInt(m[4], 16) & 0x200000) !== 0) p.push(`${m[1]}: flags +0x24 ${m[3]} record ${m[4]} (no 0x200000 expected)`);
+    if (m[5]) p.push(`${m[1]}: ${m[5].trim()}`);
+  }
+  console.log(`      type records: ${flagLines.map((m) => `${m[2]} obj +0x24 ${m[3]} record ${m[4]}`).join('; ')}`);
   console.log(`      meat touch ${meatTouch?.via} at ${meatTouch?.at}, heal ${heal?.from}->${heal?.to}; sword touch ${swordTouch?.via} at ${swordTouch?.at}; ` +
     `barrel ${barrel?.obj} row ${barrel?.row}${barrel?.copy ?? ''}, held ${pick?.at}-${drop?.at}`);
   return [p, res];

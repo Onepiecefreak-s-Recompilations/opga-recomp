@@ -59,11 +59,13 @@
 #include "mods/test_forces.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -171,6 +173,17 @@ Entry ParseEntry(const char* text) {
     return e;
 }
 
+// A condition's value: the whole text is one integer (decimal, 0x hex or 0 octal, as strtoll with base 0). P224: text
+// after the number ("60:120", "60x") is refused, not dropped, so a mistyped force never fires at the leading number.
+std::optional<int64_t> ConditionValue(const std::string& text) {
+    if (text.empty()) return std::nullopt;
+    char* stop = nullptr;
+    errno = 0;
+    const long long v = std::strtoll(text.c_str(), &stop, 0);
+    if (stop == text.c_str() || stop == nullptr || *stop != '\0' || errno == ERANGE) return std::nullopt;
+    return static_cast<int64_t>(v);
+}
+
 std::vector<Force> ParseForces(const char* text) {
     std::vector<Force> forces;
     const std::string all = text ? text : "";
@@ -180,19 +193,31 @@ std::vector<Force> ParseForces(const char* text) {
         if (end == std::string::npos) end = all.size();
         const std::string item = all.substr(pos, end - pos);
         pos = end + 1;
+        if (item.empty()) continue;
         const size_t at = item.find('@');
         const size_t eq = at == std::string::npos ? std::string::npos : item.find('=', at);
-        if (eq == std::string::npos) continue;
+        if (eq == std::string::npos) {
+            Line("force: " + item + ": no @<condition>=<value> (ignored)");
+            continue;
+        }
         const std::string action = item.substr(0, at);
+        const std::string condition = item.substr(at + 1, eq - at - 1);
+        const std::string valueText = item.substr(eq + 1);
+        const std::optional<int64_t> value = ConditionValue(valueText);
+        if (!value) {
+            Line("force: " + item + ": the condition value '" + valueText +
+                 "' is not one whole number (text after the number is refused) (ignored)");
+            continue;
+        }
         Force f;
         if (action == "ko:p1") f.player = 0;
         else if (action == "ko:p2") f.player = 1;
         else if (action == "esoteric:p1" || action == "esoteric:p2") f.esoteric = true, f.player = action.back() - '1';
         // Phase 9 step 1 (mods/test_forces.h): status:, hit:, item_effect:, item:, pickup:, release:.
-        else if (test_forces::Parse(action, item.substr(at + 1, eq - at - 1), std::strtoll(item.substr(eq + 1).c_str(), nullptr, 0))) continue;
+        else if (test_forces::Parse(action, condition, *value)) continue;
         else { Line("unknown action '" + action + "' in OPGA_TEST_FORCE (ignored)"); continue; }
-        f.condition = item.substr(at + 1, eq - at - 1);
-        f.value = std::strtoll(item.substr(eq + 1).c_str(), nullptr, 0);
+        f.condition = condition;
+        f.value = *value;
         if (f.condition != "frames" && f.condition != "p1hits" && f.condition != "p2hits") {
             Line("unknown condition '" + f.condition + "' in OPGA_TEST_FORCE (ignored)");
             continue;

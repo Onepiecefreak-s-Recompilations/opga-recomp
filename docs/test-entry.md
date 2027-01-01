@@ -54,7 +54,7 @@ reaches the fighter's +0x10 unchecked and the row readers' wraps answer for it (
 `OPGA_TEST_FORCE=<action>@<condition>[;...]`: `ko:p1` / `ko:p2` calls `CharaParam::ChangeHp` 80092F88(cp, -max HP, 0, 0,
 0) for that fighter, so `battle.damage` sees the hit, `BattleMain::CheckKnockout` 800A2958 ends the round and
 `battle.ko` / `battle.end` fire as after any lethal hit. Conditions, from the fight anchor: `frames=N`, `p1hits=N`,
-`p2hits=N` (damage calls with a negative amount). The first entry whose condition holds acts, once per round and player. Its `[test-entry] force: ko ..` line ends with the
+`p2hits=N` (damage calls with a negative amount). N is one whole number (decimal or `0x` hex); text after it (`frames=60:120`, `frames=60x`) refuses the entry with `[test-entry] force: <entry>: the condition value '60x' is not one whole number (text after the number is refused) (ignored)` (P224), and an entry without `@<condition>=<value>` logs `no @<condition>=<value> (ignored)`. The first entry whose condition holds acts, once per round and player. Its `[test-entry] force: ko ..` line ends with the
 stage the battle runs (`stage` battle parameter +0x10, `StageMan` +4; phase 5 step 10, so a VARIOUS round change shows).
 
 `esoteric:p1` / `esoteric:p2` (P192) starts that side's Secret Attack once a run, the way a landed Secret hit does
@@ -73,18 +73,20 @@ above; `test_entry.cpp` hands them to `mods/test_forces.cpp`, whose actions of a
 
 | Action | Call |
 |--|--|
-| `status:<id>:p<n>[:<frames>]` | `CharaStatus::Set` 800921F0(cp, id, frames), frames 300 by default |
+| `status:<id>:p<n>[:<frames>]` | `CharaStatus::Set` 800921F0(cp, id, frames), frames 300 by default; an id above 0x12 is refused with a line (P224: `Set` takes up to 0x13 at 80092200, but the slots are 0-0x12 and 0x13 writes over the order bytes at +0x104) |
 | `hit:<hit type>:p<n>` | `CharaDamage::ApplyStatusEffect` 8003B178(fighter, hit type): an attack's word 2 with its stat scaling (`GetDamageStatFactor`(player, 6)) |
 | `item_effect:<slot>:p<n>[:<frames>]` | `SetStatusForDuration` 8009276C(cp, slot, frames); without frames `SetStatusDefaultDuration` 80092824 (900) |
-| `item:<type>[:p<n>[:<dx>]]` | the `SpawnItem` 800BCD80 sequence (`StageObjDesc::Clear` 8010F318, `SetType` 8010F148(desc, type, -1, -1, -1), `SetPosition` 8010EE34, `GetRotationForWrite` 8010ED34 with yaw 0, `StageObj::Create` 800D1F70) at the fighter's body position (Chara +0x200 -> Hit +0x178) plus dx along x; P1 and dx 0 by default (on the fighter: a touch item is touched); the object is kept for the next two actions |
+| `item:<type>[:p<n>[:<dx>]]` | the `SpawnItem` 800BCD80 sequence (`StageObjDesc::Clear` 8010F318, `SetType` 8010F148(desc, type, -1, -1, -1), `SetPosition` 8010EE34, `GetRotationForWrite` 8010ED34 with yaw 0, `StageObj::Create` 800D1F70) at the fighter's body position (Chara +0x200 -> Hit +0x178) plus dx along x; P1 and dx 0 by default (on the fighter: a touch item is touched); the object is kept for the next two actions. A type with a record whose flags (+0x14) have 0x200000 is refused with a line (P224): `StageObj::Create` would keep the stack desc at obj +0x4D4 (800D29CC) and read it later; none of the 117 built-in records has it, a stage file's record can. The line ends with `flags +0x24 <obj +0x24> (record <record +0x14>)` |
 | `pickup:p<n>` | `CharaAction::PickUpItem` 8002EEA8(fighter, *(obj +0x194) +0x2E8, *(obj +0x194) +0x10) with the last forced object: the object's hit-container entry and its Hit, as `OnEffectCommand` passes them (80029148) |
-| `release:p<n>:<mode>` | `CharaAction::ReleaseHeldItem` 8002E2DC(fighter, mode), modes 0-5 (entities/battle-items "Use") |
+| `release:p<n>:<mode>` | `CharaAction::ReleaseHeldItem` 8002E2DC(fighter, mode), modes 0-6 (its switch, `cmplwi r29,6` at 8002E62C; entities/battle-items "Use") |
 
 The frames, dx and mode go before the `@`: `item_effect:0:p2:120@frames=60`. `<id>`, `<hit type>`, `<slot>` and
 `<type>` take a number or a string id of the registries `status`, `item_effect`, `item` / `hazard` (a hit type by its
-status's string id, the entry's `hit_type`), resolved when the action first acts; before phase 9 step 2 adds those kinds
-a string logs `force: status:<id>:p2: '<id>' is a string id and the registries have no status kind yet (phase 9 step 2);
-skipped` and the action never acts. Each action logs one line, for example `[test-entry] force: status:0:p2 P2 (frames 60,
+status's string id: its planned hit type, an added status's own id or free vanilla value, or the vanilla entry's
+`hit_type` value; `hit:vanilla:poison:p2` is `ApplyStatusEffect`(fighter, 2)), resolved when the action first acts. A
+string id that is no entry logs `force: status:<id>:p2: '<id>' is no entry of the status registry; skipped` and the
+action never acts. An added status's hit type (0x20-0xFF) resolves, but `ApplyStatusEffect` gives no status for it until
+phase 9 step 4 (`cmplwi r28,0x12` at 8003B240 sends it to the "no status" exit). Each action logs one line, for example `[test-entry] force: status:0:p2 P2 (frames 60,
 fight frame 60, round 0): CharaStatus::Set(cp 0x809E7060, 0x0, 300): statuses 0x0 dur 300 elapsed 0 order 2`, `force:
 item:0x1000:p1:1.5 P1 (...) at (x, y, z): object <obj> type 0x1000 category 0x2 hit <obj +0x194> hit row <obj +0x198>`,
 `force: pickup:p1 P1 (...): PickUpItem(...) object <obj> type 0x1000 = 1; held 0x0 -> <entry>`, `force: release:p1:1 P1
@@ -187,7 +189,7 @@ item points on the same two sites.
 | chara-look | `versus:p1=chara-files:red,p2=1,p2cpu=0,stage=0xA` (three runs) and `versus:p1=0,...`, a capture 2 s after the round runs, windowed | (new in phase 6 step 2) | about 15 s a run |
 | chart-own | `versus:p1=chart-own:own,p2=1,p2cpu=0,stage=0xA` (three runs), then `p1=0`, `p1=chart-own:pack`, `p1=1`, with `DIRECT_CHART_PAD`, a capture 4.5 s after the pause opens, windowed | (new in phase 6 step 8) | about 20 s a run |
 | chart-base | `versus:p1=chart-own:plain,p2=1,p2cpu=0,stage=0xA` with `DIRECT_CHART_PAD` until the chart's first name lookup, headless | (new in phase 6 step 8) | about 21 s |
-| force-status, force-effect, force-item | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (no mod) with `status:0:p2@frames=60;hit:2:p1@frames=60`, `item_effect:2:p1@frames=60;item_effect:0:p2:120@frames=60` and the meat / sword / barrel spawns with `pickup:p1` and `release:p1:1`, `OPGA_TEST_STATUS_PROBE` (and `OPGA_TEST_ITEM_PROBE`), headless | (new in phase 9 step 1) | about 38-45 s a run |
+| force-status, force-effect, force-item | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (no mod; force-status also with `status-add` for the string ids, and the P224 refusals `status:0x13`, `release:p1:7`, `frames=60:120`, `frames=60x`) with `status:0:p2@frames=60;hit:2:p1@frames=60`, `item_effect:2:p1@frames=60;item_effect:0:p2:120@frames=60` and the meat / sword / barrel spawns with `pickup:p1` and `release:p1:1`, `OPGA_TEST_STATUS_PROBE` (and `OPGA_TEST_ITEM_PROBE`), headless | (new in phase 9 step 1) | about 38-45 s a run |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, captures 1, 1.5 and 2 s after the round runs (before arb_a's tornado, which spawns 3-9 s into the round; P186), windowed | (new in phase 5) | about 17 s a run |
 | stage-random, stage-various, stage-training, stage-pool-identity | `versus:stage_mode=2` / `versus:stage_mode=3,wins=2` (fixture `stage-random`), `training` (fixture `stage-training`) and both without a mod, `ko:p2@frames=300` (Training: until the KO line), `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5 step 10) | 33 s, 46 s, 19 s, 50 s |
