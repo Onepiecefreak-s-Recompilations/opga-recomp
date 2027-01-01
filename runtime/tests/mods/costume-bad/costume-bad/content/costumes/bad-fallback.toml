@@ -1,0 +1,4 @@
+# A costume of another fighter.
+[costume]
+character = "vanilla:luf"
+save_fallback = "vanilla:zor/0"

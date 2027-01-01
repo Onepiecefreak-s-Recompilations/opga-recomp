@@ -394,7 +394,7 @@ base is accepted with every role given and refused without.
   the base's slots), `battle/pause/cmd_x<id>.pac_eng`, `battle/vs/eng_x<id>_<n>p.pac`, `buff/char/char_sel_x<id>.pac`,
   `buff/char/x<id>/sp_x<id>.pac`, `esoteric/x<id>_<n>p.pac`: mod file, derived pack, or the base's bytes (I3).
 - RQ2: the battle unpackers (`CharaUnpac::UnpackUserBin` `800438CC`, `UnpackUserHit` `80043834`, `UnpackSoundWave`
-  `80043AE8`, the model and motion callbacks) find entries by type and key only, so a pack named `x20` with entries
+  `80043AB4`, the model and motion callbacks) find entries by type and key only, so a pack named `x20` with entries
   named `luf_*` loads; the same for the portrait and chart packs.
 - Report: a "Characters" section (string id, id, code, base or template, roles with source, stats, supports).
 - Checks:
@@ -409,7 +409,76 @@ base is accepted with every role given and refused without.
 - Fast tier, no translate (unless RQ1 added a table); game cases `chara-files`, `chara-look`, `chara-base`, `archive`,
   `archive-many`, `fresh-save`.
 
-As built: (to be filled when committed)
+As built (`runtime/include/mods/chara_content.h`, `runtime/src/mods/chara_content.cpp`; `PlanCharacters`, the stats rows of
+`PlanTablePatches`, `characters::FillEntries` / `WriteRows` in `FillTableCopies` and `ConfirmCharacterFiles` in `mods/boot.cpp`;
+the fighter files of `ComposeModArchives` in `hle/storage/dvd.cpp`; `ApfSource::charaFiles` / `aliases`, `ApfAliasRule` and step
+3e of `ComposeApf` in `mods/archive_compose.{h,cpp}`; the character rules of `registry::ParseDeclaration` / `CollectContent` /
+`Build` (`Declaration::roles` / `costumes`); `EntryInfo::defaultState` in `mods/extended_record*`; the report's "Characters"
+section; tests `opga_chara_tests` (new), `opga_registry_tests`; fixtures `runtime/tests/mods/chara-files`, `chara-bad`; the
+headless case `characters` and the game cases `chara-files`, `chara-look` of `tools/mods-check.mjs`; `docs/test-entry.md`):
+
+- **RQ2** (Ghidra `opga`, read-only, decompiled 2027-01-01). `CharaUnpac::UnpackUserBin` 800438CC and `UnpackUserHit`
+  80043834 load the entry (`FsmArchive::LoadEntryData`) and store it by the entry's key word (+0x10: 0-4 to fighter
+  +0x150-+0x160, 0-0xB to +0x164 + 4 x key); `UnpackSoundWave` 80043AB4 (corrected in step 4: 80043AE8 is its `bl
+  SoundRes::UnpackWave`) takes the bank from `GetCharaTableEntry(fighter
+  +0x88, key)`. None reads an entry's or the pack's name. Seen in runs: packs named `x20_*` whose entries are named
+  `luf_*` load and play (chara-files, chara-base), the chart pack `cmd_x20.pac_eng` opens, the versus picture
+  `eng_x20_1p.pac` loads.
+- **Canonical code** (I2). `WriteRows` writes `x<id>` into the fighter's `character.code` and `character.code_copy` rows
+  after the fill, for every added fighter (`[mods] character 0x20 chara-files:red: character.code = character.code_copy =
+  x20`). The content's `code` is shown in the report only.
+- **Roles, each always served** (I3). `[files]` `a` / `b` / `c` / `d` name costume 0's packs (`chara/x20_1p_<lod>.pac`;
+  costume 0's model number is 1 for every vanilla fighter, checked against main.dol), `[files.menu]` `select_portrait`,
+  `menu_portrait`, `vs` (`battle/vs/eng_x20_1p.pac`), `command_chart`, `secret_model` (`esoteric/x20_1p.pac`); each a
+  whole pack, `{ from, edits }` or nothing; `vanilla:<code>` as `from` names that fighter's file of the role.
+  `new_skill`, `party_portrait`, `unlock_notice` are kept with a note ("read in phase 7"). Everything else the base has
+  under a code-formed name is served under the canonical name by **alias rules** (`ApfAliasRule`, step 3e after the
+  stage and fighter files): `chara/<base>(_w|s|_e)?_<n>p_<lod>.pac`, `battle/vs/eng_<base>_<n>p.pac`,
+  `battle/pause/cmd_<base>.pac_*`, `buff/char/char_sel_<base>.pac`, `buff/char/<base>/sp_<base>.pac`,
+  `buff/nskill/<base>_nskill.pac` (and with `secret_model` `esoteric/<secret name>(_<n>p)?.pac`). An alias is a new entry
+  whose range reads the archive's own data (no copy; or the same host file or rebuilt bytes when a layer above changed
+  the source); its first read is logged as the mod's. A role that is a plain copy of an archive file (`from` without
+  `edits`) is an alias too, ordered before the base's rules so it wins the name. A role whose composition fails
+  (zbroken's pack edit on a missing entry) is served by the base's alias with a report error; when oga2.apf is not
+  composed at all, `ConfirmFiles` writes the base's code back into both code rows before any fighter loads.
+  Luffy's 39 code-formed files (32 chara packs with the `_e` set, 5 versus pictures, chart, select portraits, menu
+  portrait, nskill; less the roles) are served under `x20` for chara-files:red.
+- **secret_model**: the nonzero words of the fighter's `character.secret_attack_files` row point at a runtime string
+  `esoteric/x20` (mod RAM, owner `runtime:characters`); the variants of the base (Storm / Cannon) then share one name.
+  Without the role the row keeps the base's pointers. No fixture sets it in a game run (no route reaches a Secret Attack).
+- **No base** (I1). `registry::Build` refuses a fighter without a base that lacks `files.a` / `b` / `c` or a costume
+  file (`content/costumes/*.toml` with `character` naming it, or `content/characters/<name>/costumes/*.toml`; step 3's
+  registry reads them, step 2 only counts them). A taken one is filled from the template `vanilla:luf`
+  (`FillEntries` gives FillCopies the template as base), then `character.attributes` 0 0, `character.special_hooks` 0 0 0
+  and an empty own-support record; no quirk flag (the registry gives it none). The report lists the 27 template rows;
+  roles left out are the template's files (aliases). The phase 4 fixtures that added fighters without a base
+  (`registry-third`, the generated `registry-many`) now name `base = "vanilla:luf"`; `opga_registry_tests` gives its
+  base-less adds the three roles and a costume.
+- **Stats, supports, default state** (I13). `[stats]` (`level`, `hp`, `atk`, `def`, `spr`, `spt`, `itm`, `exp`) become
+  `character.start_stats` / `start_exp` patch rows keyed by the string id (`PatchText`, before the mod's `patches/`, as
+  stage music); `supports` (at most 6 vanilla supports) rewrite the fighter's record of `character.own_supports` (id,
+  ids, -1); `[unlock] default` (`open` 0, `locked` 2, `hidden` 3) is `EntryInfo::defaultState`, applied to the progress
+  row while the fighter is visible (characters stay hidden until step 7). `[unlock] condition` is kept with a note.
+- **Fixtures.** `chara-files`: `red` 0x20 (base luf; a derived with `luf_1p.gmf`'s nine textures painted magenta:
+  CMPR 0x18200-0x26A80 and 0x2AA80-0x2B480, RGB5A3 0x26A80-0x2AA80; b `red_b.pac` written by mods-check from the disc;
+  c a plain copy; stats, supports `vanilla:kjg` / `vanilla:jon`, default `locked`), `tmpl` 0x21 (no base; a / b / c from
+  zor; one costume file), `zbroken` 0x22 (a pack edit on a missing entry). `chara-bad`: the refusals and problems. A first
+  try painted 0x200 bytes past texture 8 (0x2B480-0x2B680) and `LMHier::LoadModelPack` read 0xF81FF81F as a pointer.
+- **Checks** (2027-01-01, in `programs/Recomp-p5`; no codegen or translator change, so no translate in the loop and no
+  `dotnet test`; translate 8 s once after the branch switch):
+  - build 52 s (first, CMake reconfigured) / 4-30 s incremental; ctest `^opga_` 47/47 (5 s; `opga_chara_tests` new);
+    check-tables 482/482, 0 unlisted, 0 open runtime literals (1.4 s, with phase 6's 186bbb3 marker fix); check-sites
+    342/342 (1.0 s); m1 gate FINISHED (1.1 s); `mods-check` headless 44/44 (6 s; `characters` new).
+  - game `chara-files` (54 s: 36 s + 18 s, headless): P1 +0xC 0x20, code `x20`, requests `chara/x20_1p_c.pac`, `_a`, `_b`,
+    each logged `[mods] oga2.apf:/chara/x20_1p_*.pac from chara-files`; a 713,612 bytes (luf_1p_a.pac 480,140 packed;
+    FNV-1a 64 A29D68DBE3F67034, 1 entry operation), b 552,039 bytes, c an alias of luf_1p_c.pac; 39 aliases; zbroken's a
+    served with luf_1p_a.pac's bytes; `ko:p2@frames=600`, `battle.end`; the chart run reads
+    `battle/pause/cmd_x20.pac_eng`.
+  - game `chara-look` (62 s, windowed, four runs of 15-16 s, under the build lock): 9,887 / 9,967 / 9,967 magenta pixels
+    in the fighter box on the three runs, 0 with vanilla:luf.
+  - routes: `chara-base` 73 s (now `x20_1p_c` / `_a` / `_b`, `x20_2p_a` / `_2p_b` with costume 1, `x22_1p_b` for zflat;
+    every row but the two code rows equals Luffy's), `chara-base-cpu` 36 s, `archive` 30 s, `archive-many` 17 s,
+    `fresh-save` 11 s (golden hash).
 
 ### Step 3: the costume registry and its list points
 
@@ -431,7 +500,61 @@ nothing draws them yet.
   - game `fresh-save` (the golden hash: no costume reaches the card).
 - Fast tier, no translate; game case `fresh-save`, `record-store`.
 
-As built: (to be filled when committed)
+As built (`runtime/include/mods/costumes.h`, `runtime/src/mods/costumes.cpp`, `runtime/src/mods/registries/costume.toml`;
+the points `runtime/src/mods/points/costume.{h,cpp}` with the guest backend `points/costume_guest.cpp`; `opga.costume` in
+`runtime/src/mods/script_costume.cpp`; `PlanCostumes` and the attribute byte in `mods/boot.cpp`; the report's
+"Costumes" section; fixtures `costume-add`, `costume-bad`; the headless case `costumes` and the game case
+`costume-store` of `tools/mods-check.mjs`; `opga_costume_tests`):
+
+- **Registry.** `registries/costume.toml` (`[registry] kind = "costume"`, `[counts]` by code) is embedded with the
+  other registries; `registry::Build` skips that kind, `costumes::LoadVanilla` reads it. 69 vanilla costumes
+  `vanilla:<code>/<index>`; `opga_costume_tests` checks every count against byte 0 of `0x802EF460 + 2 x id` and every
+  vanilla costume's model number (`0x80300DF0 + 5 x id + index`) = index + 1 against `main.dol` (the plan named
+  `opga_registry_tests`; the check sits in the new test so the registry tests stay step 2's).
+- **Content.** `content/costumes/*.toml` and `content/characters/<name>/costumes/*.toml` (the fighter defaults to
+  `<mod>:<name>`); keys as in the header of `mods/costumes.h` (12.2.8's, plus `id`, `[unlock] condition = "owned" |
+  "locked"`, and `[costume] edit = "vanilla:<code>/<i>"` with label / `[model]` / `[files]` to change a vanilla
+  costume). File roles are checked (inside the mod, present) and kept for step 4; `[model]` keys (`default_hide`,
+  `hide`, `show`, `parts`, `head_offset_y`) likewise. Any other `[unlock]` condition is phase 7's: a warning, the costume
+  stays locked. `base` defaults to costume 0 of the fighter (of its base for an extended one); `save_fallback` to the base
+  when it is the fighter's (the base's), else costume 0; it must be a vanilla costume of the fighter or its base.
+- **Indexes (I5).** The list is the vanilla costumes, then each mod costume at its `order` anchor (`first`, `last`,
+  `after:<id>`, `before:<id>`; a missing anchor appends with a warning) in load order; then the added costumes of a
+  vanilla fighter take 5, 6, ... in list order (so an anchor `first` still gets 5), an extended fighter's fill slots 0-4
+  first. An extended fighter without costumes of its own has its base's slots as `"<fighter>/<k>"` (rows "the base's
+  slot"); one without base and costumes has none (a warning). Index 254 (model number 255) is the last: the 251st added
+  costume of a fighter is refused.
+- **Counts and owned bytes.** `WriteRows` (in `FillTableCopies`, after the stage rows) writes byte 0 of an extended
+  fighter's `character.attributes` copy row = its slots filled (`[mods] costumes <id> (0x20): character.attributes count
+  3 (was 5), ...`). `GetCostumeCount` keeps the vanilla count for 0-0x17, so `InitDefaults` and the card are unchanged.
+  The extended record's default progress row of such a fighter gets byte +4 = the slots whose condition is `owned`
+  (`EntryInfo::costumesOwned`, set by `ConfigureForBoot` from `Plan::DefaultOwnedByte`); the row goes to the mod save
+  store with the entry, never to the GCI.
+- **Points** (group costume, no site in this step; `points::BindCostume` from `mods::Boot`): `costume.list` (list,
+  context `fighter` / `character`, items the costume string ids; script adds resolve by id, another fighter's costume is
+  dropped with a note), `costume.owned` (filter, context `fighter` / `character` / `costume` / `index`; default: a slot is
+  its bit of `KSRecordQuery::GetCostumeFlags` `80193574`, both records, through the guest; past the slots
+  `Store::CostumeOwned` of the costume's mod, else the condition), `costume.label` (provider keyed by the costume's
+  string id; default the label as written, else `vanilla:<index>` = `eng_str.tpl` <index> for a slot, else `<n>P`),
+  `costume.unlock` (action: `SetCostumeOwned` `80075B5C(c, index, 1)` for a slot, routed to the extended row for an
+  extended fighter; the store for the rest). The guest backend answers nothing while `*(0x803F85F0)` is 0 (no record).
+- **Scripts.** `opga.costume.list(fighter)`, `.get(costume)`, `.owned(costume)`, `.label(costume)`,
+  `.unlock(costume)` (queued to the frame point); a bare name is of the script's mod. Registered by `mods::Boot`
+  (`scripts::api::InstallCostumeApi`) after `Install`, so the script API's own tests do not link the costume registry.
+- **Report.** "Costumes": every costume of a mod, every base's slot of an extended fighter, every edited vanilla
+  costume (fighter, index, model number, base, save fallback, files and model keys, label, unlock, providers, mod, note).
+  Two mods changing the model or the same file role of one vanilla costume: a warning `conflict: vanilla:luf/1 model: a,
+  then b (b wins)`; a second costume with a taken id, an unknown fighter, an edit of no vanilla costume and a bad base or
+  fallback are errors that refuse the costume.
+- **Checks** (2027-01-01, in `programs/Recomp-p5c`; no translate: no table or site changed; times of this worktree):
+  translate 8 s (only to refresh the worktree's older build), build 45-50 s (reconfigure for the new files), ctest
+  `^opga_` 47/47 (5 s; `opga_costume_tests` new, 0.13 s), check-tables 482/482, 0 open runtime literals (1.1-1.4 s),
+  check-sites 342/342 (0.9 s), m1 gate FINISHED (0.9 s), `mods-check` headless 44/44 (6-7 s; `costumes` new, 0.2 s);
+  game cases (headless): `fresh-save` 12 s (golden hash), `record-store` 25 s, `card-dropin` 25 s (the extended record
+  changed), `costume-store` 6 s (new: on frame 1 the fixture script reads `vanilla:luf/0=true vanilla:luf/1=false
+  vanilla:luf/4=true vanilla:zor/1=false sun-vest=true robe=false red-zero=true red-one=true red-two=false`, the lists and
+  labels, unlocks `robe` and `red-two`, both read true on the next frame; the GCI keeps the golden hash; `costume-add.toml`
+  holds `costume-add:red`'s progress row with byte +4 = 0x07 and `"costume-add:robe" = true`).
 
 ### Step 4: the five-slot row readers and costume files in battle
 
@@ -457,7 +580,89 @@ part records and head offset in a battle.
 - Fast tier with translate (wraps); game cases `costume-battle`, `costume-extended`, `costume-look`, `chara-base`,
   `quirk-chart` (its route draws the chart with `third_super`), `battle`.
 
-As built: (to be filled when committed)
+As built (`runtime/include/mods/costume_battle.h`, `runtime/src/mods/costume_battle.cpp` (the ten runtime-tier wraps),
+`WriteBattleRows` / `ModelVariant` / `HeadOffset` / `PartRecord` / `VariantOf` / `CostumeArchiveFiles` in `mods/costumes.{h,cpp}`,
+the point `costume.logic` in `mods/points/costume.{h,cpp}`, `FillTableCopies` / `ConfirmCostumeFiles` in `mods/boot.cpp`, the
+costume files of `ComposeModArchives` in `hle/storage/dvd.cpp`, `p1costume=<costume id>` in `mods/test_entry.cpp`, the costume
+line of `mods/chara_probe.cpp`; ten `wrap` rows of `projects/opga/sites.toml`; test `opga_costume_tests` `TestBattleRows`;
+fixture `costume-add` (sun-vest's pack a); the game cases `costume-battle`, `costume-extended`, `costume-look` of
+`tools/mods-check.mjs`; `docs/test-entry.md`):
+
+- **RQ3** (offline, 2027-01-01: every class-7 event of the 69 `chara/*_a.pac` `_ap.bin` files of the disc's oga2.apf, event
+  sizes from the class table `0x803266F0`, where class 0xB is 0x20 bytes, which the vault's list lacks): 3014 branch
+  events, **55 with condition 0x21**, all compare kind 0 (equal), in four fighters and the same in each costume's pack:
+  Luffy action 24 (command 0x12B) operand 1; Zolo action 24 operands 1 and 2; Usopp action 24 operands 0, 1, 4; Sanji
+  action 24 operands 0, 4, 3 and action 22 (command 0x117) operands 0 and 4. So the default of `costume.logic` is the
+  costume's base (a costume based on costume 0 branches as costume 0). **CmdBranch** (R5j decoder and Ghidra, read-only):
+  `CmdBranch(ctx r3, command r4)`, the fighter is `*(ctx + 0x2C)` (`80023E9C`), the condition byte command +1 (`80023E88`,
+  jump table `0x8032679C`, entry 0x21 -> `8002483C`); the kind table is `0x8032675C` (not `0x8031675C` as the design and
+  the vault had it; design 12.2.8 corrected): 0 ==, 1 !=, 2 <, 3 <=, 4 >, 5 >= of the operand against the variant
+  (`cmplw`, unsigned), 6 never, 7 always. **Costume word only as a number**: `EsotericDmgWin::GetCharaAttribute` `8014A470`
+  reads the costume (`lwz r29,0x10(r4)` `8014A49C`) and compares it in its id switch (table `0x80347348`) with ranges
+  (id 0: == 1, < 0, >= 5; id 1: == 1, == 4, 2-3, >= 5; id 3: == 4, > 4, 2-3, 0-1): costumes past 4 fall to the
+  "other" result, no per-costume array; `PrjRoot::SetupMenuBattle` `8007143C` compares the two entrants' words for
+  equality (`800715B4`-`800715F4`). Neither needs a wrap in this step.
+- **Five-slot rows** (`WriteBattleRows`, after the costume count bytes). A costume gets rows when it is an extended
+  fighter's own slot, a costume past the slots, or an edited vanilla costume with `[model]`. Defaults come from its base
+  costume (a base-less fighter: its own slot): the model number byte, the 0x90-byte part record (+0 setup show mask, +4
+  default hide, +8 hide, +0xC show, +0x10 32 name pointers; layout read in Ghidra, `ResetModelState` 80095AE0 to
+  `ApplyDefaultPartVisibility` 800985B8, `InitShapeTable` 80036B48, `SetShapeVisibility` 80036894) and the head offset, then
+  `[model]`: `default_hide` -> +4, `hide` -> +8, `show` -> +0xC, `parts` -> strings in mod RAM, `head_offset_y`. An extended
+  fighter's slot k is written into its relocated rows with model number k + 1 (its files `chara/x20_<k+1>p_<lod>.pac`); a
+  costume past the slots gets a record in mod RAM (owner `runtime:costumes`); logged `[mods] costume rows <id>: ...`.
+- **The wraps** (runtime tier, `HookHub::AttachRuntime`, attached always; every handler is a pass-through for costumes
+  0-4 without rows): `fighter.model` answers model number - 1 past the slots (a costume word past the slots that the
+  plan does not know reads costume 0, one note); `fighter.head_offset` answers the costume's offset (negative: the base
+  body with index 0); `fighter.part_records`: the five readers run their base body with the costume word (or argument)
+  0 and slot 0 of the fighter's relocated model-number / part rows holding model number 1 and the costume's record,
+  restored after the body (a swap instead of five reimplemented bodies: `ResetModelState` also calls the pending-shape
+  tests and the model's anime / camera / event setters, which stay the game's); `InitShapeTable` takes the record's
+  names and arms the one-shot for `SetupFighter`'s `SetShapeVisibility` call (`8003643C`; Ghidra: no call between
+  `8003640C` and `8003643C`); `fighter.costume_branch` runs `CmdBranch` for condition 0x21 with `fighter.model` answering
+  the `costume.logic` costume's variant. `Chara::GetByPlayer` 80023B6C is `*(r13 - 0x7F88 + 4 x player)`;
+  `ResetModelState` picks the record from `GetByPlayer(*(A + 8))`.
+- **`costume.logic`** is a filter (context fighter, character, costume, index; value a costume string id; default the
+  base; an answer that is no costume of the fighter or its base is dropped with a note), script-bindable.
+  **`costume.model` and `costume.files` are the content's keys in this step**, not hook points: the part record and the
+  files are built before any script runs (FillTableCopies, the oga2.apf composition at DVDInit), and a record-valued
+  provider answer needs a script value type with floats (the bindings' `Record` holds integers). Kept for a later step.
+- **Costume files** (`CostumeArchiveFiles`, composed by step 2's path): a role of `[files]` is a file of the costume's mod
+  under its model number (`chara/luf_7p_a.pac`, `battle/vs/eng_luf_7p.pac`, `esoteric/luf_7p.pac`; `pack_b` only where b
+  follows the costume); pack roles, `vs_picture` and `secret_model` may now be derived packs `{ from = "vanilla:<code>/<i>" |
+  "<path>", edits = "<file>.pack.toml" }` (a `.pack.toml` beside the costume files is not read as a costume). Every other
+  file of the base costume is an alias rule under n: `chara/<base>(_w|s|_e)?_<bn>p_[abd]`, the versus picture, and for a
+  vanilla fighter the Secret Attack models `esoteric/<base>[a-z]?_<bn>p.pac`. An extended fighter's slot rules go into
+  the fighter's mod layer before its own rules, so `x20_3p_a` is red-two's base (uso_1p_a), not step 2's alias of
+  uso_3p_a. Logged `[mods] costume <id>: /chara/... composed ...` / `an alias of /...`. A given role serves only the plain
+  set: against Crocodile the game asks for `chara/luf_e_7p_a.pac` (the `_e` set; seen in a run), which stays the base
+  costume's alias (the same holds for step 2's fighter roles).
+- **`p1costume=<costume id>`** (I16): a costume of the side's fighter, its index in the side's costume word; the probe
+  adds `P1 costume 0x6: part record 0x8191BF30: +0 ... +4 0x18 ..., 5 part(s); head offset 0.5` (through the wraps).
+- **Fixture.** `costume-add`: `sun-vest` (index 6, model 7; straw-coat takes 5) has `files.pack_a = { from =
+  "vanilla:luf/0", edits = "sunvest.pack.toml" }` (luf_1p.gmf's textures painted magenta, as chara-files' red); step 3's
+  placeholder `chara/sunvest_a.pac` is gone. The plan's `luf_6p_*` became `luf_7p_*` because of that index.
+- **Step 3 merge note.** Step 2's registry refuses a base-less fighter without packs a / b / c and a counted costume
+  file, so `opga_costume_tests` gives its `ext:none` those (the costume registry's own warning stays tested).
+- **Checks** (2027-01-01, in `programs/Recomp-p5` on `mod-p6-int`; translator unchanged, so no `dotnet test`):
+  - translate 7 s (ten wrap rows); check-tables 482/482, 0 unlisted, 0 open runtime literals (1.0 s); check-sites 355/355
+    (0.9 s); build 25 s incremental; ctest `^opga_` 48/48 (4.9 s; `TestBattleRows` new); `mods-check` headless 46/46
+    (7.1 s); m1 gate FINISHED (1.0 s).
+  - game `costume-battle` (74 s, two headless runs, stage 0xA against Zolo): P1 0x0 costume 0x6 model variant 0x6,
+    requests `chara/luf_1p_c.pac`, `luf_7p_a.pac`, `luf_7p_b.pac`; `luf_7p_a.pac` read from costume-add (derived, one entry
+    operation), `_7p_b` and `eng_luf_7p` aliases of costume 0's; part record 0x8191BF30 (mod RAM) +4 0x18, 5 parts, head
+    offset 0.5; the InitShapeTable line; `ko:p2`. Costume 1: `luf_2p_a` / `_2p_b`, model 0x1, the relocated row
+    0x818033B0, no wrap line.
+  - game `costume-extended` (38 s): P1 0x20 `x20` costume 0x2 model 0x2, requests `x20_1p_c`, `x20_3p_a`, `x20_3p_b`, the
+    two aliases of `uso_1p_a` / `uso_1p_b`, the relocated record 0x81808E40.
+  - game `costume-look` (62 s, windowed, four runs of about 15 s): 9,969 / 9,993 / 9,990 magenta pixels in the fighter
+    box, 0 with costume 0.
+  - routes: `chara-base` 73 s (pass; two more runs failed with an unmapped touch in `LMDisp::LoadTexture` under
+    `Battle::DrawPrimaryLists` whenever the random stage was 0x12 `sfx_a`: an extended Luffy-based fighter on 0x12 does it
+    with the step 4 wraps detached too, and vanilla Luffy does not, so it predates this step; the costume cases fix stage
+    0xA), `quirk-chart` 45 s (windowed), `battle` 68 s, `costume-store` 6 s.
+  - Not reached in a run: a condition-0x21 branch of a costume with rows (commands 0x12B / 0x117 need inputs the
+    direct entry does not give); the five part readers' swap (their callers are the Secret Attack, intro and win
+    scenes).
 
 ### Step 5: the scrolling costume picker, random pick and Tournament roll
 

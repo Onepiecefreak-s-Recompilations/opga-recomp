@@ -1,0 +1,11 @@
+# The sun vest (phase 6 step 4): Luffy's body model in chara/luf_1p_a.pac (luf_1p.gmf, 0x7B060 bytes unpacked; .tpl at 0x18060, nine textures),
+# painted magenta: the CMPR (format 14) textures 0-4 (0x18200-0x26A80) and 7-8 (0x2AA80-0x2B480) get colour 0 =
+# colour 1 = RGB565 0xF81F with every index 0; the RGB5A3 (format 5) textures 5-6 (0x26A80-0x2AA80) 0xFC1F.
+[[entry]]
+name = "luf_1p.gmf"
+op = "patch"
+patch = [
+    { offset = 0x18200, bytes = "F81FF81F00000000", repeat = 7440 },
+    { offset = 0x26A80, bytes = "FC1FFC1FFC1FFC1F", repeat = 2048 },
+    { offset = 0x2AA80, bytes = "F81FF81F00000000", repeat = 320 },
+]

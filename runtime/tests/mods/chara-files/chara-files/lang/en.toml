@@ -1,0 +1,4 @@
+# chara-files' strings (docs/mod-system-phase6.md step 2): the fighter's name ("@lang:char.red").
+[char]
+red = "Magenta Luffy"
+tmpl = "Template Fighter"

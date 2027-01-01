@@ -900,7 +900,8 @@ int ApiLog(lua_State* L) {
 // -------------------------------------------------------------------------------------------------------- opga.api
 
 const char* const kApiServices[] = {"log", "api", "hook", "options", "actions", "actions.ping", "text", "text.get",
-                                    "text.label", "sound", "sound.play", "sound.cue"};
+                                    "text.label", "sound", "sound.play", "sound.cue",
+                                    "costume"};  // phase 6 step 3: script_costume.cpp
 
 int ApiHas(lua_State* L) {
     Vm& vm = Vm::Of(L);

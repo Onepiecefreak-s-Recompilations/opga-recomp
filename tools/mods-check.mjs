@@ -363,6 +363,25 @@
 //     in any of them; arb_a's tornado spawns 3-9 s into the round and covers the floor, P186), many on each reskin run (their counts within 2 %),
 //     none on arb_a.
 //
+// Phase 6 step 3 (docs/mod-system-phase6.md I5, step 3; fixtures costume-add, costume-bad):
+//   - headless costumes: the report's Costumes rows (indexes and model numbers after the order anchors, an extended
+//     fighter's slots 0-2, file roles and model keys, the script's costume.label provider, the edited vanilla:luf/1),
+//     the "[mods] costume ..." lines, the bindings (opga.api.has from the fixture's script); with costume-bad the
+//     refusals, warnings, the model conflict, and index 254 / model 255 as the last of 250 added costumes of a fighter.
+//   - costume-store (in `game`; headless, the fresh-save route with costume-add / costume-more): the fixture script's
+//     opga.costume owned / list / label / get through the game's record (GetCostumeFlags 80193574, the extended row of
+//     costume-add:red), its unlocks (robe into the store, red-two through SetCostumeOwned 80075B5C), the golden GCI and
+//     the store file costume-add.toml (red's owned byte 0x07, robe = true).
+// Phase 6 step 4 (docs/mod-system-phase6.md I5, step 4; fixture costume-add; p1costume=<costume id>, docs/test-entry.md):
+//   - costume-battle (headless, versus:p1=0,p1costume=costume-add:sun-vest against Zolo): model variant 6, requests
+//     chara/luf_1p_c / luf_7p_a / luf_7p_b, a the derived pack of costume-add (one entry operation), b, the versus
+//     picture an alias of costume 0's, the part record in mod RAM (+4 0x18) and head offset 0.5 through the wraps, the
+//     InitShapeTable one-shot; a second run with p1costume=1 keeps luf_2p_a / _2p_b and the relocated row;
+//   - costume-extended (headless, versus:p1=costume-add:red,p1costume=costume-add:red-two): slot 2 of the extended
+//     fighter: model variant 2, chara/x20_3p_a / _3p_b as aliases of uso_1p_a / _1p_b (red-two's base vanilla:uso/0),
+//     its rows in the relocated copies;
+//   - costume-look (windowed, three runs and one with costume 0; stage 0xA, p2cpu=0): the sun vest's magenta body 2 s
+//     after the round runs, none with costume 0.
 // Phase 5 step 7 (docs/mod-system-phase5.md H10, step 7; design 18.2 R4b; tools/hsdc.mjs, fixture stage-collision):
 //   - headless hsdc: --check on the disc's oga2.apf (47 collision files identical, 17 of the older layout refused) and
 //     --selftest (arb_a exported and built back answers every floor query of a 0.25 grid as the vanilla file; raised by
@@ -392,6 +411,16 @@
 //   - stage-pages-pick (headless): R, then A on cell 0: result 6 with stage 0x40 mode 0, parameter +0x10 and StageMan +4
 //     0x40, the base's stage/fsm_a_0.pac, ko:p2@frames=300;
 //   - stage-pages-locked (headless): R, DOWN, A on cell 1 (the locked 0x41): refused, no battle within 4 s.
+//
+// Phase 6 step 2 (docs/mod-system-phase6.md I1-I3, I13; fixtures chara-files, chara-bad):
+//   - headless characters: the Characters rows (canonical code x20, roles with their sources, the template of a fighter
+//     without a base, stats, supports, default state), the stats as character.start_stats / start_exp patch rows, the
+//     refusals (no base and no pack a, no base and no costume) and the errors of chara-bad;
+//   - chara-files (headless, versus:p1=chara-files:red): the code x20, requests chara/x20_1p_c / _a / _b read from the
+//     composed oga2.apf as chara-files', a derived, b whole, c an alias of luf_1p_c, zbroken's a served with Luffy's
+//     bytes; a second run opens the Command Chart (DIRECT_CHART_PAD) and reads battle/pause/cmd_x20.pac_eng;
+//   - chara-look (windowed, three runs and one with vanilla:luf): the magenta body 2 s after the round runs.
+// chara-base / chara-base-cpu (step 1) now expect the canonical code and names (chara/x20_1p_c.pac, ...).
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -432,6 +461,7 @@ import { fileURLToPath } from 'node:url';
 import { checkGci, readRecordFields, RECORD, CARD_COPY } from './gci-check.mjs';
 import * as hsdc from './hsdc.mjs';
 import * as charaStatus from './chara-status.mjs';
+import * as fsm from './fsm.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ARGS = process.argv.slice(2);
@@ -1200,8 +1230,8 @@ test('registries-bad: refused and warned declarations (unknown base, non-vanilla
     ['warning', "'default_hidden' of vanilla:enl cannot be edited: the game tests it as 1 << id"],
     ['warning', "'no_such_flag' is not a character flag of tables.toml (ignored)"],
     ['warning', "'duck_race_mount' is a value field (a number) (ignored)"],
-    ['warning', "'code' is read by phase 6 (ignored in phase 4)"],
-    ['warning', "'files' is read by phase 6 (ignored in phase 4)"],
+    // Phase 6 step 2 reads code and [files] (mods/chara_content.h): the fixture's pack a is not in the mod.
+    ['error', "files.a: 'chara/fbk_a.pac' is missing (ignored; the base's file stays)"],
     ['warning', "'type' is read by phase 6 (ignored in phase 4)"],
   ]) if (!reportLine(res.report, level, mod, part)) p.push(`no ${level} "${part}"`);
   if (!noteLine(res.report, 'registry-bad:fallback stays hidden (visible = false) until phase 6')) p.push('no note for visible = true');
@@ -1226,7 +1256,8 @@ test('registries-capacity: the 65th character is refused, ids skip 0x40-0x5F', (
   for (let i = 0; i < 65; i++) {
     const name = `c${String(i).padStart(2, '0')}`;
     fs.mkdirSync(path.join(dir, 'content', 'characters', name), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'content', 'characters', name, 'character.toml'), '[character]\n');
+    // Phase 6 step 2: a fighter without a base needs its own packs and a costume, so these have one.
+    fs.writeFileSync(path.join(dir, 'content', 'characters', name, 'character.toml'), '[character]\nbase = "vanilla:luf"\n');
   }
   const res = run(userData);
   common(res, 0, p);
@@ -1358,6 +1389,129 @@ test('voices (phase 6 step 9): the voice plan of voice-set:v (six lines on four 
   const cues = soundRows(res.report).filter((r) => r[0].startsWith('`voice-set:'));
   if (cues.length !== 4 || cues.some((r) => r[1] !== 'voice' || r[3] !== '`eventeng.afs`')) p.push(`Sounds rows of voice-set: ${cues.map((r) => r.join(' | ')).join(' / ')}`);
   return [p, res];
+});
+
+// ---- phase 6 step 2: canonical code and file roles (docs/mod-system-phase6.md I1-I3, I13; fixtures chara-files,
+// chara-bad) ----
+// chara-files:red (0x20, base luf): a derived pack a, a whole pack b (red_b.pac, written here from the disc's
+// chara/luf_1p_b.pac), c a plain copy, stats, own supports, default state; chara-files:tmpl (0x21, no base, a / b / c
+// from zor, one costume file); chara-files:zbroken (0x22, a pack edit on a missing entry: the DVD layer refuses it, so
+// the game case checks it). chara-bad: the refusals and problems.
+function writeCharaFiles(mods) {
+  const apf = path.join(ROOT, 'data', 'extract', 'files', 'oga2.apf');
+  const listing = fsm.apfListing(apf);
+  fs.writeFileSync(path.join(mods, 'chara-files', 'content', 'characters', 'red', 'red_b.pac'), fsm.readApfFile(apf, 'chara/luf_1p_b.pac', listing));
+}
+const characterRow = (report, stringId) => {
+  const at = report.indexOf('\n## Characters\n');
+  if (at < 0) return null;
+  const end = report.indexOf('\n## ', at + 1);
+  const line = report.slice(at, end < 0 ? undefined : end).split('\n').find((l) => l.startsWith(`| \`${stringId}\` | `));
+  return line ? line.slice(2, -2).split(' | ') : null;
+};
+
+test('characters (phase 6 step 2): the Characters rows with the canonical code and roles, the stats as table patch rows, and the refusals of chara-bad', () => {
+  const p = [];
+  const { userData, mods } = makeRoot('characters', ['chara-files', 'chara-bad'], ['chara-files', 'chara-bad']);
+  writeCharaFiles(mods);
+  const res = run(userData);
+  common(res, 0, p);
+  const red = characterRow(res.report, 'chara-files:red');
+  const tmpl = characterRow(res.report, 'chara-files:tmpl');
+  if (!red) p.push('no Characters row of chara-files:red');
+  else {
+    if (red[1] !== '`0x20`' || red[2] !== 'x20 (written `red`)' || red[3] !== '`vanilla:luf`' || red[4] !== '`@lang:char.red`') p.push(`red cells 1-4: ${red.slice(1, 5).join(' | ')}`);
+    for (const part of ['a `chara/x20_1p_a.pac` from `vanilla:luf` + `red.pack.toml`, planned', 'b `chara/x20_1p_b.pac` from `red_b.pac`, planned',
+      'c `chara/x20_1p_c.pac` from `vanilla:luf`, planned', "d `chara/x20_1p_d.pac` the base's"]) if (!red[5].includes(part)) p.push(`red files: no "${part}" in ${red[5]}`);
+    for (const part of ["command_chart `battle/pause/cmd_x20.pac_eng` the base's", "select_portrait `buff/char/char_sel_x20.pac` the base's",
+      "menu_portrait `buff/char/x20/sp_x20.pac` the base's", "vs `battle/vs/eng_x20_1p.pac` the base's", 'new_skill (read in phase 7)']) if (!red[6].includes(part)) p.push(`red menu: no "${part}" in ${red[6]}`);
+    if (red[7] !== 'atk 4, exp 1234, hp 3, level 7' || red[8] !== 'vanilla:kjg, vanilla:jon' || red[9] !== '`locked`') p.push(`red stats / supports / unlock: ${red.slice(7, 10).join(' | ')}`);
+  }
+  if (!tmpl || tmpl[1] !== '`0x21`' || !tmpl[3].startsWith('template `vanilla:luf`') || !tmpl[5].includes('a `chara/x21_1p_a.pac` from `vanilla:zor`, planned') ||
+    !tmpl[5].includes("d `chara/x21_1p_d.pac` the template's") || tmpl[8] !== 'none') p.push(`tmpl row: ${tmpl?.join(' | ')}`);
+  const line = res.output.split(/\r?\n/).find((l) => l.startsWith('[mods] character 0x20 chara-files:red: '));
+  if (line !== '[mods] character 0x20 chara-files:red: code x20; base vanilla:luf; files a chara/x20_1p_a.pac, b chara/x20_1p_b.pac, c chara/x20_1p_c.pac') p.push(`stderr line: ${line}`);
+  for (const [column, value] of [['level', '7'], ['hp', '3'], ['atk', '4']]) {
+    if (!res.report.split('\n').some((l) => l.startsWith('| `character.start_stats` |') && l.includes('chara-files:red') && l.includes(`| \`${column}\` | ${value} |`))) p.push(`no character.start_stats ${column} = ${value} row`);
+  }
+  if (!res.report.split('\n').some((l) => l.startsWith('| `character.start_exp` |') && l.includes('chara-files:red') && l.includes('| 1234 |'))) p.push('no character.start_exp row 1234');
+  for (const [level, part] of [['error', 'chara-bad:nofiles refused: no base and no files.a'], ['error', 'chara-bad:nocostume refused: no base and no costume'],
+    ['error', "files.a: '../../../../outside.pac' leaves the mod's folder"], ['error', "'vanilla:no_such_support' is no vanilla support"],
+    ['warning', 'files.e is not a file role'], ['error', "files.menu.vs: 'vanilla:nobody' is no vanilla fighter"], ['warning', 'stats.speed is not a stat'],
+    ['error', 'unlock.default must be']]) {
+    if (!reportLine(res.report, level, 'chara-bad', part)) p.push(`no ${level} of chara-bad: ${part}`);
+  }
+  if (characterRow(res.report, 'chara-bad:nofiles') || characterRow(res.report, 'chara-bad:nocostume')) p.push('a refused fighter has a Characters row');
+  if (/\*\*(error|warning)\*\* `chara-files`/.test(res.report)) p.push('chara-files has errors or warnings');
+  if (fs.existsSync(path.join(userData, 'USA'))) p.push('--mods-check wrote USA/');
+  return [p, res];
+});
+
+// ---- phase 6 step 3: the costume registry (docs/mod-system-phase6.md I5, step 3) ----
+
+// A row of the report's Costumes section by costume string id, as its cells.
+const costumeRow = (report, stringId) => {
+  const at = report.indexOf('\n## Costumes\n');
+  if (at < 0) return null;
+  const end = report.indexOf('\n## ', at + 1);
+  const line = report.slice(at, end < 0 ? undefined : end).split('\n').find((l) => l.startsWith('| ') && l.split(' | ')[1] === `\`${stringId}\``);
+  return line ? line.slice(2, -2).split(' | ') : null;
+};
+
+test('costumes (phase 6 step 3): indexes, model numbers and anchors of costume-add / costume-more, an extended fighter\'s slots, the label provider, and the refusals and conflict of costume-bad', () => {
+  const p = [];
+  const { userData, mods } = makeRoot('costumes', ['costume-add'], ['costume-add', 'costume-more']);
+  const res = run(userData);
+  common(res, 0, p);
+  if (!res.report.includes('\n## Costumes\n')) p.push('report has no "## Costumes"');
+  // [fighter, costume, index, model, base, fallback, files, label, unlock, providers, mod, note]
+  const want = {
+    'costume-add:straw-coat': ['`vanilla:luf`', null, '5', '6', '`vanilla:luf/1`', '`vanilla:luf/1`', '-', 'the default', 'owned', '-', '`costume-add`', 'extended index, order first'],
+    'costume-add:sun-vest': ['`vanilla:luf`', null, '6', '7', '`vanilla:luf/0`', '`vanilla:luf/0`', 'pack_a `vanilla:luf/0 + sunvest.pack.toml`; model: default_hide 0x18, head_offset_y 0.5', '`Sun Vest`', 'owned', 'costume.label (costume-add)', '`costume-add`', 'extended index'],
+    'costume-more:beach': ['`vanilla:luf`', null, '7', '8', '`vanilla:luf/0`', '`vanilla:luf/0`', '-', 'the default', 'owned', '-', '`costume-more`', 'extended index, order after:costume-add:sun-vest'],
+    'costume-add:robe': ['`vanilla:zor`', null, '5', '6', '`vanilla:zor/0`', '`vanilla:zor/4`', '-', 'the default', 'locked', '-', '`costume-add`', 'extended index'],
+    'costume-add:red-zero': ['`costume-add:red`', null, '0', '1', '`vanilla:uso/0`', '`vanilla:uso/0`', '-', 'the default', 'owned', '-', '`costume-add`', 'slot 0, order before:costume-add:red-one'],
+    'costume-add:red-one': ['`costume-add:red`', null, '1', '2', '`vanilla:uso/0`', '`vanilla:uso/0`', '-', 'the default', 'owned', '-', '`costume-add`', 'slot 1'],
+    'costume-add:red-two': ['`costume-add:red`', null, '2', '3', '`vanilla:uso/0`', '`vanilla:uso/0`', '-', 'the default', 'locked', '-', '`costume-add`', 'slot 2'],
+    'vanilla:luf/1': ['`vanilla:luf`', null, '1', '2', '-', '-', 'model: default_hide 0x10', '`Coat`', 'the record', '-', '`costume-more`', 'vanilla costume, edited by costume-more'],
+  };
+  for (const [id, cells] of Object.entries(want)) {
+    const row = costumeRow(res.report, id);
+    if (!row) { p.push(`no Costumes row of ${id}`); continue; }
+    cells.forEach((cell, i) => { if (cell !== null && row[i] !== cell) p.push(`${id} cell ${i}: "${row[i]}", expected "${cell}"`); });
+  }
+  for (const line of ['[mods] costume costume-add:straw-coat: vanilla:luf (0x00) index 5, model 6, extended index',
+    '[mods] costume costume-add:red-two: costume-add:red (0x20) index 2, model 3',
+    '[mods] costumes: 69 vanilla, 7 added, 1 edited vanilla costume(s), 0 conflict(s)',
+    '[mod:costume-add] costume points: list true, owned true, label true, api true']) {
+    if (!res.output.split(/\r?\n/).some((l) => l.includes(line))) p.push(`no stderr line "${line}"`);
+  }
+  if (/\*\*(error|warning)\*\* `costume-(add|more)`/.test(res.report)) p.push('costume-add / costume-more have errors or warnings');
+
+  // costume-bad: the refusals, the warnings, the conflict, and the 250 extended indexes of one fighter.
+  const bad = makeRoot('costumes-bad', ['costume-add', 'costume-bad'], ['costume-add', 'costume-more', 'costume-bad']);
+  for (let i = 0; i < 249; i++) {
+    fs.writeFileSync(path.join(bad.mods, 'costume-bad', 'content', 'costumes', `many-${String(i).padStart(3, '0')}.toml`),
+      '[costume]\ncharacter = "vanilla:nam"\n');
+  }
+  const two = run(bad.userData);
+  common(two, 0, p);
+  for (const [level, part] of [['error', 'costume costume-bad:dup refused: the id is already a costume'],
+    ['error', "costume costume-bad:nobody refused: character 'vanilla:xyz' is no fighter"],
+    ['error', "edit 'vanilla:luf/7' refused: it is no vanilla costume"],
+    ['error', "costume costume-bad:bad-base refused: base 'vanilla:smk/3' is no vanilla costume"],
+    ['error', "costume costume-bad:bad-fallback refused: save_fallback 'vanilla:zor/0' is no vanilla costume of vanilla:luf"],
+    ['error', "files.pack_a: 'gone_a.pac' is missing"],
+    ['error', 'costume costume-bad:missing refused: vanilla:nam has no index left'],
+    ['warning', "'colour' is not a key of [costume]"], ['warning', "'hat' is not a file role of a costume"],
+    ['warning', "unlock.condition 'adventure.level:10' is read in phase 7"]]) {
+    if (!reportLine(two.report, level, 'costume-bad', part)) p.push(`no ${level} of costume-bad: ${part}`);
+  }
+  if (!/conflict: vanilla:luf\/1 model: (costume-more, then costume-bad \(costume-bad wins\)|costume-bad, then costume-more \(costume-more wins\))/.test(two.report)) p.push('no model conflict on vanilla:luf/1');
+  const last = costumeRow(two.report, 'costume-bad:many-248');
+  if (!last || last[2] !== '254' || last[3] !== '255') p.push(`costume-bad:many-248 is ${last?.slice(2, 4).join(' / ')}, expected index 254 / model 255`);
+  if (fs.existsSync(path.join(userData, 'USA')) || fs.existsSync(path.join(bad.userData, 'USA'))) p.push('--mods-check wrote USA/');
+  return [p, two];
 });
 
 // ---- phase 5 step 9: the stage select's runtime pages (docs/mod-system-phase5.md H11, step 9) ----
@@ -3523,8 +3677,8 @@ gameTest('stage-base-drm: versus:stage=0x41 (stage-base:drum, base drm_a) has fa
 // docs/mod-system-phase6.md I4, I16, step 1 (fixture chara-base: chara-base:luf 0x20, base vanilla:luf, and
 // chara-base:uso 0x21, base vanilla:uso). Direct entry versus:p1=<string id>, OPGA_TEST_CHARA_PROBE (mods/chara_probe.h)
 // at fight frame 180, the round ended by ko:p2@frames=600, headless.
-//   - chara-base: P1 chara-base:luf against the CPU vanilla:luf (p2=0): P1 +0xC 0x20, code "luf", the pack requests
-//     chara/luf_1p_c.pac, _1p_a, _1p_b in that order, model variant, sound offset, table entry, the rows of the
+//   - chara-base: P1 chara-base:luf against the CPU vanilla:luf (p2=0): P1 +0xC 0x20, code "x20" (step 2: the canonical
+//     code; before it "luf"), the pack requests chara/x20_1p_c.pac, _1p_a, _1p_b in that order, model variant, sound offset, table entry, the rows of the
 //     relocated tables and the character flags equal P2's (id 0) and every id-filled table's row equals vanilla row 0;
 //     a second run with p1costume=1 asks for chara/luf_2p_b.pac (the pack_b_per_costume rows: 0x20 asked _1p_b before),
 //     and its P2 chara-base:zflat (0x22, base luf, [flags] pack_b_per_costume = false) with p2costume=1 asks for
@@ -3532,6 +3686,8 @@ gameTest('stage-base-drm: versus:stage=0x41 (stage-base:drum, base drm_a) has fa
 //   - chara-base-cpu: P2 chara-base:uso as the CPU (level 1): the round runs 600 frames without a fault, P2 +0xC 0x21,
 //     code "uso", uso_1p_c / _a / _b, firearm_own_slot and pack_b_per_costume set for 0x21.
 const CHARA_PROBE_FRAMES = 180;
+// Phase 6 step 2 (I2): the code rows hold the canonical x<id>, not the base's code.
+const CANONICAL_CODE_ROWS = ['code', 'code_copy'];
 function charaProbe(out) {
   const fighter = (n) => {
     const head = out.match(new RegExp(`^\\[chara-probe\\] P${n}: \\+0xC (0x[0-9A-F]+) \\+0x10 (0x[0-9A-F]+) \\+0x1C (0x[0-9A-F]+) code "([^"]*)" model variant (0x[0-9A-F]+) sound offset (0x[0-9A-F]+) table entry (0x[0-9A-F]+)$`, 'm'));
@@ -3573,24 +3729,24 @@ function charaCommon(label, { res, probe }, p) {
 // of the same run, or a vanilla row), and every id-filled character table's row equals vanilla row `base`.
 function charaAsBase(label, f, base, baseId, p) {
   for (const k of ['model', 'sound', 'entry']) if (f[k] === null || f[k] !== base[k]) p.push(`${label}: ${k} ${f[k]} (base ${base[k]})`);
-  for (const [name, row] of Object.entries(base.rows)) if (f.rows[name] !== row) p.push(`${label}: row ${name} ${f.rows[name]} (base ${row})`);
+  for (const [name, row] of Object.entries(base.rows)) if (name !== 'character.code' && f.rows[name] !== row) p.push(`${label}: row ${name} ${f.rows[name]} (base ${row})`);
   if (!Object.keys(f.rows).length) p.push(`${label}: no row lines`);
   if (f.flags === null || f.flags !== base.flags) p.push(`${label}: flags ${f.flags} (base ${base.flags})`);
   const tables = Object.keys(f.same);
   if (tables.length < 20) p.push(`${label}: ${tables.length} id-filled character tables in the probe`);
-  const off = tables.filter((t) => !f.same[t].includes(baseId));
+  const off = tables.filter((t) => !CANONICAL_CODE_ROWS.includes(t) && !f.same[t].includes(baseId));
   if (off.length) p.push(`${label}: rows not equal to vanilla ${baseId}: ${off.map((t) => `${t}=${f.same[t].join('|')}`).join(' ')}`);
 }
 
-gameTest('chara-base: versus:p1=chara-base:luf (0x20, base luf) loads luf_1p_c / _a / _b and holds Luffy\'s rows and flags; with p1costume=1 it asks for luf_2p_b.pac (pack_b_per_costume)', async () => {
+gameTest('chara-base: versus:p1=chara-base:luf (0x20, base luf) loads x20_1p_c / _a / _b (Luffy\'s bytes under the canonical code) and holds Luffy\'s rows and flags; with p1costume=1 it asks for x20_2p_b.pac (pack_b_per_costume)', async () => {
   const p = [];
   const run = await charaRun('chara-base', 'versus:p1=chara-base:luf,p2=0');
   charaCommon('costume 0', run, p);
   const a = run.probe.p1, b = run.probe.p2;
   if (!registryLine('character', '0x20', 'chara-base:luf', 'assigned').test(run.res.output)) p.push('no "[mods] registry character 0x20 = chara-base:luf (assigned" line');
   if (!/^\[test-entry\] p1 chara-base:luf = 0x20$/m.test(run.res.output)) p.push('no "[test-entry] p1 chara-base:luf = 0x20" line');
-  if (a.id !== '0x20' || a.code !== 'luf' || b.id !== '0x0') p.push(`P1 +0xC ${a.id} code ${a.code}, P2 +0xC ${b.id} (0x20 "luf" / 0x0 expected)`);
-  const want = ['0x20 chara/luf_1p_c.pac', '0x20 chara/luf_1p_a.pac', '0x20 chara/luf_1p_b.pac'];
+  if (a.id !== '0x20' || a.code !== 'x20' || b.id !== '0x0') p.push(`P1 +0xC ${a.id} code ${a.code}, P2 +0xC ${b.id} (0x20 "x20" / 0x0 expected)`);
+  const want = ['0x20 chara/x20_1p_c.pac', '0x20 chara/x20_1p_a.pac', '0x20 chara/x20_1p_b.pac'];
   if (a.requests.slice(0, 3).join(', ') !== want.join(', ')) p.push(`P1 requests ${a.requests.join(', ') || 'none'} (${want.join(', ')} expected, in that order)`);
   charaAsBase('P1 0x20', a, b, '0x0', p);
   const flags = (a.flags ?? '').split(' ');
@@ -3599,10 +3755,10 @@ gameTest('chara-base: versus:p1=chara-base:luf (0x20, base luf) loads luf_1p_c /
   charaCommon('costume 1', two, p);
   const c = two.probe.p1;
   if (c.id !== '0x20' || c.costume !== '0x1') p.push(`costume 1: P1 +0xC ${c.id} +0x10 ${c.costume}`);
-  const want1 = ['0x20 chara/luf_1p_c.pac', '0x20 chara/luf_2p_a.pac', '0x20 chara/luf_2p_b.pac'];
+  const want1 = ['0x20 chara/x20_1p_c.pac', '0x20 chara/x20_2p_a.pac', '0x20 chara/x20_2p_b.pac'];
   if (c.requests.slice(0, 3).join(', ') !== want1.join(', ')) p.push(`costume 1: P1 requests ${c.requests.join(', ') || 'none'} (${want1.join(', ')} expected)`);
   const z = two.probe.p2;
-  const wantZ = ['0x22 chara/luf_1p_c.pac', '0x22 chara/luf_2p_a.pac', '0x22 chara/luf_1p_b.pac'];
+  const wantZ = ['0x22 chara/x22_1p_c.pac', '0x22 chara/x22_2p_a.pac', '0x22 chara/x22_1p_b.pac'];
   if (z.id !== '0x22' || z.requests.slice(0, 3).join(', ') !== wantZ.join(', ')) p.push(`costume 1: P2 (zflat) +0xC ${z.id} requests ${z.requests.join(', ') || 'none'} (${wantZ.join(', ')} expected)`);
   if ((z.flags ?? '').split(' ').includes('pack_b_per_costume=1')) p.push(`P2 (zflat) flags ${z.flags}: pack_b_per_costume not cleared`);
   return [p, { ...run.res, seconds: run.res.seconds + two.res.seconds }];
@@ -3614,13 +3770,13 @@ gameTest('chara-base-cpu: versus:p2=chara-base:uso (0x21, base uso) as the CPU r
   charaCommon('chara-base-cpu', run, p);
   const u = run.probe.p2;
   if (!registryLine('character', '0x21', 'chara-base:uso', 'assigned').test(run.res.output)) p.push('no "[mods] registry character 0x21 = chara-base:uso (assigned" line');
-  if (u.id !== '0x21' || u.code !== 'uso') p.push(`P2 +0xC ${u.id} code ${u.code} (0x21 "uso" expected)`);
-  const want = ['0x21 chara/uso_1p_c.pac', '0x21 chara/uso_1p_a.pac', '0x21 chara/uso_1p_b.pac'];
+  if (u.id !== '0x21' || u.code !== 'x21') p.push(`P2 +0xC ${u.id} code ${u.code} (0x21 "x21" expected)`);
+  const want = ['0x21 chara/x21_1p_c.pac', '0x21 chara/x21_1p_a.pac', '0x21 chara/x21_1p_b.pac'];
   if (u.requests.slice(0, 3).join(', ') !== want.join(', ')) p.push(`P2 requests ${u.requests.join(', ') || 'none'} (${want.join(', ')} expected)`);
   const flags = (u.flags ?? '').split(' ');
   for (const f of ['firearm_own_slot=1', 'pack_b_per_costume=1']) if (!flags.includes(f)) p.push(`P2 flags ${u.flags}: no ${f}`);
   if (flags.includes('gum_gum_storm=1')) p.push(`P2 flags ${u.flags}: gum_gum_storm set for Usopp's fighter`);
-  const off = Object.keys(u.same).filter((t) => !u.same[t].includes('0x3'));
+  const off = Object.keys(u.same).filter((t) => !CANONICAL_CODE_ROWS.includes(t) && !u.same[t].includes('0x3'));
   if (Object.keys(u.same).length < 20 || off.length) p.push(`P2 rows not equal to vanilla 0x3: ${off.join(' ') || `(${Object.keys(u.same).length} tables)`}`);
   return [p, run.res];
 });
@@ -4060,6 +4216,101 @@ gameTest('voice-identity: no mod, versus:p1=0,p1cpu=1,p2=0: every voice line is 
   }
   if (!lines.some((l) => l.kind === 'win')) p.push('no win line');
   return [p, res];
+});
+
+// ---- phase 6 step 2: a fighter on its own files (docs/mod-system-phase6.md I2, I3, step 2; fixture chara-files) ----
+//   - chara-files (headless): versus:p1=chara-files:red (0x20, base luf): P1 +0xC 0x20 with the code "x20", requests
+//     chara/x20_1p_c.pac, _a, _b, each read from the composed oga2.apf as chara-files' ("[mods] oga2.apf:/chara/x20_1p_a.pac
+//     from chara-files"), a the derived pack (one entry operation), b the whole pack, c an alias of luf_1p_c; zbroken's a
+//     not composed and served with luf_1p_a's bytes; ko:p2@frames=600, battle.end. A second run pauses and opens the
+//     Command Chart (DIRECT_CHART_PAD): battle/pause/cmd_x20.pac_eng is read, served with Luffy's bytes.
+//   - chara-look (windowed, three runs and one with vanilla:luf; stage 0xA, p2cpu=0, both fighters idle): the body of
+//     pack a is painted magenta, so magenta pixels fill part of the fighter box 2 s after the round runs on the three
+//     runs (agreeing) and none with Luffy.
+function charaFilesRoot(name) {
+  const root = makeGameRoot(name, 'chara-files', ['chara-files'], { skipLogos: true, skipMovie: true });
+  writeCharaFiles(root.mods);
+  writeDirectConfig(root.userData, ['chara-files']);
+  return root;
+}
+
+gameTest('chara-files: versus:p1=chara-files:red loads chara/x20_1p_c / _a / _b from the mod under the canonical code; the Command Chart reads cmd_x20.pac_eng (Luffy\'s bytes)', async () => {
+  const p = [];
+  const { userData } = charaFilesRoot('chara-files');
+  const env = { OPGA_TEST_ENTER: 'versus:p1=chara-files:red,p2=0', OPGA_TEST_FORCE: 'ko:p2@frames=600', OPGA_TEST_CHARA_PROBE: String(CHARA_PROBE_FRAMES),
+    OPGA_TEST_BATTLE_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 120000, extraEnv: env });
+  const probe = charaProbe(res.output);
+  charaCommon('chara-files', { res, probe }, p);
+  const a = probe.p1;
+  if (!/^\[test-entry\] p1 chara-files:red = 0x20$/m.test(res.output)) p.push('no "[test-entry] p1 chara-files:red = 0x20" line');
+  if (a.id !== '0x20' || a.code !== 'x20') p.push(`P1 +0xC ${a.id} code ${a.code} (0x20 "x20" expected)`);
+  const want = ['0x20 chara/x20_1p_c.pac', '0x20 chara/x20_1p_a.pac', '0x20 chara/x20_1p_b.pac'];
+  if (a.requests.slice(0, 3).join(', ') !== want.join(', ')) p.push(`P1 requests ${a.requests.join(', ') || 'none'} (${want.join(', ')} expected)`);
+  for (const text of ['[mods] character 0x20 chara-files:red: character.code = character.code_copy = x20',
+    '[mods] character 0x20 chara-files:red: character.own_supports = vanilla:kjg vanilla:jon',
+    '[mods] oga2.apf:/chara/x20_1p_c.pac from chara-files', '[mods] oga2.apf:/chara/x20_1p_a.pac from chara-files', '[mods] oga2.apf:/chara/x20_1p_b.pac from chara-files',
+    '[mods] character 0x21 chara-files:tmpl: character.code = character.code_copy = x21',
+    '[mods] character 0x22 chara-files:zbroken: files.a not composed; served with /chara/luf_1p_a.pac']) {
+    if (!res.output.includes(text)) p.push(`no "${text}" line`);
+  }
+  const derived = res.output.match(/^\[mods\] character 0x20 chara-files:red: files\.a \/chara\/x20_1p_a\.pac composed from `vanilla:luf` \+ `red\.pack\.toml`, (\d+) bytes, FNV-1a 64 ([0-9A-F]{16}), 1 entry operation\(s\)$/m);
+  if (!derived) p.push('no composed line of the derived pack a (1 entry operation)');
+  if (!/^\[mods\] character 0x20 chara-files:red: files\.c \/chara\/x20_1p_c\.pac composed from `vanilla:luf`, \d+ bytes, an alias of \/chara\/luf_1p_c\.pac$/m.test(res.output)) p.push('no alias line of c');
+  const aliases = res.output.match(/^\[mods\] character 0x20 chara-files:red: (\d+) file\(s\) of luf served under x20$/m);
+  if (!aliases || Number(aliases[1]) < 35) p.push(`aliases of luf: ${aliases?.[1] ?? 'none'}`);
+  if (!reportLine(res.report, 'error', 'chara-files', 'files.a /chara/x22_1p_a.pac is not served from the mod')) p.push('no report error for zbroken\'s a');
+  // The Command Chart: the pause menu, A on its first entry.
+  const chartLine = /^\[mods\] oga2\.apf:\/battle\/pause\/cmd_x20\.pac_eng from chara-files$/m;
+  const chart = await runGameTwice(userData, { headless: true, until: chartLine, afterMs: 2500, pad: DIRECT_CHART_PAD, killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: 'versus:p1=chara-files:red,p2=0' } });
+  gameCommon(chart, p);
+  if (!chart.seen) p.push('chart run: battle/pause/cmd_x20.pac_eng was not read');
+  console.log(`      chara-files: P1 ${a.id} "${a.code}", requests ${a.requests.join(', ')}; derived a ${derived?.[1] ?? '-'} bytes FNV ${derived?.[2] ?? '-'}; ${aliases?.[1] ?? '-'} aliases; chart ${chart.seen ? 'read' : 'not read'}; ${res.seconds.toFixed(1)} + ${chart.seconds.toFixed(1)} s`);
+  return [p, { ...res, seconds: res.seconds + chart.seconds }];
+});
+
+// Magenta pixels (red.pack.toml paints luf_1p.gmf's textures RGB565 0xF81F / RGB5A3 0xFC1F) in the fighters' box.
+const FIGHTER_BOX = [0.05, 0.15, 0.95, 0.9];
+function boxMagenta(file, [fx0, fy0, fx1, fy1]) {
+  const { width, height, channels, pixels } = readPng(file);
+  const x0 = Math.floor(width * fx0), x1 = Math.ceil(width * fx1), y0 = Math.floor(height * fy0), y1 = Math.ceil(height * fy1);
+  let magenta = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * width + x) * channels, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      if (r >= g + 80 && b >= g + 80) magenta++;
+    }
+  }
+  return { magenta, size: (x1 - x0) * (y1 - y0) };
+}
+
+gameTest('chara-look: chara-files:red draws its magenta body 2 s after the round runs on three runs, and vanilla:luf draws none', async () => {
+  const p = [];
+  const { userData } = charaFilesRoot('chara-look');
+  const options = (prefix, p1) => ({ headless: false, until: ROUND_RUNS, shots: { prefix, times: [2] }, pad: '', killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: `versus:p1=${p1},p2=1,p2cpu=0,stage=0xA` } });
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(userData, options(`chara_look_${i}_`, 'chara-files:red')));
+  const base = await runGameTwice(userData, options('chara_look_base_', '0'));
+  const counts = [];
+  for (const [label, res, prefix] of [...runs.map((r, i) => [`run ${i + 1}`, r, `chara_look_${i}_`]), ['vanilla:luf', base, 'chara_look_base_']]) {
+    gameCommon(res, p);
+    const file = res.captured.find((f) => f.endsWith(`${prefix}2.png`));
+    if (!res.seen || !file) { p.push(`${label}: no capture 2 s after the round runs`); counts.push(null); continue; }
+    const c = boxMagenta(file, FIGHTER_BOX);
+    counts.push(c.magenta);
+    console.log(`      ${label}: ${c.magenta} magenta of ${c.size} pixels in the fighter box; ${file}; ${res.seconds.toFixed(1)} s`);
+  }
+  const [r1, r2, r3, b] = counts;
+  const own = [r1, r2, r3].filter((c) => c !== null);
+  if (b === null || b > 100) p.push(`vanilla:luf: ${b} magenta pixels in the fighter box`);
+  for (const [i, c] of [r1, r2, r3].entries()) if (c !== null && c < 1000) p.push(`run ${i + 1}: only ${c} magenta pixels in the fighter box`);
+  if (own.length === 3) {
+    const lo = Math.min(...own), hi = Math.max(...own);
+    if (hi - lo > 0.15 * hi) p.push(`the three runs disagree: ${own.join(', ')} magenta pixels`);
+  }
+  return [p, { ...runs[0], seconds: [...runs, base].reduce((s, r) => s + r.seconds, 0) }];
 });
 
 // ---- phase 5 step 2: the reskinned stage in the game ----
@@ -5067,6 +5318,165 @@ gameTest('record-fail: a failed card write drops the mod save store\'s snapshot:
   if (!/^\[mods\] save store: the card write of Card A\/AF-GOQE-ONE PIECE_GRAND ADVENTURE failed \(result -5\); the snapshot is dropped, the store is unchanged$/m.test(res.output)) p.push('no "[mods] save store: the card write ... failed ...; the snapshot is dropped" line');
   if (fs.existsSync(path.join(userData, 'USA', 'ModSaves', 'Card A'))) p.push(`USA/ModSaves/Card A exists: ${filesOf(path.join(userData, 'USA', 'ModSaves', 'Card A')).join(', ')}`);
   return [p, res];
+});
+
+// ---- phase 6 step 3: costume owned state in a game (docs/mod-system-phase6.md step 3) ----
+
+// The fresh-save route with costume-add and costume-more on (fixture costume-add): the fixture's script asks
+// opga.costume.owned / list / label / get on the first frame with a record (the guest backend: GetCostumeFlags 80193574,
+// an extended fighter's row through the extended record), unlocks robe (an extended index: the store) and red-two (slot
+// 2 of costume-add:red: SetCostumeOwned 80075B5C through the extended record) and logs them again; the GCI keeps the
+// golden record hash (no costume reaches the card) and the store file costume-add.toml holds costume-add:red's progress
+// row, whose owned byte (+4) is its costumes' default (red-zero and red-one owned, 0x03) with red-two's unlock (0x07),
+// and robe = true in [costumes].
+gameTest('costume-store: costume owned state, lists and labels through the game\'s record and the store; unlocks of a store costume and an extended fighter\'s slot; the GCI stays golden', async () => {
+  const p = [];
+  const { res, gci } = await freshSaveRun('costume-store', { fixture: 'costume-add', enabled: ['costume-add', 'costume-more'] });
+  gameCommon(res, p);
+  if (!res.seen) p.push('no "quick start: new save written"');
+  if (!gci) p.push(`no ${FRESH_SAVE_GCI}`);
+  else if (freshSaveHash(gci).sha256 !== FRESH_SAVE_GOLDEN) p.push(`the record hash ${freshSaveHash(gci).sha256} is not the golden one`);
+  const lines = res.output.split(/\r?\n/);
+  const find = (re) => lines.find((l) => re.test(l));
+  const before = find(/\[mod:costume-add\] costumes owned \(frame \d+\): /);
+  console.log(`      ${before ?? 'no owned line'}`);
+  const wantBefore = 'vanilla:luf/0=true vanilla:luf/1=false vanilla:luf/4=true vanilla:zor/1=false sun-vest=true robe=false red-zero=true red-one=true red-two=false';
+  if (!before?.endsWith(wantBefore)) p.push(`owned before: ${before}`);
+  for (const want of ['[mod:costume-add] costume list vanilla:luf: costume-add:straw-coat vanilla:luf/0 vanilla:luf/1 vanilla:luf/2 vanilla:luf/3 vanilla:luf/4 costume-add:sun-vest costume-more:beach',
+    '[mod:costume-add] costume list costume-add:red: costume-add:red-zero costume-add:red-one costume-add:red-two',
+    '[mod:costume-add] costume labels: sun-vest=Sun Vest (7P) vanilla:luf/1=Coat vanilla:luf/2=vanilla:2 robe=6P',
+    '[mod:costume-add] costume red-two: fighter 0x20 index 2 model 3 base vanilla:uso/0',
+    '[mods] costumes costume-add:red (0x20): character.attributes count 3 (was 5), 3 costume(s)',
+    '[mods] costume.unlock costume-add:robe (vanilla:zor 0x01 index 5): store of costume-add, now owned',
+    '[mods] costume.unlock costume-add:red-two (costume-add:red 0x20 index 2): SetCostumeOwned(0x20, 2, 1), now owned',
+    '[mod:costume-add] costumes owned after the unlocks: vanilla:luf/0=true vanilla:luf/1=false vanilla:luf/4=true vanilla:zor/1=false sun-vest=true robe=true red-zero=true red-one=true red-two=true']) {
+    if (!lines.some((l) => l.includes(want))) p.push(`no line "${want}"`);
+  }
+  const store = path.join(GAME_BASE, 'costume-store', 'UserData', 'USA', 'ModSaves', 'Card A', 'AF-GOQE-ONE PIECE_GRAND ADVENTURE', 'costume-add.toml');
+  const text = fs.existsSync(store) ? fs.readFileSync(store, 'utf8') : null;
+  if (!text) p.push('no store file costume-add.toml');
+  else {
+    const red = text.split('[entries."costume-add:red"]')[1]?.match(/^progress = "([0-9A-Fa-f]+)"/m)?.[1];
+    const owned = red ? parseInt(red.slice(8, 10), 16) : null;
+    const robe = /^"costume-add:robe" = true$/m.test(text);
+    console.log(`      store: costume-add:red progress +4 = ${owned === null ? 'none' : '0x' + owned.toString(16).padStart(2, '0')}; [costumes] robe ${robe}`);
+    // The script unlocks on the first frame with a record, long before quick start's new save copies the record.
+    if (owned !== 0x07) p.push(`costume-add:red's owned byte is ${owned}, not 0x07 (the default 0x03 and red-two's unlock)`);
+    if (!robe) p.push('no "costume-add:robe" = true in [costumes]');
+  }
+  return [p, res];
+});
+
+// ---- phase 6 step 4: the five-slot rows and the costume files in battle (docs/mod-system-phase6.md I5, step 4; fixture
+// costume-add) ----
+//   - costume-battle (headless): versus:p1=0,p1costume=costume-add:sun-vest (index 6, model number 7): the probe's model
+//     variant 0x6, the requests chara/luf_1p_c.pac, luf_7p_a.pac, luf_7p_b.pac, a read from costume-add (the derived pack
+//     a), the part record in mod RAM with default_hide 0x18 and the head offset 0.5, the one-shot of InitShapeTable, ko:p2;
+//     a second run with p1costume=1 keeps the vanilla path (luf_2p_a / _2p_b, the relocated row, no costume wrap line).
+//   - costume-extended (headless): versus:p1=costume-add:red,p1costume=costume-add:red-two (slot 2 of the extended
+//     fighter based on Usopp): model variant 0x2, requests chara/x20_3p_a.pac and x20_3p_b.pac, both aliases of Usopp's
+//     costume-0 packs (red-two's base), the slot's rows written from vanilla:uso/0, ko:p2.
+//   - costume-look (windowed, three runs and one with costume 0; stage 0xA, p2cpu=0): the sun vest's pack a paints
+//     Luffy's body magenta, so magenta pixels fill part of the fighter box 2 s after the round runs (agreeing), none with
+//     costume 0.
+const COSTUME_LINE = (n) => new RegExp(`^\\[chara-probe\\] P${n} costume (0x[0-9A-F]+): part record (0x[0-9A-F]{8}): \\+0 (0x[0-9A-F]+) \\+4 (0x[0-9A-F]+) \\+8 (0x[0-9A-F]+) \\+C (0x[0-9A-F]+), (\\d+) part\\(s\\); head offset (-?[0-9.e+-]+)$`, 'm');
+function costumeRoot(name) {
+  const root = makeGameRoot(name, 'costume-add', ['costume-add'], { skipLogos: true, skipMovie: true });
+  writeDirectConfig(root.userData, ['costume-add']);
+  return root;
+}
+async function costumeRun(userData, enter) {
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: 'ko:p2@frames=600', OPGA_TEST_CHARA_PROBE: String(CHARA_PROBE_FRAMES),
+    OPGA_TEST_BATTLE_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 120000, extraEnv: env });
+  const probe = charaProbe(res.output);
+  const c = res.output.match(COSTUME_LINE(1));
+  probe.p1.part = c ? { costume: c[1], record: c[2], show: c[3], defaultHide: c[4], hide: c[5], forceShow: c[6], parts: Number(c[7]), head: Number(c[8]) } : null;
+  return { res, probe };
+}
+const showCostume = (f) => `P1 ${f.id ?? '-'} costume ${f.costume ?? '-'} model ${f.model ?? '-'}; requests ${f.requests.join(', ') || '-'}; part ${f.part ? `${f.part.record} +4 ${f.part.defaultHide} ${f.part.parts} part(s), head ${f.part.head}` : '-'}`;
+
+gameTest('costume-battle: p1costume=costume-add:sun-vest (index 6) loads chara/luf_7p_a.pac from the mod and _7p_b as an alias, with its part record and head offset from mod RAM; p1costume=1 keeps the vanilla rows and files', async () => {
+  const p = [];
+  const { userData } = costumeRoot('costume-battle');
+  const run = await costumeRun(userData, 'versus:p1=0,p1costume=costume-add:sun-vest,p2=1,stage=0xA');
+  charaCommon('costume-battle', run, p);
+  const a = run.probe.p1, out = run.res.output;
+  console.log(`      sun-vest: ${showCostume(a)}; ${run.res.seconds.toFixed(1)} s`);
+  if (!/^\[test-entry\] p1costume costume-add:sun-vest = index 6, model number 7$/m.test(out)) p.push('no "[test-entry] p1costume costume-add:sun-vest = index 6, model number 7" line');
+  if (a.id !== '0x0' || a.costume !== '0x6' || a.model !== '0x6') p.push(`P1 ${a.id} costume ${a.costume} model variant ${a.model} (0x0 / 0x6 / 0x6 expected)`);
+  const want = ['0x0 chara/luf_1p_c.pac', '0x0 chara/luf_7p_a.pac', '0x0 chara/luf_7p_b.pac'];
+  if (a.requests.slice(0, 3).join(', ') !== want.join(', ')) p.push(`P1 requests ${a.requests.join(', ') || 'none'} (${want.join(', ')} expected)`);
+  for (const text of ['[mods] oga2.apf:/chara/luf_7p_a.pac from costume-add',
+    '[mods] costume costume-add:sun-vest: /chara/luf_7p_b.pac an alias of /chara/luf_1p_b.pac',
+    '[mods] costume costume-add:sun-vest: /battle/vs/eng_luf_7p.pac an alias of /battle/vs/eng_luf_1p.pac',
+    '[mods] fighter.part_records: costume-add:sun-vest takes its part record (InitShapeTable, SetupFighter\'s masks)']) {
+    if (!out.includes(text)) p.push(`no "${text}" line`);
+  }
+  const composed = out.match(/^\[mods\] costume costume-add:sun-vest: files\.pack_a \/chara\/luf_7p_a\.pac composed, (\d+) bytes, FNV-1a 64 ([0-9A-F]{16}), 1 entry operation\(s\)$/m);
+  if (!composed) p.push('no composed line of the derived pack a (1 entry operation)');
+  const rows = out.match(/^\[mods\] costume rows costume-add:sun-vest: vanilla:luf 0x00 index 6, model number 7, part record (0x[0-9A-F]{8}) \(mod RAM of vanilla:luf\/0; default_hide, head_offset_y\), head offset 0\.5, logic variant 0$/m);
+  if (!rows) p.push('no "[mods] costume rows costume-add:sun-vest ..." line');
+  if (!a.part || a.part.record !== rows?.[1] || a.part.defaultHide !== '0x18' || a.part.head !== 0.5 || a.part.parts < 1) p.push(`P1 part record ${JSON.stringify(a.part)} (the record of the rows line, +4 0x18, head 0.5)`);
+  // Costume 1: the vanilla path.
+  const base = await costumeRun(userData, 'versus:p1=0,p1costume=1,p2=1,stage=0xA');
+  charaCommon('costume-battle costume 1', base, p);
+  const b = base.probe.p1;
+  console.log(`      costume 1: ${showCostume(b)}; ${base.res.seconds.toFixed(1)} s`);
+  const wantBase = ['0x0 chara/luf_1p_c.pac', '0x0 chara/luf_2p_a.pac', '0x0 chara/luf_2p_b.pac'];
+  if (b.model !== '0x1' || b.requests.slice(0, 3).join(', ') !== wantBase.join(', ')) p.push(`costume 1: model ${b.model}, requests ${b.requests.join(', ')}`);
+  if (!b.part || b.part.record === rows?.[1] || !/^0x818/.test(b.part.record)) p.push(`costume 1: part record ${b.part?.record} (the relocated row expected)`);
+  if (/fighter\.part_records: /.test(base.res.output) || /fighter\.model: /.test(base.res.output)) p.push('costume 1: a costume wrap answered');
+  return [p, { ...run.res, seconds: run.res.seconds + base.res.seconds }];
+});
+
+gameTest('costume-extended: the extended fighter costume-add:red in its third costume (slot 2) loads chara/x20_3p_a.pac, an alias of its base costume vanilla:uso/0', async () => {
+  const p = [];
+  const { userData } = costumeRoot('costume-extended');
+  const run = await costumeRun(userData, 'versus:p1=costume-add:red,p1costume=costume-add:red-two,p2=9,stage=0xA');
+  charaCommon('costume-extended', run, p);
+  const a = run.probe.p1, out = run.res.output;
+  console.log(`      red-two: ${showCostume(a)}; ${run.res.seconds.toFixed(1)} s`);
+  if (a.id !== '0x20' || a.code !== 'x20' || a.costume !== '0x2' || a.model !== '0x2') p.push(`P1 ${a.id} "${a.code}" costume ${a.costume} model ${a.model} (0x20 x20 0x2 0x2 expected)`);
+  const want = ['0x20 chara/x20_1p_c.pac', '0x20 chara/x20_3p_a.pac', '0x20 chara/x20_3p_b.pac'];
+  if (a.requests.slice(0, 3).join(', ') !== want.join(', ')) p.push(`P1 requests ${a.requests.join(', ') || 'none'} (${want.join(', ')} expected)`);
+  for (const text of ['[test-entry] p1costume costume-add:red-two = index 2, model number 3',
+    '[mods] costume costume-add:red-two: /chara/x20_3p_a.pac an alias of /chara/uso_1p_a.pac',
+    '[mods] costume costume-add:red-two: /chara/x20_3p_b.pac an alias of /chara/uso_1p_b.pac']) {
+    if (!out.includes(text)) p.push(`no "${text}" line`);
+  }
+  const rows = out.match(/^\[mods\] costume rows costume-add:red-two: costume-add:red 0x20 index 2, model number 3, part record (0x[0-9A-F]{8}) \(the relocated row of vanilla:uso\/0\), head offset [-0-9.e+]+, logic variant 0$/m);
+  if (!rows) p.push('no "[mods] costume rows costume-add:red-two ..." line');
+  if (!a.part || a.part.record !== rows?.[1]) p.push(`P1 part record ${a.part?.record} (${rows?.[1]} expected)`);
+  return [p, run.res];
+});
+
+gameTest('costume-look: the sun vest (costume-add:sun-vest) draws Luffy\'s magenta body 2 s after the round runs on three runs, and costume 0 draws none', async () => {
+  const p = [];
+  const { userData } = costumeRoot('costume-look');
+  const options = (prefix, costume) => ({ headless: false, until: ROUND_RUNS, shots: { prefix, times: [2] }, pad: '', killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: `versus:p1=0,p1costume=${costume},p2=1,p2cpu=0,stage=0xA` } });
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(userData, options(`costume_look_${i}_`, 'costume-add:sun-vest')));
+  const base = await runGameTwice(userData, options('costume_look_base_', '0'));
+  const counts = [];
+  for (const [label, res, prefix] of [...runs.map((r, i) => [`run ${i + 1}`, r, `costume_look_${i}_`]), ['costume 0', base, 'costume_look_base_']]) {
+    gameCommon(res, p);
+    const file = res.captured.find((f) => f.endsWith(`${prefix}2.png`));
+    if (!res.seen || !file) { p.push(`${label}: no capture 2 s after the round runs`); counts.push(null); continue; }
+    const c = boxMagenta(file, FIGHTER_BOX);
+    counts.push(c.magenta);
+    console.log(`      ${label}: ${c.magenta} magenta of ${c.size} pixels in the fighter box; ${file}; ${res.seconds.toFixed(1)} s`);
+  }
+  const [r1, r2, r3, b] = counts;
+  const own = [r1, r2, r3].filter((c) => c !== null);
+  if (b === null || b > 100) p.push(`costume 0: ${b} magenta pixels in the fighter box`);
+  for (const [i, c] of [r1, r2, r3].entries()) if (c !== null && c < 1000) p.push(`run ${i + 1}: only ${c} magenta pixels in the fighter box`);
+  if (own.length === 3) {
+    const lo = Math.min(...own), hi = Math.max(...own);
+    if (hi - lo > 0.15 * hi) p.push(`the three runs disagree: ${own.join(', ')} magenta pixels`);
+  }
+  return [p, { ...runs[0], seconds: [...runs, base].reduce((s, r) => s + r.seconds, 0) }];
 });
 
 // ---- phase 4 step 6: the drop-in card (G15) ----

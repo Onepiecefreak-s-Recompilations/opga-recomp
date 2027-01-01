@@ -1,0 +1,4 @@
+# Smoker has two costumes.
+[costume]
+character = "vanilla:luf"
+base = "vanilla:smk/3"

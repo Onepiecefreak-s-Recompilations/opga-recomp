@@ -53,6 +53,7 @@ const size_t kAccessorCount = sizeof(kAccessors) / sizeof(kAccessors[0]);
 namespace {
 
 // Progress row fields (vault entities/save-record "Progress per character").
+constexpr uint32_t kProgressCostumes = 0x4u;  // the owned costume bits (SetCostumeOwned 80075B5C)
 constexpr uint32_t kProgressState = 0x8u;
 constexpr uint32_t kProgressTreasure = 0x18u;  // five words, kinds 0-4 of UnlockTreasurePage
 constexpr uint32_t kProgressCostumeArt = 0x28u;
@@ -188,6 +189,8 @@ std::vector<uint8_t> EntryDefault(const EntryInfo& entry, Array array, uint32_t 
     case Array::Results: break;
     case Array::Progress:
         Put32(row, 0, entry.id);
+        if (entry.visible && entry.defaultState >= 0) Put32(row, kProgressState, static_cast<uint32_t>(entry.defaultState));
+        if (entry.costumesOwned) row[kProgressCostumes] = *entry.costumesOwned;  // phase 6 step 3
         if (!entry.visible) Put32(row, kProgressState, kStateHidden);
         break;
     case Array::Support:

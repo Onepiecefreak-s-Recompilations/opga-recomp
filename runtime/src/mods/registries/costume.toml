@@ -1,0 +1,41 @@
+# The costume registry of the mod system (phase 6 step 3, runtime/include/mods/costumes.h; design 12.2.8,
+# docs/mod-system-phase6.md I5): the vanilla costumes of each character, "vanilla:<code>/<index>". Embedded with the
+# other registries (runtime/cmake/EmbeddedRegistries.cmake) but read by mods::costumes, not by registry::Build (which
+# skips kind "costume"). Checked against main.dol by opga_costume_tests: [counts] is byte 0 of each id's attribute row
+# 0x802EF460 (2 bytes per id, GetCostumeCount 800737B8), and every vanilla costume's model number (byte 0x80300DF0 +
+# 5 x id + index, GetModelVariant 80098678 + 1) is index + 1.
+#
+# A character's costumes are the indexes 0 .. count - 1 (5 for luf zor nam uso snj cho nic, 2 for the others). Mods add
+# costumes with content/costumes/*.toml or content/characters/<name>/costumes/*.toml: a vanilla fighter's take index 5
+# up, an extended fighter's fill its slots 0-4 first (the rows of its relocated five-slot tables), then 5 up.
+
+[registry]
+kind = "costume"
+page = "references/character-ids (Costumes)"
+source = "main.dol 0x802EF460, byte 0 of each id's attribute row (the costume count)"
+
+[counts]
+luf = 5
+zor = 5
+nam = 5
+uso = 5
+snj = 5
+cho = 5
+smk = 2
+syn = 2
+bon = 2
+crc = 2
+nic = 5
+bgy = 2
+kro = 2
+krk = 2
+mhk = 2
+arn = 2
+enl = 2
+ace = 2
+orm = 2
+wpo = 2
+bib = 2
+tsg = 2
+kui = 2
+zef = 2

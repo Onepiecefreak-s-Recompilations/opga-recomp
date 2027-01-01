@@ -31,6 +31,7 @@
 #include "mods/tables.h"
 #include "mods/tables_layout.h"
 #include "mods/stage_content.h"
+#include "mods/chara_content.h"
 #include "mods/stage_gimmicks.h"
 #include "mods/stage_pages.h"
 #include "mods/stage_probe.h"
@@ -39,6 +40,9 @@
 #include "mods/chara_switches.h"
 #include "mods/chara_voices.h"
 #include "mods/points/fighter.h"
+#include "mods/costumes.h"         // phase 6 step 3
+#include "mods/costume_battle.h"    // phase 6 step 4
+#include "mods/points/costume.h"  // phase 6 step 3
 #include "mods/stage_slots.h"
 #include "mods/test_entry.h"
 #include "mods/thunks.h"
@@ -168,6 +172,17 @@ void PlanTablePatches(BootResult& result) {
                 rows.push_back(std::move(row));
             }
         }
+        // Phase 6 step 2 (mods/chara_content.h I13): a fighter's [stats] are character.start_stats / start_exp rows keyed
+        // by its string id, before the mod's own patches/ files.
+        for (const characters::Fighter& fighter : characters::Live().fighters) {
+            if (fighter.content.mod != mod->id) continue;
+            const std::string text = characters::PatchText(fighter.content);
+            if (text.empty()) continue;
+            for (tables::PatchRow& row : tables::ParsePatchFile(text, fighter.content.shown, mod->id, catalog,
+                                                                result.plan.report, &ids)) {
+                rows.push_back(std::move(row));
+            }
+        }
         std::vector<tables::PatchRow> modRows =
             tables::CollectPatches(mod->path / kModPatchesFolder, mod->id, catalog, result.plan.report, &ids);
         for (tables::PatchRow& row : modRows) rows.push_back(std::move(row));
@@ -261,6 +276,32 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
         result.idMap.push_back({registry::KindName(id.kind), id.stringId, id.id, id.state});
     }
     registry::SetLive(std::move(built.set));
+}
+
+// Phase 6 step 2 (mods/chara_content.h): the character.toml keys of every added fighter of the live registries.
+void PlanCharacters(BootResult& result) {
+    std::vector<std::pair<std::string, std::filesystem::path>> folders;
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind == FoundMod::Kind::Folder) folders.emplace_back(mod->id, mod->path);
+    }
+    characters::Live() = characters::BuildPlan(registry::Live(), folders, result.plan.report);
+    result.characters = characters::Rows(characters::Live());
+    for (const characters::Fighter& fighter : characters::Live().fighters) {
+        if (fighter.content.name.rfind("@lang:", 0) == 0 && !text::Get(fighter.content.mod, fighter.content.name.substr(6))) {
+            result.plan.report.push_back({ReportLine::Level::Warning, fighter.content.mod,
+                                          fighter.content.shown + ": " + fighter.content.name + " is in no lang/ file of the mod"});
+        }
+        std::string files;
+        for (size_t r = 0; r < characters::kRoles; ++r) {
+            if (!fighter.files[r].set) continue;
+            files += std::string(files.empty() ? "" : ", ") + characters::RoleName(static_cast<characters::Role>(r)) + " " +
+                     fighter.files[r].path;
+        }
+        std::fprintf(stderr, "[mods] character 0x%02X %s: code %s; base %s; files %s\n", fighter.content.id,
+                     fighter.content.stringId.c_str(), characters::CanonicalCode(fighter.content.id).c_str(),
+                     fighter.content.base >= 0 ? fighter.content.baseStringId.c_str() : "none (template vanilla:luf)",
+                     files.empty() ? "the base's" : files.c_str());
+    }
 }
 
 // Phase 5 step 2 (mods/stage_content.h): the stage.toml keys of every added stage of the live registries.
@@ -397,6 +438,42 @@ void PlanVoices(BootResult& result) {
     });
 }
 
+// Phase 6 step 3 (mods/costumes.h): the vanilla costumes, the costume files of every folder mod that is on (load order),
+// their indexes over the live character registry, and the backend of the costume points (the guest record, the store).
+void PlanCostumes(BootResult& result) {
+    std::vector<costumes::Declaration> declarations;
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind != FoundMod::Kind::Folder) continue;
+        for (costumes::Declaration& declaration : costumes::CollectContent(mod->path, mod->id, result.plan.report)) {
+            declarations.push_back(std::move(declaration));
+        }
+    }
+    const registry::Set& set = registry::Live();
+    const costumes::VanillaTable vanilla =
+        costumes::LoadVanilla(registry::EmbeddedRegistryFiles(), set.Of(registry::Kind::Character));
+    costumes::Live() = costumes::Build(set, vanilla, declarations, result.plan.report);
+    points::costume::SetBackend(points::costume::GuestBackend());
+    const costumes::Plan& plan = costumes::Live();
+    result.costumes = costumes::Rows(plan, &points::costume::ProvidersOf);
+    for (const costumes::Costume& costume : plan.costumes) {
+        if (costume.vanilla) continue;
+        if (costume.label.rfind("@lang:", 0) == 0 && !costume.implicit && !text::Get(costume.mod, costume.label.substr(6))) {
+            result.plan.report.push_back({ReportLine::Level::Warning, costume.mod,
+                                          costume.file + ": label " + costume.label + " is in no lang/ file of the mod"});
+        }
+        std::fprintf(stderr, "[mods] costume %s: %s (0x%02X) index %u, model %u%s%s\n", costume.stringId.c_str(),
+                     costume.fighterId.c_str(), costume.fighter, costume.index, costume.ModelNumber(),
+                     costume.implicit ? ", the base's slot" : "", costume.Slot() ? "" : ", extended index");
+    }
+    size_t vanillaCount = 0, edited = 0;
+    for (const costumes::Costume& costume : plan.costumes) {
+        vanillaCount += costume.vanilla ? 1 : 0;
+        edited += costume.vanilla && !costume.editedBy.empty() ? 1 : 0;
+    }
+    std::fprintf(stderr, "[mods] costumes: %zu vanilla, %zu added, %zu edited vanilla costume(s), %zu conflict(s)\n",
+                 vanillaCount, plan.Added(), edited, plan.conflicts.size());
+}
+
 // Phase 3 step 6 (mods/options.h): the options.toml of each user mod that is on, with the values of Config.toml
 // [mods.<id>], into the live store; the Mods page's changes go to Config.toml through RuntimeConfigFile::WriteSetting.
 void LoadOptions(BootResult& result, const std::filesystem::path& configFile) {
@@ -471,6 +548,7 @@ void LoadScripts(BootResult& result) {
     host.SetStopListener(&RecordScriptStop);
     // Phase 3 step 5 (mods/script_api.h): the API modules, the game fiber check and its fatal report.
     scripts::api::Install();
+    scripts::api::InstallCostumeApi();  // phase 6 step 3: opga.costume (mods/costumes.h)
     scripts::api::SetFatalHandler([](const std::string& message) { detail::DefaultRegistryBackend().fatal(message); });
     scripts::api::SetFiberCheck([boot = std::this_thread::get_id()](std::string* where) {
         // The game fiber is the default guest thread (the scheduler's own context, which runs Main::RunGameLoop) on the
@@ -569,6 +647,8 @@ void Boot(const BootOptions& options) {
     // switches support_class, flag_set, entrant_masks (mods/chara_switches.h).
     chara_special::Bind();
     chara_switches::Attach();
+    points::BindCostume();   // phase 6 step 3: costume.list / owned / label (mods/points/costume.h)
+    costume_battle::Attach();  // phase 6 step 4: the five-slot row readers (mods/costume_battle.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -629,6 +709,9 @@ void Boot(const BootOptions& options) {
     PlanRegistries(result, options);
     // Phase 5 step 2: the stage keys of the added stages (their music is a table patch row).
     PlanStages(result);
+    PlanCharacters(result);  // phase 6 step 2: the fighters' keys (their stats are table patch rows)
+    // Phase 6 step 3: the costume registry over the live character registry (before the extended record's defaults).
+    PlanCostumes(result);
     // Phase 6 step 10 (I8, I11): the AI points route a fighter by the live character registry: its own provider key,
     // else its base's, and the base's id for the base-keyed ChooseTarget switches.
     points::ai::SetRouter([](uint32_t id, const std::function<bool(const std::string&)>& provided) {
@@ -756,6 +839,50 @@ void ConfirmStageFiles(const std::set<std::string>& composed, const std::vector<
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
 
+void ConfirmCharacterFiles(const std::set<std::string>& composed, const std::vector<ApfStageResult>& results) {
+    BootResult& result = BootState();
+    if (characters::Live().fighters.empty()) return;
+    RuntimeGuestMemory memory;
+    std::vector<ReportLine> lines;
+    for (const std::string& line :
+         characters::ConfirmFiles(characters::Live(), composed, results, tables::LinkedLayout(), &memory, lines)) {
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
+    result.characters = characters::Rows(characters::Live());
+    AddBootLines(result, std::move(lines));
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
+void ConfirmCostumeFiles(const std::vector<ApfStageResult>& results) {
+    BootResult& result = BootState();
+    std::vector<ReportLine> lines;
+    size_t served = 0, aliases = 0;
+    for (const ApfStageResult& r : results) {
+        const costumes::Costume* c = costumes::Live().Find(r.stage);
+        if (c == nullptr) continue;  // a file of a stage or a fighter
+        char text[400];
+        if (!r.ok) {
+            lines.push_back({ReportLine::Level::Error, r.mod, r.stage + ": " + r.key + " /" + r.path + " is not served: " + r.why});
+            continue;
+        }
+        if (r.alias) {
+            ++aliases;
+            std::snprintf(text, sizeof(text), "[mods] costume %s: /%s an alias of /%s", r.stage.c_str(), r.path.c_str(),
+                          r.aliasOf.c_str());
+        } else {
+            ++served;
+            std::snprintf(text, sizeof(text), "[mods] costume %s: %s /%s composed, %llu bytes, FNV-1a 64 %016llX, %zu entry operation(s)",
+                          r.stage.c_str(), r.key.c_str(), r.path.c_str(), static_cast<unsigned long long>(r.size),
+                          static_cast<unsigned long long>(r.fnv), r.operations);
+        }
+        std::fprintf(stderr, "%s\n", text);
+    }
+    std::fprintf(stderr, "[mods] costume files: %zu file(s), %zu alias(es) in oga2.apf\n", served, aliases);
+    std::fflush(stderr);
+    AddBootLines(result, std::move(lines));
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
 void RecordModRam() {
     BootResult& result = BootState();
     ReadModRam(result);
@@ -818,7 +945,9 @@ void FillTableCopies() {
     }
     RuntimeGuestMemory memory;
     // Phase 4 step 3: the extended entries of the registries get their rows (their base's, or the default row).
-    const tables::FillResult fill = tables::FillCopies(*layout, memory, registry::ExtendedEntries(registry::Live()));
+    std::vector<tables::ExtendedEntry> extendedEntries = registry::ExtendedEntries(registry::Live());
+    characters::FillEntries(extendedEntries, registry::Live());  // phase 6 step 2: a fighter without a base fills from the template
+    const tables::FillResult fill = tables::FillCopies(*layout, memory, extendedEntries);
     uint32_t byFill[4] = {};
     result.tableCopies.clear();
     for (uint32_t i = 0; i < layout->count; ++i) {
@@ -868,6 +997,27 @@ void FillTableCopies() {
     }
     // Phase 5 step 2 (mods/stage_content.h H2, H13): the canonical file names and spawn points of the added stages.
     for (const std::string& line : stages::WriteRows(stages::Live(), *layout, memory, lines)) {
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
+    // Phase 6 step 2 (mods/chara_content.h I1, I2, I13): the canonical codes, the template's cleared rows, own supports
+    // and secret names of the added fighters.
+    const auto allocateString = [](uint32_t size, const std::string& what) {
+        return modram::Allocate(size, "runtime:characters", what, 4);
+    };
+    const std::vector<std::string> characterLines = characters::WriteRows(characters::Live(), *layout, memory, allocateString, lines);
+    for (const std::string& line : characterLines) std::fprintf(stderr, "%s\n", line.c_str());
+    if (!characters::Live().fighters.empty()) result.characters = characters::Rows(characters::Live());
+    // Phase 6 step 3 (mods/costumes.h): the costume count byte of each extended fighter with costumes of its own.
+    for (const std::string& line : costumes::WriteRows(costumes::Live(), *layout, memory, lines)) {
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
+    // Phase 6 step 4 (mods/costumes.h WriteBattleRows): the model numbers, part records and head offsets of the costumes
+    // that have rows of their own (an extended fighter's slots, the rows past the slots in mod RAM, edited vanilla ones).
+    const auto allocateCostume = [](uint32_t size, const std::string& what) {
+        return modram::Allocate(size, "runtime:costumes", what, 4);
+    };
+    for (const std::string& line :
+         costumes::WriteBattleRows(costumes::Live(), *layout, memory, allocateCostume, costumes::LiveBattle(), lines)) {
         std::fprintf(stderr, "%s\n", line.c_str());
     }
     // Phase 5 step 3 (mods/stage_slots.h, docs/mod-system-phase5.md H7): a thunk in each provided slot of the stage.hooks

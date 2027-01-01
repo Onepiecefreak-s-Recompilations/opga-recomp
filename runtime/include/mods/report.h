@@ -173,6 +173,37 @@ struct StageRow {
     std::string mod;
 };
 
+// A fighter with its own content (phase 6 step 2, mods/chara_content.h): the report's "Characters" rows.
+struct CharacterRow {
+    std::string stringId;   // "chara-files:red"
+    uint32_t id = 0;
+    std::string code;       // "x20 (written `red`)"
+    std::string base;       // "`vanilla:luf`", or "template `vanilla:luf` (n rows: ...)"
+    std::string name;       // a text id as written, or ""
+    std::string files;      // "a `chara/x20_1p_a.pac` from ..., composed (n bytes); b ...; 41 file(s) of `luf` under `x20`"
+    std::string menu;       // the [files.menu] roles, the same way
+    std::string stats;      // "level 7, hp 3", or ""
+    std::string supports;   // "vanilla:kjg, vanilla:jon", "none", or "" (the base's)
+    std::string unlock;     // "locked", or "" (the registry's rule)
+    std::string mod;
+};
+
+// A costume of a mod, or an edited vanilla costume (phase 6 step 3, mods/costumes.h): the report's "Costumes" rows.
+struct CostumeRow {
+    std::string fighter;    // "vanilla:luf"
+    std::string stringId;   // "costume-add:sun-vest"
+    uint32_t index = 0;
+    uint32_t model = 0;     // the model number (index + 1)
+    std::string base;       // "vanilla:luf/0", or ""
+    std::string fallback;   // save_fallback, or ""
+    std::string files;      // "pack_a `chara/sunvest_a.pac`, ...", or ""
+    std::string label;      // as written, or "" (the default)
+    std::string unlock;     // "owned", "locked"
+    std::string providers;  // "costume.label (mod)", or ""
+    std::string mod;
+    std::string note;       // "slot 2", "edit", "the base's slot", ...
+};
+
 // A bound or end word of the tables region that differs from the vanilla immediate (phase 4 step 4, G7): the row's
 // instruction, its key and kind ("ids/read", "end of item.hit_types"), the vanilla value and the word.
 struct BoundWordRow {
@@ -270,6 +301,8 @@ struct BootResult {
     std::vector<BoundWordRow> boundWords;        // phase 4 step 4: the words that differ from vanilla (Boot)
     uint32_t boundWordCount = 0;                 // every bound and end word (0: no words linked)
     std::vector<StageRow> stages;                // phase 5 step 2: the extended stages' content (Boot, then DVDInit)
+    std::vector<CharacterRow> characters;        // phase 6 step 2: the added fighters' content (Boot, then DVDInit)
+    std::vector<CostumeRow> costumes;            // phase 6 step 3: the mods' costumes (Boot)
     std::vector<SaveRow> saves;                  // phase 4 step 6: the sanitiser's fields (card writes and loads)
 
     // The user mods that are on, in load order.

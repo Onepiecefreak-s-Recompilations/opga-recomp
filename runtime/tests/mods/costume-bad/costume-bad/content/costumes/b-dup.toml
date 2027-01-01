@@ -1,0 +1,4 @@
+# The same id as a-dup.toml: refused.
+[costume]
+id = "dup"
+character = "vanilla:nam"

@@ -1,0 +1,5 @@
+[costume]
+id = "red-two"
+
+[unlock]
+condition = "locked"

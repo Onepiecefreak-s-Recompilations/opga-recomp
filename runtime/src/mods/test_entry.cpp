@@ -49,6 +49,7 @@
 #include "hle/opga/guest_call.h"
 #include "hle/opga/pad_script.h"
 #include "memory.h"
+#include "mods/costumes.h"
 #include "mods/hook_hub.h"
 #include "mods/points/battle.h"
 #include "mods/points/menu.h"
@@ -209,6 +210,23 @@ int32_t CharacterKey(const Entry& e, const char* key, int32_t fallback) {
     return static_cast<int32_t>(entry->id);
 }
 
+// Phase 6 step 4 (I16): p1costume=<costume id> ("costume-add:sun-vest", "vanilla:luf/1") is a string id of the costume
+// registry (mods/costumes.h) and gives the costume's index; it must be a costume of the side's fighter. A number is the
+// index as before.
+int32_t CostumeKey(const Entry& e, const char* key, int32_t fighter) {
+    const auto text = e.texts.find(key);
+    if (text == e.texts.end()) return e.Key(key, 0);
+    const costumes::Costume* costume = costumes::Live().Find(text->second);
+    if (costume == nullptr || static_cast<int32_t>(costume->fighter) != fighter) {
+        Line(std::string(key) + " '" + text->second + "' is no costume of fighter " + Hex(static_cast<uint32_t>(fighter)) +
+             "; costume 0 used");
+        return 0;
+    }
+    Line(std::string(key) + " " + text->second + " = index " + std::to_string(costume->index) + ", model number " +
+         std::to_string(costume->ModelNumber()));
+    return static_cast<int32_t>(costume->index);
+}
+
 // The side's +0x18 as KSTopMenu::SetSecretAttackValues 801CF758 leaves it without the hidden L: 1 (Gum Gum Cannon) for
 // a fighter with the gum_gum_storm flag (Luffy, or one based on him: tables.toml phase 6 step 1), else 0.
 uint32_t StormWord(int32_t id) {
@@ -226,7 +244,7 @@ void WriteVersusSettings(uint32_t root, const Entry& e) {
     const int32_t chars[2] = {CharacterKey(e, "p1", 0), CharacterKey(e, "p2", 9)};
     const int32_t cpus[2] = {e.Key("p1cpu", 0), e.Key("p2cpu", 1)};
     const int32_t supports[2] = {e.Key("p1support", 0), e.Key("p2support", 0x12)};
-    const int32_t costumes[2] = {e.Key("p1costume", 0), e.Key("p2costume", 0)};
+    const int32_t costumes[2] = {CostumeKey(e, "p1costume", chars[0]), CostumeKey(e, "p2costume", chars[1])};
     for (uint32_t i = 0; i < 2; ++i) {
         const uint32_t side = s + 4 + 0x64 * i;
         Memory::Write32(side + 0x00, static_cast<uint32_t>(chars[i]));

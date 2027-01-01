@@ -1,0 +1,12 @@
+[mod]
+id = "costume-add"
+name = "Costume add"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 3): two costumes for Luffy (one anchored first), a locked one for Zolo, and an extended fighter based on Usopp with three costumes of its own; a script provides one costume's label."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

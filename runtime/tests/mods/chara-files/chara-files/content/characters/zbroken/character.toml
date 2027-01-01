@@ -1,0 +1,7 @@
+# A hidden test fighter (0x22 on a fresh map): Luffy-based; its pack a's edit names an entry luf_1p_a.pac lacks, so
+# chara/x22_1p_a.pac is served with Luffy's bytes (a report error).
+[character]
+base = "vanilla:luf"
+
+[files]
+a = { from = "vanilla:luf", edits = "nothere.pack.toml" }

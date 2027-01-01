@@ -1,0 +1,6 @@
+[mod]
+id = "chara-files"
+name = "Character files"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 2): a Luffy-based fighter on its own files under the canonical code x<id> (a derived pack a with the body painted magenta, a whole pack b, c a copy), its stats, own supports and default state; a fighter without a base on the template; a fighter whose pack edit names no entry keeps the base's bytes."

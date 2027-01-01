@@ -1,0 +1,7 @@
+# An edit of Luffy's vanilla costume 1 (the Pirate Coat): its part record (read by step 4).
+[costume]
+edit = "vanilla:luf/1"
+label = "Coat"
+
+[model]
+default_hide = 0x10

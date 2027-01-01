@@ -107,6 +107,12 @@ Declaration Add(Kind kind, const std::string& mod, const std::string& name, cons
     const char* folder = Info(kind).folder != nullptr ? Info(kind).folder : KindName(kind);
     declaration.file = std::string("content/") + folder + "/" + name + "/" + KindName(kind) + ".toml";
     declaration.line = 1;
+    // Phase 6 step 2 (mods/chara_content.h I1): a fighter without a base gives packs a, b, c and a costume; these
+    // tests of the registry's rules give them, so such an entry is still taken.
+    if (kind == Kind::Character && base.empty()) {
+        declaration.roles = {"a", "b", "c"};
+        declaration.costumes = 1;
+    }
     return declaration;
 }
 
@@ -332,8 +338,8 @@ void TestContentFiles() {
               probe->flags.at("duck_race_mount") == std::pair<uint32_t, bool>{4, false} &&
               probe->file == "content/characters/probe/character.toml",
           "content: the fields of an add");
-    Check(Has(report, "content/characters/probe/character.toml:5: 'code' is read by phase 6", ReportLine::Level::Warning) &&
-              Has(report, "'stats' is read by phase 6", ReportLine::Level::Warning) &&
+    // Phase 6 step 2: code and [stats] are character keys (mods/chara_content.h), read by the character plan.
+    Check(!Has(report, "'code'", ReportLine::Level::Warning) && !Has(report, "'stats'", ReportLine::Level::Warning) &&
               !Has(report, "'music'", ReportLine::Level::Warning) &&  // a stage key since phase 5 step 2 (stage_content.h)
               Has(report, "'logic' is not read yet", ReportLine::Level::Warning) &&
               Has(report, "'type' is read by phase 6", ReportLine::Level::Warning),

@@ -1995,7 +1995,7 @@ costume, portraits), entities/battle-records (`8014A470`), references/moveset-fi
 | `DrawPlayerMarker` `800413E0` (`80041428`), `CharaStateFx::Update` `80082BE4` (`80083F38`), `Tour::DrawResultScene` `80168EB0` (`80169188`) | head offset index (above) | own (`fighter.head_offset`) |
 | `CharaStateFx::Update` (`80084538`, `800845E4`) | left in r4 for `GetCharaOffsetVectorB` `800AD3DC` / `GetCharaOffsetVectorA` `800AD3C8`, which read only the id | either |
 | `InitHud` `8004FA64` (`8004FC48`) | descriptor +4 for `BtlWndMan::CreatePart` `800B081C`; `BtlWndChrMan::Create` `800AFFBC` reads the descriptor's +0 and +8..+0x1C only | either |
-| `CmdBranch` `80023E50` (`80024844`) | motion-script branch condition 0x21: compares the variant with operand +0x10 by the compare kind +0xC (0-7, table `0x8031675C`), branch target byte +2 | the base's (`costume.logic`) |
+| `CmdBranch` `80023E50` (`80024844`) | motion-script branch condition 0x21: compares the variant with operand +0x10 by the compare kind +0xC (0-7, table `0x8032675C`: 0 ==, 1 !=, 2 <, 3 <=, 4 >, 5 >= of operand against variant, unsigned; 6 never, 7 always), branch target byte +2 | the base's (`costume.logic`) |
 
 - Files: `MakeCharaPacPath` and `MakeCharaPacPathVariant` print n with `%d`, so any model number forms a name. Packs `a`
   and `d` use n; pack `b` uses n only for ids 0, 1, 3 and 4 (Luffy, Zolo, Usopp, Sanji), pack `c` always 1. The

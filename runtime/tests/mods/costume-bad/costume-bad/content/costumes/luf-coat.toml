@@ -1,0 +1,6 @@
+# A second mod's model edit of vanilla:luf/1: a conflict with costume-more (the later in load order wins).
+[costume]
+edit = "vanilla:luf/1"
+
+[model]
+default_hide = 0x8

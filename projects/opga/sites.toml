@@ -91,6 +91,42 @@ users     = ["runtime:scripts"]
 vault     = "references/character-ids"
 
 [[site]]
+address   = 0x80023E50
+name      = "game.CharaAction::CmdBranch"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costumes"]
+vault     = "references/moveset-files"
+
+[[site]]
+address   = 0x80036894
+name      = "game.CharaAction::SetShapeVisibility"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costumes"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x80036B48
+name      = "game.CharaAction::InitShapeTable"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costumes"]
+vault     = "references/character-ids"
+
+[[site]]
 address   = 0x8003EA30
 name      = "game.CharaDamage::DamageMain"
 kind      = "wrap"
@@ -173,6 +209,90 @@ effects   = "full"
 thread    = "game"
 users     = ["runtime:scripts"]
 vault     = "entities/battle-flow-and-hud"
+
+[[site]]
+address   = 0x80095AE0
+name      = "game.CharaParam::ResetModelState"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costumes"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x800982F8
+name      = "game.CharaParam::SetAllPartsVisible"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costumes"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x800983D0
+name      = "game.CharaParam::ApplyPartVisibility"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costumes"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x800984EC
+name      = "game.CharaParam::SetPartsVisibleByChara"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costumes"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x800985B8
+name      = "game.CharaParam::ApplyDefaultPartVisibility"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costumes"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x80098678
+name      = "game.CharaParam::GetModelVariant"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costumes"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x800AD3F0
+name      = "game.BattleData::GetCharaHeadOffsetY"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_battle.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costumes"]
+vault     = "references/character-ids"
 
 [[site]]
 address   = 0x800543A0

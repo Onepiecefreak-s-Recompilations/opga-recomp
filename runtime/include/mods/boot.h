@@ -64,6 +64,12 @@ void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLin
 // written back to its base's name (stages::ConfirmFiles). Logs each file, updates the report's "Stages" rows and
 // rewrites Logs/mods-report.md.
 void ConfirmStageFiles(const std::set<std::string>& composed, const std::vector<ApfStageResult>& results);
+// Phase 6 step 2 (mods/chara_content.h): the same for the added fighters' files (characters::ConfirmFiles): a fighter
+// none of whose files is served gets its base's code back. Updates the report's "Characters" rows.
+void ConfirmCharacterFiles(const std::set<std::string>& composed, const std::vector<ApfStageResult>& results);
+// Phase 6 step 4 (mods/costumes.h CostumeArchiveFiles): logs what became of each costume file and alias (one line per
+// file, "[mods] costume <id>: /chara/luf_7p_a.pac composed ..."), a file that is not served as a report error.
+void ConfirmCostumeFiles(const std::vector<ApfStageResult>& results);
 // Phase 3 step 2: reads the mod RAM arena's blocks and the thunks taken again (mods/mod_ram.h, mods/thunks.h), adds
 // the allocations that failed since the last time as errors, and rewrites Logs/mods-report.md. Boot does the same once;
 // an owner that allocates after the boot calls this when its allocations are done (one call for many quiet ones).

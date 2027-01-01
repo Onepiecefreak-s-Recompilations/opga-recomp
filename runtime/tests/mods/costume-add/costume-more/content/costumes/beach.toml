@@ -1,0 +1,3 @@
+[costume]
+character = "vanilla:luf"
+order = "after:costume-add:sun-vest"
