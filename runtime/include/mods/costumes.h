@@ -24,10 +24,11 @@
 //   save_fallback = "vanilla:luf/0"    # optional: a vanilla costume of the fighter (of its base for an extended
 //                                      #   fighter) that vanilla data gets in place of this one; default: the base when
 //                                      #   it qualifies, else costume 0 of that fighter; none for a base-less fighter
-//   label = "@lang:costume.sun_vest"   # optional: "@lang:<key>", a picture (a path ending .png / .tpl), or a text
+//   label = "@lang:costume.sun_vest"   # optional: "@lang:<key>" or a text (a picture: files.label_picture)
 //   order = "after:vanilla:luf/4"      # optional: "first", "last" (default), "after:<costume>", "before:<costume>"
 //   [files]                            # by role, paths in the mod (checked here, served by step 4): pack_a pack_b
-//   pack_a = "chara/sunvest_a.pac"     #   pack_d select_picture vs_picture secret_model arena_portrait costume_art;
+//   pack_a = "chara/sunvest_a.pac"     #   pack_d select_picture vs_picture secret_model arena_portrait costume_art
+//                                      #   label_picture (a PNG: the character select's list label, phase 6 P198);
 //   pack_b = { from = "vanilla:luf/0", edits = "vest.pack.toml" }   # or a derived pack (step 4)
 //   [model]                            # optional: the part record and head offset (step 4)
 //   default_hide = 0x18                # default_hide / hide / show: u32 masks; parts: at most 32 node names
@@ -113,7 +114,7 @@ struct FileRole {
     bool Derived() const { return host.empty(); }
 };
 inline constexpr const char* kRoles[] = {"pack_a", "pack_b", "pack_d", "select_picture", "vs_picture",
-                                         "secret_model", "arena_portrait", "costume_art"};
+                                         "secret_model", "arena_portrait", "costume_art", "label_picture"};
 
 // [model].
 struct Model {
@@ -328,7 +329,7 @@ std::vector<std::pair<std::string, ArchiveFiles>> CostumeArchiveFiles(const Plan
 std::string FighterCode(const registry::Set& set, uint32_t fighter);
 // The archive path of a costume file role (pack_a / pack_b / pack_d / vs_picture / secret_model) of fighter `code`
 // with model number n: "chara/luf_7p_a.pac", "battle/vs/eng_luf_7p.pac", "esoteric/luf_7p.pac"; "" for the roles of
-// step 5 and phase 8 (select_picture, arena_portrait, costume_art).
+// step 5 and phase 8 (select_picture, label_picture, arena_portrait, costume_art).
 std::string RoleArchivePath(const std::string& role, const std::string& code, uint32_t n);
 
 BattleRows& LiveBattle();

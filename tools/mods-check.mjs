@@ -456,7 +456,10 @@
 // Phase 6 step 5 (docs/mod-system-phase6.md I6, step 5; fixtures costume-add and costume-picker):
 //   - costume-picker (windowed, three runs; costume-add + costume-pick: every Luffy costume owned, eight in his list,
 //     costume-pick:green with a solid green select_picture): fighter_select, A on Luffy, DOWN x6: the picker's rows line
-//     "rows 3-7 of 8", the green portrait in the portrait box, the label band alike on the three runs;
+//     "rows 3-7 of 8", the green portrait in the portrait box, the label band alike on the three runs; P198: green's
+//     files.label_picture (solid white, drawn in the game's label tint, a solid yellow block) on row 4 after UP (labels
+//     line 0x3 0x4 0x5 0x1 0xF9), which differs from a fourth run without the picture, where row 4 shows its base's "3P"
+//     (index 0x3); the vanilla rows 0-2 alike in both;
 //   - costume-pick (headless, costume-add on a fresh save: Luffy offers straw-coat, 0, 4, sun-vest): A, DOWN x2, A on
 //     sun-vest, the support, the CPU's picks, A on the stage select's RANDOM (fighter_select:stage=0xA ends in unmapped
 //     touches in PrjRecord::GetStageState after the stage select's A without any mod, so the route keeps RANDOM): the pick line and the battle's probe P1 costume
@@ -5414,11 +5417,23 @@ const PICKER_RANDOM = /^\[mods\] select\.costume_list: random pick P1 (0x[0-9A-F
 // The portrait box of the 1P side (left half, around the big picture) and the 1P label band (x 0.2, y 0.3 + 0.08 k).
 const PORTRAIT_BOX = [0.0, 0.1, 0.5, 0.95];
 const LABEL_BAND = [0.12, 0.26, 0.3, 0.7];
+// The label of row k (32 x 29 at x 0.2, y 0.3 + 0.08 k of the 512 x 448 picture) in a window capture (1280 x 960 client
+// under the title bar: 1296 x 999).
+const PICKER_LABEL_BOX = (k) => [0.206, 0.33 + 0.0769 * k, 0.264, 0.372 + 0.0769 * k];
+const PICKER_LABELS = /^\[mods\] select\.costume_list: P1 labels (.*)$/gm;
+const GREEN_LABEL = 'pictures/green-label.png';
 function pickerRoot(name, mods) {
   const root = makeGameRoot(name, 'costume-add', mods, { skipLogos: true, skipMovie: true });
   fs.cpSync(path.join(FIXTURES, 'costume-picker'), root.mods, { recursive: true });
+  // costume-pick:green's files.label_picture (P198): solid white, 64 x 58 (drawn 32 x 29; the game tints list labels,
+  // yellow off the cursor's row, as it does its "1P"-"5P").
+  fs.writeFileSync(path.join(root.mods, 'costume-pick', 'content', 'costumes', ...GREEN_LABEL.split('/')), solidPng(64, 58, [255, 255, 255, 255]));
   writeDirectConfig(root.userData, mods);
   return root;
+}
+// The game's label tint off the cursor's row (the "3P" glyph's brightest pixels are about 240 / 182 / 0).
+function boxLabelYellow(file, box) {
+  return boxCount(file, box, (r, g, b) => r >= 200 && g >= 140 && b <= 60);
 }
 function boxGreen(file, [fx0, fy0, fx1, fy1]) {
   const { width, height, channels, pixels } = readPng(file);
@@ -5446,14 +5461,20 @@ function boxMeanDiff(fileA, fileB, [fx0, fy0, fx1, fy1]) {
   return n ? sum / n : 0;
 }
 
-gameTest('costume-picker: Luffy\'s eight owned costumes (costume-add, costume-pick) scroll in the five-row picker: DOWN x6 from costume 0 shows rows 3-7 with costume-pick:green\'s own portrait, the same on three runs', async () => {
+gameTest('costume-picker: Luffy\'s eight owned costumes (costume-add, costume-pick) scroll in the five-row picker: DOWN x6 from costume 0 shows rows 3-7 with costume-pick:green\'s own portrait, the same on three runs; green\'s label_picture (P198) is its row\'s label, its base\'s "3P" without it, the vanilla rows unchanged', async () => {
   const p = [];
-  const { userData } = pickerRoot('costume-picker', ['costume-add', 'costume-pick']);
+  const { userData, mods } = pickerRoot('costume-picker', ['costume-add', 'costume-pick']);
   const downs = [6.3, 6.7, 7.1, 7.5, 7.9, 8.3].map((t) => `+${t}:DOWN:0.1`).join(';');
-  const options = (prefix) => ({ headless: false, until: DIRECT_SELECT, shots: { prefix, times: [10] }, pad: `+5.5:A:0.15;${downs}`, killMs: 90000,
+  // UP at +10.6 takes the cursor to row 3 (sun-vest), so row 4's label (green) is drawn unselected, clear of the cursor.
+  const options = (prefix) => ({ headless: false, until: DIRECT_SELECT, shots: { prefix, times: [10, 12] }, pad: `+5.5:A:0.15;${downs};+10.6:UP:0.1`, killMs: 90000,
     extraEnv: { OPGA_TEST_ENTER: 'fighter_select' } });
   const runs = [];
   for (let i = 0; i < 3; i++) runs.push(await runGameTwice(userData, options(`costume_picker_${i}_`)));
+  // P198: a fourth run without green's label_picture.
+  const greenToml = path.join(mods, 'costume-pick', 'content', 'costumes', 'green.toml');
+  fs.writeFileSync(greenToml, fs.readFileSync(greenToml, 'utf8').replace(/^label_picture = .*\r?\n/m, ''));
+  const bare = await runGameTwice(userData, options('costume_picker_bare_'));
+  gameCommon(bare, p);
   const files = [];
   for (const [i, res] of runs.entries()) {
     gameCommon(res, p);
@@ -5474,7 +5495,30 @@ gameTest('costume-picker: Luffy\'s eight owned costumes (costume-add, costume-pi
     console.log(`      label band mean difference against run 1: ${d.map((v) => v.toFixed(1)).join(', ')}`);
     if (d.some((v) => v > 8)) p.push(`the label band differs between runs (${d.map((v) => v.toFixed(1)).join(', ')})`);
   }
-  return [p, { ...runs[0], seconds: runs.reduce((s, r) => s + r.seconds, 0) }];
+  // P198: the labels after UP (rows 3-7: luf/2, luf/3, luf/4, sun-vest, green): 0x3 0x4 0x5 0x1 0xF9 with green's
+  // label_picture (row 4 of side 0: 0xF5 + 4), 0x3 0x4 0x5 0x1 0x3 without it (its base luf/2's "3P").
+  const labelsOf = (res) => [...res.output.matchAll(PICKER_LABELS)].at(-1)?.[1] ?? '-';
+  const late = (res, prefix) => res.captured.find((f) => f.endsWith(`${prefix}12.png`));
+  const bareFile = late(bare, 'costume_picker_bare_');
+  console.log(`      P198: labels ${runs.map(labelsOf).join(' / ')}; without the label_picture ${labelsOf(bare)}; ${bare.seconds.toFixed(1)} s`);
+  for (const [i, res] of runs.entries()) if (labelsOf(res) !== '0x3 0x4 0x5 0x1 0xF9') p.push(`run ${i + 1}: labels ${labelsOf(res)} (0x3 0x4 0x5 0x1 0xF9 expected)`);
+  if (labelsOf(bare) !== '0x3 0x4 0x5 0x1 0x3') p.push(`without the label_picture: labels ${labelsOf(bare)} (0x3 0x4 0x5 0x1 0x3 expected: green's base's "3P")`);
+  if (!/^\[mods\] select\.costume_list: costume-pick:green label_picture 64 x 58 drawn 32 x 29$/m.test(runs[0].output)) p.push('no "costume-pick:green label_picture 64 x 58 drawn 32 x 29" line');
+  const lateFiles = runs.map((r, i) => late(r, `costume_picker_${i}_`));
+  if (lateFiles.some((f) => !f) || !bareFile) p.push('a capture 12 s after the scene change is missing');
+  else {
+    const row4 = PICKER_LABEL_BOX(4);
+    const vanillaRows = [0, 1, 2].map(PICKER_LABEL_BOX);
+    const blue = lateFiles.map((f) => boxLabelYellow(f, row4)), bareBlue = boxLabelYellow(bareFile, row4);
+    const vsBare = lateFiles.map((f) => boxMeanDiff(f, bareFile, row4));
+    const vanillaVsBare = lateFiles.map((f) => Math.max(...vanillaRows.map((b) => boxMeanDiff(f, bareFile, b))));
+    console.log(`      P198: row 4 label box label-yellow ${blue.map((b) => `${b.n}/${b.all}`).join(', ')} (without ${bareBlue.n}/${bareBlue.all}); mean difference from the run without ${vsBare.map((v) => v.toFixed(1)).join(', ')}; vanilla rows 0-2 worst ${vanillaVsBare.map((v) => v.toFixed(1)).join(', ')}`);
+    for (const [i, b] of blue.entries()) if (b.n < b.all * 0.8) p.push(`run ${i + 1}: row 4's label is not green's solid label_picture (${b.n} of ${b.all} label-yellow pixels)`);
+    if (bareBlue.n > bareBlue.all * 0.4) p.push(`without the label_picture row 4's label is a solid block (${bareBlue.n} of ${bareBlue.all} label-yellow pixels)`);
+    for (const [i, v] of vsBare.entries()) if (v < 20) p.push(`run ${i + 1}: row 4's label differs from the base's "3P" by only ${v.toFixed(1)}`);
+    for (const [i, v] of vanillaVsBare.entries()) if (v > 8) p.push(`run ${i + 1}: a vanilla row's label differs from the run without the label_picture by ${v.toFixed(1)}`);
+  }
+  return [p, { ...runs[0], seconds: [...runs, bare].reduce((s, r) => s + r.seconds, 0) }];
 });
 
 gameTest('costume-pick: A, DOWN x2, A picks costume-add:sun-vest (index 6) in the character select, and the battle loads its model number 7 (chara/luf_7p_a.pac, or the _e set against Crocodile) with P1 costume 0x6', async () => {

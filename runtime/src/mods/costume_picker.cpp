@@ -206,9 +206,48 @@ uint32_t PortraitOf(const costumes::Costume& c) {
     return BaseSlot(c);
 }
 
+// A costume's label picture (files.label_picture, a PNG) as a record of its own, drawn the game's label height high
+// (LabelSize); 0 without one or when it cannot be read (its label is then the text's or the base's).
+std::map<std::string, uint32_t> g_labelPictures;  // costume id -> record (0: none)
+uint32_t LabelPicture(const costumes::Costume& c) {
+    const auto found = g_labelPictures.find(c.stringId);
+    if (found != g_labelPictures.end()) return found->second;
+    uint32_t record = 0;
+    for (const costumes::FileRole& role : c.files) {
+        if (role.role != "label_picture" || role.host.empty()) continue;
+        if (const auto image = stage_pages::ReadPng(role.host)) {
+            // The height of the game's label pictures (group 5 index 1, "1P": record +0x12), 29 in char_sel_main.pac.
+            uint32_t height = kLabelHeight;
+            const uint32_t game = text::GameRecord(static_cast<int32_t>(kLabelGroup), 1);
+            if (game != 0 && Memory::Contains(game + 0x10, 4)) {
+                const uint32_t h = Memory::Read16(game + 0x12);
+                if (h >= 8 && h <= 64) height = h;
+            }
+            const Size size = LabelSize(image->width, image->height, height);
+            const stage_pages::Image fitted =
+                size.width == image->width && size.height == image->height ? *image : stage_pages::Fit(*image, size.width, size.height);
+            record = stage_pages::WritePictureRecord(fitted, "runtime:costume-picker", "label picture of " + c.stringId);
+            Once("select.costume_list: " + c.stringId + " label_picture " + std::to_string(image->width) + " x " +
+                 std::to_string(image->height) + " drawn " + std::to_string(fitted.width) + " x " + std::to_string(fitted.height) +
+                 (record == 0 ? " (no record)" : ""));
+        } else {
+            Once("select.costume_list: " + c.stringId + ": the label_picture could not be read; its label is the text's or its base's");
+        }
+        break;
+    }
+    g_labelPictures.emplace(c.stringId, record);
+    return record;
+}
+
 // The label sprite index of a costume on row `row` of `side`.
 std::map<std::string, uint32_t> g_labelText;  // costume id + text -> record (0: not drawable yet)
 uint32_t LabelOf(const costumes::Costume& c, uint32_t side, uint32_t row) {
+    const uint32_t slot = kLabelBase + 5 * side + row;
+    if (const uint32_t picture = LabelPicture(c); picture != 0) {
+        g_labelRecords[slot - kLabelBase] = picture;
+        g_pictures.store(true, std::memory_order_release);
+        return slot;
+    }
     const std::string text = points::costume::Label(c);
     if (text.rfind("vanilla:", 0) == 0) {
         const std::string number = text.substr(8);
@@ -234,7 +273,6 @@ uint32_t LabelOf(const costumes::Costume& c, uint32_t side, uint32_t row) {
                  (why.empty() ? std::string(" (the font is not read)") : " (" + why + ")") + "; its base's label is shown");
         }
     }
-    const uint32_t slot = kLabelBase + 5 * side + row;
     if (record == 0) return BaseSlot(c) + 1;
     g_labelRecords[slot - kLabelBase] = record;
     g_pictures.store(true, std::memory_order_release);
@@ -248,7 +286,7 @@ void RestoreLabels(uint32_t work, uint32_t side) {
 }
 
 void SetLabels(uint32_t work, uint32_t side, Side& s) {
-    std::string line;
+    std::string line, labels;
     for (uint32_t r = 0; r < kRows; ++r) {
         const uint32_t sprite = work + LabelSprite(side, r) + kSpriteIndex;
         if (r >= s.window.rows) {
@@ -256,8 +294,10 @@ void SetLabels(uint32_t work, uint32_t side, Side& s) {
             continue;
         }
         const costumes::Costume& c = *s.list[s.window.top + r];
-        W32(sprite, LabelOf(c, side, r));
+        const uint32_t label = LabelOf(c, side, r);
+        W32(sprite, label);
         line += (line.empty() ? "" : " ") + c.stringId;
+        labels += (labels.empty() ? "" : " ") + Hex(label);
     }
     s.labelsChanged = true;
     char head[128];
@@ -268,6 +308,8 @@ void SetLabels(uint32_t work, uint32_t side, Side& s) {
     if (text != s.shown) {
         s.shown = text;
         Line(text);
+        // The label sprite indexes of the rows (group 5: 1-5 the game's "1P"-"5P", 0xF5 + 5 side + row a runtime picture).
+        Line("select.costume_list: P" + std::to_string(side + 1) + " labels " + labels);
     }
 }
 

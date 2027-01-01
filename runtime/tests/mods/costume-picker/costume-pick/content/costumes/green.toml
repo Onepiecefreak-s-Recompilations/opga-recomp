@@ -1,5 +1,7 @@
 # Luffy's green costume (phase 6 step 5): appended after costume-add's sun-vest (index 7, model number 8), its
-# portrait in the character select a solid green picture (files.select_picture, beside this file), its label a text.
+# portrait in the character select a solid green picture (files.select_picture, beside this file), its label a text
+# and a picture (files.label_picture, P198: a solid white 64 x 58 PNG tools/mods-check.mjs writes at test time, drawn
+# 32 x 29 in the game's label tint; the case's run without it removes the line).
 [costume]
 character = "vanilla:luf"
 base = "vanilla:luf/2"
@@ -7,3 +9,4 @@ label = "Green"
 
 [files]
 select_picture = "pictures/green.png"
+label_picture = "pictures/green-label.png"

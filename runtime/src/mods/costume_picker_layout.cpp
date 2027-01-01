@@ -58,6 +58,12 @@ std::optional<uint32_t> PortraitIndex(uint32_t costumeIndex) {
     return index;
 }
 
+Size LabelSize(uint32_t width, uint32_t height, uint32_t gameHeight) {
+    if (width == 0 || height == 0 || gameHeight == 0) return {};
+    const uint64_t scaled = (static_cast<uint64_t>(width) * gameHeight + height / 2) / height;
+    return {static_cast<uint32_t>(std::clamp<uint64_t>(scaled, 1, kLabelMaxWidth)), gameHeight};
+}
+
 bool Differs(const std::vector<uint32_t>& offered, const std::vector<uint32_t>& vanilla) { return offered != vanilla; }
 
 }  // namespace mods::costume_picker

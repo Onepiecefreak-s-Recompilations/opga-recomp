@@ -13,10 +13,11 @@
 //   ShowCostumeList 801BE158(work, side)        the rows of the window: the list is placed (Place) so the side's costume
 //                                               (block +8) is shown; the base lays out min(5, n) rows (its
 //                                               GetCostumeFlags call, lr 801BE1B4, answers rows 0 .. min(5, n) - 1), then
-//                                               each label sprite gets its row's label: a vanilla costume c of the
-//                                               fighter its own picture 5 / c + 1, any other costume costume.label's text
-//                                               as a text service picture at group 5 index 0xF5 + 5 x side + row, else
-//                                               (no picture: no font yet) its base's label.
+//                                               each label sprite gets its row's label: a costume's files.label_picture
+//                                               (a PNG drawn the game's label height high, LabelSize) at group 5 index
+//                                               0xF5 + 5 x side + row; else a vanilla costume c of the fighter its own
+//                                               picture 5 / c + 1; else costume.label's text as a text service picture at
+//                                               that index; else (no picture: the select loads no font) its base's label.
 //   HideCostumeList 801BDD34                    the same rows vanish (its GetCostumeFlags call, lr 801BDD98).
 //   OpenCostumeList 801B3F68(work, cursor, r5)  the base runs with block +8 = the costume's row (it sets the cursor's
 //                                               selected item, cursor +0xB4, and its point from it), then block +8 is the
@@ -81,6 +82,15 @@ uint32_t Draw(uint32_t& seed, uint32_t count);
 std::optional<uint32_t> PortraitIndex(uint32_t costumeIndex);
 inline constexpr uint32_t kPortraitBase = 0x10;
 inline constexpr uint32_t kLabelBase = 0xF5;  // group 5 indexes 0xF5 .. 0xFE: the labels of rows past the vanilla pictures
+
+// The size a label picture (files.label_picture, width x height) is drawn at: the game's label height (char_sel_main.pac's
+// "1P"-"5P" are 32 x 29), its width scaled with it and at most kLabelMaxWidth (the labels start at x 0.2 of the 512-pixel
+// picture, the grid at 0.41). A picture without a size gives 0 x 0.
+struct Size {
+    uint32_t width = 0, height = 0;
+};
+inline constexpr uint32_t kLabelWidth = 32, kLabelHeight = 29, kLabelMaxWidth = 104;
+Size LabelSize(uint32_t width, uint32_t height, uint32_t gameHeight = kLabelHeight);
 
 // Whether the offered list (costume indexes in list order) differs from the game's (the owned vanilla indexes in order).
 bool Differs(const std::vector<uint32_t>& offered, const std::vector<uint32_t>& vanilla);

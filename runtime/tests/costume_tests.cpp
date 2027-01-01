@@ -578,6 +578,13 @@ void TestPicker() {
     Check(!picker::Differs({0, 4}, {0, 4}) && picker::Differs({5, 0, 4, 6}, {0, 4}) && picker::Differs({4, 0}, {0, 4}) &&
               picker::Differs({0}, {0, 4}),
           "picker: an added, reordered or removed costume makes the offered list differ");
+    // P198: a label picture is drawn the game's label height high (29), its width scaled with it, at most 104.
+    const picker::Size same = picker::LabelSize(32, 29), half = picker::LabelSize(64, 58), wide = picker::LabelSize(400, 29);
+    const picker::Size text = picker::LabelSize(48, 24), none = picker::LabelSize(0, 29);
+    Check(same.width == 32 && same.height == 29 && half.width == 32 && half.height == 29 && wide.width == 104 &&
+              wide.height == 29 && text.width == 58 && text.height == 29 && none.width == 0 && none.height == 0,
+          "picker: LabelSize keeps the game's label height, scales the width, caps it at 104");
+    Check(picker::LabelSize(10, 20, 40).width == 20 && picker::LabelSize(10, 20, 40).height == 40, "picker: LabelSize takes the game's height");
 }
 
 }  // namespace

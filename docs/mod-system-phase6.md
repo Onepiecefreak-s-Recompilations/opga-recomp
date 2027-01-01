@@ -777,6 +777,31 @@ game cases `costume-picker`, `costume-pick`, `costume-random` of `tools/mods-che
     the costume draw shares the random pick's code), a reopen of the list after B from the supports, `LoadCostumePac` with an
     extended id.
 
+Note (P198, 2027-01-01): **label pictures.** The select still loads no text-service font, so the costume file gets a picture
+role instead: `[files] label_picture = "<png>"` (`costumes::kRoles`; checked like the other roles, served by no archive
+path). `LabelOf` asks it first for every costume of a taken list: the PNG becomes a record of its own in mod RAM (owner
+`runtime:costume-picker`, once per costume) drawn the game's label height high (record +0x12 of group 5 index 1, 29 in
+`char_sel_main.pac`; the "1P"-"5P" are 32 x 29), its width scaled with it and at most 104 px (`LabelSize`, pure, in
+`costume_picker_layout.cpp`), at the row's index 0xF5 + 5 side + row of the pictures module; without the role (or an
+unreadable PNG) the label is the text service's when the font is read, else the base's "nP" picture as before. A vanilla
+costume's label is unchanged (1-5). Logged: `select.costume_list: costume-pick:green label_picture 64 x 58 drawn 32 x 29`
+and, with each rows line, `select.costume_list: P1 labels 0x3 0x4 0x5 0x1 0xF9` (the rows' sprite indexes).
+- **Seen in the run:** the game draws a list label in its own tint (the "3P" glyph's brightest pixels 240 / 182 / 0 off the
+  cursor's row, red on it), so a label picture's colour is multiplied by it: a solid blue label drew black, a solid white
+  one a solid yellow block. A label picture should be white or grey letters on transparency (inferred: vertex or
+  konst colour modulation of the texture; the TEV setup was not read).
+- **Checks** (2027-01-01, `programs/Recomp-p5` on `mod-p6-int`; no translate, sites unchanged): build 24.5 s; ctest `^opga_`
+  50/50 4.9 s (`opga_costume_tests`: `LabelSize`); check-tables 482/482, 0 unlisted, 0 open runtime literals 1.0 s;
+  check-sites 366/366 0.8 s; m1 gate FINISHED 0.9 s; `mods-check` headless 47/47 7.1 s.
+  - game `costume-picker` (windowed, 60 s: three runs with `costume-pick:green`'s white `label_picture` and UP at +10.6
+    after DOWN x6, one run without it): labels `0x3 0x4 0x5 0x1 0xF9` on the three runs, `0x3 0x4 0x5 0x1 0x3` without (row 4
+    the base `vanilla:luf/2`'s "3P"); row 4's label box 3311 of 3311 pixels in the label tint (277 without), 102.8 from the
+    run without on each run; the vanilla rows 0-2 within 1.2 of it; the earlier checks unchanged (rows 3-7 of 8, about
+    227,000 green portrait pixels, label band 0.2 / 0.2 between runs). A first try with a solid blue picture drew a black
+    block (the tint above) and failed its colour test.
+  - routes: `costume-pick` 48.7 s, `chara-pages-pick` 50.0 s, `chara-select-pick` 46.8 s (headless), `chara-pages` 63.3 s
+    (windowed).
+
 ### Step 6: `select.characters` on the vanilla page
 
 Goal: mods hide and move vanilla fighters on the select grid.
