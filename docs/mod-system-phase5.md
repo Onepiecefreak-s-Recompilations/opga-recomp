@@ -538,6 +538,76 @@ fighter stands and how it is pushed.
   - game `stage-script` again (slot 0-5 paths unchanged).
 - Fast tier, no translate; game cases: `stage-hazard`, `stage-script`.
 
+As built (`runtime/include/mods/stage_slots.h`, `runtime/src/mods/stage_slots.cpp`, `stage_slots_guest.cpp`; the fighter
+probe in `mods/stage_probe.{h,cpp}`; fixture `runtime/tests/mods/stage-hazard`; game case `stage-hazard` of `tools/mods-check.mjs`; `opga_stage_slots_tests` extended):
+
+- **RQ4 part 2 (Ghidra `opga`, read-only).** Stage::Update state 9 (80062D50-80062DF4) installs slots 6-10 and 17 into
+  the root part only when the word is not 0 (and only when *(*(StageMan +0x18) +0xB0C) is set); a null word leaves the
+  part's default. Per slot (StageMan word; args as passed; result; what the game does with a null word):
+  - 6 (+0x38) `HitStage::SetAllocCallback` 80132048: once, (part, `HitStage::AllocCallback` 8013B000, which takes a size
+    and calls Mem::Alloc "HitStage Alloc"); no result; null: never installed. 7 (+0x3C) (part, FreeCallback 8013AFE0)
+    from `HitStage::Destroy` 8013A7D8, skipped when null. 8 (+0x40) (root part) from `HitStage::Update` 8013A4CC every
+    frame, skipped when null: it is the part's update callback, not a line filter (the vault's and design 12.3's reading
+    of +0xD0 was wrong), so the point is `stage.collision_update`.
+  - 9 (+0x44) ground query (part, query, result) -> f1 the floor y (also stored at result +4; -FLT_MAX 0xFF7FFFFF at
+    803FB7B8 when there is no floor); `SetGroundQueryFunc` 80132000 writes `GroundTestRecursive` 801370C4 for a null word. Query:
+    +0 u16 flags, +4 x y z, +0x10 delta, +0x20 test kind, +0x24 select mode. Result (0x40 bytes): +0 hit x y z, +0xC
+    normal, +0x18 u16 flags, +0x1A u16 kind, +0x1C u16 material (0x16 none), +0x20 part, +0x24 platform record.
+    Callers: `GroundQuery` 80136F50, `GetGroundHeight` 801361C0, `GetAttributeRecursive` 80136CB0, `LineTestGrid` 801329CC.
+  - 10 (+0x48) line query (part, query, result) -> r3 0 / 1; null: `LineTestRecursive` 801325A0; query +4 start, +0x10 delta;
+    result +0 hit position, +0x1C material. Public entry `HitStage::LineQuery` 80132438 (801324E4).
+  - 11 (+0x4C) `SetContactCallback(cm, 1, fn, StageMan)` 80058B00 from `Battle::SetupStageAndOptions` 8004FF00 (no null test;
+    also `StepRebuildStage` 8004DE7C): `ProcessAttackCallbacks` 80056500 tests it (80056588) and calls it at 800565C0 with
+    (node, body, hit part, attack data, StageMan, previous result); r3 is stored to the contact +0x1C and passed back as
+    r8 next time. **r7 is StageMan** (`StageArp::OnCollisionHit` 800B6034 reads r7 +4, the stage id). Null: the call is skipped,
+    so the stored value stays (`vanilla()` returns r8). 12 (+0x50): index 0, called at 80056564 with (node, body, 0, 0,
+    StageMan, 0), result ignored, skipped when null.
+  - 13 (+0x54) `Stage::ApplyForcesHook` 80060094 (test 800600C8, call 800600D4): (node, body, StageMan), ignored, then
+    `ApplyPushForces` 8005AB20 always; the hook is a node callback (node +0x1C, StageMan at +0x20) run by
+    `HitContMan::UpdateObjects` 80058E64 (task priority 0x1B; `Hit::Update` with HitMove::Update is 0x1C). A push is HitMove
+    (body +0x20) +0xB8 / +0xBC / +0xC0 (`SetPushVelocity` 80069BC0); ApplyPushForces overwrites it only for a fighter with a
+    queued `AddPushForce` entry.
+  - 14 (+0x58) `Stage::CallHook58` 8005D8D4 from `Chara::LateUpdate` 80022AE0: (Chara +0x1F0 node, StageMan) -> r3 an item
+    node the fighter picks up (`PickUpItem` 8002EEA8) or 0; null or no stage: 0. (The vault's "no arguments" was wrong.)
+  - 15 (+0x5C) `Stage::IsPositionOverFloor` 8005FE80(position): no StageMan -> 0; slot (StageMan, position) at 8005FEE4; null:
+    `GetGroundAttribute` 80136F2C(`Hit::GetStageCollision` 80067104(), f1 x, f2 z) != 0x16.
+  - 16 (+0x60): no reader in main.dol (209 loads of +0x60 checked); lgt 800C0464 and sp_sou 80129308 return 0.0.
+  - 17 (+0x64) material (part, mode; f1 x, f2 z) -> r3 u16 through `DispatchAttributeQuery` 80136EE4 (part 0 or null slot:
+    `GetAttributeRecursive` 80136CB0); `SetAttributeQueryFunc` 80131FB0 writes the default for a null word.
+  - Fighters: `*(0x803F7E18 + 4i)` is the Chara; its node Chara +0x1F0, body *(node +0x10), world position body +0x178.
+- **Points and results.** The twelve points keep the step 3 writer, plan and report rows unchanged; a point's result type
+  follows the slot: `ProviderPoint<std::string, Call, R>` with R void (6-8, 12, 13), double (9, 16), bool (10, 15), u32 (11,
+  14, 17); `Point()` / `NumberSlot()` / `BooleanSlot()` / `IntegerSlot()` give them by slot. The thunk reads the context from
+  the registers and blocks, runs the chain with `vanilla()` = the word or the null default above, and writes the result
+  (r3 or f1). Ground query: the fields `kind` / `material` are refreshed after `vanilla()` and written back to result
+  +0x1A / +0x1C, a changed height to result +4; a provider that does not call `vanilla()` gets the hit under the point, the
+  normal up and the part written (as `StageSpSou` 80129410 does). Line query: `hit_x/y/z`, `material` written back when it
+  hits. Push: `push_x/y/z` are added to HitMove +0xB8 after the chain. Material: masked to 16 bits.
+- **Not as planned.** H8's `{ height, kind, material }` / `{ hit, x, y, z }` tables are a number / boolean result with writable
+  fields (a script Record holds integers only); slot 8 is `stage.collision_update`, slot 16 `stage.slot16` (bound, never
+  called); `stage.fighter_late` accepts 0 or an address in guest RAM, `stage.material_at` 0..0xFFFF. Slot 11's null
+  `vanilla()` returns the previous value (H7 said 0; the game keeps the stored value when it skips the call). The fixture's
+  stage is based on fsm_a (slots 9, 10, 13, 15, 16, 17 null there, so the game run goes through the null defaults), both
+  players idle (`p2cpu=0`), and the push starts at event 6 (the round runs) so P1 does not drift during the intro.
+- **Step 3 machinery changes.** `detail::CallGame` returns r3 and f1 (`GameResult`; it was r3) and is built on
+  `OpgaGuest::MakeCallContext`; new `detail::ReadWord` / `WriteWord` / `ReadHalf` / `WriteHalf` (memory.h in the game, a
+  buffer in the test); `kSlotCount` 18; Exit logs the slots 0-5 line as before plus a second line
+  `[stage-slots] exit of <stage> (<id>), slots 6-17: ...` for the slots 6-17 that were called. Install, Plan and Boot are
+  unchanged. New test switch `OPGA_TEST_FIGHTER_PROBE` (docs/test-entry.md).
+- **Checks** (2027-01-01, in `programs/Recomp-p5`; no translate, no codegen change): check-tables 466/466, 0 unlisted,
+  runtime literals 6 / 0 open (1 s); check-sites 335/335 (1 s); m1 gate FINISHED (1 s); build 18-19 s incremental; ctest
+  42/42 (5 s; `opga_stage_slots_tests` with the null defaults of 6-17, the contexts and results on saved words, the
+  bindings of 9-17 and none for 6-8); `mods-check` headless 39/39 (5 s).
+  - game `stage-hazard` (69 s, two runs of 35 s): P1 starts at 0.000 1.858 3.000 on fsm_a and 0.000 2.858 3.000 on 0x40;
+    at fight frame 120 P1's y is +0.987 against the no-mod run, at frame 300 its x +1.465 (at least +0.5); 11 thunks (slots
+    2, 3, 9-17; the words of 9, 10, 13, 15, 16, 17 were 0); runtime calls / vanilla: ground_query 4796/4796, line_query
+    4798/4798, attack_contact 1488/1488, body_contact 4630/4630, push 1654/1654, fighter_late 2313/2313, over_floor 12/0,
+    material_at 1654/1654, slot16 never called; the script's counts equal the runtime's; the round ends by the forced KO.
+    Busy ms/frame (avg / median / p95, last window): no mod 1.966 / 1.882 / 2.467, stage-hazard 2.010 / 1.928 / 2.413.
+  - routes this step touches: `stage-script` 38 s (update 1672/1672, draw 1793/1793, slots 6-17 of 0x40 still arb_a's),
+    `stage-script-vanilla` 59 s, `stage-slots-identity` 0.4 s (34 of 34 rows equal the DOL), `stage-base` 77 s,
+    `fresh-save` 11 s (golden `ed95981b...`, two runs agree). No windowed run.
+
 ### Step 5: gimmick types on loaded stages
 
 Goal: a mod registers callbacks for a type the stage pack carries, and its script runs for each object of that type.

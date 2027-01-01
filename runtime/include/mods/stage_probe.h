@@ -13,7 +13,11 @@
 //     80131BE0 -> 0x80347E58, SetFaceHitCallback 80131BD0 -> 0x80347E60) and the stage quirk flag bytes of the id that
 //     are set.
 //
-// Each line starts with "[stage-probe] ". Without the switch nothing subscribes.
+//   OPGA_TEST_FIGHTER_PROBE=<frames>[,<frames>...]   (phase 5 step 4)
+//     At each of the fight frames (the same anchor), one line "fighters at fight frame N: P1 x y z, P2 x y z": the
+//     world position of fighter 1 and 2's HitBody (Chara *(0x803F7E18 + 4i), body *(Chara +0x1F0 +0x10), +0x178).
+//
+// Each line starts with "[stage-probe] ". Without a switch nothing subscribes.
 
 namespace mods::stage_probe {
 

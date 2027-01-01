@@ -151,7 +151,7 @@ bool Has(const std::vector<mods::ReportLine>& lines, const std::string& needle) 
 
 // The game build runs the word through guest_call.h; here the base's Load "registers" 0x114 as the game would, and every
 // call is recorded and returns 0x55.
-uint32_t mods::stage_slots::detail::CallGame(uint32_t address, const CpuContext& caller) {
+mods::stage_slots::detail::GameResult mods::stage_slots::detail::CallGame(uint32_t address, const CpuContext& caller) {
     g_gameCalls.push_back({address, caller.gpr[3], caller.gpr[4]});
     if (address == kArbLoad) {
         const uint32_t row = RowOf(kList1, 1);
@@ -159,7 +159,30 @@ uint32_t mods::stage_slots::detail::CallGame(uint32_t address, const CpuContext&
         Write32(row + 0x54, kBaseExit);
         Write32(row + 0x58, kBaseUpdate);
     }
-    return 0x55u;
+    return {0x55u, 0.0};
+}
+
+// Phase 5 step 4 made the slot thunks read and write guest memory through these; here they use the sparse memory.
+bool mods::stage_slots::detail::ReadWord(uint32_t address, uint32_t& value) {
+    uint8_t b[4];
+    if (!g_memory.Read(address, b, 4)) return false;
+    value = (uint32_t{b[0]} << 24) | (uint32_t{b[1]} << 16) | (uint32_t{b[2]} << 8) | b[3];
+    return true;
+}
+bool mods::stage_slots::detail::WriteWord(uint32_t address, uint32_t value) {
+    const uint8_t b[4] = {static_cast<uint8_t>(value >> 24), static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 8),
+                          static_cast<uint8_t>(value)};
+    return g_memory.Write(address, b, 4);
+}
+bool mods::stage_slots::detail::ReadHalf(uint32_t address, uint16_t& value) {
+    uint8_t b[2];
+    if (!g_memory.Read(address, b, 2)) return false;
+    value = static_cast<uint16_t>((b[0] << 8) | b[1]);
+    return true;
+}
+bool mods::stage_slots::detail::WriteHalf(uint32_t address, uint16_t value) {
+    const uint8_t b[2] = {static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};
+    return g_memory.Write(address, b, 2);
 }
 uint32_t mods::stage_gimmicks::detail::CallGame(uint32_t address, const CpuContext& caller) {
     g_gameCalls.push_back({address, caller.gpr[3], caller.gpr[4]});
