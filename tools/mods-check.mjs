@@ -3436,6 +3436,111 @@ gameTest('stage-reskin-look: the reskinned floor draws magenta 3 s after the rou
   return [p, { ...runs[0], seconds: [...runs, base].reduce((s, r) => s + r.seconds, 0) }];
 });
 
+// ---- phase 5 step 3: stage slot providers 0-5 (docs/mod-system-phase5.md H7, H8; mods/stage_slots.h) ----
+// Fixture stage-script: stage-script:arena (0x40, base vanilla:arb_a) with script providers on its six slots, each calling
+// vanilla(), and a stage.update provider keyed vanilla:fsm_a. Direct entry versus:stage=<id>, headless.
+const STAGE_SCRIPT_LOADED = /^\[mod:stage-script\] loaded: stage\.load true, stage\.init true, stage\.handle_event true, stage\.exit true, stage\.update true, stage\.draw true$/m;
+const STAGE_HOOKS_PROBE = 'rows:stage.hooks:0-0x22';
+// "[mods] table probe (after the DOL load) rows stage.hooks row 0x.. copy <hex> dol <hex>" -> { row: { copy, dol } }.
+function hookRows(out) {
+  const rows = {};
+  for (const m of out.matchAll(/^\[mods\] table probe \(after the DOL load\) rows stage\.hooks row (0x[0-9A-F]+) copy ([0-9A-F]+|unreadable) dol ([0-9A-F]+|unreadable)$/gm)) {
+    rows[Number(m[1])] = { copy: m[2], dol: m[3] };
+  }
+  return rows;
+}
+const recordWords = (hex) => (hex && hex.length === 0x4C * 2 ? Array.from({ length: 19 }, (_, k) => hex.slice(k * 8, k * 8 + 8)) : null);
+async function stageScriptRun(name, stage, { until, afterMs = 1000, frames = 600, probe = false, fixture = 'stage-script' } = {}) {
+  const enabled = fixture ? ['stage-script'] : [];
+  const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, enabled);
+  const env = { OPGA_TEST_ENTER: `versus:stage=${stage}`, OPGA_TEST_FORCE: `ko:p2@frames=${frames}`, OPGA_TEST_BATTLE_PROBE: '1' };
+  if (probe) env.OPGA_TEST_TABLE_PROBE = STAGE_HOOKS_PROBE;
+  return runGameTwice(userData, { headless: true, until, afterMs, pad: '', killMs: 120000, extraEnv: env });
+}
+const modLines = (out) => out.split(/\r?\n/).filter((l) => l.startsWith('[mod:stage-script] ')).map((l) => l.slice('[mod:stage-script] '.length));
+
+gameTest('stage-script: the six script providers of stage-script:arena (0x40, base arb_a) run for every call of its slots and call vanilla() (arb_a\'s function) each time; record 0x40 of the copy holds the thunks, record 0 one, every other record is the DOL\'s', async () => {
+  const p = [];
+  const res = await stageScriptRun('stage-script', '0x40', { until: /^\[stage-slots\] exit of stage-script:arena /m, probe: true });
+  gameCommon(res, p);
+  const out = res.output, lines = modLines(out);
+  if (!STAGE_SCRIPT_LOADED.test(out)) p.push('no load line of stage-script');
+  if (!registryLine('stage', '0x40', 'stage-script:arena', 'assigned').test(out)) p.push('no "[mods] registry stage 0x40 = stage-script:arena (assigned" line');
+  const installed = [...out.matchAll(/^\[mods\] stage slot: (stage\.\w+) (\S+) \((0x[0-9A-F]+)\) slot (\d+) by stage-script: thunk (0x[0-9A-F]{8}) in record 0x[0-9A-F]{8} \(was (0x[0-9A-F]{8})\)$/gm)]
+    .map((m) => ({ point: m[1], stage: m[2], id: m[3], slot: Number(m[4]), thunk: m[5], was: m[6] }));
+  if (installed.length !== 7 || !/^\[mods\] stage slots: 7 thunk\(s\) written into the stage\.hooks copy$/m.test(out)) p.push(`${installed.length} stage slot lines (7 expected)`);
+  if (!BATTLE_OVER.test(out)) p.push('no battle.end (ko:p2@frames=600)');
+  // The script's own log: load, init once; the events; Update and Draw counts equal the runtime's; exit once, after battle.end.
+  const count = (re) => lines.filter((l) => re.test(l)).length;
+  if (count(/^load stage-script:arena id 0x40 stage_man 0x[0-9A-F]+ work 0x[0-9A-F]+$/) !== 1) p.push('load was not logged once with id 0x40');
+  if (count(/^init stage-script:arena id 0x40$/) !== 1) p.push('init was not logged once');
+  const events = lines.filter((l) => /^event \d+ at update \d+$/.test(l)).map((l) => Number(l.split(' ')[1]));
+  if (events.filter((e) => e === 1).length !== 1 || !events.includes(6) || events.some((e) => e < 1 || e > 7)) p.push(`events ${events.join(' ')} (1 once, 6, nothing outside 1-7)`);
+  if (lines.some((l) => l.startsWith('update: frame '))) p.push(`the frame field differed from the script's count: ${lines.find((l) => l.startsWith('update: frame '))}`);
+  if (lines.some((l) => l.startsWith('fsm_a update'))) p.push('the vanilla:fsm_a provider ran on 0x40');
+  const exit = lines.find((l) => l.startsWith('exit stage-script:arena: '));
+  const m = exit?.match(/^exit stage-script:arena: load (\d+), init (\d+), events (\d+) \(([\d ]*)\), update (\d+), draw (\d+)$/);
+  const runtime = out.match(/^\[stage-slots\] exit of stage-script:arena \(0x40\): load (\d+)\/(\d+), init (\d+)\/(\d+), handle_event (\d+)\/(\d+), exit (\d+)\/(\d+), update (\d+)\/(\d+), draw (\d+)\/(\d+) \(calls \/ vanilla\)$/m);
+  console.log(`      script: ${exit ?? 'no exit line'}; runtime: ${runtime?.[0].replace(/^\[stage-slots\] /, '') ?? 'no exit line'}; ${res.seconds.toFixed(1)} s`);
+  if (!m) p.push('no exit line of the script');
+  if (!runtime) p.push('no "[stage-slots] exit of stage-script:arena" line');
+  if (m && runtime) {
+    const r = runtime.slice(1).map(Number);
+    for (let i = 0; i < 12; i += 2) if (r[i] !== r[i + 1]) p.push(`slot ${i / 2}: ${r[i]} calls, ${r[i + 1]} vanilla()`);
+    if (Number(m[1]) !== 1 || r[0] !== 1 || Number(m[2]) !== 1 || r[2] !== 1 || r[6] !== 1) p.push(`load ${m[1]} / init ${m[2]} / exit ${r[6]} (1 each)`);
+    if (Number(m[3]) !== r[4] || Number(m[5]) !== r[8] || Number(m[6]) !== r[10]) p.push('the script\'s counts differ from the runtime\'s');
+    if (r[8] < 600 || r[10] < 600) p.push(`update ${r[8]} / draw ${r[10]} calls (600 fight frames at least)`);
+  }
+  if (out.indexOf('[mod:stage-script] exit ') < out.search(BATTLE_OVER)) p.push('exit ran before battle.end');
+  const row = scriptRow(res.report, 'stage-script');
+  if (!row || row[5] !== 'running') p.push(`the Scripts row of stage-script is ${row?.[5] ?? 'missing'}`);
+  // The copy: record 0 slot 4 and record 0x40 (row 0x22) slots 0-5 hold the thunks, everything else the DOL's words
+  // (record 0x40: arb_a's, row 0xA of the DOL).
+  const rows = hookRows(out);
+  const thunkOf = (stage, slot) => installed.find((i) => i.stage === stage && i.slot === slot)?.thunk.slice(2);
+  for (let r = 1; r <= 0x21; r++) if (!rows[r] || rows[r].copy !== rows[r].dol) p.push(`stage.hooks row 0x${r.toString(16)}: the copy differs from the DOL`);
+  const fsm = recordWords(rows[0]?.copy), fsmDol = recordWords(rows[0]?.dol);
+  if (!fsm || !fsmDol || fsm.some((w, k) => (k === 5 ? w !== thunkOf('vanilla:fsm_a', 4) : w !== fsmDol[k]))) p.push(`stage.hooks row 0: ${rows[0]?.copy ?? 'missing'} (the DOL's with slot 4 = the thunk)`);
+  const ext = recordWords(rows[0x22]?.copy), arb = recordWords(rows[0xA]?.dol);
+  if (!ext || !arb || ext[0] !== '00000040' || ext.some((w, k) => k >= 1 && (k <= 6 ? w !== thunkOf('stage-script:arena', k - 1) : w !== arb[k]))) p.push(`stage.hooks row 0x22: ${rows[0x22]?.copy ?? 'missing'} (0x40, thunks in slots 0-5, arb_a's slots 6-17)`);
+  if (installed.some((i) => i.stage === 'stage-script:arena' && i.was !== `0x${arb?.[i.slot + 1]}`)) p.push('a saved word of 0x40 is not arb_a\'s');
+  return [p, res];
+});
+
+gameTest('stage-script-vanilla: the stage.update provider keyed vanilla:fsm_a runs on versus:stage=0 and not on stage 1 (fsm_b)', async () => {
+  const p = [];
+  const fsmA = await stageScriptRun('stage-script-fsm-a', '0', { until: BATTLE_OVER, frames: 120, afterMs: 500 });
+  const fsmB = await stageScriptRun('stage-script-fsm-b', '1', { until: BATTLE_OVER, frames: 120, afterMs: 500 });
+  for (const [label, res] of [['stage 0', fsmA], ['stage 1', fsmB]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: no battle.end (ko:p2@frames=120)`);
+    if (!/^\[mods\] stage slot: stage\.update vanilla:fsm_a \(0x0\) slot 4 by stage-script: thunk 0x[0-9A-F]{8} in record 0x[0-9A-F]{8} \(was 0x800668A4\)$/m.test(res.output)) p.push(`${label}: no thunk in record 0 slot 4 (was 0x800668A4)`);
+    if (modLines(res.output).some((l) => /^(load|init|event|update frame|exit) /.test(l))) p.push(`${label}: a provider of stage-script:arena ran`);
+  }
+  const a = modLines(fsmA.output).filter((l) => l.startsWith('fsm_a update '));
+  const b = modLines(fsmB.output).filter((l) => l.startsWith('fsm_a update '));
+  console.log(`      stage 0: ${a.join('; ') || 'no fsm_a line'} (${fsmA.seconds.toFixed(1)} s); stage 1: ${b.length} fsm_a line(s) (${fsmB.seconds.toFixed(1)} s)`);
+  if (!a.includes('fsm_a update 1 (vanilla:fsm_a id 0x0 frame 1)')) p.push('stage 0: the fsm_a provider did not run (no "fsm_a update 1 (vanilla:fsm_a id 0x0 frame 1)")');
+  if (b.length) p.push(`stage 1: the fsm_a provider ran (${b[0]})`);
+  return [p, { ...fsmA, seconds: fsmA.seconds + fsmB.seconds }];
+});
+
+gameTest('stage-slots-identity: with no stage provider nothing is written, every record of the stage.hooks copy is the DOL\'s', async () => {
+  const p = [];
+  const res = await stageScriptRun('stage-slots-identity', '0x0', { fixture: null, probe: true, afterMs: 300,
+    until: /^\[mods\] table probe \(after the DOL load\) rows stage\.hooks row 0x22 /m });
+  gameCommon(res, p);
+  if (!/^\[mods\] stage slots: 0 thunk\(s\) written into the stage\.hooks copy$/m.test(res.output)) p.push('no "[mods] stage slots: 0 thunk(s) written" line');
+  if (/^\[mods\] thunk \d+ 0x[0-9A-F]{8} for runtime:stage-slots /m.test(res.output)) p.push('a thunk of runtime:stage-slots was taken');
+  const rows = hookRows(res.output);
+  const differ = [];
+  for (let r = 0; r <= 0x21; r++) if (!rows[r] || rows[r].copy !== rows[r].dol) differ.push(`0x${r.toString(16)}`);
+  console.log(`      rows 0-0x21: ${0x22 - differ.length} of 34 equal the DOL${differ.length ? ` (differ: ${differ.join(' ')})` : ''}; ${res.seconds.toFixed(1)} s`);
+  if (differ.length) p.push(`stage.hooks rows ${differ.join(' ')} differ from the DOL`);
+  return [p, res];
+});
+
 gameTest('guard-fresh-save: the guard build boots, reaches the title and writes the quick-start save without a guard miss', async () => {
   const p = [];
   const { res } = await freshSaveRun('guard-fresh-save', { extraEnv: { OPGA_TABLE_GUARD_FATAL: '0' } });

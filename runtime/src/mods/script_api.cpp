@@ -469,7 +469,8 @@ int ApiVanilla(lua_State* L) {
     ApiBox* box = static_cast<ApiBox*>(lua_touserdata(L, lua_upvalueindex(1)));
     auto* state = box != nullptr ? static_cast<ApiVanillaState*>(box->state) : nullptr;
     if (state == nullptr) luaL_error(L, "vanilla() was called after its provider's call returned");
-    state->result = (*state->vanilla)();
+    // The game's code (or the provider below) runs outside the script's budget (phase 5 step 3).
+    Vm::Of(L).OutsideBudget([&] { state->result = (*state->vanilla)(); });
     state->called = true;
     ApiPushValue(L, state->result);
     return 1;
@@ -604,6 +605,10 @@ public:
                 return 2;
             }, 1, [&](lua_State* L) {
                 if (binding_.value == b::ValueType::Nil) {
+                    if (binding_.vanillaRequired && !below.called) {
+                        luaL_error(L, "%s: the provider returned without calling vanilla() (the stage's own function "
+                                      "must run)", name_.c_str());
+                    }
                     returned = true;
                     return;
                 }

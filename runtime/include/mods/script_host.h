@@ -125,6 +125,11 @@ public:
     CallResult Call(Handler handler, std::string_view what, const std::function<int(lua_State*)>& args = {},
                     int nresults = 0, const std::function<void(lua_State*)>& results = {});
 
+    // Runs `body` outside the running call's budget (phase 5 step 3: a provider's vanilla(), the game's code, which may
+    // run for long or call other scripts): its time counts neither for the per-call nor the per-frame limit nor in the
+    // Calls rows, and a script called inside it is an outer call with a budget of its own.
+    void OutsideBudget(const std::function<void()>& body);
+
     // The subscriptions the API made for this VM (step 5), shown in the report.
     void AddSubscription(std::string point);
 
@@ -174,6 +179,7 @@ private:
     bool overBudget_ = false;
     std::string budgetMessage_;
     double frameUsedMs_ = 0.0;
+    double excludedMs_ = 0.0;  // OutsideBudget time inside the running outer call
 
     mutable std::mutex mutex_;  // what Row() and StopReason() read
     bool stopped_ = false;

@@ -1,0 +1,12 @@
+[mod]
+id = "stage-script"
+name = "Script: stage slots"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 3): a hidden stage based on Alabasta A whose Load, Init, HandleEvent, Exit, Update and Draw are script providers that call vanilla(), and an Update provider keyed to Fusha Village A."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

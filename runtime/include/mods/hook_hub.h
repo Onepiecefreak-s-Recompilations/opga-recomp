@@ -418,6 +418,14 @@ public:
         RequireResolved();
         return resolved_keys_.find(key) != resolved_keys_.end();
     }
+    // The keys a provider holds (after the freeze), in key order (phase 5 step 3: the stage slot writer installs a thunk
+    // per provided stage).
+    std::vector<Key> Keys() const {
+        RequireResolved();
+        std::vector<Key> keys;
+        for (const auto& [key, chain] : resolved_keys_) keys.push_back(key);
+        return keys;
+    }
     // The owner whose provider runs first for the key, or an invalid id (vanilla).
     OwnerId Holder(const Key& key) const {
         RequireResolved();
