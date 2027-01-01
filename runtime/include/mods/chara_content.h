@@ -191,7 +191,8 @@ std::optional<uint32_t> DefaultState(uint32_t id);
 // TexMan record, StageObjSfx::InitFlags 80110B7C put it on sfx_flag1pShape / sfx_flag2pShape, and LMDisp::LoadTexture
 // 802D1A98 read a texture header at guest address 0. For the length of one call of that handler, every fighter whose
 // character.code row holds its canonical code holds its base's code (the template's for a fighter without a base): the
-// flag is the base's. The destructor writes the canonical codes back.
+// flag is the base's. The destructor writes the canonical codes back. P192 holds the same swap for the length of the three
+// name matchers of a Secret Attack scene (EsotericScnplay 8014F5E0 / 8014DA34 / 8014E340, mods/chara_esoteric.h).
 class StageCodeSwap {
 public:
     StageCodeSwap(const Plan& plan, const tables::Layout& layout, tables::GuestMemory& memory);

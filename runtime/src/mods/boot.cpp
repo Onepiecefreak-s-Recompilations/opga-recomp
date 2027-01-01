@@ -38,6 +38,7 @@
 #include "mods/costumes.h"         // phase 6 step 3
 #include "mods/costume_battle.h"    // phase 6 step 4
 #include "mods/chara_stage.h"       // P190
+#include "mods/chara_esoteric.h"    // P192
 #include "mods/points/costume.h"  // phase 6 step 3
 #include "mods/stage_slots.h"
 #include "mods/test_entry.h"
@@ -546,6 +547,7 @@ void Boot(const BootOptions& options) {
     points::BindCostume();   // phase 6 step 3: costume.list / owned / label (mods/points/costume.h)
     costume_battle::Attach();  // phase 6 step 4: the five-slot row readers (mods/costume_battle.h)
     chara_stage::Attach();     // P190: per-character stage textures of extended fighters (mods/chara_stage.h)
+    chara_esoteric::Attach();  // P192: Secret Attack scenes of extended fighters (mods/chara_esoteric.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);

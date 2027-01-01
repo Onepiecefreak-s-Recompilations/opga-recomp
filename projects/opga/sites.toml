@@ -869,6 +869,42 @@ users     = ["runtime:characters"]
 vault     = "references/character-ids"
 
 [[site]]
+address   = 0x8014DA34
+name      = "game.EsotericScnplay::UpdateEffectModels"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/chara_esoteric.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:characters"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x8014E340
+name      = "game.EsotericScnplay::UpdateParticles"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/chara_esoteric.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:characters"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x8014F5E0
+name      = "game.EsotericScnplay::InitAnimScheduler"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/chara_esoteric.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:characters"]
+vault     = "references/character-ids"
+
+[[site]]
 address   = 0x8015EA5C
 name      = "game.PauseMenuSelect::Update"
 kind      = "wrap"

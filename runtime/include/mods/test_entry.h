@@ -44,6 +44,9 @@
 //                     -max HP, 0, 0, 0) on fighter *(0x803F7E18 + 4i) +0x1E8, so battle.damage sees it and
 //                     BattleMain::CheckKnockout 800A2958 ends the round as after any lethal hit (battle.ko, then
 //                     battle.end when the wins are reached). Once per round and player.
+//     esoteric:p1 / esoteric:p2  (P192) starts the side's Secret Attack as a landed Secret hit does: the gauge filled
+//                     (CharaParam::AddSkillCharges 800928F8(cp, 3)), then Battle::StartSecretAttack 8004D1F8(fighter +8).
+//                     Once a run.
 //     Conditions, counted from the fight anchor: frames=N (battle.tick calls with the round running), p1hits=N /
 //     p2hits=N (damage calls with a negative amount on that player). The first entry whose condition holds acts.
 //

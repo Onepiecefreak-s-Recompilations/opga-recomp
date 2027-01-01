@@ -57,6 +57,16 @@ reaches the fighter's +0x10 unchecked and the row readers' wraps answer for it (
 `p2hits=N` (damage calls with a negative amount). The first entry whose condition holds acts, once per round and player. Its `[test-entry] force: ko ..` line ends with the
 stage the battle runs (`stage` battle parameter +0x10, `StageMan` +4; phase 5 step 10, so a VARIOUS round change shows).
 
+`esoteric:p1` / `esoteric:p2` (P192) starts that side's Secret Attack once a run, the way a landed Secret hit does
+(`CharaDamage::OnAttackContact` 8003DA7C at 8003E0D8-8003E110): `CharaParam::AddSkillCharges` 800928F8(cp, 3) fills the
+gauge (+0x12A, capped by the side's stat), then `Battle::StartSecretAttack` 8004D1F8(fighter +8). No grab is held, so
+the two `HitContMan::ReleaseGrab` 80052810 calls of the hit are left out. StartSecretAttack acts only with battle work
+`*(0x803F8590)` +0x3D4 set (the EsotericDataload object), battle flag 1 and none of 0x100 / 8 / 4 / 0x10; it sets the
+sequence state +0x404 to 1 and the attacker +0x400, and `Battle::UpdateSecretAttackSequence` 8004C834 plays the scene
+(Luffy's: 13 cuts, over before fight frame 1500 when started at 120). The line: `[test-entry] force: esoteric P1 (frames 120, fight frame 120): skill charges 2 -> 3;
+StartSecretAttack(0): dataload 0x80392960, flags 0x11, state 0x0 -> 0x1, attacker 0x0`. The fight frames go on counting
+during the scene, so a `ko:` after it needs a later frame (`esoteric:p1@frames=120;ko:p2@frames=1500`).
+
 `OPGA_PAD_SCRIPT` presses written `+seconds:BUTTON:duration` count from the anchor (`hle/opga/pad_script.h`); plain times
 still count from the first PADRead. `OPGA_INPUT_SCRIPT` (host keyboard and mouse events, `hle/opga/pad.cpp`) takes `+seconds`
 the same way (phase 5 step 9); the keyboard and mouse reach the game only without `OPGA_PAD_ISOLATE=1`, which the game cases
@@ -104,6 +114,7 @@ subscribes only its own part.
 | stage-base, stage-base-drm | `versus:stage=0x40` / `0xA` / `0x41`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s a run |
 | chara-base, chara-base-cpu | `versus:p1=chara-base:luf,p2=0` (and `,p1costume=1`), `versus:p1=0,p2=chara-base:uso,p2cpu=1`, `ko:p2@frames=600`, `OPGA_TEST_CHARA_PROBE=180`, headless | (new in phase 6 step 1) | about 36 s a run |
 | chara-stage-sfx | `versus:p1=chara-base:luf,p2=0,stage=0x12`, `ko:p2@frames=600`, `OPGA_TEST_CHARA_PROBE=180`, headless: the lines `[mods] stage texture 9:6` / `9:7 loaded with character 0x20 as luf`, no unmapped touch | (new for P190) | about 37 s |
+| chara-esoteric, esoteric-identity | `versus:p1=chara-base:luf,p2=0,stage=0xA` (three runs) and `versus:p1=0,p2=0,stage=0xA` without a mod, `esoteric:p1@frames=120;ko:p2@frames=1500`, `OPGA_TEST_CHARA_PROBE=180`, headless: the `[chara-probe] esoteric object / effect / particle` lines of the runs equal vanilla Luffy's, `[mods] secret attack scene: character 0x20 as luf`, no unmapped touch | (new for P192) | about 50 s a run |
 | chara-select-list, chara-select-pick | `fighter_select:p1=20` with the fixture `chara-select-list` (three runs, one without), a capture 4 s after the scene change, windowed; headless `fighter_select` with `+4.5:LEFT:0.1`, A at +5.5 / 6.5 / 7.5 (Zolo, costume, support), +8.7 / 9.7 / 10.7 (the CPU's Crocodile), +14 (RANDOM on the stage select), `ko:p2@frames=300`, `OPGA_TEST_CHARA_PROBE=60` | (new in phase 6 step 6) | about 7 s a windowed run, 46 s headless |
 | chara-files | `versus:p1=chara-files:red,p2=0`, `ko:p2@frames=600`, `OPGA_TEST_CHARA_PROBE=180`, headless; then the same entry with `DIRECT_CHART_PAD` (`+2:START:0.2;+4.5:A:0.2`) until `battle/pause/cmd_x20.pac_eng` is read | (new in phase 6 step 2) | about 37 s and 18 s |
 | costume-battle, costume-extended | `versus:p1=0,p1costume=costume-add:sun-vest,p2=1,stage=0xA` (and `p1costume=1`), `versus:p1=costume-add:red,p1costume=costume-add:red-two,stage=0xA`, `ko:p2@frames=600`, `OPGA_TEST_CHARA_PROBE=180`, headless | (new in phase 6 step 4) | about 37 s a run |
