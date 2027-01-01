@@ -1,0 +1,360 @@
+// Direct test entry (mods/test_entry.h, docs/test-entry.md): OPGA_TEST_ENTER puts the game at the scene a check tests,
+// OPGA_TEST_FORCE ends a battle through the game's own damage call. Tests only: without the switches Arm subscribes
+// nothing.
+//
+// Game facts (Ghidra opga, read-only, 2027-01-01; vault entities/menu-framework, entities/grand-battle-menu,
+// entities/battle-flow-and-hud, entities/adventure-captain-select):
+// - PrjRoot::UpdateSceneManager 8006D934(rootWork, child, result, data), menu branch (child +0xA 0x40): `cmplwi r5,0xE`
+//   at 8006E4B0, `bgt 8006EC88` (the epilogue: nothing queued). Case 6 (8006E7D0, also 9 and 10) calls
+//   SetupMenuBattle 8007143C(rootWork +0x70, rootWork +0x8BC) and BuildBattleParam 80070BB0(rootWork, +0x70, sp+0xF8,
+//   kind), writes ring entry (1, 0, sp+0xF8) and starts it at once (80071DCC at 8006E868; PrjScene::CreateBattle
+//   80077510 copies the 0x170-byte block). It reads nothing of the child or the data. Case 0xC (8006E9BC) writes (3, 6,
+//   0), the main menu, and reads and frees nothing either.
+// - PrjRoot::OnSceneEnd 80072730 always calls StartNextScene 80071DCC after the router; StartNextScene takes the entry at
+//   the read index (+4) when no scene runs (+0 == 0) and, for subs 8, 9, 0xC and 0xD, hands KSTopMenu the settings block
+//   rootWork +0x8BC (SetBattleBlock). So an entry written at the write index (+8) with a router result above 0xE starts
+//   next.
+// - The settings block rootWork +0x8BC (0x104 bytes; PrjRoot::ReportBattleResult 80072138(3, 6, block) copies it there
+//   at 80072658): +0 the menu result (SetupMenuBattle switches on it: 6 Versus), per side i at +4 + 0x64 i: +0
+//   character, +4 costume, +8 support, +0xC CPU level (0 human), +0x14 handicap, +0x18 Luffy flag (1 when the
+//   character is 0: SetSecretAttackValues 801CF758), +0x1C custom stats used (0: level 30, all fives), +0x28 15 rule
+//   words; +0xCC rules valid, +0xD0 wins, +0xD4 time code (1 = 60, 2 = 99, 3 = none, 4 = 10, 5 = 30), +0xD8 items,
+//   +0xDC gauge, +0xE4 stage id, +0xE8 stage mode (0 fixed, 2 random: PickStage 80071848 draws it).
+// - KSCapSel (80192BEC(topWork), task class byte 0x42, work = task +0x14): state work +0x6C, input state 80191B80 calls
+//   HandleInput 801915CC, which takes a latched A (work +0xC = 1, +0x10 = 0x8000) once the list (work +0x4CC) stopped
+//   (+0x4FC and +0x51C zero) and work +0xAC is 0, and acts on the item value at work +0x58C + 0x2C * work[+0x53C]: 5 is
+//   RESET (StateSetupList 801926C8 puts it at position 5) and runs the HasJoinedCrew loop 80191978-80191994.
+// - Fighters *(0x803F7E18 + 4i), active when +0x38 & 5 == 5 (IsFighterActive 800975A0), CHARAPARAM at +0x1E8 (+0x120
+//   max HP, +0x122 HP taken, s16). CharaParam::ChangeHp 80092F88(cp, s16 amount, flags, attack, fx) accepts attack 0
+//   (the KO style falls to its default 7); BattleMain::CheckKnockout 800A2958 reads max - taken of every active fighter.
+#include "mods/test_entry.h"
+
+#include "hle/opga/guest_call.h"
+#include "hle/opga/pad_script.h"
+#include "memory.h"
+#include "mods/hook_hub.h"
+#include "mods/points/battle.h"
+#include "mods/points/scene.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace mods::test_entry {
+
+namespace {
+
+namespace scene = ::mods::points::scene;
+namespace battle = ::mods::points::battle;
+
+constexpr uint32_t kMenuBranch = 0x40;
+constexpr uint32_t kSettings = 0x8BC;          // rootWork +0x8BC: the Grand Battle menu's settings block
+constexpr uint32_t kSettingsSize = 0x104;
+constexpr uint32_t kResultVersus = 6;
+constexpr uint32_t kResultMainMenu = 0xC;      // router case 8006E9BC: (3, 6, 0)
+constexpr uint32_t kResultNothing = 0xFF;      // above 0xE: the router queues nothing (bgt 8006EC88)
+constexpr uint32_t kFighters = 0x803F7E18;
+constexpr uint32_t kChangeHp = 0x80092F88;
+constexpr uint32_t kTaskList = 0x80395948;     // *(...) +4: the first task; each task's next at +4 (Task::FindByPriority 802587C8)
+constexpr uint32_t kCapSelClass = 0x42;
+constexpr uint32_t kCapSelInput = 0x80191B80;
+constexpr uint32_t kTopMenuClass = 0x40;
+
+enum class Target { None, Versus, FighterSelect, MainMenu, CaptainSelect, Dump };
+
+struct Entry {
+    Target target = Target::None;
+    std::map<std::string, int32_t> keys;
+    int32_t Key(const char* name, int32_t fallback) const {
+        const auto it = keys.find(name);
+        return it == keys.end() ? fallback : it->second;
+    }
+};
+
+struct Force {
+    int player = -1;          // ko: 0 or 1
+    std::string condition;    // frames, p1hits, p2hits
+    int64_t value = 0;
+};
+
+Entry g_entry;
+std::vector<Force> g_forces;
+bool g_entered = false;       // the entry was made
+uint32_t g_root = 0;          // rootWork of the router call that made it
+bool g_fight = false;         // the round is running (the fight anchor)
+int64_t g_fightFrames = 0;
+int64_t g_hits[2] = {0, 0};
+int32_t g_koRound[2] = {-1, -1};
+bool g_resetDecided = false;
+
+void Line(const std::string& text) {
+    std::fprintf(stderr, "[test-entry] %s\n", text.c_str());
+    std::fflush(stderr);
+}
+
+std::string Hex(uint32_t v) {
+    char b[16];
+    std::snprintf(b, sizeof(b), "0x%X", v);
+    return b;
+}
+
+Entry ParseEntry(const char* text) {
+    Entry e;
+    const std::string all = text ? text : "";
+    const size_t colon = all.find(':');
+    const std::string name = all.substr(0, colon);
+    if (name == "versus") e.target = Target::Versus;
+    else if (name == "fighter_select") e.target = Target::FighterSelect;
+    else if (name == "main_menu") e.target = Target::MainMenu;
+    else if (name == "captain_select") e.target = Target::CaptainSelect;
+    else if (name == "dump") e.target = Target::Dump;
+    else if (!name.empty()) Line("unknown scene '" + name + "' in OPGA_TEST_ENTER (ignored)");
+    if (colon == std::string::npos) return e;
+    size_t pos = colon + 1;
+    while (pos < all.size()) {
+        size_t end = all.find(',', pos);
+        if (end == std::string::npos) end = all.size();
+        const std::string item = all.substr(pos, end - pos);
+        pos = end + 1;
+        const size_t eq = item.find('=');
+        if (eq == std::string::npos) continue;
+        e.keys[item.substr(0, eq)] = static_cast<int32_t>(std::strtol(item.substr(eq + 1).c_str(), nullptr, 0));
+    }
+    return e;
+}
+
+std::vector<Force> ParseForces(const char* text) {
+    std::vector<Force> forces;
+    const std::string all = text ? text : "";
+    size_t pos = 0;
+    while (pos < all.size()) {
+        size_t end = all.find(';', pos);
+        if (end == std::string::npos) end = all.size();
+        const std::string item = all.substr(pos, end - pos);
+        pos = end + 1;
+        const size_t at = item.find('@');
+        const size_t eq = at == std::string::npos ? std::string::npos : item.find('=', at);
+        if (eq == std::string::npos) continue;
+        const std::string action = item.substr(0, at);
+        Force f;
+        if (action == "ko:p1") f.player = 0;
+        else if (action == "ko:p2") f.player = 1;
+        else { Line("unknown action '" + action + "' in OPGA_TEST_FORCE (ignored)"); continue; }
+        f.condition = item.substr(at + 1, eq - at - 1);
+        f.value = std::strtoll(item.substr(eq + 1).c_str(), nullptr, 0);
+        if (f.condition != "frames" && f.condition != "p1hits" && f.condition != "p2hits") {
+            Line("unknown condition '" + f.condition + "' in OPGA_TEST_FORCE (ignored)");
+            continue;
+        }
+        forces.push_back(f);
+    }
+    return forces;
+}
+
+// The Versus settings block as the Grand Battle menu leaves it at root +0x8BC (the defaults of InitBattleSettings
+// 80075108, the route's picks, then KSBattleMenu's destructor 801ADA80).
+void WriteVersusSettings(uint32_t root, const Entry& e) {
+    const uint32_t s = root + kSettings;
+    for (uint32_t o = 0; o < kSettingsSize; o += 4) Memory::Write32(s + o, 0);
+    Memory::Write32(s + 0x0, kResultVersus);
+    const int32_t chars[2] = {e.Key("p1", 0), e.Key("p2", 9)};
+    const int32_t cpus[2] = {e.Key("p1cpu", 0), e.Key("p2cpu", 1)};
+    const int32_t supports[2] = {e.Key("p1support", 0), e.Key("p2support", 0x12)};
+    const int32_t costumes[2] = {e.Key("p1costume", 0), e.Key("p2costume", 0)};
+    for (uint32_t i = 0; i < 2; ++i) {
+        const uint32_t side = s + 4 + 0x64 * i;
+        Memory::Write32(side + 0x00, static_cast<uint32_t>(chars[i]));
+        Memory::Write32(side + 0x04, static_cast<uint32_t>(costumes[i]));
+        Memory::Write32(side + 0x08, static_cast<uint32_t>(supports[i]));
+        Memory::Write32(side + 0x0C, static_cast<uint32_t>(cpus[i]));
+        Memory::Write32(side + 0x18, chars[i] == 0 ? 1u : 0u);  // SetSecretAttackValues 801CF758
+    }
+    int32_t timeCode = 1;
+    switch (e.Key("time", 60)) {
+    case 60: timeCode = 1; break;
+    case 99: timeCode = 2; break;
+    case 0: timeCode = 3; break;
+    case 10: timeCode = 4; break;
+    case 30: timeCode = 5; break;
+    default: Line("time must be 60, 99, 0, 10 or 30; 60 used"); break;
+    }
+    const bool fixedStage = e.keys.count("stage") != 0;
+    Memory::Write32(s + 0xCC, 1);
+    Memory::Write32(s + 0xD0, static_cast<uint32_t>(e.Key("wins", 1)));
+    Memory::Write32(s + 0xD4, static_cast<uint32_t>(timeCode));
+    Memory::Write32(s + 0xD8, static_cast<uint32_t>(e.Key("items", 0)));
+    Memory::Write32(s + 0xDC, static_cast<uint32_t>(e.Key("gauge", 1)));
+    Memory::Write32(s + 0xE4, static_cast<uint32_t>(e.Key("stage", 0)));
+    Memory::Write32(s + 0xE8, static_cast<uint32_t>(e.Key("stage_mode", fixedStage ? 0 : 2)));
+}
+
+std::string SettingsText(uint32_t root) {
+    std::string text;
+    for (uint32_t o = 0; o < kSettingsSize; o += 4) {
+        const uint32_t v = Memory::Read32(root + kSettings + o);
+        if (v != 0) text += " +" + Hex(o) + "=" + Hex(v);
+    }
+    return text.empty() ? " (all zero)" : text;
+}
+
+// Appends {type, sub, 0} to the root's ring at the write index (the way the router's cases do).
+void QueueScene(uint32_t root, uint32_t type, uint32_t sub) {
+    const uint32_t write = Memory::Read32(root + 8) & 7u;
+    const uint32_t entry = root + 0xC + write * 12u;
+    Memory::Write32(entry, type);
+    Memory::Write32(entry + 4, sub);
+    Memory::Write32(entry + 8, 0);
+    Memory::Write32(root + 8, (write + 1) & 7u);
+}
+
+// scene.result (before): the first menu scene's end is turned into the entry.
+void BeforeResult(scene::Result& end) {
+    if (end.branch != kMenuBranch) return;
+    if (g_entry.target == Target::Dump) {
+        if (end.result >= 6 && end.result <= 10) Line("dump: result " + std::to_string(end.result) + " settings" + SettingsText(end.root));
+        return;
+    }
+    if (g_entered) return;
+    g_entered = true;
+    g_root = end.root;
+    const uint32_t was = end.result;
+    switch (g_entry.target) {
+    case Target::Versus:
+        WriteVersusSettings(end.root, g_entry);
+        end.result = kResultVersus;
+        Line("versus: result " + std::to_string(was) + " -> 6, settings" + SettingsText(end.root));
+        break;
+    case Target::FighterSelect:
+        WriteVersusSettings(end.root, g_entry);
+        QueueScene(end.root, 3, 8);
+        end.result = kResultNothing;
+        Line("fighter_select: result " + std::to_string(was) + " -> (3, 8), settings" + SettingsText(end.root));
+        break;
+    case Target::MainMenu:
+    case Target::CaptainSelect:
+        end.result = kResultMainMenu;
+        Line(std::string(g_entry.target == Target::MainMenu ? "main_menu" : "captain_select") + ": result " +
+             std::to_string(was) + " -> 0xC (3, 6)");
+        break;
+    default: break;
+    }
+}
+
+// scene.change: a menu entry's scene has started (the anchor of fighter_select and main_menu).
+void OnChange(scene::Result& c) {
+    static bool done = false;
+    if (!g_entered || done || c.root != g_root) return;
+    if (g_entry.target != Target::FighterSelect && g_entry.target != Target::MainMenu) return;
+    done = true;
+    Line("scene (" + std::to_string(c.to.type) + ", " + Hex(c.to.sub) + ") queued");
+    OpgaPad::SetScriptAnchor();
+}
+
+uint32_t FindTask(uint32_t cls) {
+    uint32_t head = 0, t = 0;
+    if (!Memory::TryRead32(kTaskList, head) || head == 0 || !Memory::TryRead32(head + 4, t)) return 0;
+    for (int n = 0; t != 0 && n < 4096; ++n) {
+        if (!Memory::Contains(t, 0x18)) return 0;
+        if (Memory::Read8(t + 0xA) == cls) return t;
+        t = Memory::Read32(t + 4);
+    }
+    return 0;
+}
+
+// frame: the captain select's anchor (the top menu takes input on the main menu) and the RESET decide.
+void OnFrame(scene::Frame&) {
+    if (!g_entered || g_entry.target != Target::CaptainSelect) return;
+    static bool anchored = false;
+    if (!anchored) {
+        // KSTopMenu (class 0x40) in mode 6 (+0x50E8) with input allowed (+8) and its main list (+0x4F68) stopped.
+        const uint32_t top = FindTask(kTopMenuClass);
+        const uint32_t work = top ? Memory::Read32(top + 0x14) : 0;
+        if (work && Memory::Contains(work, 0x5320) && Memory::Read32(work + 0x50E8) == 6 && Memory::Read32(work + 8) != 0 &&
+            Memory::Read32(work + 0x4F68 + 0x30) == 0 && Memory::Read32(work + 0x4F68 + 0x50) == 0) {
+            anchored = true;
+            Line("captain_select: the main menu takes input (top menu work " + Hex(work) + ")");
+            OpgaPad::SetScriptAnchor();
+        }
+        return;
+    }
+    if (g_resetDecided || g_entry.Key("reset", 0) == 0) return;
+    const uint32_t task = FindTask(kCapSelClass);
+    const uint32_t work = task ? Memory::Read32(task + 0x14) : 0;
+    if (!work || !Memory::Contains(work, 0x2AC8)) return;
+    if (Memory::Read32(work + 0x6C) != kCapSelInput || Memory::Read32(work + 0xAC) != 0 || Memory::Read32(work + 0x4FC) != 0 ||
+        Memory::Read32(work + 0x51C) != 0 || Memory::Read32(work + 0x58C + 0x2C * 5) != 5) {
+        return;
+    }
+    g_resetDecided = true;
+    Memory::Write32(work + 0x53C, 5);
+    Memory::Write32(work + 0x10, 0x8000);
+    Memory::Write32(work + 0xC, 1);
+    Line("captain_select: decide on RESET (KSCapSel work " + Hex(work) + ", item 5 value 5)");
+}
+
+uint32_t ParamWord(uint32_t offset) {
+    uint32_t params = 0, v = 0;
+    if (!Memory::TryRead32(battle::kBattleParamPtr, params) || params == 0 || !Memory::TryRead32(params + offset, v)) return 0;
+    return v;
+}
+
+// battle.tick: the fight anchor, then the forced knock-outs.
+void OnTick(battle::Tick& tick) {
+    if (!g_fight) {
+        if ((ParamWord(0x180) & 1u) == 0) return;
+        g_fight = true;
+        Line("versus: the round is running");
+        OpgaPad::SetScriptAnchor();
+    }
+    if ((ParamWord(0x180) & 1u) != 0) ++g_fightFrames;
+    const int32_t round = static_cast<int32_t>(ParamWord(0x17C));
+    for (const Force& f : g_forces) {
+        if (g_koRound[f.player] == round) continue;
+        const int64_t now = f.condition == "frames" ? g_fightFrames : g_hits[f.condition == "p1hits" ? 0 : 1];
+        if (now < f.value) continue;
+        const uint32_t fighter = Memory::Read32(kFighters + 4u * static_cast<uint32_t>(f.player));
+        if (!fighter || (Memory::Read32(fighter + 0x38) & 5u) != 5u) continue;
+        const uint32_t cp = Memory::Read32(fighter + 0x1E8);
+        if (!cp || !Memory::Contains(cp + 0x120, 4)) continue;
+        const int16_t maxHp = static_cast<int16_t>(Memory::Read16(cp + 0x120));
+        const int16_t taken = static_cast<int16_t>(Memory::Read16(cp + 0x122));
+        g_koRound[f.player] = round;
+        OpgaGuest::Call(*tick.cpu, kChangeHp, {cp, static_cast<uint32_t>(-static_cast<int32_t>(maxHp)), 0, 0, 0});
+        const int16_t after = static_cast<int16_t>(Memory::Read16(cp + 0x122));
+        Line("force: ko P" + std::to_string(f.player + 1) + " (" + f.condition + " " + std::to_string(now) + ", fight frame " +
+             std::to_string(g_fightFrames) + ", round " + std::to_string(round) + "): hp taken " + std::to_string(taken) +
+             " -> " + std::to_string(after) + " of " + std::to_string(maxHp));
+        break;
+    }
+}
+
+}  // namespace
+
+void Arm() {
+    const char* enter = std::getenv("OPGA_TEST_ENTER");
+    const char* force = std::getenv("OPGA_TEST_FORCE");
+    if ((enter == nullptr || *enter == '\0') && (force == nullptr || *force == '\0')) return;
+    g_entry = ParseEntry(enter);
+    g_forces = ParseForces(force);
+    const OwnerId owner = HookHub::RegisterOwner("runtime:test-entry", Tier::Runtime);
+    if (g_entry.target != Target::None) {
+        scene::result.Subscribe(owner, &BeforeResult, nullptr);
+        scene::change.Subscribe(owner, &OnChange);
+    }
+    if (g_entry.target == Target::CaptainSelect) scene::frame.Subscribe(owner, &OnFrame);
+    if (g_entry.target == Target::Versus || !g_forces.empty()) {
+        battle::tick.Subscribe(owner, &OnTick);
+        battle::damage.Subscribe(owner, nullptr, [](battle::Damage& d) {
+            if (d.cp == 0 || !Memory::Contains(d.cp + 0x132, 2) || d.vanilla >= 0) return;
+            const uint32_t player = Memory::Read16(d.cp + 0x132);
+            if (player < 2 && g_fight) ++g_hits[player];
+        });
+    }
+    Line(std::string("armed: OPGA_TEST_ENTER=") + (enter ? enter : "") + " OPGA_TEST_FORCE=" + (force ? force : ""));
+}
+
+}  // namespace mods::test_entry

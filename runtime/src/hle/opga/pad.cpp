@@ -15,7 +15,9 @@
 // off on every port: a port in that mode ignores its gamepad.
 //
 // OPGA_PAD_SCRIPT (testing): timed button presses OR'd into port 0, "seconds:BUTTON[+BUTTON]:duration;..." counted
-// from the first PADRead, e.g. "4:A:0.2;6:START:0.2". Buttons: A B X Y Z L R START UP DOWN LEFT RIGHT.
+// from the first PADRead, e.g. "4:A:0.2;6:START:0.2". Buttons: A B X Y Z L R START UP DOWN LEFT RIGHT. A time written
+// "+seconds" counts from the script anchor instead (OpgaPad::SetScriptAnchor, hle/opga/pad_script.h; the direct test
+// entry OPGA_TEST_ENTER sets it when its scene is up, mods/test_entry.h); such presses wait until it is set.
 // OPGA_PAD_ISOLATE=1 (testing): real devices are ignored; only OPGA_PAD_SCRIPT reaches the game.
 // OPGA_INPUT_SCRIPT (testing): timed host input pushed as real SDL events, so it takes the same path as a keyboard and
 // mouse (input_mapping.h, the F10 page), "seconds:INPUT[:duration];...": KEY_<SDL scancode name> (KEY_W, KEY_Space,
@@ -27,6 +29,7 @@
 // MOVE_<x>_<y> (pointer to that place in the window; later MOUSE_ clicks land there, for the F10 pages;
 // the window must not have the focus, else the overlay follows the real pointer).
 #include "hle_stubs.h"
+#include "hle/opga/pad_script.h"
 #include "button_prompts.h"
 #include "input_bindings.h"
 #include "input_mapping.h"
@@ -67,7 +70,11 @@ struct ScriptedPress {
     double start;
     double duration;
     uint16_t buttons;
+    bool anchored = false;  // "+seconds": counted from the script anchor
 };
+
+// The script anchor in seconds of the script clock; negative until OpgaPad::SetScriptAnchor.
+std::atomic<double> g_scriptAnchor{-1.0};
 
 uint16_t ButtonByName(const std::string& name)
 {
@@ -101,7 +108,9 @@ std::vector<ScriptedPress> ParseScript(const char* text)
         const size_t c1 = item.find(':');
         const size_t c2 = c1 == std::string::npos ? std::string::npos : item.find(':', c1 + 1);
         if (c2 == std::string::npos) continue;
-        ScriptedPress press{std::atof(item.substr(0, c1).c_str()), std::atof(item.substr(c2 + 1).c_str()), 0};
+        const bool anchored = c1 > 0 && item[0] == '+';
+        ScriptedPress press{std::atof(item.substr(anchored ? 1 : 0, c1 - (anchored ? 1 : 0)).c_str()),
+                            std::atof(item.substr(c2 + 1).c_str()), 0, anchored};
         std::string names = item.substr(c1 + 1, c2 - c1 - 1);
         size_t p = 0;
         while (p <= names.size()) {
@@ -115,16 +124,26 @@ std::vector<ScriptedPress> ParseScript(const char* text)
     return presses;
 }
 
+using ScriptClock = std::chrono::steady_clock;
+
+// The script clock starts at the first call (the first PADRead).
+ScriptClock::time_point ScriptStart()
+{
+    static const ScriptClock::time_point start = ScriptClock::now();
+    return start;
+}
+
 uint16_t ScriptedButtons()
 {
     static const std::vector<ScriptedPress> script = ParseScript(std::getenv("OPGA_PAD_SCRIPT"));
     if (script.empty()) return 0;
-    using Clock = std::chrono::steady_clock;
-    static const Clock::time_point start = Clock::now();
-    const double now = std::chrono::duration<double>(Clock::now() - start).count();
+    const double now = std::chrono::duration<double>(ScriptClock::now() - ScriptStart()).count();
+    const double anchor = g_scriptAnchor.load(std::memory_order_relaxed);
     uint16_t buttons = 0;
     for (const ScriptedPress& press : script) {
-        if (now >= press.start && now < press.start + press.duration) buttons |= press.buttons;
+        if (press.anchored && anchor < 0.0) continue;
+        const double at = press.anchored ? anchor + press.start : press.start;
+        if (now >= at && now < at + press.duration) buttons |= press.buttons;
     }
     static uint16_t lastLogged = 0;
     if (buttons != lastLogged) {
@@ -325,6 +344,13 @@ void WriteGuestStatus(uint32_t addr, const PADStatus& status)
     Memory::Write8(addr + 0xBu, 0);
 }
 } // namespace
+
+void OpgaPad::SetScriptAnchor()
+{
+    const double now = std::chrono::duration<double>(ScriptClock::now() - ScriptStart()).count();
+    double expected = -1.0;
+    if (g_scriptAnchor.compare_exchange_strong(expected, now)) RT_LOGF(RT_TAG_HLE, "PAD: script anchor at %.2f s\n", now);
+}
 
 // Vibration switch set from the settings overlay.
 extern "C" bool PAD_HLE_RumbleEnabled()
