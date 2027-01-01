@@ -199,7 +199,7 @@ Each step ends with the **fast tier**:
 - only the game cases the step adds, and those whose route it touches (named in the step);
 - one commit; one ledger point, verified by opga-verifier.
 
-The **full tier** (`mods-check all`, `mods-check guard`, credits, cli, controls, m3, m10) runs once, in step 11.
+No whole-suite run in this phase (user, 2027-01-01: checks of game areas phase 5 does not touch, such as the title-screen file replacement, are not rerun). Step 11 runs the **phase tier** once: every case phase 5 added plus the cases of the areas it touches (stage, battle, the stage select menus, tables/registries, files/`oga2.apf`, scripts), and `mods-check guard` with `guard-stage`, because the stage steps change which tables the game reads.
 
 Game cases go straight to their test point: every stage case is `OPGA_TEST_ENTER=versus:stage=<id>[,...]` with a probe
 or capture a few seconds after the round runs (the entry's anchor) and `OPGA_TEST_FORCE=ko:p2@frames=N` where the case
@@ -461,9 +461,11 @@ mod stage.
   relocated searched table pointing at the thunk pool, no codegen) on its concept page; `obsidian-wiki memory sync
   --vault @recomp`.
 - OPGA vault: RQ1-RQ11 filed by their steps; this step checks `index.md`, `log.md` and `hot.md` were synced.
-- **The full tier**, once: build, ctest, `dotnet test`, check-tables, check-sites, the m1 gate, `mods-check all`,
-  `mods-check guard` (the guard cases on the full route as before, plus `guard-stage`: the guard build with the step 2
-  and step 3 fixtures on `versus:stage=0x40`, 0 misses), credits, cli, controls, m3 and m10 gates.
+- **The phase tier**, once: build, ctest, `dotnet test` (if the translator changed), check-tables, check-sites, the m1
+  gate, every game case phase 5 added plus the stage / battle / stage-select / tables / files / scripts cases it touches
+  (`OPGA_MODS_CHECK_ONLY` per case; not `mods-check all`), and `mods-check guard` (plus `guard-stage`: the guard build
+  with the step 2 and step 3 fixtures on `versus:stage=0x40`, 0 misses). Credits, cli, controls, m3 and m10 only if a
+  step changed what they cover. The whole suite runs once at the end of the mod system work, not per phase.
 
 ## Uncertainties
 
