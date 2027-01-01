@@ -113,6 +113,462 @@ users     = ["runtime:scripts"]
 vault     = "entities/menu-index"
 
 [[site]]
+address   = 0x80073FF8
+name      = "game.PrjRecord::UnlockTreasurePage"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x800748F0
+name      = "game.PrjRecord::SetBelonging"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80074990
+name      = "game.PrjRecord::GetBelongingState"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x800749E0
+name      = "game.PrjRecord::MarkCostumeArtSeen"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80074A90
+name      = "game.PrjRecord::GetCostumeArtState"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80074B54
+name      = "game.PrjRecord::GetBestArenaRank"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80074B68
+name      = "game.PrjRecord::SetBestArenaRank"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80074BA0
+name      = "game.PrjRecord::GetArenaClearCount"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80074BB4
+name      = "game.PrjRecord::AddArenaClearCount"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80074C8C
+name      = "game.PrjRecord::UpdateBestComboDamage"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80074CD4
+name      = "game.PrjRecord::UpdateBestComboHits"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80074D1C
+name      = "game.PrjRecord::CountCharasWithTime"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80074DC4
+name      = "game.PrjRecord::UpdateBestTime"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80074EF8
+name      = "game.PrjRecord::SetAllTechniquesUsed"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075870
+name      = "game.PrjRecord::SetStageState"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x800758FC
+name      = "game.PrjRecord::GetStageState"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x8007592C
+name      = "game.PrjRecord::CountSupportBattle"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075A04
+name      = "game.PrjRecord::GetSupportBattleCount"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075A18
+name      = "game.PrjRecord::SetSupportOwnerState"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075AA8
+name      = "game.PrjRecord::GetSupportOwnerState"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075ABC
+name      = "game.PrjRecord::SetJoinedCrew"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075AE4
+name      = "game.PrjRecord::HasJoinedCrew"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075B04
+name      = "game.PrjRecord::GetExperience"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075B18
+name      = "game.PrjRecord::SetExperience"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075B2C
+name      = "game.PrjRecord::GetCharaStat"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075B44
+name      = "game.PrjRecord::SetCharaStat"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075B5C
+name      = "game.PrjRecord::SetCostumeOwned"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075BFC
+name      = "game.PrjRecord::SetCharaState"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075C8C
+name      = "game.PrjRecord::CopyCharaTreasureData"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80075DBC
+name      = "game.PrjRecord::GetCharaState"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x8007607C
+name      = "game.PrjRecord::SnapshotRecord"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x800760D8
+name      = "game.PrjRecord::HasUnsavedChanges"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x800761E8
+name      = "game.PrjRecord::RefreshCompareCopy"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x8007621C
+name      = "game.PrjRecord::LoadSave"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x800763B8
+name      = "game.PrjRecord::LoadSaveKeepSound"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80076554
+name      = "game.PrjRecord::CreateSaveBuffer"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80076610
+name      = "game.PrjRecord::InitDefaults"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
+address   = 0x80076F2C
+name      = "game.PrjRecord::OnUnlock"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/extended_record_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:extended-record"]
+vault     = "entities/save-record"
+
+[[site]]
 address   = 0x8007763C
 name      = "game.DebugStub::CpuAILog"
 kind      = "wrap"

@@ -89,4 +89,25 @@ int32_t SetStatusAsync(int32_t chan, int32_t fileNo, uint32_t statAddr);
 // The channel stored in a guest CARDFileInfo (for the callbacks of the file operations).
 int32_t FileInfoChannel(uint32_t fileInfoAddr);
 
+// A finished read or write of a file that CARDOpen / CARDCreate named (mod system phase 4 step 5: the mod save store,
+// mods/save_store.h, commits its snapshot on a successful write of slot A and learns from a read which card copy the
+// game loads). `gciStem` is the GCI's file name without ".gci" (aurora_card_gci_filename of the disc's game and maker
+// codes and the CARD file name: "AF-GOQE-ONE PIECE_GRAND ADVENTURE"). `data` points at the guest buffer.
+struct FileEvent {
+    int32_t chan = 0;
+    const char* fileName = "";
+    const char* gciStem = "";
+    const uint8_t* data = nullptr;
+    int32_t length = 0;
+    int32_t offset = 0;
+    int32_t result = 0;  // the final result code
+    bool write = false;
+};
+using FileObserver = void (*)(const FileEvent& event);
+// One observer (nullptr removes it); called after the operation, on the caller's thread.
+void SetFileObserver(FileObserver observer);
+// Tests only (OPGA_TEST_CARD_WRITE_FAIL=1 reads it at CARDInit): every write of slot A fails with IOERROR (-5) and
+// writes nothing, so a check can see what a failed save leaves behind.
+void SetWriteFailureForTests(bool fail);
+
 } // namespace CardBridge

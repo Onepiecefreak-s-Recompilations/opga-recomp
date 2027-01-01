@@ -342,6 +342,27 @@ endif()
 add_test(NAME opga_registry_tests COMMAND opga_registry_tests)
 set_tests_properties(opga_registry_tests PROPERTIES TIMEOUT 60)
 
+# The extended record and the mod save store (runtime/src/mods/extended_record.cpp, save_store.cpp;
+# docs/mod-system-phase4.md step 5) on two fake records in guest memory with fake base bodies: every routed accessor
+# with a vanilla id and an extended id, the three handlers, a nested call, the OnUnlock guard, the record 0 / 1 choice,
+# the mirrors and the defaults; the store's text, commit, interrupted commit, newer format, missing mod, dropped
+# snapshot, no-mod case and the round trip through LoadSave.
+add_executable(opga_extended_record_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/extended_record_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/extended_record.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/save_store.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
+    "${MKW_MEMORY_TEST_MAPPING_SOURCE}")
+target_include_directories(opga_extended_record_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_extended_record_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_extended_record_tests PRIVATE cxx_std_20)
+if(MKW_PLATFORM_WINDOWS)
+    target_link_libraries(opga_extended_record_tests PRIVATE dbghelp)
+endif()
+add_test(NAME opga_extended_record_tests COMMAND opga_extended_record_tests)
+set_tests_properties(opga_extended_record_tests PROPERTIES TIMEOUT 60)
+
 # The text service (runtime/src/mods/text_service.cpp, docs/mod-system-phase3.md step 9): the label builder against the
 # cheats-menu builder it was moved from (tests/cheats_labels_v1.*), the layout, the font's letters and refusals, lang/
 # strings and their fallback, the key ranges, and the records it writes to mod RAM from a font in guest memory. With a
@@ -451,6 +472,7 @@ add_executable(opga_script_api_tests
     "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/script_bindings.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/script_api.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/save_store.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/hidden_content.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/script_host.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/options.cpp"

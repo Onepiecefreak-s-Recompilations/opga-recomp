@@ -715,6 +715,124 @@ As built (`translator/src/Translator.Core/Tables/TablesWords.cs`, `TablesRewrite
     unloaded mod file;
   - `Card A/` holds only the GCI.
 
+As built (`runtime/include/mods/extended_record.h`, `runtime/src/mods/extended_record.cpp` (blocks, routing, mirrors),
+`runtime/src/mods/extended_record_sites.cpp` (the 38 sites, the boot glue, the probe); `runtime/include/mods/save_store.h`,
+`runtime/src/mods/save_store.cpp`; the card bridge's `FileEvent` / `SetFileObserver` and `OPGA_TEST_CARD_WRITE_FAIL` in
+`hle/card_bridge.h`; `opga.save` in `mods/script_api.cpp`; `extended_record::Attach` / `ConfigureForBoot` in
+`mods/boot.cpp`; 38 rows of `projects/opga/sites.toml`; tests `opga_extended_record_tests`; the game cases
+`record-store`, `record-fail`, `record-crew` and the no-ModSaves check of `fresh-save` in `tools/mods-check.mjs`):
+
+- **Sites (38, users `runtime:extended-record`, check-sites 297 -> 335).** 30 `record.route` accessors, one wrap each,
+  enumerated from `MAP.txt` in the routed ranges of the character, support and stage keys: `UnlockTreasurePage`
+  `80073FF8`, `SetBelonging` / `GetBelongingState`, `MarkCostumeArtSeen` / `GetCostumeArtState`, the eight results
+  accessors `80074B54`-`80074EF8`, `CountCharasWithTime` `80074D1C`, `SetStageState` / `GetStageState`, the four support
+  accessors `8007592C`-`80075AA8`, the nine progress accessors `80075ABC`-`80075DBC` and `CopyCharaTreasureData`
+  `80075C8C`; 6 `record.mirror` functions (`SnapshotRecord`, `HasUnsavedChanges`, `RefreshCompareCopy`, `LoadSave` and
+  `LoadSaveKeepSound`, which are also `record.loaded`, `InitDefaults`); `record.sanitise` (`CreateSaveBuffer` `80076554`,
+  the snapshot for now; step 6 adds the field sanitiser); the G16 guard (`OnUnlock` `80076F2C`). All are runtime-tier
+  handlers (`HookHub::AttachRuntime` in `extended_record_sites.cpp`, attached at every start). Translated again, no
+  caller inlines or calls one of the 38 directly any more: every call is `InvokeDirectCpu` through its site (the four
+  inlined copies of `HasJoinedCrew` included).
+- **Not wrapped, and why.** The special-game, captain, battle-type, damage-bonus and ranking-table accessors
+  (`80075730`-`8007585C`, `80075300` / `800753E4`, `800750F4`, `800751D4`-`800751FC`, `80075E88` / `80075ED8`,
+  `80075F4C` / `80075F9C`, `80075218` / `80075248`, `80074F58`), `GetCharaSlot` (password slots, bounded < 4),
+  `UpdateSaveConfirm` `801A138C` and `RestoreAdventureSlots` `80076010` (captain slots only): phase 4 adds no entry to
+  those keys, so nothing there can be routed, and a wrap that only passes through would be untested code. They come with
+  the registries that add such entries (special games, captains: phases 8-9).
+- **RQ2 (from the translated bodies in `generated/build_shards`, which are the guest instructions one to one).** Every
+  routed accessor loads `-0x77B0(r13)`, then reads or writes one array at pointer + offset + stride x id; none reloads
+  the pointer between its accesses in a way that matters, and the only calls are `OnUnlock` (`SetCharaState` kind 0,
+  `SetCostumeOwned` 1, `SetSupportOwnerState` 2, `CountSupportBattle` 3, `SetStageState` 4, `UnlockTreasurePage` 0xF /
+  0x10 / 0x12 / 0x14, `UpdateBestTime` 6 and `SetAllTechniquesUsed` 5 with id 0) and `UnlockTreasurePage`
+  (`SetBelonging`). So 27 accessors rebase (G13). The three handlers: `CountCharasWithTime` (the unrolled 24-row
+  count, plus the added characters whose results +0x35 is set), `CopyCharaTreasureData` (two arrays: its base body runs
+  on a shadow record in mod RAM holding the id's results and progress rows at their record offsets, ids below 0x80),
+  and `UnlockTreasurePage` kind 4 (it also opens the Treasure menu's Gallery entry at record +0x20BC, which a rebased
+  pointer cannot reach: C++ on the real record's entry and the extended row; kinds 0-3 rebase, kind 5 and the rest do
+  not use the id and run the base body). A wrap reached inside a rebase takes the real record from it (nested
+  `SetBelonging` -> `UnlockTreasurePage`), and a wrap that is not routed runs its base body on the real pointer, then
+  puts the rebase back (`OnUnlock` of kinds 5 / 6 from a routed `SetAllTechniquesUsed` / `UpdateBestTime`).
+- **Routed ids.** Only while the key's registry has an added entry: characters from 0x18 (the 24 rows; the gap ids
+  0x18-0x1F get hidden rows), supports from 0x36, stages from 0x40 (0x14-0x3F stay the base body: `GetStageState`
+  answers 0x2B-0x2D itself and no phase-4 loop reaches the rest), up to 0xFF. With no added entry nothing is routed and
+  every handler is its base body alone, so a game without mod content runs as before (fresh-save golden hash, no
+  block allocated).
+- **RQ3.** The routed calls of the checks ran on the game fiber (the handlers log any call from another guest thread or
+  host thread once per function; none was logged): the accessors are called by scenes and tasks of the game loop, and
+  the card task (`MemoryCard::UpdateFlow`) runs there too, with the CARD bridge completing each operation at once. A
+  rebase therefore needs no lock ^[inferred from the runs and the callers].
+- **Blocks.** One region in mod RAM (owner `runtime:extended-record`, 0x26800 bytes, allocated at boot only when a key is
+  routed): two blocks, one per guest record, taken by record address the first time a record is seen (`InitDefaults`
+  at `PrjRoot::Create` gives record 0, then record 1), each a live and a compare copy of 0x9000 bytes (results 0x48,
+  progress 0x34, support 0x10 and stage 4 bytes for ids 0-0xFF in the record's row layout), then the shadow record.
+  A third record pointer gets no block (base body, counted).
+- **Defaults.** `InitDefaults(record)`: an added entry gets its base's rows of the vanilla defaults (taken from the first
+  `InitDefaults`, record 0 at boot), its own id in the id words and state 3 (hidden) while it is not visible; an id no
+  entry has gets zero rows with the states 3, the Treasure pages 4 and an Arena rank of 99. Reset on every
+  `InitDefaults` and before every load.
+- **Mirrors.** `SnapshotRecord`: record 0's live block to record 1's. `HasUnsavedChanges`: 1 also when an entry's rows
+  differ between record 0's live and compare copies. `RefreshCompareCopy`: record 0's live block to its compare copy.
+  `LoadSave` / `LoadSaveKeepSound`: when the base body accepted the buffer (size word 0x2218), the current record's
+  live rows are reset to the defaults and the store's image applied (entries of the mods that are on, by string id;
+  the id words become this installation's ids).
+- **The store (G14, `mods/save_store.h`).** `USA/ModSaves/Card A/<gci stem>/` with `store.toml` (`[format] version = 1`,
+  `[card] sum` / `size`: the written data's "GANB" checksum word (data +0x2044, GCI 0x2084) and the record's size word,
+  `[mods] files`), `ids.toml` (a copy of the installation's map) and one `<mod>.toml` per mod (`[card] sum`,
+  `[entries."<mod>:<name>"]` with `registry` and the rows in hex, `[costumes]`, `[save]`). The GCI stem comes from the
+  card bridge (`aurora_card_gci_filename`). Snapshot at `CreateSaveBuffer`; the card bridge's file observer commits it on
+  a successful write of slot A (every mod file as `.tmp`, then the renames, `store.toml` last) and drops it on a failed
+  one; a write of slot B is never kept. A commit writes only when a mod that is on has data. Files of a mod that is off
+  or missing are kept byte for byte, listed in `store.toml`, not loaded, and noted in the report once per folder; an
+  entry a mod no longer declares keeps its section. A store or mod file of a newer format or one that does not parse
+  makes the folder read-only (a report error; loaded as far as it can be, never written). A mod file written with
+  another card copy than the one loaded is loaded with a note. The image of the slot of the last card read or write is
+  what `record.loaded` applies (the boot load reads it from disk, a save's copy-back gets the commit).
+- **`opga.save` (Q5).** `opga.save.get(key)`, `set(key, value)` (nil removes), `keys()` for the calling mod, behind
+  `capabilities.save` (`opga.api.has("save")` true only with it): booleans, finite numbers, strings up to 4096 bytes,
+  keys of 1-64 of `A-Z a-z 0-9 _ . -`; kept with the next commit in `[save]`, replaced by a slot A load. Costume owned
+  bits by costume string id: `Store::CostumeOwned` / `SetCostumeOwned`, the API only (phase 6 fills it).
+- **The probe (`OPGA_TEST_RECORD_PROBE`).** The first scene change comes only after quick start's new save, so `1` runs
+  before the boot load's card copy (its `CreateSaveBuffer`). The setters take an "open" flag, not the state: 1 gives
+  state 0, 0 gives 4 (`SetCharaState` `80075BFC` and `SetStageState` `80075870`: `li r0,4` / `beq` / `li r0,0`), so the
+  probe calls `SetCharaState(0x20, 1)` and `SetStageState(0x40, 1)` for the plan's read-back 0. `read` logs the getters
+  after the first `record.loaded`. `OPGA_TRACE_RECORD=1` logs every routed (accessor, caller, id) once; without it the
+  first routed call from each caller is logged. Test switch `OPGA_TEST_CARD_WRITE_FAIL=1` (card bridge): every write
+  of slot A fails with IOERROR and writes nothing.
+- **Checks.**
+  - `record-store` (fixture `registry-probe`, fresh test card): run 1 logs `character 0x20 state 0 experience 1234,
+    stage 0x40 state 0`, HasJoinedCrew 0x17-0x21 all 0, 13 routed calls, 0 on an unknown record; the quick-start save
+    writes `registry-probe.toml` (progress row id 0x20, state 0, experience 1234; the arena's stage word 0), `ids.toml`
+    and `store.toml` (sum = the GCI's checksum word); the GCI's record hash is the golden `ed95981b...`; `Card A/` holds
+    only the GCI. Run 2 (same root, probe `read`): 0 / 1234 / 0 after the boot load ("2 entries from the mod save store
+    Card A/<stem>"). Run 3 (mod off): the card loads without a card window, the report notes `registry-probe.toml kept,
+    not loaded`, the store folder is byte-identical. Run 4 (GCI deleted, `registry-other` on): the new save commits
+    `registry-other.toml` and `store.toml` (listing both) and leaves `registry-probe.toml` byte for byte; the record hash
+    is the golden one. Run 5 (`registry-probe` back): 1234 again.
+  - `record-fail` (the same route with `OPGA_TEST_CARD_WRITE_FAIL=1`): the write fails with -5, the snapshot is dropped
+    ("the store is unchanged"), no `USA/ModSaves/Card A` folder.
+  - `record-crew` (`registry-probe`, the captain select's RESET item: A there runs the loop `80191978`-`80191994`):
+    `HasJoinedCrew` is routed from `0x80191980` for ids 0x18-0x20, each to a row inside the extended record's region:
+    the widened loop no longer reads the record past its 24 crew rows (step 4's known limit). No record function ran off
+    the game fiber.
+  - Identity: `fresh-save` (no mods) gives the golden hash on both runs and writes no `USA/ModSaves`.
+  - Unit tests `opga_extended_record_tests` (fake records in guest memory, fake base bodies doing what the translated
+    accessors do): every rebased accessor with a vanilla id (record bytes change, the blocks do not) and an extended id
+    (only the extended row, record bytes equal, the pointer word restored); `UnlockTreasurePage` kinds 0-3 / 4 / 5 and a
+    vanilla id; `CountCharasWithTime`; `CopyCharaTreasureData`; a nested call; the `OnUnlock` guard; the record 0 / 1
+    choice and a third record; every mirror and the defaults; the store's text round trip, a commit and its read, an
+    interrupted commit (the old files stay), a newer format (nothing written, a report error), a missing mod (kept, noted,
+    not loaded), a snapshot dropped on a failed write, a write of slot B, no mods (nothing written) and the round trip
+    through `LoadSave` (and a refused buffer, a mod that is off).
+- **Regressions.** Fast tier only (the workflow change of 2027-01-01: the full game suite runs once per phase, in step 8):
+  the translate stage (the 38 sites change the callers' code; translator untouched, so no `dotnet test`); check-tables
+  425/425 + region; check-sites 335/335; `build/all.ps1 build`; ctest 315/329 (the new `opga_extended_record_tests`; the
+  14 NOT_BUILT placeholders as before); `mods-check` headless 37/37; m1 gate FINISHED. Game cases on the routes step 5
+  touches: `fresh-save`, `registry-probe`, `quirk-edit`, `table-relocated` and the new `record-store`, `record-fail`,
+  `record-crew`, each passed; `hidden-select` 3/3 (with the P150 fix, on this runtime). Not run in this step: `mods-check
+  all` (stopped at 42/42 passed), `guard`, credits, cli, controls, m3 and m10 (phase end). `record-crew` still reaches
+  the captain select through the menus (about 30 s): a direct-entry switch for that scene is left to the direct-entry
+  work of the battle routes (P157).
+
 ### Step 6: sanitising, load repair and the drop-in card check
 
 - `record.sanitise` and `record.loaded` restore and repair (G15), with the rows from the layout's

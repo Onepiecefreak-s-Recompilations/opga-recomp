@@ -6,6 +6,7 @@
 #include "memory.h"
 #include "mods/hook_hub.h"
 #include "mods/options.h"
+#include "mods/save_store.h"
 #include "mods/points/scene.h"
 #include "mods/script_bindings.h"
 #include "mods/text_service.h"
@@ -871,7 +872,8 @@ int ApiHas(lua_State* L) {
         return 1;
     }
     if (name.rfind("opga.", 0) == 0) name.erase(0, 5);
-    bool has = name == "mem" && vm.HasCapability(Capability::MemoryRaw);
+    bool has = (name == "mem" && vm.HasCapability(Capability::MemoryRaw)) ||
+               (name == "save" && vm.HasCapability(Capability::Save));
     for (const char* service : kApiServices) has = has || name == service;
     lua_pushboolean(L, has);
     return 1;
@@ -892,6 +894,78 @@ int ApiOptionsGet(lua_State* L) {
     } else {
         const std::string& text = std::get<std::string>(*value);
         lua_pushlstring(L, text.data(), text.size());
+    }
+    return 1;
+}
+
+// ------------------------------------------------------------------------------------------------------- opga.save
+
+// Phase 4 step 5 (Q5, mods/save_store.h): the calling mod's values of the save, kept in the mod save store with the
+// next card write. Keys: 1-64 of A-Z a-z 0-9 _ . -; values: booleans, finite numbers, strings of at most 4096 bytes.
+constexpr size_t kSaveKeyLength = 64;
+constexpr size_t kSaveStringLength = 4096;
+
+std::string ApiSaveKey(lua_State* L, const char* api) {
+    if (lua_type(L, 1) != LUA_TSTRING) luaL_error(L, "%s: the key must be a string", api);
+    size_t length = 0;
+    const char* text = lua_tolstring(L, 1, &length);
+    std::string key(text, length);
+    bool valid = !key.empty() && key.size() <= kSaveKeyLength;
+    for (const char c : key) {
+        valid = valid && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
+                          c == '.' || c == '-');
+    }
+    if (!valid) luaL_error(L, "%s: '%s' is not a save key (1-64 of A-Z a-z 0-9 _ . -)", api, key.c_str());
+    return key;
+}
+
+int ApiSaveGet(lua_State* L) {
+    Vm::RequireCapability(L, Capability::Save);
+    const std::string key = ApiSaveKey(L, "opga.save.get");
+    const std::optional<save_store::Value> value = save_store::Live().Get(Vm::Of(L).Mod(), key);
+    if (!value) lua_pushnil(L);
+    else if (const bool* flag = std::get_if<bool>(&*value)) lua_pushboolean(L, *flag);
+    else if (const double* number = std::get_if<double>(&*value)) lua_pushnumber(L, *number);
+    else {
+        const std::string& text = std::get<std::string>(*value);
+        lua_pushlstring(L, text.data(), text.size());
+    }
+    return 1;
+}
+
+int ApiSaveSet(lua_State* L) {
+    Vm::RequireCapability(L, Capability::Save);
+    const std::string key = ApiSaveKey(L, "opga.save.set");
+    std::optional<save_store::Value> value;
+    switch (lua_type(L, 2)) {
+    case LUA_TNIL: case LUA_TNONE: break;
+    case LUA_TBOOLEAN: value = lua_toboolean(L, 2) != 0; break;
+    case LUA_TNUMBER: {
+        const double number = lua_tonumber(L, 2);
+        if (!std::isfinite(number)) luaL_error(L, "opga.save.set: %s is not a finite number", key.c_str());
+        value = number;
+        break;
+    }
+    case LUA_TSTRING: {
+        size_t length = 0;
+        const char* text = lua_tolstring(L, 2, &length);
+        if (length > kSaveStringLength) luaL_error(L, "opga.save.set: the string of %s is longer than 4096 bytes", key.c_str());
+        value = std::string(text, length);
+        break;
+    }
+    default: luaL_error(L, "opga.save.set: %s must be a boolean, number, string or nil", key.c_str());
+    }
+    save_store::Live().Set(Vm::Of(L).Mod(), key, std::move(value));
+    return 0;
+}
+
+int ApiSaveKeys(lua_State* L) {
+    Vm::RequireCapability(L, Capability::Save);
+    const std::vector<std::string> keys = save_store::Live().Keys(Vm::Of(L).Mod());
+    lua_createtable(L, static_cast<int>(keys.size()), 0);
+    for (size_t i = 0; i < keys.size(); ++i) {
+        lua_pushlstring(L, keys[i].data(), keys[i].size());
+        lua_rawseti(L, -2, static_cast<int>(i + 1));
     }
     return 1;
 }
@@ -1037,6 +1111,11 @@ void ApiInstallMem(lua_State* L, Vm&) {
     lua_setfield(L, -2, "mem");
 }
 
+void ApiInstallSave(lua_State* L, Vm&) {
+    ApiSetFunctions(L, "save", {{"get", ApiSaveGet}, {"set", ApiSaveSet}, {"keys", ApiSaveKeys}});
+    lua_setfield(L, -2, "save");
+}
+
 void ApiInstallText(lua_State* L, Vm&) {
     ApiSetFunctions(L, "text", {{"get", ApiTextGet}, {"label", ApiTextLabel}});
     lua_pushstring(L, txt::Language());
@@ -1059,6 +1138,7 @@ void Install() {
     Host::RegisterApi("hook", ApiInstallHook);
     Host::RegisterApi("options", ApiInstallOptions);
     Host::RegisterApi("mem", ApiInstallMem);
+    Host::RegisterApi("save", ApiInstallSave);
     Host::RegisterApi("actions", ApiInstallActions);
     Host::RegisterApi("text", ApiInstallText);
     InstallSoundApi();

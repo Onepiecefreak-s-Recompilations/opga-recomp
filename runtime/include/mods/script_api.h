@@ -12,8 +12,9 @@
 //                                               "opga.actions", "opga.actions.ping", "opga.text", "opga.text.get",
 //                                               "opga.text.label", "opga.sound", "opga.sound.play", "opga.sound.cue"
 //                                               ("opga." may be left out);
-//                                               "opga.mem" only with capabilities.memory_raw; false otherwise (save,
-//                                               input_host, settings_write, card_errors come later: F8)
+//                                               "opga.mem" only with capabilities.memory_raw, "opga.save" only with
+//                                               capabilities.save (phase 4 step 5); false otherwise (input_host,
+//                                               settings_write, card_errors come later: F8)
 //   opga.api.version, .major, .minor            "1.0", 1, 0
 //   opga.hook.event(point, fn)                  the subscriptions (design 9.3; the kinds in script_bindings.h); only
 //   opga.hook.filter(point, fn | {before, after}, {priority = n})   while the entry chunk runs (F7: the hub
@@ -27,6 +28,12 @@
 //   opga.mem.write8/16/32(address, value)       not while loading (F7); an address range that is not mapped guest
 //                                               memory (MEM1, mod RAM, their aliases, the locked cache) is an error;
 //                                               reads are unsigned, writes take -2^(n-1) .. 2^n - 1
+//   opga.save.get(key)                          phase 4 step 5 (Q5; mods/save_store.h): the calling mod's value of the
+//   opga.save.set(key, value)                   save (boolean, number or string; nil when it has none); set stores it
+//   opga.save.keys()                            (nil removes it) and the next successful card write keeps it in
+//                                               USA/ModSaves/Card A/<file>/<mod>.toml [save]; a card load replaces the
+//                                               values with the loaded save's. Needs capabilities.save. Keys: 1-64 of
+//                                               A-Z a-z 0-9 _ . -; strings up to 4096 bytes; a finite number
 //   opga.text.get(key)                          the mod's string of `key` (lang/<language>.toml, then lang/en.toml;
 //                                               mods/text_service.h); nil when neither has it
 //   opga.text.label(text_or_key)                a picture handle (userdata: .key = group << 16 | index, .group 0xB,

@@ -278,6 +278,26 @@
 //     around it are not compared: they differ between two runs by timing alone.
 //   - guard-registry (guard mode): the guard build with registry-probe over the battle route, 0 misses.
 //
+// Phase 4 step 5 (docs/mod-system-phase4.md G13, G14, G16; in `all` and `game`; fixtures registry-probe, registry-other):
+//   - record-store: run 1 is the fresh-save route with registry-probe and OPGA_TEST_RECORD_PROBE=1 (before the boot
+//     load's card copy: SetCharaState(0x20, 1), SetExperience(0x20, 1234), SetStageState(0x40, 1) through the game's
+//     dispatcher, the setters' "open" flag; then the getters and HasJoinedCrew 0x17-0x21): the probe reads 0 / 1234 / 0
+//     back (state 0 = open), the gap ids read 0,
+//     the quick-start save writes USA/ModSaves/Card A/<stem>/{registry-probe.toml, ids.toml, store.toml} (the probe's
+//     experience 1234 at progress +0x14, the arena's stage word 0; store.toml's sum = the GCI's checksum word at file
+//     0x2084), the GCI's record hash is the golden one and Card A holds only the GCI. Run 2 (same root, probe "read"):
+//     after the boot load the getters read 1234 again. Run 3 (registry-probe off): the card loads without a card window,
+//     the report notes registry-probe.toml as kept and not loaded, the store folder is unchanged. Run 4 (the GCI
+//     deleted, registry-other on, registry-probe off): the new save commits registry-other.toml and store.toml and
+//     leaves registry-probe.toml byte for byte. Run 5 (registry-probe on again, probe "read"): 1234 again.
+//   - record-fail: the fresh-save route with registry-probe, the probe and OPGA_TEST_CARD_WRITE_FAIL=1 (every write
+//     of slot A fails with IOERROR): the snapshot is dropped and no USA/ModSaves/Card A folder is written.
+//   - record-crew: registry-probe on the captain select (A on RESET, KSCapSel::HandleInput 801915CC) with
+//     OPGA_TRACE_RECORD=1: HasJoinedCrew's routed calls from HandleInput (return address 0x80191980) cover ids 0x18-0x20,
+//     each on a row of the extended record (the widened loop at 80191990 no longer reads the record past its 24 crew
+//     rows), and no record function runs off the game fiber.
+//   - The no-mod fresh-save case above is the identity check: the golden hash and no USA/ModSaves folder.
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -2616,6 +2636,8 @@ gameTest('fresh-save: quick start\'s new save on a fresh card has the golden rec
     if (!res.seen) p.push(`run ${i + 1}: no "quick start: new save written"`);
     if (!gci) { p.push(`run ${i + 1}: no ${FRESH_SAVE_GCI}`); return; }
     if (gci.length !== 0x6040) p.push(`run ${i + 1}: the GCI is 0x${gci.length.toString(16)} bytes, not 0x6040`);
+    // Phase 4 step 5: with no mods the mod save store writes nothing.
+    if (fs.existsSync(path.join(GAME_BASE, `fresh-save-${i + 1}`, 'UserData', 'USA', 'ModSaves'))) p.push(`run ${i + 1}: USA/ModSaves exists without mods`);
     if (gci.subarray(0, 6).toString('latin1') !== 'GOQEAF') p.push(`run ${i + 1}: the GCI is not GOQEAF`);
     if (gci.subarray(0x2080, 0x2084).toString('latin1') !== 'GANB') p.push(`run ${i + 1}: no "GANB" at 0x2080`);
     if (gci.readUInt32BE(FRESH_RECORD_OFFSET) !== 0x2218) p.push(`run ${i + 1}: the record's first word is not 0x2218`);
@@ -2961,6 +2983,164 @@ gameTest('guard-fresh-save: the guard build boots, reaches the title and writes 
   gameCommon(res, p);
   if (!res.seen) p.push('no "quick start: new save written"');
   guardSummary('fresh save', res, p);
+  return [p, res];
+});
+
+// ---- phase 4 step 5: the extended record and the mod save store ----
+
+const STORE_STEM = 'AF-GOQE-ONE PIECE_GRAND ADVENTURE';
+const storeFolder = (userData) => path.join(userData, 'USA', 'ModSaves', 'Card A', STORE_STEM);
+const readOr = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
+// "[entries.\"<id>\"]" ... "<block> = \"<hex>\"" of a store mod file.
+const storeBlock = (text, stringId, block) => {
+  const at = text?.indexOf(`[entries."${stringId}"]`) ?? -1;
+  if (at < 0) return null;
+  const section = text.slice(at).split(/\r?\n\[/)[0];
+  const m = section.match(new RegExp(`^${block} = "([0-9A-F]*)"$`, 'm'));
+  return m ? Buffer.from(m[1], 'hex') : null;
+};
+const RECORD_PROBE_SET = /^\[mods\] record probe \(set\): character 0x20 state (\d+) experience (\d+), stage 0x40 state (\d+);.*HasJoinedCrew ([0-9A-F: ]+); (\d+) routed, (\d+) on an unknown record$/m;
+const RECORD_PROBE_LOADED = /^\[mods\] record probe \(loaded\): character 0x20 state (\d+) experience (\d+), stage 0x40 state (\d+);.*$/m;
+const CARD_READ = /CARD: read slot A file \d+ length \d+ -> 0/;
+const filesOf = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []);
+const folderBytes = (dir) => Object.fromEntries(filesOf(dir).map((f) => [f, fs.readFileSync(path.join(dir, f)).toString('hex')]));
+function writeStoreConfig(userData, enabled) {
+  fs.writeFileSync(path.join(userData, 'Config.toml'),
+    `# Written by tools/mods-check.mjs (record-store)\n[paths]\ndvd_root = "${DISC.replaceAll('\\', '/')}"\nmods_root = "../mods"\n\n` +
+    `[mods]\ndisabled = []\nenabled = [${enabled.map((id) => JSON.stringify(id)).join(', ')}]\n\n[mods.quick-start]\nauto_load_save = true\nskip_logos = true\nskip_opening_movie = true\n\n` +
+    '[video]\nwindow_width = 1280\nwindow_height = 960\n');
+}
+
+gameTest('record-store: an extended entry\'s record rows go to USA/ModSaves/Card A/<stem>/registry-probe.toml after the card write, come back after a restart, stay when the mod is off or missing; the GCI stays the golden vanilla save', async () => {
+  const p = [];
+  const { res, gci } = await freshSaveRun('record-store', { fixture: 'registry-probe', enabled: ['registry-probe'], extraEnv: { OPGA_TEST_RECORD_PROBE: '1' } });
+  const root = path.join(GAME_BASE, 'record-store');
+  const userData = path.join(root, 'UserData'), mods = path.join(root, 'mods');
+  const folder = storeFolder(userData);
+  gameCommon(res, p);
+  if (!res.seen) p.push('run 1: no "quick start: new save written"');
+  const set = res.output.match(RECORD_PROBE_SET);
+  console.log(`      run 1: ${set?.[0] ?? 'no record probe line'}`);
+  if (!set) p.push('run 1: no "[mods] record probe (set): ..." line');
+  else {
+    if (set[1] !== '0' || set[2] !== '1234' || set[3] !== '0') p.push(`run 1: the probe read ${set[1]} / ${set[2]} / ${set[3]}, not 0 / 1234 / 0`);
+    const crew = Object.fromEntries(set[4].trim().split(' ').map((kv) => kv.split(':')).map(([k, v]) => [parseInt(k, 16), v]));
+    for (let id = 0x18; id <= 0x20; id++) if (crew[id] !== '0') p.push(`run 1: HasJoinedCrew 0x${id.toString(16)} = ${crew[id]}, not 0 (a hidden row)`);
+    if (set[6] !== '0') p.push(`run 1: ${set[6]} routed call(s) met an unknown record`);
+  }
+  if (!/^\[mods\] extended record: 2 entries, routed ids: character from 0x18, stage from 0x40; region 0x[0-9A-F]{8} \+0x26800$/m.test(res.output)) p.push('run 1: no "[mods] extended record: 2 entries, routed ids: character from 0x18, stage from 0x40; region ..." line');
+  if (!/^\[mods\] save store: written Card A\/AF-GOQE-ONE PIECE_GRAND ADVENTURE \(registry-probe\.toml; card sum 0x[0-9A-F]{8}\)$/m.test(res.output)) p.push('run 1: no "[mods] save store: written Card A/<stem> (registry-probe.toml; ...)" line');
+  const modFile = readOr(path.join(folder, 'registry-probe.toml'));
+  const progress = storeBlock(modFile, 'registry-probe:probe', 'progress'), stage = storeBlock(modFile, 'registry-probe:arena', 'stage');
+  console.log(`      run 1: registry-probe.toml ${modFile ? `${modFile.length} bytes` : 'missing'}; experience ${progress && progress.length === 0x34 ? progress.readUInt32BE(0x14) : '-'}, state ${progress && progress.length === 0x34 ? progress.readUInt32BE(8) : '-'}, stage ${stage && stage.length === 4 ? stage.readUInt32BE(0) : '-'}`);
+  if (!progress || progress.length !== 0x34 || progress.readUInt32BE(0x14) !== 1234 || progress.readUInt32BE(0) !== 0x20 || progress.readUInt32BE(8) !== 0) p.push('run 1: registry-probe.toml does not hold the probe\'s progress row (id 0x20, state 0, experience 1234)');
+  if (!stage || stage.length !== 4 || stage.readUInt32BE(0) !== 0) p.push('run 1: registry-probe.toml does not hold the arena\'s stage word 0');
+  if (!storeBlock(modFile, 'registry-probe:probe', 'results')) p.push('run 1: registry-probe.toml has no results row');
+  const storeToml = readOr(path.join(folder, 'store.toml'));
+  if (!storeToml || !readOr(path.join(folder, 'ids.toml'))) p.push('run 1: store.toml or ids.toml is missing');
+  if (gci) {
+    const sum = gci.readUInt32BE(0x2084);
+    if (!storeToml?.includes(`sum = 0x${sum.toString(16).toUpperCase().padStart(8, '0')}`)) p.push(`run 1: store.toml's sum is not the GCI's checksum word 0x${sum.toString(16)}`);
+    if (!modFile?.includes(`sum = 0x${sum.toString(16).toUpperCase().padStart(8, '0')}`)) p.push('run 1: registry-probe.toml\'s sum is not the GCI\'s');
+    const { sha256 } = freshSaveHash(gci);
+    if (sha256 !== FRESH_SAVE_GOLDEN) p.push(`run 1: record hash ${sha256} is not the golden ${FRESH_SAVE_GOLDEN} (an extended write reached the card)`);
+  } else p.push(`run 1: no ${FRESH_SAVE_GCI}`);
+  const cardA = filesOf(path.join(userData, 'USA', 'Card A'));
+  if (cardA.join('|') !== `${STORE_STEM}.gci`) p.push(`run 1: Card A holds ${cardA.join(', ') || 'nothing'}, not only the GCI`);
+  let seconds = res.seconds;
+
+  // Run 2: the same root, the probe reads after the boot load.
+  const two = await runGameTwice(userData, { headless: true, until: RECORD_PROBE_LOADED, afterMs: 1500, pad: '', killMs: 60000, extraEnv: { OPGA_TEST_RECORD_PROBE: 'read' } });
+  seconds += two.seconds;
+  gameCommon(two, p);
+  const loaded = two.output.match(RECORD_PROBE_LOADED);
+  console.log(`      run 2: ${loaded?.[0] ?? 'no loaded probe'}`);
+  if (!loaded || loaded[2] !== '1234' || loaded[1] !== '0' || loaded[3] !== '0') p.push(`run 2: after the boot load the probe reads ${loaded ? `${loaded[1]} / ${loaded[2]} / ${loaded[3]}` : 'nothing'}, not 0 / 1234 / 0`);
+  if (!/^\[mods\] extended record: record 0x[0-9A-F]{8} loaded; 2 entries from the mod save store Card A\/AF-GOQE-ONE PIECE_GRAND ADVENTURE$/m.test(two.output)) p.push('run 2: no "[mods] extended record: record ... loaded; 2 entries from the mod save store Card A/<stem>" line');
+
+  // Run 3: registry-probe off; its file stays and is noted.
+  const before = folderBytes(folder);
+  writeStoreConfig(userData, []);
+  const three = await runGameTwice(userData, { headless: true, until: CARD_READ, afterMs: 5000, pad: '', killMs: 60000 });
+  seconds += three.seconds;
+  gameCommon(three, p);
+  if (!three.seen) p.push('run 3: the card was not read');
+  if (/quick start: .*memory-card window shown/.test(three.output)) p.push('run 3: the card load showed a card window');
+  if (!three.report.includes('registry-probe.toml kept, not loaded (the mod is off or missing)')) p.push('run 3: the report does not note registry-probe.toml as kept and not loaded');
+  if (JSON.stringify(folderBytes(folder)) !== JSON.stringify(before)) p.push('run 3: the store folder changed with the mod off');
+
+  // Run 4: the GCI deleted (a new save on this test card), registry-other on, registry-probe off.
+  fs.rmSync(path.join(userData, FRESH_SAVE_GCI), { force: true });
+  fs.cpSync(path.join(FIXTURES, 'registry-other'), mods, { recursive: true });
+  writeStoreConfig(userData, ['registry-other']);
+  const probeFile = fs.readFileSync(path.join(folder, 'registry-probe.toml'));
+  const four = await runGameTwice(userData, { headless: true, until: NEW_SAVE_WRITTEN, afterMs: 3000, pad: '', killMs: 60000 });
+  seconds += four.seconds;
+  gameCommon(four, p);
+  if (!four.seen) p.push('run 4: no "quick start: new save written"');
+  const files4 = filesOf(folder);
+  console.log(`      run 4: the store folder holds ${files4.join(', ')}`);
+  if (!files4.includes('registry-other.toml')) p.push('run 4: no registry-other.toml');
+  if (!fs.readFileSync(path.join(folder, 'registry-probe.toml')).equals(probeFile)) p.push('run 4: registry-probe.toml changed while the mod was missing');
+  if (!readOr(path.join(folder, 'store.toml'))?.includes('"registry-probe"')) p.push('run 4: store.toml does not list the kept registry-probe.toml');
+  const gci4 = readOr(path.join(userData, FRESH_SAVE_GCI)) !== null ? fs.readFileSync(path.join(userData, FRESH_SAVE_GCI)) : null;
+  if (!gci4 || freshSaveHash(gci4).sha256 !== FRESH_SAVE_GOLDEN) p.push('run 4: the new save\'s record hash is not the golden one');
+
+  // Run 5: registry-probe on again: its progress comes back.
+  writeStoreConfig(userData, ['registry-probe', 'registry-other']);
+  const five = await runGameTwice(userData, { headless: true, until: RECORD_PROBE_LOADED, afterMs: 1500, pad: '', killMs: 60000, extraEnv: { OPGA_TEST_RECORD_PROBE: 'read' } });
+  seconds += five.seconds;
+  gameCommon(five, p);
+  const back = five.output.match(RECORD_PROBE_LOADED);
+  console.log(`      run 5: ${back?.[0] ?? 'no loaded probe'}`);
+  if (!back || back[2] !== '1234') p.push(`run 5: re-added, the probe reads experience ${back?.[2] ?? 'nothing'}, not 1234`);
+  return [p, { ...res, seconds }];
+});
+
+gameTest('record-fail: a failed card write drops the mod save store\'s snapshot: no USA/ModSaves/Card A folder', async () => {
+  const p = [];
+  // The fresh-save route; a failed write never prints "new save written", so the run ends after the store's line.
+  const { userData } = makeGameRoot('record-fail', 'registry-probe', ['registry-probe'], { skipLogos: true, skipMovie: true });
+  writeStoreConfig(userData, ['registry-probe']);
+  const res = await runGameTwice(userData, { headless: true, until: /the snapshot is dropped/, afterMs: 3000, pad: '', killMs: 60000,
+    extraEnv: { OPGA_TEST_RECORD_PROBE: '1', OPGA_TEST_CARD_WRITE_FAIL: '1' } });
+  gameCommon(res, p);
+  if (!/CARD: write slot A file \d+ length \d+ \(failed on purpose: OPGA_TEST_CARD_WRITE_FAIL\) -> -5/.test(res.output)) p.push('no failed write of slot A');
+  if (!RECORD_PROBE_SET.test(res.output)) p.push('no "[mods] record probe (set)" line (nothing to keep)');
+  if (!/^\[mods\] save store: the card write of Card A\/AF-GOQE-ONE PIECE_GRAND ADVENTURE failed \(result -5\); the snapshot is dropped, the store is unchanged$/m.test(res.output)) p.push('no "[mods] save store: the card write ... failed ...; the snapshot is dropped" line');
+  if (fs.existsSync(path.join(userData, 'USA', 'ModSaves', 'Card A'))) p.push(`USA/ModSaves/Card A exists: ${filesOf(path.join(userData, 'USA', 'ModSaves', 'Card A')).join(', ')}`);
+  return [p, res];
+});
+
+// The captain select's RESET item: after the card question, START on the title, A on the main menu's first screen, A on
+// Grand Adventure, RIGHT five times (Luffy -> RESET at position 5, vault entities/adventure-captain-select), A on RESET:
+// KSCapSel::HandleInput 801915CC asks HasJoinedCrew for every id (the loop 80191978-80191994) before it opens the list.
+const CAPSEL_RESET_ROUTE = `${CARD_ROUTE};15:START:0.2;18:A:0.2;21:A:0.2;25:RIGHT:0.15;25.6:RIGHT:0.15;26.2:RIGHT:0.15;26.8:RIGHT:0.15;` +
+  '27.4:RIGHT:0.15;28.5:A:0.2';
+const CAPSEL_RESET_DONE = /PAD: script buttons 0x0000 at 28\.\d+ s/;
+
+gameTest('record-crew: the widened HasJoinedCrew loop of KSCapSel::HandleInput (80191990) reads the extended record for ids 0x18-0x20', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('record-crew', 'registry-probe', ['registry-probe'], { skipLogos: true, skipMovie: true });
+  const res = await runGameTwice(userData, { headless: false, until: CAPSEL_RESET_DONE, afterMs: 2500, pad: CAPSEL_RESET_ROUTE, killMs: 60000,
+    extraEnv: { OPGA_TRACE_RECORD: '1' } });
+  gameCommon(res, p);
+  if (!res.seen) p.push('the route did not run through');
+  const calls = [...res.output.matchAll(/^\[mods\] extended record: HasJoinedCrew (0x[0-9A-F]{2}) from (0x[0-9A-F]{8}) -> record (0x[0-9A-F]{8}) row (0x[0-9A-F]{8})/gm)];
+  const inHandleInput = calls.filter((m) => { const lr = parseInt(m[2], 16); return lr > 0x801915CC && lr < 0x80191B80; });
+  const ids = [...new Set(inHandleInput.map((m) => parseInt(m[1], 16)))].sort((a, b) => a - b);
+  console.log(`      HasJoinedCrew routed from HandleInput: ${ids.map((id) => `0x${id.toString(16)}`).join(', ') || 'none'} (${inHandleInput[0]?.[2] ?? '-'}); ${calls.length} routed HasJoinedCrew line(s)`);
+  for (let id = 0x18; id <= 0x20; id++) if (!ids.includes(id)) p.push(`HasJoinedCrew 0x${id.toString(16)} from HandleInput was not routed`);
+  const region = res.output.match(/^\[mods\] extended record: .*; region (0x[0-9A-F]{8}) \+(0x[0-9A-F]+)$/m);
+  if (!region) p.push('no "[mods] extended record: ...; region" line');
+  else for (const m of inHandleInput) {
+    const row = parseInt(m[4], 16), base = parseInt(region[1], 16);
+    if (row < base || row >= base + parseInt(region[2], 16)) p.push(`HasJoinedCrew ${m[1]} read ${m[4]}, outside the extended record`);
+  }
+  if (ids.length < 9) for (const line of res.output.split(/\r?\n/).filter((l) => /extended record: |PAD: script|scene/.test(l)).slice(0, 30)) console.log(`      | ${line}`);
+  if (/extended record: .* runs on .*not the game fiber/.test(res.output)) p.push('a record function ran off the game fiber');
+  const bounds = res.output.match(/^\[mods\] bounds: .*$/m)?.[0] ?? '';
+  if (!/0x80191990 character ids\/read 0x18 -> 0x21/.test(bounds)) p.push('the 80191990 bound is not widened to 0x21');
   return [p, res];
 });
 

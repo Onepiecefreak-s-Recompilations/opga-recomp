@@ -11,6 +11,7 @@
 
 #include "mods/bundled.h"
 #include "mods/content_remove.h"
+#include "mods/extended_record.h"
 #include "mods/hook_hub.h"
 #include "mods/integrated.h"
 #include "mods/mod_ram.h"
@@ -313,6 +314,10 @@ void Boot(const BootOptions& options) {
     integrated::AttachHeapWatch();
     integrated::AttachSoundPop();
     integrated::AttachAiLog();
+    // Phase 4 step 5 (mods/extended_record.h): the save record's accessors, whole-record functions, CreateSaveBuffer and
+    // OnUnlock as runtime-tier wraps (their base bodies alone until a registry has an added entry) and the card
+    // bridge's observer for the mod save store.
+    extended_record::Attach();
     points::BindAll();
 
     std::vector<std::string> bundledIds;
@@ -366,6 +371,16 @@ void Boot(const BootOptions& options) {
 
     PlanTablePatches(result);
     PlanRegistries(result, options);
+    // Phase 4 step 5: the extended record's routed keys and entries from the live registries, its region in mod RAM,
+    // and the mod save store of USA/ModSaves (none under --mods-check, which runs no game).
+    if (!options.planOnly) {
+        std::vector<std::string> modsOn;
+        for (const PlannedMod* mod : result.Ordered()) {
+            if (mod->kind == FoundMod::Kind::Folder) modsOn.push_back(mod->id);
+        }
+        extended_record::ConfigureForBoot(options.userDataDirectory, modsOn);
+        ReadModRam(result);
+    }
 
     if (!options.userDataDirectory.empty()) {
         const SetCacheResult cache = UpdateSetCache(options.userDataDirectory / "Cache" / "mods", result.plan,

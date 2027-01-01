@@ -4,11 +4,15 @@
 #include "memory.h"
 #include "runtime_log.h"
 
+#include <aurora/card.h>
 #include <dolphin/card.h>
 
 #include <array>
+#include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
+#include <utility>
 
 namespace CardBridge {
 namespace {
@@ -31,6 +35,12 @@ bool g_initialized = false;
 std::array<bool, 2> g_mounted{};
 // __CARDBlock[chan].result: 0 (BSS) until CARDInit 8020ADC8 stores CARD_RESULT_NOCARD.
 std::array<int32_t, 2> g_result{kReady, kReady};
+// The CARD file name of each open file number (CARDOpen / CARDCreate), for the file observer.
+std::map<std::pair<int32_t, int32_t>, std::string> g_names;
+std::array<char, 5> g_game{};
+std::array<char, 3> g_maker{};
+FileObserver g_observer = nullptr;
+bool g_failWrites = false;
 
 bool ValidChannel(int32_t chan) { return chan == 0 || chan == 1; }
 
@@ -123,6 +133,29 @@ int32_t Finish(int32_t chan, int32_t result) {
     return kReady;
 }
 
+// Tells the observer about a finished read or write of a named file.
+void Observe(const CARDFileInfo& info, uint32_t bufferAddr, int32_t length, int32_t offset, int32_t result, bool write) {
+    if (g_observer == nullptr) return;
+    const auto found = g_names.find({info.chan, info.fileNo});
+    if (found == g_names.end()) return;
+    char stem[64]{};
+    const size_t size = aurora_card_gci_filename(g_game.data(), g_maker.data(), found->second.c_str(), stem, sizeof(stem));
+    std::string gciStem = size > 0 ? std::string(stem) : found->second;
+    if (gciStem.size() > 4 && gciStem.compare(gciStem.size() - 4, 4, ".gci") == 0) gciStem.resize(gciStem.size() - 4);
+    FileEvent event;
+    event.chan = info.chan;
+    event.fileName = found->second.c_str();
+    event.gciStem = gciStem.c_str();
+    event.data = length > 0 && GuestRange(bufferAddr, static_cast<uint32_t>(length))
+                     ? Memory::GetPointer(bufferAddr, static_cast<size_t>(length))
+                     : nullptr;
+    event.length = length;
+    event.offset = offset;
+    event.result = result;
+    event.write = write;
+    g_observer(event);
+}
+
 void LogResult(const char* what, int32_t chan, int32_t result, const std::string& detail = {}) {
     RT_LOGF(RT_TAG_HLE, "CARD: %s slot %c%s%s -> %d\n", what, chan == 0 ? 'A' : 'B', detail.empty() ? "" : " ",
             detail.c_str(), result);
@@ -137,6 +170,10 @@ void Init() {
     for (uint32_t i = 0; i < 4; ++i) game[i] = static_cast<char>(Memory::Read8(kDiskIdAddr + i));
     for (uint32_t i = 0; i < 2; ++i) maker[i] = static_cast<char>(Memory::Read8(kDiskIdAddr + 4u + i));
     ::CARDInit(game, maker);
+    for (uint32_t i = 0; i < 4; ++i) g_game[i] = game[i];
+    for (uint32_t i = 0; i < 2; ++i) g_maker[i] = maker[i];
+    g_names.clear();
+    if (const char* fail = std::getenv("OPGA_TEST_CARD_WRITE_FAIL"); fail != nullptr && fail[0] == '1') g_failWrites = true;
     g_initialized = true;
     g_mounted = {};
     g_result = {kNoCard, kNoCard};
@@ -224,6 +261,7 @@ int32_t Open(int32_t chan, uint32_t fileNameAddr, uint32_t fileInfoAddr) {
     if (result == kReady) {
         info.offset = 0;
         WriteOpenedFileInfo(fileInfoAddr, info);
+        g_names[{info.chan, info.fileNo}] = name;
     }
     LogResult("open", chan, result, '"' + name + '"');
     return Settle(chan, result);
@@ -253,6 +291,7 @@ int32_t CreateAsync(int32_t chan, uint32_t fileNameAddr, uint32_t size, uint32_t
     if (result == kReady) {
         info.offset = 0;
         WriteOpenedFileInfo(fileInfoAddr, info);
+        g_names[{info.chan, info.fileNo}] = name;
     }
     LogResult("create", chan, result, '"' + name + "\" size " + std::to_string(size));
     // GOQEAF's CARDCreateAsync 8020F60C finds these before it starts and returns them without calling the callback:
@@ -284,6 +323,7 @@ int32_t ReadAsync(uint32_t fileInfoAddr, uint32_t bufferAddr, int32_t length, in
     if (!GuestRange(bufferAddr, static_cast<uint32_t>(length))) return Finish(info.chan, kFatalError);
     const int32_t result = ::CARDRead(&info, Memory::GetPointer(bufferAddr, static_cast<size_t>(length)), length, offset);
     LogResult("read", info.chan, result, "file " + std::to_string(info.fileNo) + " length " + std::to_string(length));
+    Observe(info, bufferAddr, length, offset, result, false);
     return Finish(info.chan, result);
 }
 
@@ -297,9 +337,14 @@ int32_t WriteAsync(uint32_t fileInfoAddr, uint32_t bufferAddr, int32_t length, i
         return Settle(info.chan, kFatalError);
     }
     if (!GuestRange(bufferAddr, static_cast<uint32_t>(length))) return Finish(info.chan, kFatalError);
-    const int32_t result =
-        ::CARDWrite(&info, Memory::GetPointer(bufferAddr, static_cast<size_t>(length)), length, offset);
-    LogResult("write", info.chan, result, "file " + std::to_string(info.fileNo) + " length " + std::to_string(length));
+    // Tests only (SetWriteFailureForTests, OPGA_TEST_CARD_WRITE_FAIL=1): slot A's writes fail and write nothing.
+    const int32_t result = g_failWrites && info.chan == 0
+                               ? kIoError
+                               : ::CARDWrite(&info, Memory::GetPointer(bufferAddr, static_cast<size_t>(length)), length, offset);
+    LogResult("write", info.chan, result,
+              "file " + std::to_string(info.fileNo) + " length " + std::to_string(length) +
+                  (g_failWrites && info.chan == 0 ? " (failed on purpose: OPGA_TEST_CARD_WRITE_FAIL)" : ""));
+    Observe(info, bufferAddr, length, offset, result, true);
     return Finish(info.chan, result);
 }
 
@@ -337,6 +382,10 @@ int32_t SetStatusAsync(int32_t chan, int32_t fileNo, uint32_t statAddr) {
     LogResult("set status", chan, result, "file " + std::to_string(fileNo));
     return Finish(chan, result);
 }
+
+void SetFileObserver(FileObserver observer) { g_observer = observer; }
+
+void SetWriteFailureForTests(bool fail) { g_failWrites = fail; }
 
 int32_t FileInfoChannel(uint32_t fileInfoAddr) {
     if (!GuestRange(fileInfoAddr, kFileInfoSize)) return -1;
