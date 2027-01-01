@@ -323,6 +323,9 @@ void SystemBridge::Initialize() {
     // initial memory state for .data, .rodata, .sdata, etc.
     RT_LOG(RT_TAG_RUNTIME) << "Initializing data sections from embedded DOL/REL data" << std::endl;
     InitializeDataSections();
+    // The copies of the relocated tables (mods/tables_layout.h, docs/mod-system-phase4.md G6): filled from the DOL's
+    // tables before the table patches, which write into the copies.
+    mods::FillTableCopies();
     // The mods' table patches (mods/boot.h, docs/mod-system-phase2.md step 5): the DOL's tables are in guest RAM now,
     // and no guest code has run yet (not even the static constructors, which the game's __init_cpp runs).
     mods::ApplyTablePatches();

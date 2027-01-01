@@ -21,13 +21,17 @@
 //   - the matching rule: every folded value or effective address inside a table at an instruction the table does not
 //     list fails ("unlisted"), unless it steps from a register that already points into the table; a value equal to a
 //     table's end is a warning ("end_constants").
-// Hex literals in runtime/src inside a table are listed (runtime_literals): step 2 moves each to
-// mods::tables::Address(name, row) or marks it "tables: vanilla" on its line.
+// Hex literals in runtime/src and runtime/include inside a table are listed (runtime_literals). Since phase 4 step 2 a
+// literal in a relocated table must be read through mods::tables::Resolve / Address on its line (the game reads the
+// copy) or be marked "tables: vanilla"; an open one fails.
+// The tables region (phase 4 step 2, G4): the layout of the relocated tables' copies from 0x81800000 must match
+// runtime/include/mods/mod_ram.h (kTablesBase = kBase, the region below kThunkPoolBase); summary "region".
 //
 // --table-audit prints the unlisted constants and end constants as rows ready for tables.toml.
 // Prints the bad rows (every row with --list), then one JSON summary line {tables, relocated, in_place, bounds, quirks,
 // unmapped, limits, record_fields, sites, anchors, end_sites, ok, bad, unlisted, end_constants, warnings,
-// runtime_literals, functions, unliftable}. Exit 0 = all ok, 1 = bad rows, 2 = error. Builds the Release translator when
+// runtime_literals, runtime_literals_vanilla, runtime_literals_moved, runtime_literals_open, functions, unliftable,
+// region}. Exit 0 = all ok, 1 = bad rows, 2 = error. Builds the Release translator when
 // it is missing or older than its sources.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -91,8 +95,10 @@ try {
     for (const p of result.problems) console.log(`BAD ${p}`);
     if (argv.includes('--list') || argv.includes('--table-audit')) {
       for (const e of result.end_constants) console.log(`warn end constant ${e.address} 0x${e.value} = end of ${e.table} :: ${e.function}: ${e.disassembly}`);
-      for (const l of result.runtime_literals) console.log(`note runtime literal ${l.file}:${l.line} 0x${l.value} in ${l.table}${l.vanilla ? ' (tables: vanilla)' : ''}`);
+      for (const l of result.runtime_literals) console.log(`note runtime literal ${l.file}:${l.line} 0x${l.value} in ${l.table}${l.vanilla ? ' (tables: vanilla)' : ''}${l.moved ? ' (read through mods::tables)' : ''}`);
     }
+    const r = result.summary.region;
+    if (r) console.log(`${r.ok ? 'ok ' : 'BAD'} region       0x${r.base}-0x${r.end} (+0x${r.size}, ${r.copies} copies) against mods/mod_ram.h`);
     if (argv.includes('--table-audit')) {
       const byTable = new Map();
       for (const u of result.unlisted) {

@@ -81,6 +81,10 @@ var baseTranslationExclusions = new Lazy<IReadOnlySet<uint>>(() =>
         .ToHashSet());
 var leafInliningBlockedTargets = new Lazy<IReadOnlySet<uint>>(() =>
     BuildLeafInliningBlockedTargets(runtimeNativeGuestEffects.Value, baseTranslationExclusions.Value));
+// The tables relocation of translate-recursive (mod system phase 4 step 2, docs/mod-system-phase4.md G1, G5, G17): set
+// from runtime.tables unless --no-tables; the guard only with --table-guard.
+Translator.Core.Tables.TableRelocation? tableRelocation = null;
+var tableGuard = false;
 
 // Leaf inlining is a front-end decision: the splice happens before SSA, so the
 // canonical graph the emission wave lowers is already inlined and every
@@ -93,7 +97,10 @@ TranslationOptions WithProjectFrontEndPolicy(
         AllowUnsupportedInstructions = translation.AllowUnsupportedInstructions,
         // Splicing a body whose runtime winner is a native registration or a
         // dropped translation would silently keep executing the original bytes.
-        LeafInliningBlockedTargets = leafInliningBlockedTargets.Value
+        LeafInliningBlockedTargets = leafInliningBlockedTargets.Value,
+        // The site rewrites belong to the front end: every decode of a site (the function, a leaf-inline candidate,
+        // a boundary repair) must agree, and the canonical graph the emission lowers is already rewritten.
+        TableRelocation = tableRelocation
     };
 List<AddressRange>? _executableRanges = null;
 // Callback discovery now runs on the discovery worker pool, so the range cache
@@ -133,12 +140,18 @@ int RunEmitBuildShards()
             ? new Translator.Core.Sites.SitesManifest(Translator.Core.Sites.SitesManifest.CurrentSchema, [])
             : Translator.Core.Sites.SitesManifest.Parse(sitesText, Path.GetFileName(sitesPath!));
         var siteTable = sitesText is null ? null : Translator.Core.Sites.SitesTableEmitter.Render(manifest, sitesText);
+        // The tables layout translate-recursive wrote next to the base metadata when it relocated the tables (phase 4
+        // step 2): a registration source of the product. Absent (--no-tables): the runtime keeps every table in place.
+        var tablesLayout = optionValues.GetValueOrDefault("--tables-layout") ?? Path.Combine(
+            Path.GetDirectoryName(Path.GetFullPath(baseMetadata))!, Translator.Core.Tables.TablesLayoutEmitter.TablePath);
+        var extraRegistration = File.Exists(tablesLayout) ? new[] { Path.GetFullPath(tablesLayout) } : Array.Empty<string>();
         var result = TranslatedBuildShardEmitter.Emit(new TranslatedBuildShardOptions(
             Path.GetFullPath(baseMetadata),
             Path.GetFullPath(baseFunctions),
             Path.GetFullPath(output),
             Translator.Core.Sites.SiteIndex.From(manifest),
-            SiteTable: siteTable));
+            SiteTable: siteTable,
+            ExtraRegistrationSources: extraRegistration));
         Console.WriteLine("[translator] emitted stable translated build graph");
         Console.WriteLine($"  base functions: {result.BaseFunctionCount:N0}");
         Console.WriteLine($"  active base functions: {result.ActiveBaseFunctionCount:N0}");
@@ -161,6 +174,9 @@ int RunEmitBuildShards()
         }
         if (siteTable is not null)
             Console.WriteLine($"  site table: {Path.Combine(Path.GetFullPath(output), Translator.Core.Sites.SitesTableEmitter.TablePath)}");
+        Console.WriteLine(extraRegistration.Length > 0
+            ? $"  tables layout: {extraRegistration[0]}"
+            : "  tables layout: none (the tables stay in place)");
         Console.WriteLine($"  CMake graph: {result.CMakeManifestPath}");
         return 0;
     }
@@ -169,6 +185,29 @@ int RunEmitBuildShards()
         Console.Error.WriteLine($"emit-build-shards failed: {ex.Message}");
         return 1;
     }
+}
+
+// The relocation of tables.toml for this project's code (phase 4 step 2): the layout, and each site's value from the
+// fold check-tables uses (GuestFoldIndex over the MAP.txt functions that hold a site). A site that does not fold into
+// its table fails the translation with the list.
+Translator.Core.Tables.TableRelocation BuildTableRelocation(Translator.Core.Tables.TablesManifest tables)
+{
+    var loaded = RequireProject();
+    if (functionMap is null)
+        throw new InvalidDataException("runtime.tables needs translation.function_map (the fold reads MAP.txt functions).");
+    var (sda1Base, sda2Base) = loaded.RequireSdaBases();
+    var dol = dolFile.Value;
+    var code = Translator.Core.Tables.GuestCode.FromMap(
+        image.Value, dol.ExecutableSections.Select(static section => section.Range).ToArray(), functionMap, sda1Base, sda2Base);
+    var layout = Translator.Core.Tables.TablesLayout.Build(tables);
+    var siteFunctions = layout.Copies
+        .SelectMany(static copy => copy.Table.Sites.Concat(copy.Table.EndSites))
+        .Select(code.FunctionOf)
+        .OfType<uint>()
+        .Distinct()
+        .ToArray();
+    var folds = Translator.Core.Tables.GuestFoldIndex.Build(code, siteFunctions);
+    return Translator.Core.Tables.TableRelocation.Build(tables, layout, folds);
 }
 
 // The project's sites.toml (runtime.sites): the translator's only view of host code (mod system phase 0, step 11), or
@@ -317,15 +356,41 @@ int RunTranslateRecursive(string? firstCommandArgument)
     }
 
     var startAddr = ParseAddress(firstCommandArgument);
-    // runtime.tables (docs/mod-system-phase4.md G1, G2): the relocation map is parsed on every translation, so a bad key
-    // or row fails the build; step 1 emits nothing from it (the generated tree is unchanged).
+    var allowUnsupportedInstructions = RequireProject().Translation.AllowUnsupportedInstructions;
+    var outDir = optionValues.GetValueOrDefault("--outdir") ?? RequireProject().Output.Functions;
+    var outputMetadataPath = optionValues.GetValueOrDefault("--output-metadata");
+    // runtime.tables (docs/mod-system-phase4.md G1, G2, G4, G5): the relocation map is parsed on every translation, so
+    // a bad key or row fails the build. Unless --no-tables, every site of a relocated table is rewritten to point at
+    // its copy in the tables region, and tables/tables_layout.{h,cpp} are written next to the base metadata (the
+    // generated tree's root), where emit-build-shards compiles them into the product. With --no-tables (or without
+    // the key) the layout is removed and the translation is byte-identical to one without the map.
+    var tablesLayoutDirectory = Path.Combine(
+        Path.GetDirectoryName(Path.GetFullPath(outputMetadataPath ?? Path.Combine(outDir, "..", "base_translation_output.json")))!,
+        Translator.Core.Tables.TablesLayoutEmitter.Directory);
+    tableGuard = enabledFlags.Contains("--table-guard");
     if (RequireProject().Runtime.Tables is { } tablesPath)
     {
         try
         {
-            var tables = Translator.Core.Tables.TablesManifest.Load(tablesPath);
+            var tablesText = File.ReadAllText(tablesPath);
+            var tables = Translator.Core.Tables.TablesManifest.Parse(tablesText, Path.GetFileName(tablesPath));
             Console.WriteLine($"[translator] tables: {tables.Tables.Count} tables ({tables.RelocatedCount} relocated), " +
-                $"{tables.Bounds.Count} bounds, {tables.Quirks.Count} quirks, {tables.Unmapped.Count} unmapped ({Path.GetFileName(tablesPath)}; not emitted yet)");
+                $"{tables.Bounds.Count} bounds, {tables.Quirks.Count} quirks, {tables.Unmapped.Count} unmapped ({Path.GetFileName(tablesPath)})");
+            if (!enabledFlags.Contains("--no-tables"))
+            {
+                tableRelocation = BuildTableRelocation(tables);
+                var layout = tableRelocation.Layout;
+                Console.WriteLine($"[translator] tables: {layout.Copies.Count} copies at 0x{Translator.Core.Tables.TablesLayout.Base:X8} +0x{layout.Size:X}; " +
+                    $"{tableRelocation.SiteCount} site(s) rewritten ({tableRelocation.RewriteCount(Translator.Core.Tables.TableSiteForm.Value)} value, " +
+                    $"{tableRelocation.RewriteCount(Translator.Core.Tables.TableSiteForm.EffectiveAddress)} effective address, " +
+                    $"{tableRelocation.RewriteCount(Translator.Core.Tables.TableSiteForm.End)} end){(tableGuard ? "; table guard on" : string.Empty)}");
+                foreach (var file in Translator.Core.Tables.TablesLayoutEmitter.Render(layout, tableRelocation, tableGuard, tablesText))
+                {
+                    var path = Path.Combine(Path.GetDirectoryName(tablesLayoutDirectory)!, file.RelativePath);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    FileOutput.WriteTextIfChanged(path, file.Content);
+                }
+            }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException)
         {
@@ -333,9 +398,19 @@ int RunTranslateRecursive(string? firstCommandArgument)
             return 1;
         }
     }
-    var allowUnsupportedInstructions = RequireProject().Translation.AllowUnsupportedInstructions;
-    var outDir = optionValues.GetValueOrDefault("--outdir") ?? RequireProject().Output.Functions;
-    var outputMetadataPath = optionValues.GetValueOrDefault("--output-metadata");
+    if (tableRelocation is null)
+    {
+        if (tableGuard)
+        {
+            Console.Error.WriteLine("[translator] --table-guard needs the tables relocation (runtime.tables, no --no-tables).");
+            return 1;
+        }
+        if (Directory.Exists(tablesLayoutDirectory))
+        {
+            Directory.Delete(tablesLayoutDirectory, recursive: true);
+            Console.WriteLine($"[translator] tables: not relocated; removed {tablesLayoutDirectory}");
+        }
+    }
     var productionSourceBundlePath = optionValues.GetValueOrDefault("--production-source-bundle");
     var emitFunctionFiles = !enabledFlags.Contains("--no-function-files");
     var boundedIr = enabledFlags.Contains("--bounded-ir");
@@ -418,6 +493,7 @@ int RunTranslateRecursive(string? firstCommandArgument)
         var printedDepths = new HashSet<int>();
         var filesUpdated = 0;
         var filesUnchanged = 0;
+        var tableSiteFunctions = 0;
         var emittedPaths = pruneStale ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
         var baseSummaries = new Dictionary<uint, GqrFunctionSummary>();
         var baseWork = new Dictionary<uint, (
@@ -1059,7 +1135,8 @@ int RunTranslateRecursive(string? firstCommandArgument)
                 var selectedGqrConstants = SelectGqrConstants(address, out var useGuardedConstants);
                 return WithProjectCodegenPolicy(
                     new TranslationOptions(
-                        work.Name,
+                        TableGuard: tableGuard,
+                        PreferredName: work.Name,
                         MaxInstructions: work.MaxInstructions,
                         MaxBytes: work.MaxBytes,
                         AllowUnsupportedInstructions: work.AllowUnsupported,
@@ -1359,6 +1436,9 @@ int RunTranslateRecursive(string? firstCommandArgument)
                         unsupportedByIndex[i] = canonicalSsa.Blocks.Sum(block =>
                             block.Instructions.Count(static instruction => instruction is IrUndefined));
                         var emitted = translator.Value.LowerCanonical(address, canonicalSsa, options);
+                        if (tableRelocation is not null &&
+                            emitted.CxxCode.Contains("// " + Translator.Core.Tables.TableRelocation.CommentPrefix, StringComparison.Ordinal))
+                            Interlocked.Increment(ref tableSiteFunctions);
                         var path = work.Path;
                         if (outputMetadata is not null)
                         {
@@ -1457,6 +1537,11 @@ int RunTranslateRecursive(string? firstCommandArgument)
                 : $"[translator] Base translation metadata unchanged: {outputMetadataPath}");
         }
         Console.WriteLine($"[translator] File writes: {filesUpdated} updated, {filesUnchanged} unchanged.");
+        if (tableRelocation is not null)
+        {
+            Console.WriteLine($"[translator] tables: {tableSiteFunctions} translated function(s) hold a rewritten site " +
+                "(their own instruction or an inlined copy of a leaf's).");
+        }
     }
     catch (Exception ex)
     {
@@ -2096,13 +2181,16 @@ static (string? Positional, CommandOption[] Options)? CommandSpec(string command
         new("--threads", "N"),
         new("--no-function-files"),
         new("--bounded-ir"),
-        new("--prune-stale")
+        new("--prune-stale"),
+        new("--no-tables"),
+        new("--table-guard")
     }),
     "emit-build-shards" => (null, new CommandOption[]
     {
         new("--base-metadata", "path"),
         new("--base-functions-dir", "path"),
-        new("--out", "generated/build_shards")
+        new("--out", "generated/build_shards"),
+        new("--tables-layout", "path")
     }),
     "check-sites" => (null, new CommandOption[]
     {

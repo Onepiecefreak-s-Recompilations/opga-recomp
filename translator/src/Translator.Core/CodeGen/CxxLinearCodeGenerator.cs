@@ -50,6 +50,17 @@ public sealed partial class CxxLinearCodeGenerator
     [ThreadStatic]
     private static SortedSet<uint>? _emittedDirectCallTargets;
 
+    /// <summary>
+    /// The table guard of docs/mod-system-phase4.md G17 (<c>--table-guard</c>), on for the body being emitted, and the
+    /// guest address of the instruction whose IR is being emitted (the IR of a guest instruction precedes its
+    /// <c>IrTracePpc</c>). Off in release builds: no guard text is emitted then.
+    /// </summary>
+    [ThreadStatic]
+    private static bool _tableGuard;
+
+    [ThreadStatic]
+    private static uint _tableGuardPc;
+
     private static void RecordEmittedDirectCallTarget(uint target) =>
         _emittedDirectCallTargets?.Add(target);
 
@@ -91,7 +102,39 @@ public sealed partial class CxxLinearCodeGenerator
         IReadOnlyDictionary<uint, byte>? gqrCalleeWriteMasks = null,
         bool gqrConstantsRequireRuntimeGuard = false,
         bool enableLeafAbiSpillElision = false,
-        bool enableGpuFifoBurstCoalescing = true)
+        bool enableGpuFifoBurstCoalescing = true,
+        bool tableGuard = false)
+    {
+        var previousTableGuard = _tableGuard;
+        _tableGuard = tableGuard;
+        try
+        {
+            return EmitWithFactsCore(entryPoint, ssa, signature, types, guestAbiContracts, emitStateFreeLeafVariant,
+                stateFreeAbiContracts, stateFreeCallSymbols, stateFreeCallSiteVariants, stateFreeEntryVariants,
+                gqrEntryConstants, gqrCalleeWriteMasks, gqrConstantsRequireRuntimeGuard, enableLeafAbiSpillElision,
+                enableGpuFifoBurstCoalescing);
+        }
+        finally
+        {
+            _tableGuard = previousTableGuard;
+        }
+    }
+
+    private CxxEmissionResult EmitWithFactsCore(uint entryPoint,
+        SsaResult ssa,
+        FunctionAbiClassification signature,
+        RepresentationEnvironment types,
+        IReadOnlyDictionary<uint, GuestAbiContract>? guestAbiContracts,
+        bool emitStateFreeLeafVariant,
+        IReadOnlyDictionary<uint, GuestAbiContract>? stateFreeAbiContracts,
+        IReadOnlyDictionary<uint, string>? stateFreeCallSymbols,
+        IReadOnlyDictionary<GuestStateFreeCallSiteKey, GuestStateFreeCallVariant>? stateFreeCallSiteVariants,
+        IReadOnlyList<GuestStateFreeCallVariant>? stateFreeEntryVariants,
+        IReadOnlyDictionary<string, uint>? gqrEntryConstants,
+        IReadOnlyDictionary<uint, byte>? gqrCalleeWriteMasks,
+        bool gqrConstantsRequireRuntimeGuard,
+        bool enableLeafAbiSpillElision,
+        bool enableGpuFifoBurstCoalescing)
     {
         guestAbiContracts ??= new Dictionary<uint, GuestAbiContract>();
         stateFreeAbiContracts ??= new Dictionary<uint, GuestAbiContract>();
@@ -152,6 +195,11 @@ public sealed partial class CxxLinearCodeGenerator
         var sb = new StringBuilder();
         sb.AppendLine("#include <cstdint>");
         sb.AppendLine("#include \"guest_abi/guest_abi.h\"");
+        if (_tableGuard)
+        {
+            // Guard builds only (G17): MKW_TABLE_GUARD. Release output is unchanged.
+            sb.AppendLine("#include \"guest_abi/table_guard.h\"");
+        }
         sb.AppendLine();
 
         var forwardDecls = CollectCallTargets(func)
@@ -311,6 +359,7 @@ public sealed partial class CxxLinearCodeGenerator
                     var blockSuppressed = suppressedInstructionMasks.TryGetValue(block.Label, out var suppressedMask)
                         ? suppressedMask
                         : null;
+                    var guardPcs = _tableGuard ? TableGuardPcs(block.Instructions) : null;
 
                     for (var i = 0; i < nonTerminatorCount; i++)
                     {
@@ -335,6 +384,10 @@ public sealed partial class CxxLinearCodeGenerator
                         var inlineGuestThunkStackBase = block.Instructions[i] is IrCall &&
                             HasLocallyProvenStackFrameBase(block.Instructions, i, stackFacts);
                         _activeGpuFifoBurstSlot = gpuFifoBurstPlan.Slot(block.Label, i);
+                        if (guardPcs is not null)
+                        {
+                            _tableGuardPc = guardPcs[i];
+                        }
                         try
                         {
                             EmitInstruction(block.Label, directCallOrdinal, block.Instructions[i], body, bufferBaseLength, 1, cfg, labelNames, types, signature, localPaired, _guestAbiProvider, knownConstants, stackFacts, inlineGuestThunkStackBase, localFallthroughLr, guestAbiContracts, stateFreeAbiContracts, stateFreeCallSymbols, stateFreeCallSiteVariants);

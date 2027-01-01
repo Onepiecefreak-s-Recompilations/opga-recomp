@@ -6,9 +6,11 @@
 // heaps hand out a byte of it; only the runtime does.
 //
 //   0x81800000-0x81FFBFFF  the runtime arena: first fit, host bookkeeping only (no header in guest RAM), an owner and a
-//                          purpose per block. The bundled mods' blocks live here (the cheats menu's flags, selector
-//                          table and labels; the adventure auto save's "Saving" texture), and later text textures and
-//                          records (phase 3 step 9).
+//                          purpose per block. Its first block is the tables region (phase 4 step 2,
+//                          docs/mod-system-phase4.md G4: the copies of the relocated game tables, owner runtime:tables,
+//                          from kTablesBase, reserved by ReserveTables before any other block). The bundled mods' blocks
+//                          follow it (the cheats menu's flags, selector table and labels; the adventure auto save's
+//                          "Saving" texture), then text textures and records (phase 3 step 9).
 //   0x81FFC000-0x81FFFFFF  the thunk pool (phase 3 step 2, design 9.5): 4,096 words, filled with trap 0x7FE00008.
 //
 // Mod RAM exists because translated code reaches only guest addresses; it is one plain region, not a budget (a PC has
@@ -37,6 +39,10 @@ inline constexpr uint32_t kArenaSize = kArenaEnd - kArenaBase;  // 0x7FC000
 inline constexpr uint32_t kThunkCount = kThunkPoolSize / 4u;  // 4,096
 inline constexpr uint32_t kTrapWord = 0x7FE00008u;             // trap (tw 31, r0, r0)
 inline constexpr uint32_t kDefaultAlign = 32u;                 // GX textures and TLUTs, DMA blocks
+// The tables region's fixed base (phase 4 step 2, G4): the translator lays the copies out from here (TablesLayout.Base),
+// and check-tables compares the two.
+inline constexpr uint32_t kTablesBase = 0x81800000u;
+static_assert(kTablesBase == kArenaBase, "the tables region is the arena's first block");
 
 // The window an address lies in; offsets are from the window's base.
 enum class Window { None, Physical, Cached, Uncached };
@@ -108,6 +114,10 @@ uint32_t Allocate(uint32_t size, const std::string& owner, const std::string& wh
 // (phase 3 step 2); a failure is still logged and kept. After the boot, mods::RecordModRam (mods/boot.h) puts the blocks
 // in the report.
 uint32_t AllocateQuiet(uint32_t size, const std::string& owner, const std::string& what, uint32_t align = kDefaultAlign);
+// Phase 4 step 2 (G4): reserves [kTablesBase, kTablesBase + size) for the tables region before any other block (the
+// generated tables layout's registration, at static initialisation). ResetForTests keeps the reservation. False (and a
+// failure for the report) when the arena already holds a block.
+bool ReserveTables(uint32_t size, const std::string& owner, const std::string& what);
 bool Free(uint32_t address);
 std::vector<Block> Blocks();
 std::vector<OwnerUse> UseByOwner();

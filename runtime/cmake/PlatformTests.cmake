@@ -291,6 +291,30 @@ endif()
 add_test(NAME opga_mod_ram_tests COMMAND opga_mod_ram_tests)
 set_tests_properties(opga_mod_ram_tests PROPERTIES TIMEOUT 60)
 
+# The tables relocation (runtime/src/mods/tables_relocation.cpp, docs/mod-system-phase4.md step 2): the fill of a copy per
+# fill kind with the gap rules (past-end rows, row 0 above the first extended id, a searched table's terminator), a
+# data_refs rewrite on a fake DOL word, the relocated view a schema patch writes through (the copy changes, the vanilla
+# table does not), Resolve / Address / TexManSlot with and without a layout, the guard's hits, and the arena reservation
+# of the tables region before the bundled blocks.
+add_executable(opga_tables_relocation_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/tables_relocation_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables_relocation.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
+    "${MKW_MEMORY_TEST_MAPPING_SOURCE}"
+    "${MKW_MOD_SCHEMAS_SOURCE}")
+target_include_directories(opga_tables_relocation_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_tables_relocation_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_tables_relocation_tests PRIVATE cxx_std_20)
+if(MKW_PLATFORM_WINDOWS)
+    target_link_libraries(opga_tables_relocation_tests PRIVATE dbghelp)
+endif()
+add_test(NAME opga_tables_relocation_tests COMMAND opga_tables_relocation_tests)
+set_tests_properties(opga_tables_relocation_tests PROPERTIES TIMEOUT 60)
+
 # The text service (runtime/src/mods/text_service.cpp, docs/mod-system-phase3.md step 9): the label builder against the
 # cheats-menu builder it was moved from (tests/cheats_labels_v1.*), the layout, the font's letters and refusals, lang/
 # strings and their fallback, the key ranges, and the records it writes to mod RAM from a font in guest memory. With a
@@ -302,6 +326,7 @@ add_executable(opga_text_service_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/text_service_tests.cpp"
     "${MKW_TEST_RUNTIME_DIR}/tests/cheats_labels_v1.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/text_service.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables_relocation.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
@@ -410,6 +435,7 @@ add_executable(opga_script_api_tests
     "${MKW_TEST_RUNTIME_DIR}/src/mods/afs_writer.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/cache_file.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/composed_file.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables_relocation.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/loader.cpp"

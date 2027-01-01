@@ -12,7 +12,8 @@
 //   [[schema]]
 //   name = "stage.music"
 //   page = "entities/battle-flow-and-hud (Music)"     # the vault page the layout comes from
-//   location = { address = 0x802EE1B0 }               # guest RAM; { pack = "...", entry = "..." } parses but is refused
+//   location = { address = 0x802EE1B0 }               # the DOL's address (tables: vanilla), a relocated table's rows
+//                                                     # resolve to its copy; { pack, entry } parses but is refused
 //   row_size = 2
 //   rows = 34
 //   key = { namespace = "stage" }                     # rows by id: the row index is the id; or { column = "<name>" }

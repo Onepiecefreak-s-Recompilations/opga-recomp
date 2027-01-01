@@ -6,6 +6,7 @@
 
 #include "memory.h"
 #include "mods/mod_ram.h"
+#include "mods/tables_layout.h"
 
 #include <toml.hpp>
 
@@ -450,7 +451,7 @@ bool ReadWord(uint32_t message, const char* text, SourceWord& out) {
 
 uint32_t GameRecord(int32_t group, int32_t index) {
     if (group < 0 || index < 0) return 0;
-    const uint32_t groupAddress = kMessageGroups + 4 * static_cast<uint32_t>(group);
+    const uint32_t groupAddress = tables::TexManSlot(static_cast<uint32_t>(group));
     if (!Memory::Contains(groupAddress, 4)) return 0;
     const uint32_t table = Memory::Read32(groupAddress);
     if (table == 0 || !Memory::Contains(table, 4)) return 0;

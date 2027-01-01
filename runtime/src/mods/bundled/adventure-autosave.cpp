@@ -48,6 +48,7 @@
 #include "mods/points/adventure.h"
 #include "mods/points/card.h"
 #include "mods/points/menu.h"
+#include "mods/tables_layout.h"
 #include "runtime_log.h"
 
 #include <cstdint>
@@ -99,8 +100,8 @@ constexpr uint32_t kSlotABusy = 0x803EDA40, kSlotAResult = 0x803EDA50;
 constexpr int32_t kCardNoFile = -4;
 constexpr uint32_t kHiddenFrameLimit = 600;
 constexpr uint32_t kMinHintFrames = 60;  // "Saved game data." is held until "Saving" was up this long (1 s)
-// Texture groups (TexMan::Get 802CC200): *(*(kGroups + 4 * group)) + index * 0x18 = record
-constexpr uint32_t kGroups = 0x803E3248;
+// Texture groups (TexMan::Get 802CC200): *(*TexManSlot(group)) + index * 0x18 = record (texman.slots, read through its
+// copy: mods/tables_layout.h)
 constexpr uint32_t kSavingPicture = 45;  // message.tpl: Saving "One Piece Grand Adventure" data on the Memory Card ...
 constexpr int kSourceW = 336, kSourceH = 80, kSourceFormat = 8;
 constexpr int kCropX = 0, kCropY = 4, kCropW = 56, kCropH = 18;  // "Saving"; columns 54-55 and row 22 are empty
@@ -254,7 +255,7 @@ bool MakeHint(uint32_t windowWork) {
     if (g_hint != 0) return g_hint > 0;
     const int32_t group = static_cast<int16_t>(Memory::Read16(windowWork + kWindowGroup));
     if (group < 0 || group > 0xFF) return false;
-    const uint32_t table = R32(kGroups + 4 * static_cast<uint32_t>(group));
+    const uint32_t table = R32(mods::tables::TexManSlot(static_cast<uint32_t>(group)));
     const uint32_t records = table != 0 ? R32(table) : 0;
     if (records == 0) return false;
     const uint32_t source = records + kSavingPicture * 0x18;

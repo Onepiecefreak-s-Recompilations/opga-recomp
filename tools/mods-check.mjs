@@ -2,7 +2,7 @@
 // Mod loader check (mod system phase 1 steps 2, 3 and 4, docs/mod-system-phase1.md; phase 2 steps 1 to 6,
 // docs/mod-system-phase2.md; phase 3 steps 1, 2 and 4 to 8, docs/mod-system-phase3.md).
 //
-//   node tools/mods-check.mjs [all | game | page | modram] [exe]      (default build/native/opga-recomp.exe)
+//   node tools/mods-check.mjs [all | game | page | modram | guard] [exe]   (default build/native/opga-recomp.exe; guard: build/guard/native)
 //
 // Without a mode: the headless cases. The runtime runs with --mods-check on the fixtures of runtime/tests/mods; the
 // check reads the exit code, Logs/mods-report.md and the set cache Cache/mods/<hash>. Every case gets its own
@@ -201,10 +201,10 @@
 //     the runtime arena (written through the cached window, compared through all three) and CMPR / C4 / C8 textures are
 //     read from copies in mod RAM through the physical window; the last "[mods] mod RAM test: staged ..." line must show
 //     at least 20 disc reads, 100 ARQ transfers, 100 AI blocks and 10 moved textures with 0 mismatches. Both runs must log
-//     the layout line (4096 trap words read back), the two bundled blocks (adventure-autosave 0x81800000 +0x1000, the
-//     "Saving" texture; cheats-menu 0x81801000 +0x100: flags and selector table, its labels being text service blocks
-//     since step 9), ArenaLo at the vanilla 0x8040E4A0 and the report's "Mod RAM"
-//     rows. The two titles must match: mean difference per channel <= 4 over the picture, <= 8 over the logo area.
+//     the layout line (4096 trap words read back), the two bundled blocks (adventure-autosave +0x1000, the "Saving"
+//     texture; cheats-menu +0x100 after it: flags and selector table, its labels being text service blocks since step 9)
+//     right behind the tables region of phase 4 step 2 (runtime:tables at 0x81800000, whose size the run logs), ArenaLo
+//     at the vanilla 0x8040E4A0 and the report's "Mod RAM" rows. The two titles must match: mean difference per channel <= 4 over the picture, <= 8 over the logo area.
 //     Screenshots: build/logs/mods-check/modram_{on,off}_{6,9}.png.
 //   - modram-autosave: tools/adventure-save-check.mjs "credits" on a root with a copy of the dev card (read, never
 //     written): OPGA_TEST_CREDITS=2, the quick start loading the save, a click skipping the credits; the main menu's
@@ -227,7 +227,20 @@
 // FRESH_SAVE_MASKS set to zero are hashed (SHA-256). Both runs must give the same hash, no record byte outside the masks
 // may differ between them, and the hash must equal FRESH_SAVE_GOLDEN, recorded with the pre-relocation build (phase 4
 // step 1). The bytes of the whole file that differ between the two runs are printed as ranges. Steps 2-6 of phase 4
-// compare their no-mod saves with the same function (freshSaveHash).
+// compare their no-mod saves with the same function (freshSaveHash). Since phase 4 step 2 both runs also probe the
+// relocated tables (OPGA_TEST_TABLE_PROBE=copies): after the DOL load every copy's vanilla rows must equal the DOL's
+// table ("copies: <n> of <n> equal"), and the tables must be relocated ("[tables] <n> of <n> copies filled").
+//
+// `table-relocated` (phase 4 step 2; in `all` and `game`): fixture game-table-relocated (table-relocated:
+// character.start_stats Luffy level 9, every stage.music row bgm_tours 0x80BF; both tables relocated). Run 1 is the
+// fresh-save route: the quick-start save's record holds 9 at +0xD08 + 0xC (InitDefaults 80076610 read the copy through
+// site 80076648), the probe shows the copy's row 0 level 9 and the DOL's table (vanilla:) level 1 at both moments, and
+// the report's Tables section lists both copies. Run 2 is the battle route with the fixture: slot 0 plays 0x80BF.
+//
+// `guard` (phase 4 step 2, docs/mod-system-phase4.md G17; only in the guard mode, exe build/guard/native by default,
+// tools/build.ps1 -TableGuard): the guard build over the fresh-save route (boot, title, the quick-start save) and the
+// battle route with the pause menu. Every "[tables] guard: <pc> reaches <ea> in <table> ..." line is a miss the map
+// missed; the case lists them and fails on any. `node tools/mods-check.mjs guard`.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -243,9 +256,10 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ARGS = process.argv.slice(2);
-const MODES = ['all', 'game', 'page', 'modram'];
+const MODES = ['all', 'game', 'page', 'modram', 'guard'];
 const MODE = MODES.find((m) => ARGS.includes(m)) ?? 'headless';
-const EXE = path.resolve(ARGS.find((a) => !MODES.includes(a)) ?? path.join(ROOT, 'build', 'native', 'opga-recomp.exe'));
+const EXE = path.resolve(ARGS.find((a) => !MODES.includes(a)) ??
+  path.join(ROOT, 'build', ...(MODE === 'guard' ? ['guard', 'native'] : ['native']), 'opga-recomp.exe'));
 const FIXTURES = path.join(ROOT, 'runtime', 'tests', 'mods');
 const BASE = fs.mkdtempSync(path.join(os.tmpdir(), 'opga-mods-check-'));
 const FORBID = [/Structured exception/, /crash artifacts written/, /DUMPING CPU STATE/, /terminate called/,
@@ -1527,17 +1541,25 @@ const HIDDEN_TOP_SLOTS = [0.02, 0.2, 0.45, 0.4];
 // The layout line mods::modram::InitializeGuest logs, the arena blocks the bundled mods take at boot, and the low-memory
 // line with the arena (ArenaLo is the vanilla 0x8040E4A0: the blocks no longer sit under it).
 const MODRAM_LAYOUT = /^\[mods\] mod RAM: 8 MiB at 0x81800000 \(physical 0x01800000, uncached 0xC1800000\): arena 0x81800000-0x81FFBFFF, thunk pool 0x81FFC000-0x81FFFFFF \(4096 trap words\)$/m;
-const CHEATS_BLOCK = /^\[mods\] mod RAM: 0x81801000 \+0x100 for cheats-menu \(flags, selector table\)$/m;
-const SAVING_BLOCK = /^\[mods\] mod RAM: 0x81800000 \+0x1000 for adventure-autosave \("Saving" texture\)$/m;
+// Phase 4 step 2: the tables region is the arena's first block (runtime:tables at 0x81800000), and the bundled blocks
+// follow it: adventure-autosave right behind it, cheats-menu 0x1000 after that.
+const TABLES_BLOCK = /^\[mods\] mod RAM: 0x81800000 \+0x([0-9A-F]+) for runtime:tables \((\d+) table copies\)$/m;
+const arenaAfterTables = (out) => {
+  const m = out.match(TABLES_BLOCK);
+  return m ? 0x81800000 + parseInt(m[1], 16) : 0x81800000;
+};
+const hex8 = (n) => `0x${n.toString(16).toUpperCase().padStart(8, '0')}`;
+const CHEATS_BLOCK = { test: (out) => new RegExp(`^\\[mods\\] mod RAM: ${hex8(arenaAfterTables(out) + 0x1000)} \\+0x100 for cheats-menu \\(flags, selector table\\)$`, 'm').test(out) };
+const SAVING_BLOCK = { test: (out) => new RegExp(`^\\[mods\\] mod RAM: ${hex8(arenaAfterTables(out))} \\+0x1000 for adventure-autosave \\("Saving" texture\\)$`, 'm').test(out) };
 const ARENA_LO = /^\[runtime\] GameCube low memory: MEM1 24 MB, arena 0x8040E4A0 - 0x817F0000, /m;
 const modramSummary = (out) => {
   const lines = [...out.matchAll(/^\[mods\] mod RAM test: staged dvd (\d+) \(0x([0-9A-F]+) bytes\), arq (\d+) \(0x[0-9A-F]+ bytes\), ai (\d+) \(0x[0-9A-F]+ bytes\); textures (\d+) moved \(0x([0-9A-F]+) bytes, (\d+) reused, (\d+) refreshed, (\d+) skipped\); (\d+) mismatch\(es\)$/gm)];
   const m = lines.at(-1);
   return m ? { line: m[0], dvd: +m[1], arq: +m[3], ai: +m[4], textures: +m[5], reused: +m[7], refreshed: +m[8], skipped: +m[9], mismatches: +m[10] } : null;
 };
-// The report's arena rows for the two bundled blocks.
-const MODRAM_ROWS = ['| `0x81800000` | 0x1000 | `adventure-autosave` | "Saving" texture |',
-  '| `0x81801000` | 0x100 | `cheats-menu` | flags, selector table |'];
+// The report's arena rows for the two bundled blocks (behind the tables region, whose own row leads).
+const MODRAM_ROWS = (out) => [`| \`${hex8(arenaAfterTables(out))}\` | 0x1000 | \`adventure-autosave\` | "Saving" texture |`,
+  `| \`${hex8(arenaAfterTables(out) + 0x1000)}\` | 0x100 | \`cheats-menu\` | flags, selector table |`];
 
 gameTest('modram: OPGA_TEST_MODRAM=1 stages disc reads, ARQ, AI DMA and CMPR / C4 / C8 textures in mod RAM; the title matches a run without it; ArenaLo is vanilla', async () => {
   const p = [];
@@ -1548,10 +1570,11 @@ gameTest('modram: OPGA_TEST_MODRAM=1 stages disc reads, ARQ, AI DMA and CMPR / C
     gameCommon(res, p);
     if (!res.seen) p.push(`${label}: the title did not start`);
     if (!MODRAM_LAYOUT.test(res.output)) p.push(`${label}: no mod RAM layout line with the 4096 trap words read back`);
-    if (!CHEATS_BLOCK.test(res.output)) p.push(`${label}: no "[mods] mod RAM: 0x81801000 +0x100 for cheats-menu" line`);
-    if (!SAVING_BLOCK.test(res.output)) p.push(`${label}: no "[mods] mod RAM: 0x81800000 +0x1000 for adventure-autosave" line (the "Saving" texture block)`);
+    if (!TABLES_BLOCK.test(res.output)) p.push(`${label}: no "[mods] mod RAM: 0x81800000 +0x... for runtime:tables" line (the tables region)`);
+    if (!CHEATS_BLOCK.test(res.output)) p.push(`${label}: no "[mods] mod RAM: ${hex8(arenaAfterTables(res.output) + 0x1000)} +0x100 for cheats-menu" line`);
+    if (!SAVING_BLOCK.test(res.output)) p.push(`${label}: no "[mods] mod RAM: ${hex8(arenaAfterTables(res.output))} +0x1000 for adventure-autosave" line (the "Saving" texture block)`);
     if (!ARENA_LO.test(res.output)) p.push(`${label}: ArenaLo is not the vanilla 0x8040E4A0 (${res.output.match(/^\[runtime\] GameCube low memory: .*$/m)?.[0] ?? 'no low-memory line'})`);
-    for (const row of MODRAM_ROWS) if (!res.report.includes(`\n${row}\n`)) p.push(`${label}: the report has no mod RAM row ${row}`);
+    for (const row of MODRAM_ROWS(res.output)) if (!res.report.includes(`\n${row}\n`)) p.push(`${label}: the report has no mod RAM row ${row}`);
     if (/^\[mods\] mod RAM arena: .* asked for /m.test(res.output)) p.push(`${label}: an arena request failed`);
     // Without OPGA_TEST_THUNKS nobody takes a thunk (phase 3 step 2): the pool registers its entries, the report lists none.
     if (!THUNK_FROZEN(0).test(res.output)) p.push(`${label}: no "[thunks] frozen: 4096 entries ..., 0 taken" line`);
@@ -1562,7 +1585,7 @@ gameTest('modram: OPGA_TEST_MODRAM=1 stages disc reads, ARQ, AI DMA and CMPR / C
   common(on, 'test on');
   const summary = modramSummary(on.output);
   console.log(`      test on: ${summary?.line ?? 'no summary line'}`);
-  if (!/^\[mods\] mod RAM test: on \(dvd 0x818[0-9A-F]{5}, arq 0x818[0-9A-F]{5}, ai 0x818[0-9A-F]{5}, textures 0x818[0-9A-F]{5}\)$/m.test(on.output)) p.push('test on: no "[mods] mod RAM test: on (...)" line with four arena blocks');
+  if (!/^\[mods\] mod RAM test: on \(dvd 0x81[89A-F][0-9A-F]{5}, arq 0x81[89A-F][0-9A-F]{5}, ai 0x81[89A-F][0-9A-F]{5}, textures 0x81[89A-F][0-9A-F]{5}\)$/m.test(on.output)) p.push('test on: no "[mods] mod RAM test: on (...)" line with four arena blocks');
   if (!summary) p.push('test on: no "[mods] mod RAM test: staged ..." line');
   else {
     if (summary.mismatches !== 0 || /MISMATCH/.test(on.output)) p.push(`test on: ${summary.mismatches} mismatch(es)`);
@@ -1652,7 +1675,7 @@ gameTest('modram-autosave: the adventure auto save draws its "Saving" hint from 
     killMs: 50000, extraEnv: { OPGA_PAD_ISOLATE: '', OPGA_TEST_CREDITS: '2', OPGA_TEST_ADVENTURE_SAVE: '', OPGA_TRACE_ADVENTURE_SAVE: '1' } });
   gameCommon(res, p);
   if (!res.seen) p.push('the main menu after the credits was not reached');
-  if (!SAVING_BLOCK.test(res.output)) p.push('no "[mods] mod RAM: 0x81800000 +0x1000 for adventure-autosave" line');
+  if (!SAVING_BLOCK.test(res.output)) p.push(`no "[mods] mod RAM: ${hex8(arenaAfterTables(res.output))} +0x1000 for adventure-autosave" line`);
   if (!ARENA_LO.test(res.output)) p.push('ArenaLo is not the vanilla 0x8040E4A0');
   const lines = res.output.split(/\r?\n/);
   let from = 0;
@@ -2218,7 +2241,7 @@ gameTest('pause-item: the scripted pause item shows under the game\'s items and 
   if (rate === null || rate < 20 || rate > 45) p.push(`mod on: the slow clock did not halve the time limit's rate (${rate?.toFixed(1)} a second)`);
   const row = scriptRow(on.report, 'pause-item');
   if (!row || row[5] !== 'running') p.push('mod on: the Scripts row of pause-item is not running');
-  const textBlocks = [...on.report.matchAll(/^\| `0x8180[0-9A-F]+` \| 0x[0-9A-F]+ \| `(cheats-menu|pause-item|runtime:text)` \| (text palette|text: )/gm)];
+  const textBlocks = [...on.report.matchAll(/^\| `0x81[89A-F][0-9A-F]{5}` \| 0x[0-9A-F]+ \| `(cheats-menu|pause-item|runtime:text)` \| (text palette|text: )/gm)];
   if (textBlocks.length < 13) p.push(`mod on: the report lists ${textBlocks.length} text blocks (11 cheats labels, Mod item, the palette)`);
   const zeroed = probeDamage(on.output).filter((d) => d.player === 1 && d.amount < 0 && d.applied === 0).length;
   console.log(`      mod on: slot line ${slotLine >= 0}, selected at line ${selected}, Infinite HP on at line ${hpOn}, slow clock tick at line ${tick}; ${zeroed} P1 hits set to 0 by Infinite HP; ${textBlocks.length} text blocks`);
@@ -2371,26 +2394,37 @@ function differingRanges(a, b, inFile = true) {
 }
 
 const NEW_SAVE_WRITTEN = /quick start: new save written/;
+// FillTableCopies (mods/boot.h, phase 4 step 2): "[tables] <n> of <n> copies filled at 0x81800000 +0x<size> (...)".
+const TABLES_FILLED = /^\[tables\] (\d+) of (\d+) copies filled at 0x81800000 \+0x[0-9A-F]+ .*$/m;
 
 // One fresh-card run: a root without a card, quick start creating the save; returns the run and the GCI bytes (or null).
-async function freshSaveRun(name) {
-  const { userData } = makeGameRoot(name, null, [], { skipLogos: true, skipMovie: true });
+async function freshSaveRun(name, { fixture = null, enabled = [], extraEnv = {} } = {}) {
+  const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
   fs.writeFileSync(path.join(userData, 'Config.toml'),
     `# Written by tools/mods-check.mjs (${name}: the fresh save)\n[paths]\ndvd_root = "${DISC.replaceAll('\\', '/')}"\nmods_root = "../mods"\n\n` +
-    '[mods]\ndisabled = []\nenabled = []\n\n[mods.quick-start]\nauto_load_save = true\nskip_logos = true\nskip_opening_movie = true\n\n' +
+    `[mods]\ndisabled = []\nenabled = [${enabled.map((id) => JSON.stringify(id)).join(', ')}]\n\n[mods.quick-start]\nauto_load_save = true\nskip_logos = true\nskip_opening_movie = true\n\n` +
     '[video]\nwindow_width = 1280\nwindow_height = 960\n');
   const card = path.join(userData, FRESH_SAVE_GCI);
   if (fs.existsSync(card)) throw new Error(`${card} exists before the run`);
-  const res = await runGameTwice(userData, { headless: true, until: NEW_SAVE_WRITTEN, afterMs: 3000, pad: '', killMs: 60000 });
+  const res = await runGameTwice(userData, { headless: true, until: NEW_SAVE_WRITTEN, afterMs: 3000, pad: '', killMs: 60000, extraEnv });
   return { res, gci: fs.existsSync(card) ? fs.readFileSync(card) : null };
 }
 
 gameTest('fresh-save: quick start\'s new save on a fresh card has the golden record hash (two runs agree)', async () => {
   const p = [];
-  const runs = [await freshSaveRun('fresh-save-1'), await freshSaveRun('fresh-save-2')];
+  const probe = { extraEnv: { OPGA_TEST_TABLE_PROBE: 'copies' } };
+  const runs = [await freshSaveRun('fresh-save-1', probe), await freshSaveRun('fresh-save-2', probe)];
   const hashes = [];
   runs.forEach(({ res, gci }, i) => {
     gameCommon(res, p);
+    // Phase 4 step 2: the game reads the relocated tables' copies, filled equal to the DOL's tables.
+    const filled = res.output.match(TABLES_FILLED);
+    if (!filled) p.push(`run ${i + 1}: no "[tables] <n> of <n> copies filled" line (the tables are not relocated)`);
+    else if (filled[1] !== filled[2]) p.push(`run ${i + 1}: ${filled[0]}`);
+    const equal = res.output.match(/^\[mods\] table probe \(after the DOL load\) copies: (\d+) of (\d+) equal to the vanilla rows$/m);
+    if (!equal || equal[1] !== equal[2] || (filled && equal[2] !== filled[2])) p.push(`run ${i + 1}: ${equal?.[0] ?? 'no copies probe after the DOL load'}`);
+    if (i === 0 && filled) console.log(`      run 1: ${filled[0]}; ${equal?.[0] ?? '-'}`);
+    for (const line of res.output.match(/^\[(tables|mods)\] .*(?:not readable|not writable|outside the table|could not be reserved).*$/gm) ?? []) p.push(`run ${i + 1}: ${line}`);
     if (!res.seen) p.push(`run ${i + 1}: no "quick start: new save written"`);
     if (!gci) { p.push(`run ${i + 1}: no ${FRESH_SAVE_GCI}`); return; }
     if (gci.length !== 0x6040) p.push(`run ${i + 1}: the GCI is 0x${gci.length.toString(16)} bytes, not 0x6040`);
@@ -2416,6 +2450,87 @@ gameTest('fresh-save: quick start\'s new save on a fresh card has the golden rec
   return [p, { ...runs[1].res, seconds: runs[0].res.seconds + runs[1].res.seconds }];
 });
 
+// ---- phase 4 step 2: table relocation ----
+
+// Luffy's level in the record (CharaSlot 0 at +0xD08, level +0xC: vault entities/save-record), file offset 0x2090 + it.
+const RECORD_LUFFY_LEVEL = 0xD08 + 0xC;
+const probeLevel = (out, moment, item) => (out.match(new RegExp(`^\\[mods\\] table probe \\(${moment}\\) ${item.replace('.', '\\.')} row 0 level = (\\d+)$`, 'm')) ?? [])[1];
+
+gameTest('table-relocated: table-relocated patches the copies of character.start_stats (the fresh save holds Luffy at level 9, the DOL\'s table keeps 1) and stage.music (slot 0 plays 0x80BF in battle)', async () => {
+  const p = [];
+  const probe = 'character.start_stats:0,vanilla:character.start_stats:0,copies';
+  const { res, gci } = await freshSaveRun('table-relocated', { fixture: 'game-table-relocated', enabled: ['table-relocated'],
+    extraEnv: { OPGA_TEST_TABLE_PROBE: probe } });
+  gameCommon(res, p);
+  if (!res.seen) p.push('run 1: no "quick start: new save written"');
+  if (!TABLES_FILLED.test(res.output)) p.push('run 1: the tables are not relocated');
+  if (!res.output.split(/\r?\n/).includes('[mods] table character.start_stats row 0 level = 9 (table-relocated)')) p.push('run 1: no readback "[mods] table character.start_stats row 0 level = 9 (table-relocated)"');
+  for (const moment of ['after the DOL load', 'first frame']) {
+    const copy = probeLevel(res.output, moment, 'character.start_stats'), vanilla = probeLevel(res.output, moment, 'vanilla:character.start_stats');
+    console.log(`      run 1 (${moment}): copy row 0 level ${copy ?? '-'}, the DOL's table row 0 level ${vanilla ?? '-'}`);
+    if (copy !== '9') p.push(`run 1 (${moment}): the copy's row 0 level is ${copy ?? 'not probed'}, not 9`);
+    if (vanilla !== '1') p.push(`run 1 (${moment}): the DOL's table row 0 level is ${vanilla ?? 'not probed'}, not the vanilla 1`);
+  }
+  // The two patched copies differ from their tables; every other copy equals its table after the DOL load.
+  const differ = [...res.output.matchAll(/^\[mods\] table probe \(after the DOL load\) copy (\S+) differs/gm)].map((m) => m[1]).sort();
+  if (differ.join(',') !== 'character.start_stats,stage.music') p.push(`run 1: the copies that differ after the DOL load are ${differ.join(', ') || 'none'}`);
+  if (!gci) p.push(`run 1: no ${FRESH_SAVE_GCI}`);
+  else {
+    const level = gci[FRESH_RECORD_OFFSET + RECORD_LUFFY_LEVEL];
+    console.log(`      run 1: the fresh save's record +0x${RECORD_LUFFY_LEVEL.toString(16).toUpperCase()} (Luffy's level) = ${level}`);
+    if (level !== 9) p.push(`run 1: the fresh save's Luffy level (record +0x${RECORD_LUFFY_LEVEL.toString(16).toUpperCase()}) is ${level}, not 9`);
+    if (freshSaveHash(gci).sha256 === FRESH_SAVE_GOLDEN) p.push('run 1: the patched save has the golden hash (the patch changed nothing)');
+  }
+  for (const row of ['| `character.start_stats` | `character` | `0x802F0214` |', '| `stage.music` | `stage` | `0x802EE1B0` |']) {
+    if (!res.report.includes(`\n${row}`)) p.push(`run 1: the report's Tables section has no row starting ${row}`);
+  }
+
+  // Run 2: the battle route; the stage's music comes from the relocated stage.music copy.
+  const { userData } = makeGameRoot('table-relocated-battle', 'game-table-relocated', ['table-relocated'], { skipLogos: false, skipMovie: false });
+  writeBattleConfig(userData, ['table-relocated']);
+  const battle = await runGameTwice(userData, { headless: false, until: BATTLE_OVER, afterMs: 3000, pad: BATTLE_ROUTE, killMs: 260000,
+    extraEnv: { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_BATTLE: '1' } });
+  gameCommon(battle, p);
+  if (!battle.seen) p.push('run 2: the battle did not end (no battle.end)');
+  const track = (battle.output.match(/^\[mods\] battle probe stage\.music track (0x[0-9A-F]+)/m) ?? [])[1];
+  const slots = streamSlots(battle.output);
+  console.log(`      run 2: stage.music track ${track ?? '-'}; music ${slots.map((s) => `slot ${s.slot} ${s.file}`).join(', ') || '-'}; ${battle.seconds.toFixed(1)} s`);
+  if (track !== '0x80BF') p.push(`run 2: the stage's track is ${track ?? 'not probed'}, not 0x80BF from the copy`);
+  if (!slots.some((s) => s.slot === 0 && s.file === '0x80BF')) p.push('run 2: no AX voice of slot 0 playing file 0x80BF');
+  return [p, { ...res, seconds: res.seconds + battle.seconds }];
+});
+
+// The guard build (G17): every "[tables] guard: ..." line is a read or write of an original table the map missed.
+const guardMisses = (out) => [...out.matchAll(/^\[tables\] guard: (0x[0-9A-F]{8}) reaches (0x[0-9A-F]{8}) in (\S+) \(row (\d+) \+0x([0-9A-F]+)\)(.*)$/gm)]
+  .map((m) => ({ pc: m[1], ea: m[2], table: m[3], row: Number(m[4]), offset: m[5], fatal: /FATAL/.test(m[6]) }));
+const guardSummary = (label, res, p) => {
+  if (!/^\[tables\] \d+ of \d+ copies filled .*; table guard on$/m.test(res.output)) p.push(`${label}: not a guard build (no "... table guard on" fill line)`);
+  const misses = guardMisses(res.output);
+  console.log(`      ${label}: ${misses.length} guard miss(es)${misses.length ? ': ' + misses.slice(0, 12).map((m) => `${m.pc} -> ${m.ea} ${m.table} row ${m.row}${m.fatal ? ' FATAL' : ''}`).join('; ') : ''}`);
+  for (const m of misses) p.push(`${label}: guard miss at ${m.pc}: ${m.ea} in ${m.table} row ${m.row} +0x${m.offset}${m.fatal ? ' (writable, fatal)' : ''}`);
+};
+
+gameTest('guard-fresh-save: the guard build boots, reaches the title and writes the quick-start save without a guard miss', async () => {
+  const p = [];
+  const { res } = await freshSaveRun('guard-fresh-save', { extraEnv: { OPGA_TABLE_GUARD_FATAL: '0' } });
+  gameCommon(res, p);
+  if (!res.seen) p.push('no "quick start: new save written"');
+  guardSummary('fresh save', res, p);
+  return [p, res];
+});
+
+gameTest('guard-battle: the guard build runs a Versus battle and its pause menu without a guard miss', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('guard-battle', null, [], { skipLogos: false, skipMovie: false });
+  writeBattleConfig(userData, []);
+  const res = await runGameTwice(userData, { headless: false, until: BATTLE_OVER, afterMs: 3000, pad: PAUSE_ROUTE, killMs: 280000,
+    extraEnv: { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TABLE_GUARD_FATAL: '0' } });
+  gameCommon(res, p);
+  if (!res.seen) p.push('the battle did not end (no battle.end)');
+  guardSummary('battle and pause', res, p);
+  return [p, res];
+});
+
 let failed = 0;
 const report = (c, problems, res) => {
   const seconds = res ? `${res.seconds.toFixed(1)} s` : '-';
@@ -2425,7 +2540,7 @@ const report = (c, problems, res) => {
     if (res) console.log(res.output.split(/\r?\n/).filter((l) => l.startsWith('[mods]') || l.startsWith('mods-check')).slice(0, 16).map((l) => `      | ${l}`).join('\n'));
   }
 };
-const cases = MODE === 'game' || MODE === 'page' || MODE === 'modram' ? [] : CASES;
+const cases = MODE === 'game' || MODE === 'page' || MODE === 'modram' || MODE === 'guard' ? [] : CASES;
 for (const c of cases) {
   let problems, res;
   try {
@@ -2436,8 +2551,9 @@ for (const c of cases) {
   report(c, problems, res);
 }
 const ONLY = process.env.OPGA_MODS_CHECK_ONLY ?? '';
-const games = MODE === 'headless' ? [] : GAME_CASES.filter((c) => (MODE === 'all' ||
-  (MODE === 'modram' ? c.name.startsWith('modram') : (MODE === 'page') === c.page)) && (!ONLY || c.name.startsWith(`${ONLY}:`)));
+// The guard cases run only in the guard mode (on the build/guard executable), and only they run there.
+const games = MODE === 'headless' ? [] : GAME_CASES.filter((c) => (MODE === 'guard' ? c.name.startsWith('guard-') : !c.name.startsWith('guard-') && (MODE === 'all' ||
+  (MODE === 'modram' ? c.name.startsWith('modram') : (MODE === 'page') === c.page))) && (!ONLY || c.name.startsWith(`${ONLY}:`)));
 if (games.length) {
   if (!fs.existsSync(path.join(DISC, 'files', 'movie', 'e3demo.sfd'))) {
     console.error(`mods-check: the game cases need the extracted disc at ${DISC}`);

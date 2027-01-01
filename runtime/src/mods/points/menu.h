@@ -38,7 +38,7 @@
 //                                            the help table +0x87C get word 0 = id + 1 (ScrollTelop::SetText 8019A670
 //                                            again). Saves are untouched (E7).
 //   menu.texture             provider        TexMan::Get 802CC200(group, index): the texture record of a picture
-//                            (key: group << 16 | index, s16 each)  (*(*(0x803E3248 + 4 * group)) + index * 0x18);
+//                            (key: group << 16 | index, s16 each)  (*(*TexManSlot(group)) + index * 0x18, texman.slots);
 //                                            vanilla() runs the lookup.
 //   menu.pause               list            PauseMenu::BuildItemList 8015F70C(work): the battle pause menu's item
 //                                            types (work +0x310, count s16 +8, room for 8), ids "item.<type>". When the

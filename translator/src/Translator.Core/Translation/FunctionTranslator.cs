@@ -60,7 +60,19 @@ public sealed record TranslationOptions(
     /// acyclic and every exit is a plain return. Emergency opt-out; the
     /// straight-line shape keeps working with this off.
     /// </summary>
-    bool LeafInliningAllowMultiBlockCallees = true)
+    bool LeafInliningAllowMultiBlockCallees = true,
+    /// <summary>
+    /// The site rewrites of the tables relocation (mod system phase 4 step 2, docs/mod-system-phase4.md G5): applied where
+    /// the lifted instructions are collected by address, so every decode (discovery, leaf-inline candidates, the
+    /// canonical graph the emission lowers) sees the same rewritten instruction. Null: no relocation.
+    /// </summary>
+    Translator.Core.Tables.TableRelocation? TableRelocation = null,
+    /// <summary>
+    /// The developer guard of docs/mod-system-phase4.md G17 (<c>--table-guard</c>): every load and store whose address
+    /// does not fold is preceded by <c>MKW_TABLE_GUARD(ea, pc)</c>, which reports a read or write of an original table
+    /// the map missed. Release builds never set it.
+    /// </summary>
+    bool TableGuard = false)
 {
     public static TranslationOptions Default { get; } = new();
 }
@@ -208,7 +220,7 @@ public sealed class FunctionTranslator
 
     /// <summary>
     /// The linear IR of one function exactly as <see cref="Translate"/> builds it before leaf inlining and SSA (decode,
-    /// blocks, lifting; every guest instruction's IR follows its <see cref="IrTracePpc"/>). For analyses that read the
+    /// blocks, lifting; every guest instruction's IR precedes its <see cref="IrTracePpc"/>: the IR since the previous marker belongs to the next one, and the marker sits before the instruction's terminator when it has one). For analyses that read the
     /// translator's own view of the code without emitting it (check-tables, docs/mod-system-phase4.md step 1).
     /// </summary>
     public IrFunction BuildLinearIrForAnalysis(uint entryPoint, TranslationOptions? options = null)
@@ -331,6 +343,11 @@ public sealed class FunctionTranslator
                 if (!liftedByAddress.TryGetValue(ins.Address, out var lowered))
                 {
                     throw new InvalidOperationException($"Failed to lift instruction at 0x{ins.Address:X8}");
+                }
+
+                if (options.TableRelocation is { } relocation && relocation.HasSite(ins.Address))
+                {
+                    lowered = relocation.Rewrite(ins.Address, lowered);
                 }
 
                 AppendLoweredWithTrace(ir, lowered, CreateTrace(ins));
@@ -720,7 +737,8 @@ public sealed class FunctionTranslator
             gqrEntryConstants: options.GqrEntryConstants,
             gqrCalleeWriteMasks: options.GqrCalleeWriteMasks,
             gqrConstantsRequireRuntimeGuard: options.GqrConstantsRequireRuntimeGuard,
-            enableLeafAbiSpillElision: options.EnableLeafAbiSpillElision);
+            enableLeafAbiSpillElision: options.EnableLeafAbiSpillElision,
+            tableGuard: options.TableGuard);
     }
 
     private static IrTracePpc CreateTrace(PpcInstruction instruction)

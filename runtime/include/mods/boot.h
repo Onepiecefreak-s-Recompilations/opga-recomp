@@ -77,9 +77,18 @@ void RecordRuntimeLine(ReportLine line);
 // cells, logs "[mods] table <schema> row <r> <column> = <value> (<mod>)" for each, read back from guest RAM, and
 // rewrites the report with the game's values. With no patches it writes nothing.
 void ApplyTablePatches();
-// Tests only: OPGA_TEST_TABLE_PROBE=<schema>[:<row>][,...] logs "[mods] table probe (<moment>) <schema> row <r>
-// <column> = <value>" for every column of those rows, read from guest RAM. ApplyTablePatches probes "after the DOL
-// load" (mods on or off) and the first GXCopyDisp "first frame" (hle/opga/milestones.cpp).
+// Phase 4 step 2 (mods/tables_layout.h, docs/mod-system-phase4.md G6): SystemBridge::Initialize calls FillTableCopies
+// right after InitializeDataSections and before ApplyTablePatches. It fills the copies of the relocated tables from the
+// vanilla tables in guest RAM (by their fill kind) and rewrites their data refs, logs "[tables] <n> of <n> copies filled
+// at 0x81800000 +0x<size> ..." and puts the copies in the report's "Tables" section. The table patches then write into
+// the copies (tables::RelocatedView); the vanilla tables stay as the DOL loaded them. Without a linked layout it logs
+// "[tables] not relocated" and does nothing.
+void FillTableCopies();
+// Tests only: OPGA_TEST_TABLE_PROBE=<item>[,...] logs "[mods] table probe (<moment>) <item> row <r> <column> = <value>"
+// for every column of those rows. An item is <schema>[:<row>] or table:<schema>[:<row>] (the rows the game reads: a
+// relocated table's copy), vanilla:<schema>[:<row>] (the table as the DOL loaded it), or "copies" (one line per copy
+// whose vanilla rows differ from the table, then "copies: <n> of <n> equal to the vanilla rows"). ApplyTablePatches
+// probes "after the DOL load" (mods on or off) and the first GXCopyDisp "first frame" (hle/opga/milestones.cpp).
 void ProbeTables(const char* moment);
 
 }  // namespace mods

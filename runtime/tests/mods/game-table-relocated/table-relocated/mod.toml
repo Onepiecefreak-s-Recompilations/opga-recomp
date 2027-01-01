@@ -1,0 +1,6 @@
+[mod]
+id = "table-relocated"
+name = "Table relocated"
+version = "1.0.0"
+api = "1"
+description = "Game check (phase 4 step 2): patches on two relocated tables, which the game reads through their copies in mod RAM."

@@ -26,6 +26,7 @@
 #include "mods/hook_hub.h"
 #include "mods/integrated.h"
 #include "mods/sites.h"
+#include "mods/tables_layout.h"
 #include "ppc_runtime.h"
 
 #include <array>
@@ -50,7 +51,7 @@ constexpr uint32_t kCancelled = 0xC50;
 constexpr uint32_t kGoAhead = 0xC54;  // set by the menu's title animation; 801B15A8 clears it
 
 constexpr uint32_t kPictures = 6;
-constexpr uint32_t kGroupSlot = 0x803E3248 + 4 * 3;  // texture group 3: pointer to {records, ...}
+constexpr uint32_t kGroup = 3;  // texture group 3: pointer to {records, ...} (texman.slots row 3, read through its copy)
 constexpr uint32_t kRecordSize = 0x18;
 constexpr uint32_t kPictureType = 0x2A;
 constexpr uint32_t kCallbacks = 0x80356580;    // unpack callbacks by entry type
@@ -74,7 +75,7 @@ uint32_t R(uint32_t address) { return Memory::Read32(address); }
 
 // Bit i = record i has no texture. 0x3F when the group does not exist.
 unsigned EmptyRecords() {
-    const uint32_t group = R(kGroupSlot);
+    const uint32_t group = R(mods::tables::TexManSlot(kGroup));
     const uint32_t records = group != 0 ? R(group) : 0;
     unsigned empty = 0;
     for (uint32_t i = 0; i < kPictures; ++i) {

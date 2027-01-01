@@ -88,7 +88,7 @@ public sealed record RuntimeSourceScan(
             modRam.TryGetValue("kThunkPoolBase", out var arenaEnd) ? arenaEnd : null);
     }
 
-    private static Dictionary<string, uint> ReadConstants(string path)
+    internal static Dictionary<string, uint> ReadConstants(string path)
     {
         var constants = new Dictionary<string, uint>(StringComparer.Ordinal);
         foreach (Match match in LiteralConstantPattern.Matches(File.ReadAllText(path)))

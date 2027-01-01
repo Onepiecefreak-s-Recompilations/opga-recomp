@@ -326,12 +326,42 @@ public sealed class TablesCheckerTests
         try
         {
             File.WriteAllText(Path.Combine(root, "hle", "a.cpp"),
-                $"constexpr uint32_t kTable = 0x{TableA + 8:X8}u;\nconstexpr uint32_t kOther = 0x80020000;\nauto v = 0x{TableA:X8}; // tables: vanilla\n");
+                $"constexpr uint32_t kTable = 0x{TableA + 8:X8}u;\nconstexpr uint32_t kOther = 0x80020000;\nauto v = 0x{TableA:X8}; // tables: vanilla\n" +
+                $"auto w = R32(mods::tables::Resolve(0x{TableA + 4:X8}));\n");
             var manifest = TablesManifest.Parse("[format]\nversion = 1\n" + Table("a", TableA, 4, 24, string.Empty));
             var literals = TablesChecker.ScanRuntime(manifest, root);
-            Assert.Equal(2, literals.Count);
+            Assert.Equal(3, literals.Count);
             Assert.Equal(("hle/a.cpp", 1, "a +0x8", false), (literals[0].File, literals[0].Line, literals[0].Table, literals[0].MarkedVanilla));
+            Assert.False(literals[0].Settled);
             Assert.True(literals[1].MarkedVanilla);
+            Assert.True(literals[2].Moved && literals[2].Settled);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ChecksTheTablesRegionAgainstModRam()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"opga-check-tables-region-{Guid.NewGuid():N}");
+        var src = Path.Combine(root, "src");
+        Directory.CreateDirectory(src);
+        Directory.CreateDirectory(Path.Combine(root, "include", "mods"));
+        try
+        {
+            var manifest = TablesManifest.Parse("[format]\nversion = 1\n" + Table("a", TableA, 4, 24, string.Empty));
+            var header = Path.Combine(root, "include", "mods", "mod_ram.h");
+            File.WriteAllText(header, "inline constexpr uint32_t kBase = 0x81800000u;\ninline constexpr uint32_t kThunkPoolBase = 0x81FFC000u;\ninline constexpr uint32_t kTablesBase = 0x81800000u;\n");
+            var good = TablesChecker.CheckRegion(manifest, src);
+            Assert.True(good.Ok, string.Join("; ", good.Problems));
+            Assert.Equal((0x81800000u, 0x400u, 1), (good.Base, good.Size, good.Copies));
+
+            File.WriteAllText(header, "inline constexpr uint32_t kBase = 0x81800000u;\ninline constexpr uint32_t kThunkPoolBase = 0x81800200u;\n");
+            var bad = TablesChecker.CheckRegion(manifest, src);
+            Assert.Contains(bad.Problems, problem => problem.Contains("kTablesBase is missing", StringComparison.Ordinal));
+            Assert.Contains(bad.Problems, problem => problem.Contains("runs into the thunk pool at 0x81800200", StringComparison.Ordinal));
         }
         finally
         {

@@ -126,7 +126,9 @@ inline constexpr int32_t kCheatsFirst = 0x100, kCheatsLast = 0x10E;
 inline constexpr int32_t kPauseRows = 0x10F;
 inline constexpr int32_t kPictureFirst = 0x110, kPictureLast = 0x1FF;
 inline constexpr uint32_t kPictureCount = static_cast<uint32_t>(kPictureLast - kPictureFirst + 1);
-inline constexpr uint32_t kMessageGroups = 0x803E3248;  // *(*(kMessageGroups + 4 * group)) + index * 0x18 = record
+// *(*TexManSlot(group)) + index * 0x18 = record; the game reads the slots through their copy (mods/tables_layout.h), so
+// GameRecord does too. The vanilla address stays for the unit tests, which link no tables layout.
+inline constexpr uint32_t kMessageGroups = 0x803E3248;  // tables: vanilla (= mods::tables::kTexManSlots)
 inline constexpr uint32_t kRecordSize = 0x18;
 inline constexpr uint32_t kBlockEntry = 0x18, kBlockHeader = 0x20, kBlockTexels = 0x60;
 inline constexpr const char* kOwner = "runtime:text";

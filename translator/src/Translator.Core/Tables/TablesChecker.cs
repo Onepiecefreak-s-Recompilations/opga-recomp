@@ -23,8 +23,26 @@ public sealed record UnlistedFold(uint Address, uint Function, string FunctionNa
 /// <summary>A folded value equal to a table's end at an instruction that is not one of its <c>end_sites</c> (a warning for review).</summary>
 public sealed record EndConstant(uint Address, string FunctionName, string Table, uint Value, string Disassembly);
 
-/// <summary>A hex literal in <c>runtime/src</c> inside a mapped table (HLE that reads a game table directly, phase 4 step 1).</summary>
-public sealed record RuntimeLiteral(string File, int Line, uint Value, string Table, bool MarkedVanilla);
+/// <summary>
+/// The tables region (docs/mod-system-phase4.md G4) against <c>runtime/include/mods/mod_ram.h</c>: the layout's base must
+/// be <c>kTablesBase</c> = <c>kBase</c> (the start of mod RAM and of the runtime arena, which reserves it first) and the region
+/// must end below <c>kThunkPoolBase</c>. <see cref="ModRamBase"/> etc. are null when the header does not say.
+/// </summary>
+public sealed record TablesRegion(uint Base, uint Size, int Copies, uint? ModRamBase, uint? TablesBase, uint? ArenaEnd, IReadOnlyList<string> Problems)
+{
+    public bool Ok => Problems.Count == 0;
+}
+
+/// <summary>
+/// A hex literal in <c>runtime/src</c> or <c>runtime/include</c> inside a mapped table (HLE that reads a game table
+/// directly, phase 4 step 1). <see cref="Moved"/>: its line reads the table through <c>mods::tables</c>
+/// (<c>tables::Resolve(</c>, <c>tables::Address(</c>), phase 4 step 2. <see cref="Relocated"/>: the table has a copy, so
+/// a literal that is neither moved nor marked <c>tables: vanilla</c> fails the check.
+/// </summary>
+public sealed record RuntimeLiteral(string File, int Line, uint Value, string Table, bool MarkedVanilla, bool Moved = false, bool Relocated = false)
+{
+    public bool Settled => MarkedVanilla || Moved || !Relocated;
+}
 
 public sealed record TablesCheckResult(
     TablesManifest? Manifest,
@@ -34,7 +52,8 @@ public sealed record TablesCheckResult(
     IReadOnlyList<RuntimeLiteral> RuntimeLiterals,
     IReadOnlyList<string> Problems,
     int Functions,
-    IReadOnlyList<(uint Function, string Reason)> Unliftable)
+    IReadOnlyList<(uint Function, string Reason)> Unliftable,
+    TablesRegion? Region = null)
 {
     public int Bad => Rows.Count(static row => !row.Ok) + Unlisted.Count + Problems.Count;
     public int Warnings => Rows.Sum(static row => row.Warnings.Count) + EndConstants.Count;
@@ -115,12 +134,52 @@ public static class TablesChecker
 
         var (unlisted, ends) = MatchingRule(manifest, code, folds);
         var literals = runtimeSourceDirectory is null ? [] : ScanRuntime(manifest, runtimeSourceDirectory);
+        var region = CheckRegion(manifest, runtimeSourceDirectory);
+        global.AddRange(region.Problems);
+        foreach (var literal in literals.Where(static literal => !literal.Settled))
+        {
+            global.Add($"runtime literal {literal.File}:{literal.Line} 0x{literal.Value:X8} lies in the relocated table {literal.Table}: " +
+                "read it through mods::tables::Resolve / Address (the game reads the copy) or mark the line \"tables: vanilla\"");
+        }
         foreach (var (function, reason) in folds.Failed)
         {
             if (RowAddresses(manifest).Any(address => code.FunctionOf(address) == function))
                 global.Add($"{code.Describe(function)} holds a row address but could not be lifted: {reason}");
         }
-        return new TablesCheckResult(manifest, rows, unlisted, ends, literals, global, folds.Functions, folds.Failed);
+        return new TablesCheckResult(manifest, rows, unlisted, ends, literals, global, folds.Functions, folds.Failed, region);
+    }
+
+    /// <summary>The tables region (G4) against <c>mods/mod_ram.h</c> next to <paramref name="runtimeSourceDirectory"/>
+    /// (<c>runtime/src</c> -> <c>runtime/include</c>); without a runtime directory only the layout is reported.</summary>
+    public static TablesRegion CheckRegion(TablesManifest manifest, string? runtimeSourceDirectory)
+    {
+        var layout = TablesLayout.Build(manifest);
+        var problems = new List<string>();
+        uint? modRamBase = null, tablesBase = null, arenaEnd = null;
+        if (runtimeSourceDirectory is not null)
+        {
+            var header = Path.Combine(runtimeSourceDirectory, "..", "include", "mods", "mod_ram.h");
+            if (!File.Exists(header))
+            {
+                problems.Add($"tables region: {header} does not exist");
+            }
+            else
+            {
+                var constants = Sites.RuntimeSourceScan.ReadConstants(header);
+                modRamBase = constants.TryGetValue("kBase", out var value) ? value : null;
+                tablesBase = constants.TryGetValue("kTablesBase", out value) ? value : null;
+                arenaEnd = constants.TryGetValue("kThunkPoolBase", out value) ? value : null;
+                if (modRamBase is null || arenaEnd is null)
+                    problems.Add("tables region: mods/mod_ram.h has no literal kBase / kThunkPoolBase");
+                if (tablesBase != TablesLayout.Base)
+                    problems.Add($"tables region: mods/mod_ram.h kTablesBase is {(tablesBase is { } t ? Hex(t) : "missing")}, the layout's base is {Hex(TablesLayout.Base)}");
+                if (modRamBase is { } start && TablesLayout.Base < start)
+                    problems.Add($"tables region: {Hex(TablesLayout.Base)} lies below mod RAM ({Hex(start)})");
+                if (arenaEnd is { } end && (ulong)TablesLayout.Base + layout.Size > end)
+                    problems.Add($"tables region: [{Hex(TablesLayout.Base)}, 0x{(ulong)TablesLayout.Base + layout.Size:X8}) runs into the thunk pool at {Hex(end)}");
+            }
+        }
+        return new TablesRegion(TablesLayout.Base, layout.Size, layout.Copies.Count, modRamBase, tablesBase, arenaEnd, problems);
     }
 
     private static IEnumerable<uint> RowAddresses(TablesManifest manifest) =>
@@ -691,11 +750,18 @@ public static class TablesChecker
         if (!Directory.Exists(root))
             return literals;
         var tables = manifest.Tables.OrderBy(static table => table.Address).ToArray();
-        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+        // runtime/src and, since phase 4 step 2, runtime/include (a header constant is read as often as a source one).
+        var include = Path.GetFullPath(Path.Combine(root, "..", "include"));
+        var roots = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) == "src" && Directory.Exists(include)
+            ? new[] { root, include }
+            : new[] { root };
+        foreach (var file in roots.SelectMany(static directory => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
                      .Where(static path => SourceExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
-                     .Order(StringComparer.Ordinal))
+                     .Order(StringComparer.Ordinal)))
         {
-            var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+            var relative = (file.StartsWith(include, StringComparison.OrdinalIgnoreCase) && include != root
+                ? "../include/" + Path.GetRelativePath(include, file)
+                : Path.GetRelativePath(root, file)).Replace('\\', '/');
             var lineNumber = 0;
             foreach (var line in File.ReadLines(file))
             {
@@ -704,7 +770,10 @@ public static class TablesChecker
                 {
                     var value = uint.Parse(match.Groups["value"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
                     if (tables.FirstOrDefault(table => table.Contains(value)) is { } table)
-                        literals.Add(new RuntimeLiteral(relative, lineNumber, value, $"{table.Name} +0x{value - table.Address:X}", line.Contains(VanillaMarker, StringComparison.Ordinal)));
+                        literals.Add(new RuntimeLiteral(relative, lineNumber, value, $"{table.Name} +0x{value - table.Address:X}",
+                            line.Contains(VanillaMarker, StringComparison.Ordinal),
+                            line.Contains("tables::Resolve(", StringComparison.Ordinal) || line.Contains("tables::Address(", StringComparison.Ordinal),
+                            table.Relocate));
                 }
             }
         }
@@ -741,8 +810,13 @@ public static class TablesChecker
             $"\"warnings\":{result.Warnings}",
             $"\"runtime_literals\":{result.RuntimeLiterals.Count}",
             $"\"runtime_literals_vanilla\":{result.RuntimeLiterals.Count(static literal => literal.MarkedVanilla)}",
+            $"\"runtime_literals_moved\":{result.RuntimeLiterals.Count(static literal => literal.Moved)}",
+            $"\"runtime_literals_open\":{result.RuntimeLiterals.Count(static literal => !literal.Settled)}",
             $"\"functions\":{result.Functions}",
-            $"\"unliftable\":{result.Unliftable.Count}") + "}";
+            $"\"unliftable\":{result.Unliftable.Count}",
+            result.Region is { } region
+                ? $"\"region\":{{\"base\":\"{region.Base:X8}\",\"size\":\"{region.Size:X}\",\"end\":\"{(ulong)region.Base + region.Size:X8}\",\"copies\":{region.Copies},\"ok\":{(region.Ok ? "true" : "false")}}}"
+                : "\"region\":null") + "}";
     }
 
     public static string ListLine(TablesCheckRow row) =>
@@ -785,7 +859,7 @@ public static class TablesChecker
             $"{{\"address\":\"{end.Address:X8}\",\"function\":{JsonString(end.FunctionName)},\"table\":{JsonString(end.Table)},\"value\":\"{end.Value:X8}\",\"disassembly\":{JsonString(end.Disassembly)}}}")));
         output.Append("],\"runtime_literals\":[");
         output.Append(string.Join(",", result.RuntimeLiterals.Select(static literal =>
-            $"{{\"file\":{JsonString(literal.File)},\"line\":{literal.Line},\"value\":\"{literal.Value:X8}\",\"table\":{JsonString(literal.Table)},\"vanilla\":{(literal.MarkedVanilla ? "true" : "false")}}}")));
+            $"{{\"file\":{JsonString(literal.File)},\"line\":{literal.Line},\"value\":\"{literal.Value:X8}\",\"table\":{JsonString(literal.Table)},\"vanilla\":{(literal.MarkedVanilla ? "true" : "false")},\"moved\":{(literal.Moved ? "true" : "false")}}}")));
         output.Append("],\"unliftable\":[");
         output.Append(string.Join(",", result.Unliftable.Select(static item => $"{{\"function\":\"{item.Function:X8}\",\"reason\":{JsonString(item.Reason)}}}")));
         return output.Append("]}").ToString();

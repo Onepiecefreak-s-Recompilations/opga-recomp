@@ -344,6 +344,28 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    if (!result.tableCopies.empty()) {
+        // Phase 4 step 2 (mods/tables_layout.h): the relocated tables' copies in mod RAM, which the game reads and the
+        // table patches below write; the DOL's tables stay vanilla. Absent in a --no-tables build.
+        char region[160];
+        std::snprintf(region, sizeof(region),
+                      "%zu copies in the tables region at `0x%08X` +0x%X; %u instruction(s) point at them%s.\n\n",
+                      result.tableCopies.size(), result.tablesBase, result.tablesSize, result.tablesSites,
+                      result.tablesGuard ? " (table guard build)" : "");
+        out << "\n## Tables\n\n" << region;
+        out << "| Table | Key | Vanilla | Copy | Rows | Capacity | Size | Fill | Owner |\n"
+               "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n";
+        for (const TableCopyRow& row : result.tableCopies) {
+            char vanilla[16], copy[16], size[16];
+            std::snprintf(vanilla, sizeof(vanilla), "0x%08X", row.vanilla);
+            std::snprintf(copy, sizeof(copy), "0x%08X", row.copy);
+            std::snprintf(size, sizeof(size), "0x%X", row.size);
+            out << "| " << ReportCode(row.name) << " | " << ReportCode(row.key) << " | " << ReportCode(vanilla) << " | "
+                << ReportCode(copy) << " | " << row.rows << " | " << row.capacity << " | " << size << " | " << row.fill
+                << (row.writable ? ", writable" : "") << " | " << ReportCode(row.owner) << " |\n";
+        }
+    }
+
     out << "\n## Table patches\n\n";
     if (result.tablePatches.empty()) {
         out << "None.\n";

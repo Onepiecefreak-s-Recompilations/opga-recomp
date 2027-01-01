@@ -76,6 +76,7 @@ public sealed partial class CxxLinearCodeGenerator
                     var isFloatDest = (destType is ValueRepresentation pt && pt.IsFloat) ||
                                       IsFloatRegister(load.Destination);
 
+                    EmitTableGuardUnlessKnown(load.Address, knownConstants, stackFacts, sb, pad, types);
                     if (TryEmitStackLoad(load, dest, isFloatDest, sb, pad, types, stackFacts))
                     {
                     }
@@ -135,6 +136,7 @@ public sealed partial class CxxLinearCodeGenerator
                         ? FlatWriteRamHelper(Bits(sizeBytes), isFloat)
                         : GuestStoreHelper(sizeBytes, isFloat);
 
+                    EmitTableGuardUnlessKnown(store.Address, knownConstants, stackFacts, sb, pad, types);
                     if (TryEmitStackStore(store, srcExpr, isFloatStore, sb, pad, types, stackFacts))
                     {
                     }
@@ -176,6 +178,7 @@ public sealed partial class CxxLinearCodeGenerator
                     var destType = types.Get(load.Destination);
                     var isFloatDest = (destType is ValueRepresentation pt && pt.IsFloat) || IsFloatRegister(load.Destination);
                     var address = Address(load.OriginalAddress, types);
+                    EmitTableGuard(sb, pad, address);
                     var helper = isFloatDest ? $"Float{Bits(load.SizeBytes)}" : Bits(load.SizeBytes).ToString();
                     sb.AppendLine($"{pad}{dest} = MemoryInline::ReadResolved{helper}({load.Range}, {load.RangeOffset}u, {address});");
                     if (IsFloatRegister(load.Destination))
@@ -191,6 +194,7 @@ public sealed partial class CxxLinearCodeGenerator
                         localPaired.TryGetValue(GetRegisterBaseName(store.Source.RegisterName), out var sourceIsPaired) && sourceIsPaired)
                         srcExpr = $"PPC_PsToScalarInline({srcExpr})";
                     var address = Address(store.OriginalAddress, types);
+                    EmitTableGuard(sb, pad, address);
                     var helper = isFloatStore ? $"Float{Bits(store.SizeBytes)}" : Bits(store.SizeBytes).ToString();
                     var value = isFloatStore || store.SizeBytes == 4 ? srcExpr : $"static_cast<uint{Bits(store.SizeBytes)}_t>({srcExpr})";
                     sb.AppendLine($"{pad}MemoryInline::WriteResolved{helper}({store.Range}, {store.RangeOffset}u, {address}, {value});");
@@ -648,6 +652,23 @@ public sealed partial class CxxLinearCodeGenerator
         };
         sb.AppendLine($"{pad}{helper}(static_cast<uint{fifoStore.ByteLength * 8}_t>({srcExpr}));");
         return true;
+    }
+
+    /// <summary>The table guard (G17, guard builds only) before a load or store whose address neither folds nor is a
+    /// stack slot: a folded address was checked by the matching rule, and the stack never holds a game table.</summary>
+    private static void EmitTableGuardUnlessKnown(
+        IrAddress address,
+        IReadOnlyDictionary<string, uint> knownConstants,
+        StackAddressFacts stackFacts,
+        StringBuilder sb,
+        string pad,
+        RepresentationEnvironment types)
+    {
+        if (_tableGuard && !TryGetKnownEffectiveAddress(address, knownConstants, out _) &&
+            !stackFacts.TryResolve(address, out _))
+        {
+            EmitTableGuard(sb, pad, Address(address, types));
+        }
     }
 
     private static bool TryGetKnownEffectiveAddress(

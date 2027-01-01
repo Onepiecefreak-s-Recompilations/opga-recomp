@@ -9,6 +9,8 @@ namespace Translator.Core.Build;
 
 /// <param name="SiteRows">The rows of sites.toml: their addresses stay dynamically dispatched (the runtime registers a
 /// native there), and a platform row without <c>base = true</c> drops its translated body.</param>
+/// <param name="ExtraRegistrationSources">Translation units compiled with the registration tables that live outside the
+/// shard root (the tables layout of mod system phase 4 step 2, <c>generated/tables/tables_layout.cpp</c>).</param>
 public sealed record TranslatedBuildShardOptions(
     string BaseMetadataPath,
     string BaseFunctionsDirectory,
@@ -16,7 +18,8 @@ public sealed record TranslatedBuildShardOptions(
     Sites.SiteIndex SiteRows,
     int BaseShardCount = 72,
     int RegistrationShardCount = 16,
-    IReadOnlyList<Sites.SitesTableFile>? SiteTable = null);
+    IReadOnlyList<Sites.SitesTableFile>? SiteTable = null,
+    IReadOnlyList<string>? ExtraRegistrationSources = null);
 
 /// <summary>
 /// Per-shard compile-cost spread for one partition. Frozen membership does not
@@ -166,6 +169,8 @@ public static partial class TranslatedBuildShardEmitter
             if (file.Compile)
                 baseRegistration.Add(path);
         }
+        foreach (var extra in options.ExtraRegistrationSources ?? [])
+            baseRegistration.Add(Path.GetFullPath(extra));
 
         var cmakeManifestPath = Path.Combine(outputRoot, "shards.cmake");
         WriteCMakeManifest(cmakeManifestPath, outputRoot, activeBase.Length, shards, baseRegistration);

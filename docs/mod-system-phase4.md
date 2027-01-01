@@ -331,7 +331,83 @@ As built (`translator/src/Translator.Core/Tables/TablesManifest.cs`, `GuestCode.
   - **Guard** (`guard`, `build/guard`): boot, title, a Versus battle and a pause menu log 0 missed sites. Any hit is
     fixed in `tables.toml` before the commit.
 
-### Step 3: registries and extended ids
+As built (`translator/src/Translator.Core/Tables/TablesLayout.cs`; `TranslationOptions.TableRelocation` / `TableGuard`
+and `FunctionTranslator.BuildLinearIr`; `CxxLinearCodeGenerator` guard emission; `translate-recursive --no-tables /
+--table-guard`, `emit-build-shards --tables-layout`; `runtime/include/mods/tables_layout.h`,
+`runtime/src/mods/tables_relocation.cpp`, `runtime/include/guest_abi/table_guard.h`; `mods::FillTableCopies`;
+`modram::ReserveTables`; `tools/build.ps1 -NoTables / -TableGuard`; the `table-relocated` and `guard` cases of
+`tools/mods-check.mjs`; tests `TableRelocationTests`, `opga_tables_relocation_tests`):
+
+- **Where the rewrite lives (TQ1).** Not in the emitter: where `BuildLinearIr` collects the lifted instructions by
+  address (design 8.3 "Emitted code"). Leaf-inline candidates are decoded by the same `BuildLinearIr`, so an inlined
+  copy is rewritten wherever it lands, and discovery, boundary repairs and the canonical graph the emission lowers all
+  see the same instruction. The option is set by `WithProjectFrontEndPolicy`; `check-tables`' fold (its own translator,
+  no relocation) still sees the vanilla code.
+- **The value of a site** comes from `GuestFoldIndex` over the `MAP.txt` functions that hold a site or end site (the fold
+  `check-tables` uses; a fold that survives it survives the emitter's). A site that does not fold, folds outside its
+  table or folds to two values fails the translation with the list. Forms: the last write of the folded register in the
+  instruction becomes `rD = copy + (v - address)` (`addi` / `subi` / `ori` / `add` / `mr` / `addic`: `addic`'s carry
+  is a separate call on the original operands, so it stays; a record form's CR0 reads the new value); a load or store
+  reads a temporary `<reg>_ea` that holds the constant (the lifter's own `r0`-base pattern); an end site becomes
+  `copy + rows * stride` (the vanilla limit: the key's word comes with step 4). The `lis` stays. Every rewritten
+  instruction leads with a comment `// tables: <table> <reg|ea|end> 0x<v> -> 0x<new>`; a stale rewrite (the instruction
+  does not write the register, or has not exactly one access) throws.
+- **Layout (G4).** `TablesLayout.Build`: the 67 relocated tables in `tables.toml` order from `0x81800000`, 32-byte
+  aligned, `capacity x stride`, widened to whole copy steps of a `[[bound]]` with `step_bytes` on the table's key
+  (`texman.slots`: 11 x 0x60 = 264 words). Region `0x81800000`-`0x818ED8C0` (+0xED8C0, information only).
+  `translate-recursive` writes `generated/tables/tables_layout.{h,cpp}` (next to the base metadata; the `.cpp` holds the
+  rows and a `LayoutRegistrar`, the `.h` `OPGA_TABLES_*` and one `constexpr` copy address per table) and removes the
+  folder when it does not relocate; `emit-build-shards` compiles the `.cpp` as a registration source when it exists. So
+  a `--no-tables` product links no layout and keeps every table in place at run time too.
+- **Inert (G1).** `--no-tables` into a scratch root: `base_translation_sources.bin` and `base_translation_output.json`
+  byte-identical to the step-1 tree, every `build_shards` file identical (`shards.cmake` up to its root path; with the
+  frozen `base_common_shard_map.json`). With tables: 267 instructions rewritten (261 value, 5 effective address, 1
+  end; the 294 `sites` entries less those of the 13 in-place tables, `80178310` counted once), 221 of 9,644 translated
+  functions changed: 220 hold a `// tables:` site (their own or an inlined copy), and `func_800B051C` (an empty stub)
+  gained a state-free variant because a caller's ABI changed (4 guest-ABI comments and 3 direct-call lists differ; the
+  rewritten instructions no longer read their base register).
+- **Runtime.** The generated registrar reserves the region as the runtime arena's first block at static
+  initialisation (`modram::ReserveTables`, owner `runtime:tables`, kept across `ResetForTests`; logged by
+  `InitializeGuest`), so the bundled blocks move up: adventure-autosave `0x818ED8C0`, cheats-menu `0x818EE8C0` (only
+  the modram expectations changed, now derived from the logged region). `SystemBridge::Initialize`: `InitializeDataSections`,
+  `mods::FillTableCopies` ("[tables] 67 of 67 copies filled at 0x81800000 +0xED8C0 (54 id, 5 searched, 7 order, 1
+  zero; 0 data ref(s)); 267 site(s) point at them"), `ApplyTablePatches` through `tables::RelocatedView` (a schema's
+  rows in a relocated table are its copy's; an access across a table's end is refused), then the constructors. Fill
+  per G3 with the 8.3 gap rules (`FirstExtendedId`: character 0x20, stage / support 0x40, other keys the capacity; a
+  past-end byte that cannot be read is zero). `Resolve(vanilla)`, `Address(name, row)`, `TexManSlot(group)`. The probe
+  takes `table:` / `vanilla:` prefixes and `copies`. The report has a "Tables" section (table, key, vanilla, copy,
+  rows, capacity, size, fill, owner) when a layout is linked.
+- **Runtime literals.** `0x803E3248` (menu pictures, adventure-autosave, mouse-menus, text service `GameRecord`) goes
+  through `tables::TexManSlot`, `0x803FD1F8` through `tables::Resolve`; `kTexManSlots`, `text::kMessageGroups` (unit
+  tests), the `tables.h` schema example and the two upstream MKWii constants are marked `tables: vanilla`; the
+  comments in `points/stage.h` and `points/menu.h` name the table instead. The scan now covers `runtime/include` and
+  fails on an open literal of a relocated table (6 literals: 5 vanilla, 1 moved, 0 open).
+- **check-tables** adds `region`: the layout against `mods/mod_ram.h` (`kTablesBase` = `kBase`, below
+  `kThunkPoolBase`). 425/425, region ok.
+- **Guard (G17).** `--table-guard` emits `MKW_TABLE_GUARD(ea, pc)` before every `IrLoad` / `IrStore` whose address
+  neither folds nor is a stack slot, and before every range-lowered access (`IrResolvedLoad` / `Store`); the function
+  includes `guest_abi/table_guard.h` (release output is unchanged and `guest_abi.h` is untouched). The guard tests one
+  span (lowest vanilla table to highest end) inline and calls `mods::tables::GuardHit`, which logs once per instruction
+  and table and aborts on a writable table (`OPGA_TABLE_GUARD_FATAL=0` keeps running, the guard cases set it to list
+  everything). `tools/build.ps1 -TableGuard` translates into `build/guard/generated` (data init and `RuntimeConfig.h`
+  stay `generated/`'s), configures `build/guard/native` with `MKW_TRANSLATED_SHARD_MANIFEST` and the release tree's
+  `FETCHCONTENT_SOURCE_DIR_*` (no download); `node tools/mods-check.mjs guard` runs only the `guard-*` cases on it.
+  The first guard run found one class of hit: the SDK's `__fill_mem` (`80005498`-`800054B8`) zeroing `texman.slots`
+  rows 0-7 of the DOL's table before main, the start-up's `.bss` clear (`__start` / `__init_data`), after
+  `FillCopies` zeroed the copy. It is logged as "clears ... before main ... not a miss" (memset / `__fill_mem` /
+  memcpy `8000540C`-`80005543`, until the `main` milestone) and no longer counts.
+  With that, the guard cases pass with 0 misses: `guard-fresh-save` (boot, title, the quick-start save) and
+  `guard-battle` (the Versus route and its pause menu, 242 s). The guard build has 2,057 guards in the first
+  `base_common` shard alone; its compile and run cost do not matter (developer only).
+- **Checks.** fresh-save: golden hash `ed95981b...` on both runs with the relocated build, "copies: 67 of 67 equal to
+  the vanilla rows" after the DOL load. table-relocated: Luffy level 9 at record `+0xD14` of the quick-start save, the
+  copy's row 0 level 9 and the DOL's table row 0 level 1 after the DOL load and at the first frame, only
+  `character.start_stats` and `stage.music` copies differ from their tables; the battle route's stage track `0x80BF`
+  from the copy on slot 0.
+- **Regressions.** `dotnet test` 906/906; ctest 313/327 (the new `opga_tables_relocation_tests`; the 14 NOT_BUILT
+  placeholders as before); check-tables 425/425 + region; check-sites 297/297; m1 / m3 / m10 gates FINISHED;
+  `mods-check all` 55/55 (the new `table-relocated`; `pause-item` counted its text blocks by a `0x8180` address prefix,
+  now any mod RAM address); `mods-check guard` 3/3; credits 25/25; cli 9/9; controls 3837/3885 (the 48 prompt lines).
 
 - `mods/registry.{h,cpp}`:
   - registries of G10, with vanilla entries from `runtime/src/mods/registries/*.toml` (embedded like the schemas);

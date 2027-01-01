@@ -26,6 +26,7 @@
 #include "mods/sound_service.h"
 #include "mods/text_service.h"
 #include "mods/tables.h"
+#include "mods/tables_layout.h"
 #include "mods/thunks.h"
 #include "fiber_manager.h"
 #include "memory.h"
@@ -373,12 +374,53 @@ void RecordScriptStop(scripts::Vm& vm) {
 
 }  // namespace
 
+void FillTableCopies() {
+    static bool filled = false;
+    if (filled) return;
+    filled = true;
+    BootResult& result = BootState();
+    const tables::Layout* layout = tables::LinkedLayout();
+    if (layout == nullptr || layout->count == 0) {
+        std::fprintf(stderr, "[tables] not relocated: every table stays in place (no tables layout is linked)\n");
+        return;
+    }
+    RuntimeGuestMemory memory;
+    const tables::FillResult fill = tables::FillCopies(*layout, memory);
+    uint32_t byFill[4] = {};
+    result.tableCopies.clear();
+    for (uint32_t i = 0; i < layout->count; ++i) {
+        const tables::TableCopy& table = layout->tables[i];
+        ++byFill[static_cast<int>(table.fill)];
+        result.tableCopies.push_back({table.name, table.key, table.address, table.copy, table.rows, table.capacity,
+                                      table.size, tables::FillName(table.fill), table.writable, "runtime:tables"});
+    }
+    result.tablesBase = layout->base;
+    result.tablesSize = layout->size;
+    result.tablesSites = layout->sites;
+    result.tablesGuard = layout->guard;
+    std::fprintf(stderr,
+                 "[tables] %zu of %u copies filled at 0x%08X +0x%X (%u id, %u searched, %u order, %u zero; %zu data "
+                 "ref(s)); %u site(s) point at them%s\n",
+                 fill.copies, layout->count, layout->base, layout->size, byFill[0], byFill[1], byFill[2], byFill[3],
+                 fill.dataRefs, layout->sites, layout->guard ? "; table guard on" : "");
+    std::vector<ReportLine> lines;
+    for (const std::string& problem : fill.problems) {
+        std::fprintf(stderr, "[tables] %s\n", problem.c_str());
+        lines.push_back({ReportLine::Level::Error, "", problem});
+    }
+    AddBootLines(result, std::move(lines));
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
 void ApplyTablePatches() {
     static bool applied = false;
     if (applied) return;
     applied = true;
     BootResult& result = BootState();
-    RuntimeGuestMemory memory;
+    RuntimeGuestMemory guest;
+    // Phase 4 step 2 (G6): a schema whose rows lie in a relocated table reads and writes its copy; the vanilla table
+    // stays as the DOL loaded it.
+    tables::RelocatedView memory(guest, tables::LinkedLayout());
     const std::vector<tables::PatchRow>& rows = BootTableRows();
     if (!rows.empty()) {
         tables::MergeResult merged = tables::Merge(rows, &memory);
@@ -403,16 +445,53 @@ void ProbeTables(const char* moment) {
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
     const tables::Catalog& catalog = tables::EmbeddedCatalog();
-    RuntimeGuestMemory memory;
+    RuntimeGuestMemory guest;
+    // Phase 4 step 2: "<schema>" and "table:<schema>" read the rows the game reads (a relocated table's copy),
+    // "vanilla:<schema>" the table as the DOL loaded it, and "copies" compares every copy's vanilla rows with the table.
+    const tables::RelocatedView relocated(guest, tables::LinkedLayout());
     std::string list = probe;
     size_t start = 0;
     while (start <= list.size()) {
         const size_t comma = std::min(list.find(',', start), list.size());
-        const std::string item = list.substr(start, comma - start);
+        std::string item = list.substr(start, comma - start);
         start = comma + 1;
         if (item.empty()) continue;
+        if (item == "copies") {
+            const tables::Layout* layout = tables::LinkedLayout();
+            if (layout == nullptr) {
+                std::fprintf(stderr, "[mods] table probe (%s) copies: no tables layout is linked\n", moment);
+                continue;
+            }
+            uint32_t equal = 0;
+            for (uint32_t i = 0; i < layout->count; ++i) {
+                const tables::TableCopy& table = layout->tables[i];
+                const std::vector<int64_t> rows = tables::RowsDifferingFromVanilla(table, guest);
+                if (rows.empty()) {
+                    ++equal;
+                    continue;
+                }
+                std::string text;
+                for (size_t r = 0; r < rows.size() && r < 16; ++r) {
+                    text += (r ? ", " : "") + (rows[r] < 0 ? std::string("?") : std::to_string(rows[r]));
+                }
+                if (rows.size() > 16) text += ", ...";
+                std::fprintf(stderr, "[mods] table probe (%s) copy %s differs from the vanilla table in %zu row(s): %s%s\n",
+                             moment, table.name, rows.size(), text.c_str(), table.writable ? " (writable)" : "");
+            }
+            std::fprintf(stderr, "[mods] table probe (%s) copies: %u of %u equal to the vanilla rows\n", moment, equal,
+                         layout->count);
+            continue;
+        }
+        std::string prefix;
+        if (item.rfind("vanilla:", 0) == 0 || item.rfind("table:", 0) == 0) {
+            prefix = item.substr(0, item.find(':') + 1);
+            item = item.substr(prefix.size());
+        }
+        const tables::GuestMemory& memory =
+            prefix == "vanilla:" ? static_cast<const tables::GuestMemory&>(guest) : relocated;
         const size_t colon = item.find(':');
         const std::string name = item.substr(0, colon);
+        const std::string shown = prefix + name;
         const tables::Schema* schema = catalog.FindSchema(name);
         if (schema == nullptr || !schema->inGuestRam) {
             std::fprintf(stderr, "[mods] table probe (%s): no schema '%s' in guest RAM\n", moment, name.c_str());
@@ -432,7 +511,7 @@ void ProbeTables(const char* moment) {
         for (int64_t row = first; row <= last; ++row) {
             for (const tables::Column& column : schema->columns) {
                 const auto value = tables::ReadField(*schema, row, column, memory);
-                std::fprintf(stderr, "[mods] table probe (%s) %s row %lld %s = %s\n", moment, name.c_str(),
+                std::fprintf(stderr, "[mods] table probe (%s) %s row %lld %s = %s\n", moment, shown.c_str(),
                              static_cast<long long>(row), column.name.c_str(),
                              value ? tables::FormatValue(column, *value).c_str() : "unreadable");
             }

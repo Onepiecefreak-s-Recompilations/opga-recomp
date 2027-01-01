@@ -19,6 +19,7 @@
 #include "hle/opga/opga_hle_switch.h"
 #include "memory.h"
 #include "mods/boot.h"
+#include "mods/tables_layout.h"
 #include "system_bridge.h"
 
 #include <aurora/aurora.h>
@@ -156,7 +157,10 @@ extern "C" void OpgaMilestone(const char* name) {
     if (!seen.insert(name).second) return;
     std::fprintf(stderr, "[opga] milestone %s\n", name);
     std::fflush(stderr);
-    if (std::string(name) == "main") StartStatusOnce();
+    if (std::string(name) == "main") {
+        StartStatusOnce();
+        mods::tables::GuardMainReached();  // the table guard (phase 4 step 2): the start-up's .bss clear is over
+    }
     // Tests only (OPGA_TEST_TABLE_PROBE, mods/boot.h): the mods' table cells as the game holds them once it draws.
     if (std::string(name) == "frame") mods::ProbeTables("first frame");
 }

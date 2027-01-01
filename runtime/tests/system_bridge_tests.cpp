@@ -21,6 +21,8 @@ bool g_invalidContext = false;
 bool g_dataLoaded = false;
 int g_tablePatches = 0;            // mods::ApplyTablePatches calls
 bool g_tablesAfterData = false;    // ... after InitializeDataSections
+int g_tableFills = 0;              // mods::FillTableCopies calls (phase 4 step 2)
+bool g_fillBeforePatches = false;  // ... after InitializeDataSections, before ApplyTablePatches
 int g_modRamInits = 0;             // mods::modram::InitializeGuest calls
 bool g_modRamAfterInit = false;    // ... after Memory::Init, before the DOL load
 bool g_memoryInit = false;
@@ -75,6 +77,11 @@ void InitializeDataSections() {
 }
 }
 // The mods' table patches (mods/boot.h, docs/mod-system-phase2.md step 5) go in after the DOL and before guest code.
+// The copies of the relocated tables (phase 4 step 2, G6) are filled after the DOL load and before the patches.
+void mods::FillTableCopies() {
+    ++g_tableFills;
+    g_fillBeforePatches = g_dataLoaded && g_tablePatches == 0 && g_calls.empty();
+}
 void mods::ApplyTablePatches() {
     ++g_tablePatches;
     g_tablesAfterData = g_dataLoaded && g_calls.empty();
@@ -125,6 +132,8 @@ int main() {
         Require(!g_invalidContext, "constructor context or recovery target was not prepared");
         Require(g_tablePatches == 1 && g_tablesAfterData,
                 "the table patches were not applied once, after the DOL load and before guest code");
+        Require(g_tableFills == 1 && g_fillBeforePatches,
+                "the table copies were not filled once, after the DOL load and before the table patches");
         Require(g_modRamInits == 1 && g_modRamAfterInit,
                 "mod RAM was not initialized once, after Memory::Init and before the DOL load");
         Require(!g_suppressSehReporting && g_sehJumpTarget == nullptr, "constructor recovery state leaked");

@@ -66,7 +66,7 @@ constexpr uint32_t kGXDataSize = 0x5B0u;
 constexpr uint32_t GxDataOffset(uint32_t upstreamOffset) { return upstreamOffset < 0x80u ? upstreamOffset : upstreamOffset - 0x50u; }
 static_assert(GxDataOffset(0x5FCu) == 0x5ACu && GxDataOffset(0x108u) == 0xB8u && GxDataOffset(0x7Cu) == 0x7Cu);
 const uint32_t kGXDataPtrAddr = MKW_GADDR(803FD698 /*mkw:803886C8*/);
-// The RVL GXBeginDisplayList's static display-list FIFO object (MKWii 0x80344090: base, write pointer +0x14, count
+// The RVL GXBeginDisplayList's static display-list FIFO object (MKWii 0x80344090, tables: vanilla: base, write pointer +0x14, count
 // +0x1C, wrap flag +0x20) has no GOQEAF counterpart: GOQEAF does not link GXBeginDisplayList / GXEndDisplayList
 // (GXSetFieldMode blr at 80216BD8, GXCallDisplayList at 80216BDC; GXInit 80210A48 is the only store to
 // __GXData+0x5A8 inDispList), so g_dlRecordState never becomes active and these addresses are never written.

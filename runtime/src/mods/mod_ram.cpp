@@ -119,6 +119,9 @@ struct RuntimeArenaState {
     std::mutex mutex;
     Arena arena{kArenaBase, kArenaSize};
     std::vector<std::string> failures;
+    // The tables region (ReserveTables): kept across ResetForTests.
+    uint32_t tablesSize = 0;
+    std::string tablesOwner, tablesWhat;
 };
 
 RuntimeArenaState& State() {
@@ -153,6 +156,24 @@ uint32_t ArenaTake(uint32_t size, const std::string& owner, const std::string& w
 
 uint32_t Allocate(uint32_t size, const std::string& owner, const std::string& what, uint32_t align) {
     return ArenaTake(size, owner, what, align, false);
+}
+
+bool ReserveTables(uint32_t size, const std::string& owner, const std::string& what) {
+    RuntimeArenaState& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (size == 0) return true;
+    if (state.tablesSize != 0 || !state.arena.Blocks().empty() ||
+        state.arena.Allocate(size, owner, what, kDefaultAlign) != kTablesBase) {
+        const std::string failure = "mod RAM arena: the tables region (" + SizeText(size) + " bytes for " + owner +
+                                    ") could not be reserved at " + Hex(kTablesBase);
+        std::fprintf(stderr, "[mods] %s\n", failure.c_str());
+        state.failures.push_back(failure);
+        return false;
+    }
+    state.tablesSize = size;
+    state.tablesOwner = owner;
+    state.tablesWhat = what;
+    return true;
 }
 
 uint32_t AllocateQuiet(uint32_t size, const std::string& owner, const std::string& what, uint32_t align) {
@@ -194,6 +215,7 @@ void ResetForTests() {
     std::lock_guard<std::mutex> lock(state.mutex);
     state.arena = Arena(kArenaBase, kArenaSize);
     state.failures.clear();
+    if (state.tablesSize != 0) state.arena.Allocate(state.tablesSize, state.tablesOwner, state.tablesWhat, kDefaultAlign);
 }
 
 // ------------------------------------------------------------------------------------------------- guest memory
@@ -222,6 +244,13 @@ bool InitializeGuest() {
                  "[mods] mod RAM: 8 MiB at 0x%08X (physical 0x%08X, uncached 0x%08X): arena 0x%08X-0x%08X, thunk pool "
                  "0x%08X-0x%08X (%u trap words%s)\n",
                  kBase, kPhysicalBase, kUncachedBase, kArenaBase, kArenaEnd - 1u, kThunkPoolBase, kEnd - 1u, kThunkCount, ThunkPoolFilled() ? "" : ", NOT READ BACK");
+    for (const Block& block : Blocks()) {
+        // The tables region was reserved at static initialisation, before the logs ran (phase 4 step 2).
+        if (block.address == kTablesBase && block.owner == "runtime:tables") {
+            std::fprintf(stderr, "[mods] mod RAM: %s +%s for %s (%s)\n", Hex(block.address).c_str(),
+                         SizeText(block.size).c_str(), block.owner.c_str(), block.what.c_str());
+        }
+    }
     if (test::Enabled()) test::TakeStagingBlocks();
     const std::vector<Block> blocks = Blocks();
     std::fprintf(stderr, "[mods] mod RAM arena: %zu block(s), 0x%X of 0x%X bytes used\n", blocks.size(), Used(),

@@ -28,6 +28,7 @@
 #include "mods/bundled.h"
 #include "mods/points/input.h"
 #include "mods/points/menu.h"
+#include "mods/tables_layout.h"
 #include "mouse_pointer.h"
 #include "runtime_log.h"
 
@@ -79,7 +80,7 @@ float PxY(float px) { return px / 448.0f; }
 // A texture's size in 0-1 units: TexMan group g, picture i (vault menu-framework "Texture size").
 bool TextureSize(int32_t group, int32_t index, float& w, float& h) {
     if (group < 0 || group > 255 || index < 0 || index > 4095) return false;
-    const uint32_t table = R32(0x803E3248 + 4 * static_cast<uint32_t>(group));
+    const uint32_t table = R32(mods::tables::TexManSlot(static_cast<uint32_t>(group)));
     const uint32_t base = R32(table);
     if (!Ok(base)) return false;
     const uint32_t record = base + 0x18 * static_cast<uint32_t>(index);
@@ -899,7 +900,7 @@ void CardCollection(CpuContext* ctx, uint32_t task) {
     case 2: {
         constexpr float kX[6] = {40, 112, 184, 264, 336, 408};
         const int set = std::clamp(S32(work + 0x33C), 0, 1);
-        const int size = S32(0x803FD1F8 + 4 * static_cast<uint32_t>(set));
+        const int size = S32(mods::tables::Resolve(0x803FD1F8 + 4 * static_cast<uint32_t>(set)));  // card.set_count
         const int last = S32(work + 0x348) * 6 + 6 < size ? 11 : std::max(0, (size - 1) % 12);
         for (int slot = 0; slot < 12; ++slot) {
             const int page = slot / 6, column = (slot % 6) / 2 + 3 * page, row = slot % 2;

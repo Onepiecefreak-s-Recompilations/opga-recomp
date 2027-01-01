@@ -34,6 +34,38 @@ public sealed partial class CxxLinearCodeGenerator
         "MemoryInline::FlatWriteRamFloat32", "MemoryInline::FlatWriteRamFloat64"
     };
 
+    /// <summary>
+    /// The guest address of each instruction of a block for the table guard: the address of the next
+    /// <c>IrTracePpc</c> (a guest instruction's IR precedes its trace), 0 where none follows.
+    /// </summary>
+    private static uint[] TableGuardPcs(IReadOnlyList<Translator.Core.Ir.IrInstruction> instructions)
+    {
+        var pcs = new uint[instructions.Count];
+        uint next = 0;
+        for (var i = instructions.Count - 1; i >= 0; i--)
+        {
+            if (instructions[i] is Translator.Core.Ir.IrTracePpc trace)
+            {
+                next = trace.Address;
+            }
+            pcs[i] = next;
+        }
+        return pcs;
+    }
+
+    /// <summary>
+    /// <c>MKW_TABLE_GUARD(ea, pc);</c> before a load or store whose address does not fold (G17), in guard builds only;
+    /// runtime/include/guest_abi/table_guard.h tests the address against the original tables of the relocation map.
+    /// </summary>
+    private static void EmitTableGuard(System.Text.StringBuilder sb, string pad, string addressExpression)
+    {
+        if (!_tableGuard)
+        {
+            return;
+        }
+        sb.AppendLine($"{pad}MKW_TABLE_GUARD({addressExpression}, 0x{_tableGuardPc:X8}u);");
+    }
+
     private static int FlatHelperIndex(int bits) => bits switch
     {
         8 => 0,

@@ -4,8 +4,8 @@
 // on"). Phase 3 step 8.
 //
 //   stage.music  filter  the track Battle::StartStageBgm 8004E428 starts. StartStageBgm picks it (an adventure
-//                        encounter's track, a battle type's, or the stage table's at 0x802EE1B0, which the table schema
-//                        stage.music edits) and hands it on as r4 of BattleSound::PlayStream 800A7364(entry = battle work
+//                        encounter's track, a battle type's, or the stage table's, tables.toml stage.music, which the
+//                        game reads through its copy in mod RAM and the table schema stage.music edits there) and hands it on as r4 of BattleSound::PlayStream 800A7364(entry = battle work
 //                        +0x41C, track); PlayStream only queues it (entry +0x14), and BattleSound::Update 800A7CDC plays
 //                        it with LsStream::Play(track, 2, -1) at 800A85B8. So the point is a wrap of StartStageBgm that
 //                        sets a scope flag and a wrap of PlayStream that filters r4 while the flag is set; PlayStream's

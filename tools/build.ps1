@@ -1,5 +1,5 @@
 # One Piece: Grand Recompilation: static recompilation pipeline (default project opga = One Piece Grand Adventure, GameCube NTSC-U GOQEAF).
-#   powershell -File tools/build.ps1 [-Stage all|map|rebind|translate|configure|compile] [-Jobs N] [-Project opga]
+#   powershell -File tools/build.ps1 [-Stage all|map|rebind|translate|configure|compile] [-Jobs N] [-Project opga] [-NoTables] [-TableGuard]
 # Stages (each one reruns the ones after it with -Stage all):
 #   map        projects/<Project>/MAP.txt from Ghidra names + Dolphin SDK signatures (tools/build-function-map.mjs)
 #   rebind     re-point the vendored runtime's HLE bindings at the project's addresses (tools/rebind-runtime.mjs)
@@ -9,11 +9,19 @@
 # Inputs come from data/ at the repo root (a folder or a directory link, never committed): data/extract is the
 # extracted GameCube disc (sys/ and files/, no partitions), data/totaldb.dsy Dolphin's signature DB (or OPGA_DOLPHIN_DSY).
 # Logs go to build/logs/<stage>.log. Exit code is non-zero on the first failing stage.
+# -NoTables (mod system phase 4 step 2, docs/mod-system-phase4.md G1): translate without the tables relocation (the
+#   translation is then byte-identical to one without runtime.tables; the runtime keeps every table in place).
+# -TableGuard (G17): the developer guard variant in build/guard: translate with --table-guard into build/guard/generated
+#   (the data init and RuntimeConfig.h stay generated/'s, so run the normal translate first), configure and compile
+#   build/guard/native. Every load and store whose address does not fold reports a read of an original table the map
+#   missed ("[tables] guard: ..."). Only the guard check runs it (node tools/mods-check.mjs guard); logs build/logs/guard-*.
 param(
     [ValidateSet('all', 'map', 'rebind', 'translate', 'configure', 'compile')] [string] $Stage = 'all',
     [int] $Jobs = 8,
     [string] $Target = '',
-    [string] $Project = 'opga'
+    [string] $Project = 'opga',
+    [switch] $NoTables,
+    [switch] $TableGuard
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path -replace '\\', '/'
@@ -36,8 +44,19 @@ $entry = (Select-String -Path $projectYml -Pattern '^\s*-\s*(0x[0-9A-Fa-f]{8})' 
 if (-not $entry) { throw "no translation entry point in $projectYml" }
 $logs = "$root/build/logs"
 New-Item -ItemType Directory -Force $logs | Out-Null
+$tableArgs = @()
+if ($NoTables) { $tableArgs += '--no-tables' }
+if ($TableGuard) {
+    if ($NoTables) { throw '-TableGuard needs the tables relocation (drop -NoTables)' }
+    $tableArgs += '--table-guard'
+}
+# The guard variant's trees (G17); the release build keeps generated/ and build/native.
+$gen = if ($TableGuard) { 'build/guard/generated' } else { 'generated' }
+$native = if ($TableGuard) { "$root/build/guard/native" } else { "$root/build/native" }
+$stepPrefix = if ($TableGuard) { 'guard-' } else { '' }
 
 function Invoke-Step([string] $name, [scriptblock] $body) {
+    $name = "$stepPrefix$name"
     $log = "$logs/$name.log"
     Write-Host "[opga-recomp] $name ..."
     $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -66,23 +85,35 @@ foreach ($s in $run) {
             if (-not (Test-Path $translator)) { Invoke-Step 'translator-build' { dotnet build "$root/translator/src/Translator.Cli/Translator.Cli.csproj" -c Release } }
             Push-Location $root
             try {
-                Invoke-Step 'translate' { dotnet $translator translate-recursive $entry --project $projectYml --outdir generated/functions --output-metadata generated/base_translation_output.json --production-source-bundle generated/base_translation_sources.bin --no-function-files --prune-stale --threads 12 }
-                Invoke-Step 'datainit' { dotnet $translator generate-data-init --project $projectYml }
-                Invoke-Step 'shards' { dotnet $translator emit-build-shards --project $projectYml --base-metadata generated/base_translation_output.json --base-functions-dir generated/functions --out generated/build_shards }
+                if ($TableGuard) { New-Item -ItemType Directory -Force "$root/$gen/functions" | Out-Null }
+                Invoke-Step 'translate' { dotnet $translator translate-recursive $entry --project $projectYml --outdir "$gen/functions" --output-metadata "$gen/base_translation_output.json" --production-source-bundle "$gen/base_translation_sources.bin" --no-function-files --prune-stale --threads 12 @tableArgs }
+                if (-not $TableGuard) { Invoke-Step 'datainit' { dotnet $translator generate-data-init --project $projectYml } }
+                Invoke-Step 'shards' { dotnet $translator emit-build-shards --project $projectYml --base-metadata "$gen/base_translation_output.json" --base-functions-dir "$gen/functions" --out "$gen/build_shards" }
             } finally { Pop-Location }
         }
         'configure' {
             # Product icon from the user's dump (the disc banner files/opening.bnr) -> build/icon
             Invoke-Step 'icon' { node "$root/tools/make-icon.mjs" --dvd "$data/extract" --out "$root/build/icon" }
+            $shardArgs = @()
+            if ($TableGuard) {
+                $shardArgs += "-DMKW_TRANSLATED_SHARD_MANIFEST=$root/$gen/build_shards/shards.cmake"
+                # The guard tree reuses the release tree's fetched dependencies and downloads nothing.
+                $releaseCache = "$root/build/native/CMakeCache.txt"
+                if (-not (Test-Path $releaseCache)) { throw "-TableGuard configures from the release build's dependencies: build build/native first" }
+                foreach ($line in Get-Content $releaseCache) {
+                    if ($line -match '^(FETCHCONTENT_SOURCE_DIR_[A-Z0-9_-]+):PATH=(.+)$') { $shardArgs += "-D$($Matches[1])=$($Matches[2])" }
+                }
+                $shardArgs += '-DFETCHCONTENT_FULLY_DISCONNECTED=ON'
+            }
             Invoke-Step 'configure' {
-                cmake -S "$root/runtime" -B "$root/build/native" -G Ninja -DCMAKE_BUILD_TYPE=Release `
+                cmake -S "$root/runtime" -B $native -G Ninja -DCMAKE_BUILD_TYPE=Release @shardArgs `
                     "-DCMAKE_C_COMPILER=$llvm/clang.exe" "-DCMAKE_CXX_COMPILER=$llvm/clang++.exe" "-DCMAKE_RC_COMPILER=$llvm/llvm-windres.exe" `
                     "-DMKW_AURORA_DIR=$root/third_party/aurora" "-DMKW_TRANSLATED_COMPILE_JOBS=$Jobs" "-DOPGA_ICON_DIR=$root/build/icon"
             }
         }
         'compile' {
             $targetArgs = if ($Target) { @('--target', $Target) } else { @() }
-            Invoke-Step 'compile' { cmake --build "$root/build/native" --parallel $Jobs @targetArgs }
+            Invoke-Step 'compile' { cmake --build $native --parallel $Jobs @targetArgs }
         }
     }
 }

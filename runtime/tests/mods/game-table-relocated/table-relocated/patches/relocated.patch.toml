@@ -1,0 +1,180 @@
+# Phase 4 step 2 (tools/mods-check.mjs table-relocated). character.start_stats (0x802F0214, relocated: its copy in mod
+# RAM is what InitDefaults 80076610 reads through site 80076648): Luffy starts at level 9 instead of 1, so the fresh
+# save's record holds 9 at +0xD08 + 0xC while the vanilla table keeps 1.
+[[table]]
+schema = "character.start_stats"
+key = "vanilla:luf"
+set = { level = 9 }
+
+# stage.music (0x802EE1B0, relocated; Battle::StartStageBgm 8004E428 reads its copy): every stage plays bgm_tours
+# (0x80BF), so the random stage of the battle route does too.
+[[table]]
+schema = "stage.music"
+row = 0
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 1
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 2
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 3
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 4
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 5
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 6
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 7
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 8
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 9
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 10
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 11
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 12
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 13
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 14
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 15
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 16
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 17
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 18
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 19
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 20
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 21
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 22
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 23
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 24
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 25
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 26
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 27
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 28
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 29
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 30
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 31
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 32
+set = { track = "vanilla:bgm_tours" }
+
+[[table]]
+schema = "stage.music"
+row = 33
+set = { track = "vanilla:bgm_tours" }
+

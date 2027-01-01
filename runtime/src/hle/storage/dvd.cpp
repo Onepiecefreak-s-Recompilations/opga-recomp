@@ -1017,7 +1017,7 @@ extern "C" void DVDInit_8015EA1C()
     //    r13-0x7434 = 0 (801ffcb8) and the empty __DVDThreadQueue at r13-0x7480 (OSInitThreadQueue, 801ffcd4).
     //    The DI interrupt handler and the DI status / cover registers (801ffcc4-801ffce4) belong to the drive,
     //    which the host files replace. The Wii SDK's DVDLow command contexts (MKWii 0x80386720-0x80386725,
-    //    0x803434E0) do not exist on a GameCube.
+    //    0x803434E0; MKWii addresses, tables: vanilla) do not exist on a GameCube.
     Memory::Write32(MKW_GADDR(803F8970 /*mkw:803866A0*/), 1);   // DVDInitialized
     Memory::Write32(0x803F8930u, 0x80000000u);  // bootInfo   (r13-0x7470)
     Memory::Write32(0x803F892Cu, 0x80000000u);  // IDShouldBe (r13-0x7474)

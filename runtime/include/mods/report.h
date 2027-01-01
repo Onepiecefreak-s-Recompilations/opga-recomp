@@ -112,6 +112,20 @@ struct ModRamBlock {
     std::string what;
 };
 
+// A copy of a relocated game table in the tables region (phase 4 step 2, mods/tables_layout.h).
+struct TableCopyRow {
+    std::string name;       // "character.start_stats"
+    std::string key;        // the registry or id space of its rows
+    uint32_t vanilla = 0;   // the DOL's table
+    uint32_t copy = 0;      // its copy in mod RAM
+    uint32_t rows = 0;      // vanilla rows
+    uint32_t capacity = 0;  // rows of the copy
+    uint32_t size = 0;      // bytes of the copy
+    std::string fill;       // "id", "searched", "order", "zero"
+    bool writable = false;
+    std::string owner;      // who fills its rows: "runtime:tables" (vanilla rows) in phase 4 step 2
+};
+
 // A thunk of the callback pool someone holds (phase 3 step 2, mods/thunks.h).
 struct ThunkRow {
     uint32_t index = 0;
@@ -166,6 +180,10 @@ struct BootResult {
     std::vector<OptionRow> options;              // phase 3 step 6: the options of the user mods that are on (Boot)
     std::vector<ScriptRow> scripts;              // phase 3 step 4: the script VMs (Boot, then RecordScripts)
     std::vector<SoundRow> sounds;                // phase 3 step 10: the cues (Boot, then the AFS composition)
+    std::vector<TableCopyRow> tableCopies;       // phase 4 step 2: the relocated tables' copies (FillTableCopies)
+    uint32_t tablesBase = 0, tablesSize = 0;     // the tables region
+    uint32_t tablesSites = 0;                    // the instructions the translator rewrote
+    bool tablesGuard = false;                    // a --table-guard build
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }
