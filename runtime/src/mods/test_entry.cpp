@@ -107,6 +107,7 @@ struct Entry {
 };
 
 struct Force {
+    bool esoteric = false;    // P192: esoteric:pN starts the side's Secret Attack instead of a knock-out
     int player = -1;          // ko: 0 or 1
     std::string condition;    // frames, p1hits, p2hits
     int64_t value = 0;
@@ -120,6 +121,7 @@ bool g_fight = false;         // the round is running (the fight anchor)
 int64_t g_fightFrames = 0;
 int64_t g_hits[2] = {0, 0};
 int32_t g_koRound[2] = {-1, -1};
+bool g_esotericDone[2] = {false, false};  // P192: esoteric:pN fires once a run
 bool g_resetDecided = false;
 
 void Line(const std::string& text) {
@@ -184,6 +186,7 @@ std::vector<Force> ParseForces(const char* text) {
         Force f;
         if (action == "ko:p1") f.player = 0;
         else if (action == "ko:p2") f.player = 1;
+        else if (action == "esoteric:p1" || action == "esoteric:p2") f.esoteric = true, f.player = action.back() - '1';
         else { Line("unknown action '" + action + "' in OPGA_TEST_FORCE (ignored)"); continue; }
         f.condition = item.substr(at + 1, eq - at - 1);
         f.value = std::strtoll(item.substr(eq + 1).c_str(), nullptr, 0);
@@ -500,6 +503,32 @@ uint32_t StageManStage() {
     return v;
 }
 
+// P192: esoteric:pN@<condition>=<n> starts the side's Secret Attack as a landed Secret hit does (CharaDamage::OnAttackContact
+// 8003DA7C at 8003E0D8-8003E110, CharaItem OnAttackHit 8008B9FC at 8008BE10-8008BE48: HasSkillCharges 800928E0(cp, 3),
+// the two HitContMan::ReleaseGrab 80052810 calls, Battle::StartSecretAttack 8004D1F8(fighter +8)). The side's gauge is
+// filled first (CharaParam::AddSkillCharges 800928F8(cp, 3): +0x12A, capped by the side's stat); no grab is held, so the
+// release calls are left out. StartSecretAttack runs only with the battle work *(0x803F8590) +0x3D4 (the
+// EsotericDataload object, CreateSubsystems 80050088) set, battle flag 1 and none of 0x100, 8, 4, 0x10; it sets flag 0x10
+// and the sequence state +0x404 to 1 (attacker at +0x400), and Battle::UpdateSecretAttackSequence 8004C834 plays the scene.
+constexpr uint32_t kBattleWork = 0x803F8590;
+constexpr uint32_t kAddSkillCharges = 0x800928F8, kStartSecretAttack = 0x8004D1F8;
+
+void ForceSecretAttack(const CpuContext& cpu, const Force& f, int64_t now, uint32_t fighter, uint32_t cp) {
+    g_esotericDone[f.player] = true;
+    const uint32_t work = Memory::Read32(kBattleWork);
+    const uint32_t player = Memory::Read32(fighter + 8);
+    const uint16_t before = Memory::Read16(cp + 0x12A);
+    OpgaGuest::Call(cpu, kAddSkillCharges, {cp, 3});
+    const uint16_t charges = Memory::Read16(cp + 0x12A);
+    const uint32_t state = work ? Memory::Read32(work + 0x404) : 0xFFFFFFFFu;
+    OpgaGuest::Call(cpu, kStartSecretAttack, {player});
+    Line("force: esoteric P" + std::to_string(f.player + 1) + " (" + f.condition + " " + std::to_string(now) + ", fight frame " +
+         std::to_string(g_fightFrames) + "): skill charges " + std::to_string(before) + " -> " + std::to_string(charges) +
+         "; StartSecretAttack(" + std::to_string(player) + "): dataload " + Hex(work ? Memory::Read32(work + 0x3D4) : 0) +
+         ", flags " + Hex(ParamWord(0x180)) + ", state " + Hex(state) + " -> " + Hex(work ? Memory::Read32(work + 0x404) : 0) +
+         ", attacker " + Hex(work ? Memory::Read32(work + 0x400) : 0));
+}
+
 // battle.tick: the fight anchor, then the forced knock-outs.
 void OnTick(battle::Tick& tick) {
     if (!g_fight) {
@@ -518,13 +547,17 @@ void OnTick(battle::Tick& tick) {
     if ((ParamWord(0x180) & 1u) != 0) ++g_fightFrames;
     const int32_t round = static_cast<int32_t>(ParamWord(0x17C));
     for (const Force& f : g_forces) {
-        if (g_koRound[f.player] == round) continue;
+        if (f.esoteric ? g_esotericDone[f.player] : g_koRound[f.player] == round) continue;
         const int64_t now = f.condition == "frames" ? g_fightFrames : g_hits[f.condition == "p1hits" ? 0 : 1];
         if (now < f.value) continue;
         const uint32_t fighter = Memory::Read32(kFighters + 4u * static_cast<uint32_t>(f.player));
         if (!fighter || (Memory::Read32(fighter + 0x38) & 5u) != 5u) continue;
         const uint32_t cp = Memory::Read32(fighter + 0x1E8);
         if (!cp || !Memory::Contains(cp + 0x120, 4)) continue;
+        if (f.esoteric) {
+            ForceSecretAttack(*tick.cpu, f, now, fighter, cp);
+            break;
+        }
         const int16_t maxHp = static_cast<int16_t>(Memory::Read16(cp + 0x120));
         const int16_t taken = static_cast<int16_t>(Memory::Read16(cp + 0x122));
         g_koRound[f.player] = round;

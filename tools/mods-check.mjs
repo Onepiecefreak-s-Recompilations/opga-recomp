@@ -426,6 +426,10 @@
 // without the role or names opens its base's chart), described where they are defined.
 // P190: chara-stage-sfx (headless, versus:p1=chara-base:luf,p2=0,stage=0x12): the per-character pirate flags of
 // stage/sfx_a_0.pac (stg_sfx<code>.tpl) load for 0x20 as its base's (mods/chara_stage.h), no unmapped touch.
+// P192: chara-esoteric (headless, versus:p1=chara-base:luf,p2=0,stage=0xA with OPGA_TEST_FORCE esoteric:p1, three runs and
+// a vanilla Luffy run without a mod): the Secret Attack scene's objects, effect models and particle emitters match as
+// vanilla Luffy's (mods/chara_esoteric.h, the [chara-probe] esoteric lines); esoteric-identity: the same without a mod, no
+// row swapped, no object unmatched.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -4042,11 +4046,78 @@ gameTest('chara-stage-sfx: versus:p1=chara-base:luf,p2=0,stage=0x12 loads the ba
   charaCommon('stage 0x12', run, p);
   const out = run.res.output;
   if (run.probe.p1.id !== '0x20' || run.probe.p1.code !== 'x20') p.push(`P1 +0xC ${run.probe.p1.id} code ${run.probe.p1.code} (0x20 "x20" expected)`);
-  if (!/settings .*\+0x70=0x12 /.test(out)) p.push('the versus settings do not hold stage 0x12 (+0x70)');
+  // The stage id is +0xE4 (PrjRoot::PickStage 80071848 returns it for stage mode 0); +0x70 is 0x12 in every run.
+  if (!/^\[test-entry\] versus: result .* settings .*\+0xE4=0x12( |$)/m.test(out)) p.push('the versus settings do not hold stage 0x12 (+0xE4)');
   for (const slot of [6, 7]) {
     if (!new RegExp(`^\\[mods\\] stage texture 9:${slot} loaded with (.*, )?character 0x20 as luf(, |$)`, 'm').test(out)) p.push(`no "[mods] stage texture 9:${slot} loaded with character 0x20 as luf" line`);
   }
   for (const bad of [/unmapped guest touch/, /GXInitTexObjCI zero size/, /GXLoadTexObj rejected/]) if (bad.test(out)) p.push(`output has ${bad}`);
+  return [p, run.res];
+});
+
+// ---- P192: Secret Attack scenes of extended fighters (mods/chara_esoteric.h) ----
+
+// The Secret Attack starts at fight frame ESOTERIC_FRAME (OPGA_TEST_FORCE esoteric:p1, mods/test_entry.cpp); the knock-out
+// comes after the scene.
+const ESOTERIC_FRAME = 120, ESOTERIC_KO = 1500;
+const ESOTERIC_ENTRY = /^\[chara-probe\] esoteric ((?:object|effect|particle) .*)$/gm;
+const ESOTERIC_SCENE = /^\[chara-probe\] esoteric scene: attacker P1 (0x[0-9A-F]+) code '([^']*)', opponent P2 (0x[0-9A-F]+) code '([^']*)'/m;
+async function esotericRun(name, fixture, enter) {
+  const { userData } = makeGameRoot(name, fixture, fixture ? [fixture] : [], { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, fixture ? [fixture] : []);
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: `esoteric:p1@frames=${ESOTERIC_FRAME};ko:p2@frames=${ESOTERIC_KO}`,
+    OPGA_TEST_CHARA_PROBE: String(CHARA_PROBE_FRAMES), OPGA_TEST_BATTLE_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 150000, extraEnv: env });
+  fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
+  const scene = res.output.match(ESOTERIC_SCENE);
+  const entries = [...res.output.matchAll(ESOTERIC_ENTRY)].map((m) => m[1]);
+  const count = (kind) => entries.filter((e) => e.startsWith(kind)).length;
+  console.log(`      ${name}: scene ${scene ? `${scene[1]} '${scene[2]}' vs ${scene[3]} '${scene[4]}'` : '-'}; ${count('object')} objects, ` +
+    `${count('effect')} effects, ${count('particle')} particles; ${res.seconds.toFixed(1)} s`);
+  return { res, scene, entries };
+}
+function esotericCommon(label, { res, scene, entries }, p) {
+  gameCommon(res, p);
+  if (!res.seen) p.push(`${label}: no battle.end (ko:p2@frames=${ESOTERIC_KO})`);
+  if (!/^\[test-entry\] force: esoteric P1 \(frames \d+, fight frame \d+\): .* state 0x0 -> 0x1, attacker 0x0$/m.test(res.output)) p.push(`${label}: no "force: esoteric P1 ... state 0x0 -> 0x1, attacker 0x0" line`);
+  if (!scene) p.push(`${label}: no "[chara-probe] esoteric scene" line (InitAnimScheduler did not run)`);
+  // Luffy's scene (esoteric/luf.pac) has no effect models (data +0x34 is 0 in every cut); objects and particles it has.
+  for (const kind of ['object', 'particle']) if (!entries.some((e) => e.startsWith(kind))) p.push(`${label}: no ${kind} lines`);
+  for (const e of entries) if (/^object .*: none/.test(e) || /^effect .*: model none/.test(e)) p.push(`${label}: unmatched ${e}`);
+  if (!/ko P2 \(frames \d+/.test(res.output)) p.push(`${label}: no "[test-entry] force: ko P2" line`);
+  for (const bad of [/unmapped guest touch/, /GXInitTexObjCI zero size/, /GXLoadTexObj rejected/]) if (bad.test(res.output)) p.push(`${label}: output has ${bad}`);
+}
+
+gameTest('chara-esoteric: versus:p1=chara-base:luf,p2=0,stage=0xA with a forced Secret Attack: the scene objects, effect models and particle emitters match as vanilla Luffy\'s in the same entry (three runs), no fault', async () => {
+  const p = [];
+  const enter = 'versus:p1=chara-base:luf,p2=0,stage=0xA';
+  const vanilla = await esotericRun('chara-esoteric-vanilla', null, 'versus:p1=0,p2=0,stage=0xA');
+  esotericCommon('vanilla Luffy', vanilla, p);
+  if (vanilla.scene && (vanilla.scene[1] !== '0x0' || vanilla.scene[2] !== 'luf')) p.push(`vanilla: attacker ${vanilla.scene[1]} '${vanilla.scene[2]}' (0x0 'luf' expected)`);
+  let last = null;
+  for (let i = 1; i <= 3; i++) {
+    const run = await esotericRun(`chara-esoteric-${i}`, 'chara-base', enter);
+    esotericCommon(`run ${i}`, run, p);
+    if (run.scene && (run.scene[1] !== '0x20' || run.scene[2] !== 'luf' || run.scene[4] !== 'luf')) p.push(`run ${i}: attacker ${run.scene[1]} '${run.scene[2]}', opponent '${run.scene[4]}' (0x20 'luf' / 'luf' expected while the row holds the base's code)`);
+    if (!/^\[mods\] secret attack scene: (.*, )?character 0x20 as luf(, |$)/m.test(run.res.output)) p.push(`run ${i}: no "[mods] secret attack scene: character 0x20 as luf" line`);
+    if (run.entries.join('\n') !== vanilla.entries.join('\n')) {
+      const diff = run.entries.filter((e, k) => e !== vanilla.entries[k]).slice(0, 3);
+      p.push(`run ${i}: ${run.entries.length} entry lines differ from vanilla Luffy's ${vanilla.entries.length} (first: ${diff.join(' | ') || '-'})`);
+    }
+    last = run;
+  }
+  return [p, last.res];
+});
+
+gameTest('esoteric-identity: without a mod, vanilla Luffy\'s forced Secret Attack (versus:p1=0,p2=0,stage=0xA): no row swapped, every scene object and effect model matched by the game\'s own test', async () => {
+  const p = [];
+  const run = await esotericRun('esoteric-identity', null, 'versus:p1=0,p2=0,stage=0xA');
+  esotericCommon('no mod', run, p);
+  if (run.scene && (run.scene[1] !== '0x0' || run.scene[2] !== 'luf' || run.scene[3] !== '0x0' || run.scene[4] !== 'luf')) p.push(`attacker ${run.scene[1]} '${run.scene[2]}' vs ${run.scene[3]} '${run.scene[4]}' (0x0 'luf' both expected)`);
+  if (/^\[mods\] secret attack scene:/m.test(run.res.output)) p.push('a "[mods] secret attack scene" line without an added fighter');
+  if (/\(character 0x/.test(run.scene?.[0] ?? '')) p.push('the scene line names a swapped row');
+  const fighters = run.entries.filter((e) => /^object \d+ '([^']*)': (attacker|opponent) fighter/.test(e));
+  if (!fighters.some((e) => /^object \d+ 'luf': attacker fighter P1$/.test(e))) p.push('no object \'luf\' on the attacker\'s fighter');
   return [p, run.res];
 });
 

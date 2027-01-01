@@ -491,6 +491,34 @@ headless case `characters` and the game cases `chara-files`, `chara-look` of `to
   of the handler's body, each added fighter whose `character.code` row holds its canonical code holds its base's code
   instead (the template's without a base). The flag is then the base's. The handler forms no file name. Checks: the new
   unit case in `opga_chara_tests` and the game case `chara-stage-sfx`.
+- **Fix P192: Secret Attack scenes match the code against scene names** (Ghidra `opga`, read-only, 2027-01-01). Three
+  functions of EsotericScnplay read `GetCharaCode` of the secret work's ids (`*(0x803F8778)` +8 / +0xC; the scene
+  object's +0xC is the attacker):
+  - `InitAnimScheduler` 8014F5E0 maps each scene object (data +0x44, 0x124 bytes, name at +0): `com` is the opponent's
+    fighter, the attacker's code (strcmp at 8014F75C, compare 8014F764) the attacker's fighter, any other name an index
+    of the scene's model list (work +0x1CC, 0x20 bytes, count +0xC8); a name found nowhere stays 0xFFFFFFFF, whose
+    0xF0000000 bits the later loops read as a fighter (work +0xACC + 4 x 0x0FFFFFFF). Only the attacker's code is read.
+  - `UpdateEffectModels` 8014DA34 (effect models, data +0x4C, 0x118 bytes) and `UpdateParticles` 8014E340 (emitters,
+    data +0x48, 0xD8 bytes) look for the attacker's code, then the opponent's (then `oug_` for effects) in the names
+    and take the side's model, motion or particle group from the match and the side word work +4.
+  Seen in a run without the fix: the object `luf` of each of the 13 cuts of Luffy's scene stayed 0xFFFFFFFF for 0x20 and
+  29 unmapped guest touches followed in `LibObjMan::PlayMotion` under `InitAnimScheduler` +0x8BC (8014FE9C). The fix
+  (`mods/chara_esoteric.{h,cpp}`, site rows `game.EsotericScnplay::InitAnimScheduler` / `UpdateEffectModels` /
+  `UpdateParticles`) is three runtime-tier wraps that hold `characters::StageCodeSwap` for the length of each body, so the
+  rows of both fighters hold their bases' codes: the swap, not a file role, because the names live in the base's scene
+  data (aliases of its packs) and `InitAnimScheduler` also forms motion names from the object names (`%s_%s`), which a
+  renamed pack would have to follow. None of the three forms a file name, and none reaches `SelectThread` 801FC7C4 or
+  `OSSleepThread` 801FD29C (static call graph; the heap allocator runs under `OSDisableScheduler`), so no other guest
+  thread sees a swapped row. A fighter without a base holds the template's code (as P190). Log: `[mods] secret attack
+  scene: character 0x20 as luf` once per cut.
+  Test entry: `OPGA_TEST_FORCE=esoteric:p1@frames=N` (`mods/test_entry.cpp`, docs/test-entry.md): `AddSkillCharges`
+  800928F8(cp, 3), then `Battle::StartSecretAttack` 8004D1F8(fighter +8), as `CharaDamage::OnAttackContact` does after a
+  Secret hit (8003E0D8-8003E110). With `OPGA_TEST_CHARA_PROBE` the wraps print `[chara-probe] esoteric object / effect /
+  particle` lines. Game cases `chara-esoteric` (three runs of `versus:p1=chara-base:luf,p2=0,stage=0xA` with
+  `esoteric:p1@frames=120;ko:p2@frames=1500`, each 31 object and 9 particle lines equal to a vanilla Luffy run without a
+  mod; Luffy's scene has no effect models) and `esoteric-identity` (no mod: no row swapped, `luf` on the attacker's
+  fighter). Also: `chara-stage-sfx` now checks the stage at settings +0xE4 (what `PickStage` 80071848 returns), not +0x70
+  (0x12 in every run).
 
 ### Step 3: the costume registry and its list points
 
