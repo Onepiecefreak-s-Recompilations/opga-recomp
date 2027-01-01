@@ -348,6 +348,18 @@ endif()
 add_test(NAME opga_registry_tests COMMAND opga_registry_tests)
 set_tests_properties(opga_registry_tests PROPERTIES TIMEOUT 60)
 
+# The status side block (runtime/include/mods/status_side.h; docs/mod-system-phase9.md L2 and step 4) on a buffer for
+# guest RAM: the rules of a plan, the one order across both arrays (the base's floor, renumbering past 0xF0), blocks,
+# hidden entries, groups, ends_on, the reset and the tick arithmetic.
+add_executable(opga_status_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/status_side_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/status_side.cpp")
+target_include_directories(opga_status_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_status_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_status_tests PRIVATE cxx_std_20)
+add_test(NAME opga_status_tests COMMAND opga_status_tests)
+set_tests_properties(opga_status_tests PROPERTIES TIMEOUT 60)
+
 # Reskinned stages (runtime/src/mods/stage_content.cpp, docs/mod-system-phase5.md step 2): the vanilla stage file names
 # against main.dol (OPGA_TEST_DISC_DOL; skipped without it), the canonical names, every stage.toml key and its refusals,
 # the stage refusals of the registry (no base, db0-db7), the rows written into relocated copies on a buffer, the music
