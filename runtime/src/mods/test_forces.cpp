@@ -22,8 +22,9 @@
 // - CharaAction::ReleaseHeldItem 8002E2DC(fighter, mode) -> 0 without a grab link of kind 3 (HasGrabLink 80053144,
 //   8002E308), 1 with +0x10D4 = 0 (nothing done); it does not clear +0x10D4 (UpdatePreAction 8003582C does). Its switch
 //   takes modes 0-6 (`cmplwi r29,6` 8002E62C / `bgt` 8002E638, 7 words at 0x80326AF0); others go to the default 8002EE6C.
-// - CharaDamage::ApplyStatusEffect: `cmplwi r28,0x12` 8003B240 / `bgt` 8003B244 to the "no status" exit 8003B34C, so
-//   an extended hit type (0x20-0xFF) gives no status until phase 9 step 4 adds its side block.
+// - CharaDamage::ApplyStatusEffect: `cmplwi r28,0x12` 8003B240 / `bgt` 8003B244 to the "no status" exit 8003B34C; an
+//   extended hit type (0x20-0xFF) gives its status through the side block's wrap (phase 9 step 4, mods/status_side.h),
+//   and status:<id> takes an added status's id (0x20-0xFF) the side block holds.
 // - StageObj::Create keeps the desc pointer at obj +0x4D4 (800D29CC) when obj +0x24 has bit 0x200000, and (800D29E4)
 //   when the desc is one of the stage's own records (Stage::IsObjectRecord 8005ADD4; never a stack desc). obj +0x24 is
 //   the type record's word +0x14 (StageObjType::CloneToList 8012504C copies record +8 .. +0xD0 to obj +0x18, 801252B8),
@@ -39,6 +40,7 @@
 #include "mods/item_effects.h"
 #include "mods/registry.h"
 #include "mods/status_content.h"
+#include "mods/status_side.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -60,6 +62,7 @@ constexpr uint32_t kPickUpItem = 0x8002EEA8, kReleaseHeldItem = 0x8002E2DC;
 constexpr uint32_t kDescSize = 0x588;
 constexpr uint32_t kHeld = 0x10D4;
 constexpr uint32_t kStatusLast = 0x12;      // the last CharaStatus slot (Set accepts 0x13: the order bytes at +0x104)
+constexpr uint32_t kSideFirst = 0x20, kSideLast = 0xFF;  // the extended statuses of the side block (phase 9 step 4)
 constexpr uint32_t kReleaseModeLast = 6;    // ReleaseHeldItem's switch (8002E62C)
 constexpr uint32_t kObjKeptDesc = 0x4D4, kObjFlags = 0x24, kKeepsDesc = 0x200000;
 constexpr uint32_t kRecordSize = 0xD0, kRecordFlags = 0x14;
@@ -213,6 +216,9 @@ std::string StatusSlots(uint32_t cp) {
                 " elapsed " + std::to_string(static_cast<int16_t>(Memory::Read16(at + 4))) + " order " +
                 std::to_string(Memory::Read8(cp + 0x104 + i));
     }
+    // Phase 9 step 4: the side slots of the extended statuses (mods/status_side.h).
+    const std::string side = status_side::SlotsText(cp);
+    if (!side.empty()) text += (text.empty() ? "" : ", ") + side;
     return text.empty() ? "none" : text;
 }
 
@@ -401,7 +407,8 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
         return refuse("release needs a mode 0-6");
     }
     if (a.kind == Kind::Status) {
-        if (const auto n = Number(a.id); n && *n > kStatusLast) return refuse(StatusIdRefusal(*n));
+        // An extended id (0x20-0xFF) waits for the side block's plan (after the registries): checked when it acts.
+        if (const auto n = Number(a.id); n && *n > kStatusLast && (*n < kSideFirst || *n > kSideLast)) return refuse(StatusIdRefusal(*n));
     }
     g_actions.push_back(a);
     return true;
@@ -424,10 +431,10 @@ void Tick(const CpuContext& cpu, const Clock& clock) {
                 a.dead = true;
                 continue;
             }
-            if (a.kind == Kind::Status && *a.resolved > kStatusLast) {
+            if (a.kind == Kind::Status && *a.resolved > kStatusLast && !status_side::Holds(*a.resolved)) {
                 Line("force: " + a.text + ": status " + Hex(*a.resolved) + " is above 0x12: the slots are 0-0x12 " +
                      "(CharaStatus::Set 800921F0 takes up to 0x13 at 80092200, and 0x13 writes over the order bytes at " +
-                     "+0x104); skipped");
+                     "+0x104) and no added status of the side block has it; skipped");
                 a.dead = true;
                 a.resolved.reset();
                 continue;

@@ -677,6 +677,70 @@ type; vanilla statuses run unchanged.
   - `battle`, `table-relocated-battle`.
 - Fast tier with translate; game cases `status-side`, `status-identity`, `battle`, `table-relocated-battle`.
 
+As built (2027-01-01, branch `mod-p9-s4`):
+
+- **Files.** `runtime/{include,src}/mods/status_side.*` (the rules of the live plan and the slot arithmetic over any
+  `tables::GuestMemory`), `mods/status_side_guest.cpp` (the wraps, mod RAM, guest calls, the probe's `Extra`); in
+  `mods/boot.cpp` `status_side::Attach()` after the phase 6 attaches and `status_side::Plan(statuses::Live())` right after
+  `statuses::BuildPlan`; `mods/test_forces.cpp` (`status:<id>` takes an added status the side block holds; the status
+  lists of the action lines end with the side slots); `projects/opga/sites.toml` (six rows, `users =
+  ["runtime:status"]`, and `runtime:status` added to the users of `CharaParam::Create` / `Reset`); the unit test
+  `opga_status_tests` (`runtime/tests/status_side_tests.cpp`); the game cases `status-side` and `status-identity` in
+  `tools/mods-check.mjs`. No `tables.toml` row: check-tables asked for none (482 / 482), so `status.route` keeps `no_mod`.
+- **Six wraps, not eight.** `CharaStatus::Set`, `Clear`, `GetActive`, `GetOrder`, `CharaParam::UpdateTimedEffects` and
+  `CharaDamage::ApplyStatusEffect` as runtime-tier handlers (`HookHub::AttachRuntime`, owner `runtime:status`); the
+  block's lifetime is a `fighter.param_reset` subscriber on the two step 1 sites. The plan is made after the freeze
+  (`PlanRegistries` runs after `HookHub::Freeze`), so the wraps are always attached and each is the base body alone
+  while `Rules::live` is false (no added status, no hidden vanilla status, no vanilla edit with `blocks`, `ends_on` or
+  `group`); `status-identity` and the unchanged `force-status`, `battle` and `table-relocated-battle` show that.
+- **Set** (`cp`, `id`, `frames`): ids 0-0x12 run `Refusal` (the entry hidden, or an active status whose `blocks` lists
+  it), the group clear (every active member of the entry's `group`: vanilla ones by their active halfword, as `Clear`),
+  the base body, then the vanilla byte is raised to 1 + the highest active side order (only while a side slot is on),
+  then `ends_on`; an added id does the same with its side slot instead of the base body; 0x13 and ids with no entry keep
+  the base body. A refusal returns without calling the base, so a hidden vanilla status's hit type, rule word and
+  contact all stop (they all reach `Set`).
+- **One order.** Read in Ghidra for this step: the base's loop starts its running max at **1** and zeroes the byte of
+  each inactive slot before reading it, so `order[id] = 1 + max(1, active bytes incl. its own)`, which is why the first
+  status on a fresh CHARAPARAM gets 2 (step 1's run). A side set uses the same rule over both arrays (inactive side
+  orders zeroed first); past 0xF0 every active order of both arrays is renumbered from 2 in its old sequence (ties:
+  vanilla first). With no side slot active nothing changes a vanilla byte (the base itself wraps a re-set status past
+  0xFF, as rule words 8 / 9 do every frame).
+- **Tick** (after the base body of `UpdateTimedEffects`): elapsed + 1, the end when a positive duration is passed (no
+  tick that pass), else a tick when `elapsed % interval == 0` (interval 20 when `tick` gives only `percent`), amount
+  `-(trunc(float(percent) x float(max HP)) / 100)` as the base's case 0 computes 0.5 %, through a guest call of
+  `ChangeHp(cp, amount, 2 or 0 with can_ko, 0, 1)` (the base's own arguments at 8009242C), so `battle.damage` sees each
+  tick. **ApplyStatusEffect** runs the base body for every type (its burning-contact, status 9 and oil parts run for
+  all types before the bound at 8003B240), then a hit type an added visible status owns sets it through a guest call of
+  `CharaStatus::Set` (this wrap) with `duration`, `x GetDamageStatFactor(fighter +8, 6)` read from f1 and truncated
+  (fctiwz) when `scaled_by_stat`. **GetActive** / **GetOrder** / **Clear** of an added id read / clear its side slot
+  (`Clear` leaves duration, elapsed and order, as the base; `GetOrder` answers 0 for an inactive slot, as the base).
+- **Side block.** 8 bytes per added status in registry order (`s16 active, s16 duration, s16 elapsed, u8 order, u8 0`),
+  one block per CHARAPARAM address in mod RAM (`modram::AllocateQuiet`, owner `runtime:status`), allocated on
+  `CharaParam::Create` (or on the first side set) and reused when the address recurs; `Create` and `Reset` zero it.
+- **Probe.** `status_probe::AddExtra`: `status: P2 set status-add:soaked (0x20) dur 300 order 2 elapsed 1 at 61`, `end`,
+  `(again, ...)`, `dur ...`, `order: P2 side 20:2`, the events `refused <id> (hidden | blocked by <string id>)`, `group
+  cleared`, `ends_on ended`, `side cleared by reset|create: ...`, and `side ...` on the snapshot; nothing when no side
+  slot is on (the identity case compares the lines).
+- **Not run in step 4:** a vanilla entry's edited `duration`, `scaled_by_stat` and `tick` (the base's constants at
+  `ApplyStatusEffect`'s cases and the cases of `UpdateTimedEffects` stay; `tick` of a vanilla status is step 7's L4), and
+  `ends_on = ["water"]` (step 10). The report still names them "(step 4)" for an edit.
+- **Seen in the runs** (`versus:p1=0,p2=0,p2cpu=0,stage=0xA`, `status-add`): soaked on P2 61-361 (end elapsed 300), ten
+  ticks of 26 HP (max 2600) at 90, 120, ..., 360, each a `battle.damage` line; burning forced at 120 refused (`refused 0
+  (blocked by status-add:soaked) at 121`, no set line); venom on P1 from hit type 0x21, 240 frames (ITM 5 against 5:
+  factor 1.0) 61-301, twelve ticks of 52 HP at 80, 100, ..., 300; both side sets got order 2 on a fresh CHARAPARAM, and
+  `hit:status-add:soaked` then `status:status-add:soaked` on the same frame gave orders 2 and 3. With `wins=2`, an
+  unlimited soaked (`status:status-add:soaked:p2:0`) was cleared by the round 2 `CharaParam::Reset` (`side cleared by
+  reset`, no end line) and the round 2 force set it again with order 2. The first `status-identity` run failed on the
+  mirror words alone: with no mod at all, the idle CPU's motion bits (+0x228 0x2, +0x22C 0x40 / 1 / 4, at about 484 and
+  951 / 952) differ from run to run; the case compares the mirror words on their status bits (+0x230 whole) and then
+  passes with 42 / 42 equal lines.
+- **Checks** (times of this worktree): translate 9.1 s (six new wraps); build 79.2 s; check-tables 482 / 482 (1.5 s);
+  check-sites 387 / 387 (0.9 s); m1 gate FINISHED (0.9 s); `ctest -R '^opga_'` 52 / 52 (5.7 s, `opga_status_tests` new,
+  0.06 s); `mods-check` headless 49 / 49 (9.7 s); game `status-side` (83.7 s: 38.5 s + 43.9 s), `status-identity` (86.6 s
+  after the mirror-mask fix; the first run 86.5 s failed as above), `force-status` (68.1 s; run 2's soaked assertions now
+  expect the side slot, since `status:status-add:soaked` no longer skips), `battle` (71.0 s), `table-relocated-battle`
+  (37.6 s). No `dotnet test` (no translator change), no windowed case.
+
 ### Step 5: the item-effect side block, `acts_as` and mirror bits
 
 Goal: an extended item effect is set, counts down and acts as the vanilla slots it names; vanilla item effects run

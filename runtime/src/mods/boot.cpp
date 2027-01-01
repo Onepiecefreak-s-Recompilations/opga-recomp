@@ -53,6 +53,7 @@
 #include "mods/item_effects.h"      // phase 9 step 5
 #include "mods/thunks.h"
 #include "mods/status_content.h"  // phase 9 step 2
+#include "mods/status_side.h"     // phase 9 step 4
 #include "mods/item_content.h"    // phase 9 step 2
 #include "fiber_manager.h"
 #include "memory.h"
@@ -308,6 +309,7 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
     // Phase 9 step 2: the fields of every status, item effect, item and hazard over the live registries, and the
     // report's "Statuses and items" rows (the steps that run them read statuses::Live() / items::Live()).
     statuses::Live() = statuses::BuildPlan(registry::Live(), statusDeclarations, result.plan.report);
+    status_side::Plan(statuses::Live());  // phase 9 step 4: the side block's rules (mods/status_side.h)
     items::Live() = items::BuildPlan(registry::Live(), statuses::Live(), itemDeclarations, result.plan.report);
     result.statusItems = statuses::Rows(statuses::Live());
     for (StatusItemRow& row : items::Rows(items::Live())) result.statusItems.push_back(std::move(row));
@@ -702,6 +704,9 @@ void Boot(const BootOptions& options) {
     // Phase 9 step 5 (mods/item_effects.h): the item-effect side block on the six slot functions and CharaStateFx::Update
     // (before the status probe arms, so its fighter.param_reset handler runs first).
     item_effects::Attach();
+    // Phase 9 step 4 (mods/status_side.h): the status side block's six wraps and its fighter.param_reset subscriber,
+    // always (the plan comes after the freeze; with no live rule each wrap is the base body), before the status probe.
+    status_side::Attach();
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
