@@ -1,0 +1,6 @@
+[mod]
+id = "voice-set"
+name = "Voice set"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 9): a hidden fighter based on Luffy whose intro, win, attack and hurt lines are cues of the sound service. tools/mods-check.mjs writes the four WAV files."

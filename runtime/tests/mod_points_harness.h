@@ -121,9 +121,17 @@ extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
     X(69, 0x800177A0u, "game.CpuAI::Update", game_CpuAI__Update) \
     X(70, 0x8001E4C4u, "game.AiPlan::ChooseTarget", game_AiPlan__ChooseTarget) \
     X(71, 0x8001EC98u, "game.AiPlan::ChooseTargetAndAttack", game_AiPlan__ChooseTargetAndAttack) \
-    X(72, 0x80020564u, "game.AISystem::UpdateAiMan", game_AISystem__UpdateAiMan)
+    X(72, 0x80020564u, "game.AISystem::UpdateAiMan", game_AISystem__UpdateAiMan) \
+    /* phase 6 step 9: fighter.voice */ \
+    X(73, 0x80091F68u, "game.CharaParam::PickVoiceId", game_CharaParam__PickVoiceId) \
+    X(74, 0x80098764u, "game.CharaParam::PickIntroVoiceAdvSpecial", game_CharaParam__PickIntroVoiceAdvSpecial) \
+    X(75, 0x8009891Cu, "game.CharaParam::PickIntroVoiceAdv", game_CharaParam__PickIntroVoiceAdv) \
+    X(76, 0x80098B44u, "game.CharaParam::PickWinVoiceAdvSpecial", game_CharaParam__PickWinVoiceAdvSpecial) \
+    X(77, 0x80098CE0u, "game.CharaParam::PickWinVoiceAdv", game_CharaParam__PickWinVoiceAdv) \
+    X(78, 0x80098F8Cu, "game.CharaParam::PickIntroVoice", game_CharaParam__PickIntroVoice) \
+    X(79, 0x80099468u, "game.CharaParam::PickWinVoice", game_CharaParam__PickWinVoice)
 
-constexpr size_t kSiteCount = 73;
+constexpr size_t kSiteCount = 80;
 
 namespace mods::detail {
 SiteEntry opga_site_slots[kSiteCount] = {};

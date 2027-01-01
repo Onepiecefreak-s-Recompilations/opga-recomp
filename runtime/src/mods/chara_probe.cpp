@@ -21,6 +21,7 @@
 #include "mods/hook_hub.h"
 #include "mods/points/ai.h"
 #include "mods/points/battle.h"
+#include "mods/points/fighter.h"
 #include "mods/points/scene.h"
 #include "mods/sites.h"
 #include "mods/tables_layout.h"
@@ -272,6 +273,7 @@ void Arm() {
     const OwnerId owner = HookHub::RegisterOwner("runtime:chara-probe", Tier::Runtime);
     scene::frame.Subscribe(owner, &OnFrame);
     battle::tick.Subscribe(owner, &OnTick);
+    ::mods::points::fighter::SetVoiceTrace(true);  // phase 6 step 9: the voice picks
     // Phase 6 step 10: the AI updates, picks and mode changes, the counts at battle.ko.
     battle::ko.Subscribe(owner, &OnKo);
     HookHub::AttachRuntime(site::game_CpuAI__Update, &ProbeCpuUpdate, "runtime:chara-probe cpu_update");
