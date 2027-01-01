@@ -1,0 +1,4 @@
+# A hidden test stage (0x40 on a fresh map): Alabasta A's hook record, files and quirk flags; its slots 0-5 are the
+# script's providers (scripts/main.luau).
+[stage]
+base = "vanilla:arb_a"

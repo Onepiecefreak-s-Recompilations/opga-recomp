@@ -28,9 +28,11 @@
 
 #include "test_temp_dir.h"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <thread>
 
 namespace {
 
@@ -55,6 +57,8 @@ mods::VetoPoint<TestCtx> g_veto("test.veto");
 mods::ProviderPoint<uint32_t, TestCtx, int32_t> g_provider("test.provider");
 mods::ListPoint<TestCtx, int> g_list("test.list");
 mods::EventPoint<TestCtx> g_unbound("test.unbound");
+// Phase 5 step 3: a provider without a result whose scripts must call vanilla() (as stage.load / init / exit).
+mods::ProviderPoint<uint32_t, TestCtx, void> g_required("test.required");
 
 std::vector<b::Field> TestFields() {
     return {b::ReadOnly("value", &TestCtx::value), b::Writable("bonus", &TestCtx::bonus)};
@@ -66,6 +70,9 @@ void BindTestPoints() {
     b::Register(b::Veto(g_veto, TestFields()));
     b::Register(b::Provider(g_provider, TestFields()));
     b::Register(b::List(g_list, TestFields(), {}, "adding entries comes with mod screens"));
+    b::Binding required = b::Provider(g_required, TestFields());
+    required.vanillaRequired = true;
+    b::Register(std::move(required));
 }
 
 // --- opga.test: notes the scripts leave, and the host stack ----------------------------------------------------
@@ -346,6 +353,31 @@ void PassThrough() {
     vanillaCalls = 0;
     CheckS(g_provider.Call(1, ctx, [&](TestCtx&) { ++vanillaCalls; return 42; }) == 42 && vanillaCalls == 1,
            "provider: an error after vanilla() keeps its result, the game's code ran once");
+}
+
+// Phase 5 step 3: a script that returns from a vanillaRequired provider without vanilla() stops and the game's code runs
+// once; vanilla()'s own time (the game's code) is outside the script's per-call limit.
+void RequiredVanilla() {
+    BootScripts({Mod("skips", R"(opga.hook.provide("test.required", 1, function(ctx, vanilla) end))"),
+                 Mod("calls", R"(opga.hook.provide("test.required", 2, function(ctx, vanilla)
+                     vanilla()
+                     local n = 0
+                     for i = 1, 10000 do n += i end
+                 end))")});
+    TestCtx ctx{};
+    int runs = 0;
+    g_required.Call(1, ctx, [&](TestCtx&) { ++runs; });
+    CheckS(runs == 1 && Has(StopOf("skips"), "test.required: the provider returned without calling vanilla()"),
+           "required: no vanilla() stops the script, the game's code runs once: " + StopOf("skips"));
+    runs = 0;
+    g_required.Call(2, ctx, [&](TestCtx&) {
+        ++runs;
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    });
+    CheckS(runs == 1 && !VmOf("calls").Stopped(),
+           "required: a vanilla() of 150 ms is outside the 100 ms per-call limit: " + StopOf("calls"));
+    g_required.Call(2, ctx, [&](TestCtx&) { ++runs; });
+    CheckS(runs == 2 && !VmOf("calls").Stopped(), "required: the next call runs with a fresh budget");
 }
 
 // --- menu lists for scripts (phase 3 step 7) --------------------------------------------------------------------
@@ -1194,6 +1226,7 @@ int main() {
         SceneBindings();
         Kinds();
         PassThrough();
+        RequiredVanilla();
         MenuLists();
         BattleBindings();
         PauseItems();

@@ -489,6 +489,7 @@ CallResult Vm::Protected(lua_State* L, std::string_view what, const std::functio
         callWhat_ = std::string(what);
         overBudget_ = false;
         budgetMessage_.clear();
+        excludedMs_ = 0.0;
     }
     const double start = NowMs();
     int status = 0;
@@ -511,7 +512,7 @@ CallResult Vm::Protected(lua_State* L, std::string_view what, const std::functio
         failure = "the script host failed";
     }
     lua_settop(L, top);
-    const double elapsed = NowMs() - start;
+    const double elapsed = NowMs() - start - (outer ? excludedMs_ : 0.0);
     if (outer) {
         if (!loading_) frameUsedMs_ += elapsed;
         overBudget_ = false;
@@ -572,6 +573,30 @@ CallResult Vm::Call(Handler handler, std::string_view what, const std::function<
         lua_call(L, count, nresults);
         if (results) results(L);
     });
+}
+
+void Vm::OutsideBudget(const std::function<void()>& body) {
+    // The running call's budget state, restored afterwards with its start moved by the time the body took.
+    struct Saved {
+        Vm* vm;
+        int depth;
+        double callStart, callLimit, excluded, start;
+        std::string what;
+        bool over;
+        std::string message;
+        ~Saved() {
+            const double spent = NowMs() - start;
+            vm->depth_ = depth;
+            vm->callStartMs_ = callStart + spent;
+            vm->callLimitMs_ = callLimit;
+            vm->excludedMs_ = excluded + spent;
+            vm->callWhat_ = std::move(what);
+            vm->overBudget_ = over;
+            vm->budgetMessage_ = std::move(message);
+        }
+    } saved{this, depth_, callStartMs_, callLimitMs_, excludedMs_, NowMs(), callWhat_, overBudget_, budgetMessage_};
+    depth_ = 0;
+    body();
 }
 
 void Vm::AddSubscription(std::string point) {

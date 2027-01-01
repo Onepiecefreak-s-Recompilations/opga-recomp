@@ -247,6 +247,9 @@ struct Binding {
     // value it stands for, or false with `why` (the script's error). `mod` is the script's mod (a cue without "<mod>:" is
     // its own). Unset: a string is the wrong type.
     std::function<bool(const std::string& mod, const std::string& text, Value& out, std::string* why)> fromString;
+    // Provider without a result (phase 5 step 3, stage.load / init / exit): a script that returns without calling
+    // vanilla() is the script's error (its mod's scripts stop and the game's code runs).
+    bool vanillaRequired = false;
     std::string since = "1." + std::to_string(kApiMinor);  // the API version that added it (design 15)
     // Subscribes on the typed point. False (and `why`) when the request does not fit (a key of the wrong type); a
     // HookError of the hub (after the freeze, a second provider of a key) passes through.

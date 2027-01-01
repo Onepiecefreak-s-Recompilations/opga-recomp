@@ -30,6 +30,7 @@
 #include "mods/tables.h"
 #include "mods/tables_layout.h"
 #include "mods/stage_probe.h"
+#include "mods/stage_slots.h"
 #include "mods/test_entry.h"
 #include "mods/thunks.h"
 #include "fiber_manager.h"
@@ -354,6 +355,21 @@ public:
     }
 };
 
+// Phase 5 step 3 (mods/stage_slots.h): a stage string id -> its id in the live stage registry.
+std::optional<uint32_t> StageIdOf(const std::string& stage) {
+    const registry::Entry* entry = registry::Live().Of(registry::Kind::Stage).Find(stage);
+    if (entry == nullptr) return std::nullopt;
+    return entry->id;
+}
+
+// Phase 5 step 3: a stage slot provider whose key names no stage is a warning (also under --mods-check, which installs
+// nothing: the thunks are written by FillTableCopies).
+void PlanStageSlots(BootResult& result) {
+    for (const stage_slots::Planned& row : stage_slots::Plan(&StageIdOf)) {
+        if (!row.problem.empty()) result.plan.report.push_back({ReportLine::Level::Warning, row.owner, row.problem});
+    }
+}
+
 }  // namespace
 
 void Boot(const BootOptions& options) {
@@ -368,6 +384,7 @@ void Boot(const BootOptions& options) {
     // bridge's observer for the mod save store.
     extended_record::Attach();
     points::BindAll();
+    stage_slots::Bind();  // phase 5 step 3: stage.load ... stage.draw (mods/stage_slots.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -422,6 +439,7 @@ void Boot(const BootOptions& options) {
 
     // Phase 4 step 7: the registries first, so the table patches name their entries.
     PlanRegistries(result, options);
+    PlanStageSlots(result);
     PlanTablePatches(result);
     // Phase 4 step 5: the extended record's routed keys and entries from the live registries, its region in mod RAM,
     // and the mod save store of USA/ModSaves (none under --mods-check, which runs no game).
@@ -608,6 +626,23 @@ void FillTableCopies() {
             std::fprintf(stderr, "[tables] %s\n", problem.c_str());
             lines.push_back({ReportLine::Level::Error, "", problem});
         }
+    }
+    // Phase 5 step 3 (mods/stage_slots.h, docs/mod-system-phase5.md H7): a thunk in each provided slot of the stage.hooks
+    // copy, before the first guest instruction. No provider: nothing is written.
+    if (const tables::TableCopy* hooks = tables::FindCopy("stage.hooks"); hooks != nullptr) {
+        const stage_slots::InstallResult slots =
+            stage_slots::Install(memory, hooks->copy, hooks->capacity, hooks->stride, &StageIdOf);
+        for (const stage_slots::Installed& at : slots.installed) {
+            std::fprintf(stderr, "[mods] stage slot: %s %s (0x%X) slot %u by %s: thunk 0x%08X in record 0x%08X (was 0x%08X)\n",
+                         stage_slots::PointName(at.slot), at.stage.c_str(), at.id, at.slot, at.owner.c_str(), at.thunk,
+                         at.record, at.word);
+        }
+        std::fprintf(stderr, "[mods] stage slots: %zu thunk(s) written into the stage.hooks copy\n", slots.installed.size());
+        for (const std::string& problem : slots.problems) lines.push_back({ReportLine::Level::Warning, "", problem});
+        if (!slots.installed.empty()) ReadModRam(result);
+    } else if (!stage_slots::Plan(&StageIdOf).empty()) {
+        lines.push_back({ReportLine::Level::Error, "", "stage slot providers need the relocated stage.hooks table (this "
+                                                        "build keeps the tables in place); none is installed"});
     }
     AddBootLines(result, std::move(lines));
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());

@@ -453,6 +453,24 @@ target_compile_features(opga_thunk_tests PRIVATE cxx_std_20)
 add_test(NAME opga_thunk_tests COMMAND opga_thunk_tests)
 set_tests_properties(opga_thunk_tests PROPERTIES TIMEOUT 60)
 
+# Stage slot providers 0-5 (runtime/src/mods/stage_slots.cpp, docs/mod-system-phase5.md step 3) on a fake stage.hooks copy
+# with the real thunk pool and hub: thunks only in the provided slots, no write without a provider, unknown keys,
+# exclusivity, vanilla() on a saved and on a null word, the frame count, the script bindings.
+add_executable(opga_stage_slots_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/stage_slots_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/stage_slots.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/thunks.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/hook_hub.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/script_bindings.cpp")
+target_include_directories(opga_stage_slots_tests PRIVATE
+    "${MKW_TEST_RUNTIME_DIR}/include"
+    "${MKW_TEST_RUNTIME_DIR}/src"
+    "${MKW_TEST_RUNTIME_DIR}/tests")
+target_compile_features(opga_stage_slots_tests PRIVATE cxx_std_20)
+add_test(NAME opga_stage_slots_tests COMMAND opga_stage_slots_tests)
+set_tests_properties(opga_stage_slots_tests PROPERTIES TIMEOUT 60)
+
 # The hook point groups of the bundled mods (runtime/src/mods/points/*.cpp) and the bundled mod model-outline turned on
 # and off, against a fake registry and guest call on real guest memory (docs/mod-system-phase0.md step 9).
 set(MKW_MOD_POINT_SOURCES)

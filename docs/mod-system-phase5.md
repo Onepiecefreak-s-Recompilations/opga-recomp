@@ -361,6 +361,67 @@ Goal: a script on a stage's Update and HandleEvent runs for every frame and even
   - identity: with no stage provider the `stage.hooks` copy equals phase 4's (probe `rows:stage.hooks:0-0x22`).
 - Fast tier, no translate; game cases: `stage-script`, `stage-script-vanilla`, `stage-reskin`.
 
+As built (`runtime/include/mods/stage_slots.h`, `runtime/src/mods/stage_slots.cpp`, `stage_slots_guest.cpp`; wired in
+`mods/boot.cpp`: `stage_slots::Bind` after `points::BindAll`, `PlanStageSlots` after the registries, the writer at the end
+of `FillTableCopies`; `ProviderPoint::Keys` in `mods/hook_hub.h`; `Binding::vanillaRequired` and `Vm::OutsideBudget` in
+the script host; fixture `runtime/tests/mods/stage-script`; game cases `stage-script`, `stage-script-vanilla`,
+`stage-slots-identity` of `tools/mods-check.mjs`; tests `opga_stage_slots_tests` (new), `opga_script_api_tests`
+`RequiredVanilla`):
+
+- **RQ4 (Ghidra `opga`, read-only).** All six calls are unconditional `lwz r12` / `mtctr` / `bctrl` from StageMan's copy
+  and no caller uses a result. Slot 0 Load (StageMan, StageMan +0x18 the unpack work) and slot 2 HandleEvent (StageMan,
+  1) in `Stage::Update` 80062ABC state 9; slot 1 Init (StageMan) in state 0xA, once (StageMan +8 flag 0x40000); slot 4
+  Update (StageMan) in state 0xB every frame, after the objects and effects; slot 3 Exit (StageMan) in
+  `Stage::UnloadContents` 80063948 while StageMan +8 flag 0x400000 is set, called from `Stage::Destroy` (8006390C) and
+  `Stage::Update` state 7 (80062D34); slot 5 Draw (StageMan = task +0x14) in `DrawStageHook` 80060A44 at 80060AC0 in the
+  states its jump table 0x8033B74C allows (r4 is not an argument). None of the 34 records has a null word among slots
+  0-5 (the table read whole), and no caller tests the word for 0, so `vanilla()` of a null word does nothing (only a
+  unit-test case). `Stage::BeginRound` 8005D9B4 sends event 5 only while flag 0x40000 is clear, that is before Init.
+- **Writer (H7).** `stage_slots::Install` runs at the end of `FillTableCopies`, before the table patches and the first
+  guest instruction: for every key a provider holds (the hub frozen), the stage's id from the live stage registry, its
+  record in the `stage.hooks` copy (first record whose word 0 is the id, the search stopping at a negative word 0), one
+  thunk per provided slot (owner `runtime:stage-slots`, named `stage.<slot> <stage> (<mod>; record <id> slot <n>, was
+  <word>)`, so the report's Mod RAM thunk rows are the report rows of the plan) written over the slot, the old word kept
+  for `vanilla()`. Boot logs `[mods] stage slot: ...` per slot and `[mods] stage slots: <n> thunk(s) written into the
+  stage.hooks copy`. A key that names no stage is a report warning from Boot (also under `--mods-check`), a stage
+  without a record a warning of the fill. No new report section (the step 2 "Stages" section is built beside it).
+- **Thunk.** The handler copies the call's registers, fills the context (stage, id, StageMan from r3, work or event
+  from r4, frame = the stage's Update calls since its Init) and runs the point's chain; `vanilla()` runs the saved word
+  through `guest_call.h` with those registers (`stage_slots_guest.cpp`, so the unit test links a fake) and returns its
+  r3. Each Exit logs `[stage-slots] exit of <stage> (<id>): <slot> <calls>/<vanilla> ...`.
+- **Points and bindings (H8).** `stage.load` ... `stage.draw` are `ProviderPoint<std::string, Call, void>`, keyed by the
+  stage's full string id (`"vanilla:fsm_a"`, `"<mod>:<name>"`); exclusive per (stage, slot) through the hub (a second
+  provider without `override` is a HookError, with it the later mod wins with a report note). Script fields: `stage`,
+  `id`, `stage_man`, and `work` (load), `event` (handle_event), `frame` (update, draw). `stage.load` / `init` / `exit`
+  set the new `Binding::vanillaRequired`: a script that returns without `vanilla()` raises "<point>: the provider
+  returned without calling vanilla() (the stage's own function must run)", its mod's scripts stop and the game's
+  function runs once.
+- **Script budget (TQ, a script host fix).** The first game run stopped the script with "stage.update ran longer than
+  100 ms (the per-call limit)": the per-call and per-frame limits counted the game's own Update inside `vanilla()`.
+  `Vm::OutsideBudget` now runs `vanilla()` outside the running call's budget (the call's start moves by the time the
+  game took, the Calls rows count the script's own time, a script the game calls inside it is an outer call with its
+  own budget). This holds for every provider point.
+- **Not as planned.** The fixture's stage is a step 1 style hidden stage (base arb_a, id 0x40), not the step 2 reskin
+  (step 2 is built in parallel), so `stage-reskin` is not among this step's cases. Event 5 is not sent in a Versus
+  round: the events were 1, 2 (load), 3, 6 (round start), 7, 4 (after the KO), each once. Update ran about 1,670 times
+  and Draw about 1,790 (from the load to the unload, not only the 600 fight frames). Exit comes by itself shortly after
+  `battle.end` (the result screen unloads the stage), so no pad press is needed. `vanilla()` is proven by the runtime's
+  call / vanilla counts per slot (equal for all six) instead of a stage object's state word.
+- **Checks** (2027-01-01, in `programs/Recomp-p5`; no translate needed, run once after the merge: 11 s):
+  - check-tables 466/466, 0 unlisted, runtime literals 6 / 0 open (1-2 s); check-sites 335/335 (1 s); m1 gate FINISHED
+    (1 s); build 17-42 s; ctest 42/42 (5-11 s; `opga_stage_slots_tests` new); `mods-check` headless 39/39 (5 s).
+  - game `stage-script` (38 s): 7 thunks (six in record 0x40, one in record 0), load / init / exit once, events
+    1 2 3 6 7 4, update 1667/1667 and draw 1788/1788 calls / vanilla, the script's counts equal the runtime's, the frame
+    field equals the script's own count, exit after `battle.end`, no `fsm_a` line; the copy after the DOL load: rows
+    1-0x21 equal the DOL's, row 0 the DOL's but slot 4, row 0x22 word 0 0x40, the thunks in slots 0-5 and arb_a's slots
+    6-17.
+  - game `stage-script-vanilla` (59 s, two runs of 29 s with `ko:p2@frames=120`): on stage 0 `fsm_a update 1 (vanilla:fsm_a
+    id 0x0 frame 1)` and every 300 frames; on stage 1 none; no arena provider ran in either.
+  - game `stage-slots-identity` (0.4 s): no mod, `0 thunk(s) written`, rows 0-0x21 of the copy equal the DOL's.
+  - routes this step touches: `stage-base` 77 s, `stage-base-drm` 38 s, `fresh-save` 11 s (golden `ed95981b...`, two
+    runs agree); the phase 3 script cases of the host: `scripts-title` 15 s, `scripts-api` 23 s, `scripts-menu` 98 s,
+    `battle` 68 s.
+
 ### Step 4: stage slot providers 6-17
 
 Goal: the collision, contact and push slots are providers with the 12.3 contracts; a script can change where a
