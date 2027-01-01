@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <thread>
 
+#include "test_temp_dir.h"
+
 namespace {
 void Require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -107,7 +109,7 @@ int main() {
         CloseHandle(locked);
         Require(!replacedLocked && Read(path) == original, "failed config replacement changed previous bytes");
 #endif
-        std::filesystem::remove_all(root);
+        test::RemoveTree(root);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         std::error_code ignored;

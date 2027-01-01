@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "test_temp_dir.h"
+
 #ifndef OPGA_TEST_DISC_DOL
 #define OPGA_TEST_DISC_DOL ""
 #endif
@@ -185,7 +187,7 @@ void TestCallers() {
 }
 
 void TestPlan() {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "opga_voice_tests";
+    const std::filesystem::path dir = test::RunTempDir("opga_voice_tests");
     std::filesystem::create_directories(dir);
     const std::filesystem::path with = dir / "with.toml", without = dir / "without.toml";
     std::ofstream(with) << "[character]\nbase = \"vanilla:luf\"\n[voices]\nintro = \"hello\"\nhurt = \"ouch\"\n";
@@ -198,7 +200,7 @@ void TestPlan() {
     Check(plan.sets.size() == 1 && plan.For(0x20) != nullptr && plan.For(0x21) == nullptr && plan.For(0x22) == nullptr, "plan");
     if (const VoiceSet* set = plan.For(0x20)) Check(set->fighter == "voice-set:v" && set->Count() == 2, "plan set");
     Check(report.empty(), "plan report");
-    std::filesystem::remove_all(dir);
+    test::RemoveTree(dir);
 }
 
 }  // namespace

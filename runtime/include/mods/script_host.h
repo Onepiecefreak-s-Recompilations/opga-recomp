@@ -75,6 +75,8 @@ struct Limits {
     double loadStopMs = 2000.0;
 };
 
+double NowMs();  // the budget's clock (below)
+
 enum class Capability { MemoryRaw, Save, InputHost, SettingsWrite, CardErrors };
 const char* CapabilityName(Capability capability);  // "memory_raw", "save", "input_host", ...
 
@@ -209,6 +211,11 @@ public:
     void BeginFrame();
     bool FrameLimitOn() const { return frameLimitOn_; }
 
+    // The clock the budget reads (NowMs). Tests set one of their own so the limits are checked against the time the
+    // test says passed, not the machine's (P199: a spin against the wall clock went over under CPU load).
+    void SetClockForTesting(double (*clock)()) { clock_ = clock != nullptr ? clock : &NowMs; }
+    double Now() const { return clock_(); }
+
     // Closes every VM.
     void Shutdown();
 
@@ -232,6 +239,7 @@ private:
     bool frameLimitOn_ = false;
     bool loaded_ = false;
     std::function<void(Vm&)> stopListener_;
+    double (*clock_)() = &NowMs;
 };
 
 // The runtime's host (mods::Boot loads it, main.cpp shuts it down).
