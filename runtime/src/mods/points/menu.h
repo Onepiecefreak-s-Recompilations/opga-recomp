@@ -72,13 +72,18 @@
 //                                            and places the cells again without BuildCellList); before
 //                                            KSCharSelectCursor::UpdateRandomPick 801B7850 (Y) the rand seed
 //                                            (0x803F8488) skips the draws that would pick a hidden open fighter, whose
-//                                            cell FindItemByValue could not find. When neither a side's start fighter
+//                                            cell FindItemByValue could not find; after
+//                                            KSCharSelect::StateRandomFillCpu 801BE6BC (the Tournament's "Leave it to
+//                                            CPU", phase 6 step 5) each entrant the roll committed as a hidden open
+//                                            fighter (block +0x108 + 0x64 n) is drawn again among the open fighters
+//                                            shown (the game's rand), with costume 0 and its face (+ (n + 0xD) x 0xB4
+//                                            + 0x238 = id + 0xBD). When neither a side's start fighter
 //                                            (block +4 / +0x68) nor its default (*(work +0x39F70) + 0 / 0xC, the menu
 //                                            work +0x7AC) is on the page, the default becomes the first open fighter
 //                                            shown (StateCreateCursors 801BF388 would store -1). A page with no open
 //                                            fighter is refused (a warning; the game's page stays). Adds are refused
 //                                            (extended fighters come on runtime pages, step 7). With no subscriber the
-//                                            three sites run the base alone.
+//                                            four sites run the base alone.
 //   menu.texture             provider        TexMan::Get 802CC200(group, index): the texture record of a picture
 //                            (key: group << 16 | index, s16 each)  (*(*TexManSlot(group)) + index * 0x18, texman.slots);
 //                                            vanilla() runs the lookup.

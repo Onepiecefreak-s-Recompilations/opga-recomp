@@ -9,6 +9,7 @@
 #include "gx_guest_write.h"
 #include "hle/audio/ax_internal.h"
 #include "memory.h"
+#include "mods/costume_picker.h"
 #include "mods/costumes.h"
 #include "mods/hook_hub.h"
 #include "mods/points/costume.h"
@@ -537,6 +538,48 @@ void TestPoints() {
     Live() = costumes::Plan{};
 }
 
+// Step 5: the picker's window over the offered list, its scroll and wrap, the draw, the portrait indexes.
+void TestPicker() {
+    namespace picker = mods::costume_picker;
+    picker::Window w = picker::Place(8, 1);
+    Check(w.top == 0 && w.rows == 5 && w.size == 8, "picker: a costume in the first five opens the window at the start");
+    w = picker::Place(8, 7);
+    Check(w.top == 3 && w.rows == 5, "picker: costume 8 of 8 opens the window with it on the bottom row");
+    Check(picker::Place(8, 4, picker::Place(8, 7)).top == 3, "picker: a reopen keeps a window that shows the costume");
+    Check(picker::Place(8, 1, picker::Place(8, 7)).top == 0, "picker: a reopen moves a window that does not");
+    Check(picker::Place(3, 2).rows == 3 && picker::Place(3, 2).top == 0, "picker: three costumes make three rows");
+    Check(picker::Place(0, 0).rows == 0, "picker: no costume, no rows");
+    // DOWN x6 from costume 1 of 8 (row 1): rows 2, 3, 4, then two scrolls, then the wrap's move... as the case presses.
+    w = picker::Place(8, 1);
+    uint32_t row = 1;
+    for (int press = 0; press < 6; ++press) {
+        const picker::Step step = picker::Move(w, row, 1);
+        if (!step.scrolled) row = row + 1 < w.rows ? row + 1 : 0;
+        w.top = step.top;
+    }
+    Check(w.top == 3 && row == 4, "picker: DOWN x6 from row 1 of 8 scrolls the window to rows 3-7, the cursor on the last");
+    const picker::Step wrap = picker::Move(w, 4, 1);
+    Check(!wrap.scrolled && wrap.top == 0, "picker: DOWN on the list's last costume wraps to the start (the base moves the cursor)");
+    const picker::Step up = picker::Move(w, 0, -1);
+    Check(up.scrolled && up.top == 2, "picker: UP on the top row scrolls up");
+    const picker::Step upWrap = picker::Move(picker::Place(8, 0), 0, -1);
+    Check(!upWrap.scrolled && upWrap.top == 3, "picker: UP on the first costume wraps to the end");
+    Check(!picker::Move(picker::Place(4, 0), 3, 1).scrolled && picker::Move(picker::Place(4, 0), 3, 1).top == 0,
+          "picker: a list of four never scrolls");
+    Check(!picker::Move(w, 2, 1).scrolled && picker::Move(w, 2, 1).top == 3, "picker: a move inside the window keeps it");
+    // The game's rand (80226D54) from seed 1: 0x41C64E6D + 0x3039 = 0x41C67EA6, (>> 16) & 0x7FFF = 0x41C6.
+    uint32_t seed = 1;
+    Check(picker::Draw(seed, 0x10000) == 0x41C6 && seed == 0x41C67EA6u, "picker: Draw is the game's rand");
+    seed = 1;
+    Check(picker::Draw(seed, 2) == 0x41C6 % 2, "picker: Draw takes the rest of the count");
+    Check(!picker::PortraitIndex(4) && picker::PortraitIndex(5) == 0x10u && picker::PortraitIndex(6) == 0x11u &&
+              picker::PortraitIndex(0xF3) == 0xFEu && !picker::PortraitIndex(0xF4),
+          "picker: added costumes' portraits at group index 0x10 + index - 5, below 0xFF");
+    Check(!picker::Differs({0, 4}, {0, 4}) && picker::Differs({5, 0, 4, 6}, {0, 4}) && picker::Differs({4, 0}, {0, 4}) &&
+              picker::Differs({0}, {0, 4}),
+          "picker: an added, reordered or removed costume makes the offered list differ");
+}
+
 }  // namespace
 
 int main() {
@@ -548,6 +591,7 @@ int main() {
         TestRows();
         TestBattleRows();
         TestPoints();
+        TestPicker();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: threw " << error.what() << "\n";
         return 1;

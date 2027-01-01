@@ -37,6 +37,7 @@
 #include "mods/chara_probe.h"
 #include "mods/costumes.h"         // phase 6 step 3
 #include "mods/costume_battle.h"    // phase 6 step 4
+#include "mods/costume_picker.h"    // phase 6 step 5
 #include "mods/points/costume.h"  // phase 6 step 3
 #include "mods/stage_slots.h"
 #include "mods/test_entry.h"
@@ -544,6 +545,7 @@ void Boot(const BootOptions& options) {
     stage_pages::Attach();   // phase 5 step 9: the stage select's runtime pages (mods/stage_pages.h)
     points::BindCostume();   // phase 6 step 3: costume.list / owned / label (mods/points/costume.h)
     costume_battle::Attach();  // phase 6 step 4: the five-slot row readers (mods/costume_battle.h)
+    costume_picker::Attach();  // phase 6 step 5: the costume picker, random pick and Tournament roll (mods/costume_picker.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);

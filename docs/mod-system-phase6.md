@@ -686,7 +686,95 @@ Note from step 6 (b3eac9e): step 6 already wraps `UpdateRandomPick` `801B7850` (
     random pick's costume is logged 0 or 5 over 10 tries (the roll's list).
 - Fast tier with translate (wraps); game cases the three above, `hidden-select`, `stage-select-entry`.
 
-As built: (to be filled when committed)
+As built (`runtime/include/mods/costume_picker.h`, `runtime/src/mods/costume_picker.cpp` (seven runtime-tier handlers, owner
+`runtime:costume-picker`), `runtime/src/mods/costume_picker_layout.cpp` (the window, the draw, the portrait index: pure);
+`select.characters`' Tournament roll adapter in `mods/points/menu.{h,cpp}`; `WritePictureRecord` / `ReadPng` /
+`SetPictureFallback` in `mods/stage_pages.{h,cpp}` (the one runtime handler of `TexMan::Get` asks the picker first); six new
+`wrap` rows and the runtime user of `801B7850` in `projects/opga/sites.toml`; `opga_costume_tests` `TestPicker`,
+`opga_mod_points_tests` (the harness's site 67, P187's two draws, the roll); fixture `runtime/tests/mods/costume-picker`; the
+game cases `costume-picker`, `costume-pick`, `costume-random` of `tools/mods-check.mjs`; `docs/test-entry.md`):
+
+- **RQ4** (Ghidra `opga`, read-only, 2027-01-01, through the ghidra-mcp agent).
+  - **The list is five items, item k = costume k.** `ChooseCharacter` 801B58E4 writes block +8 = 0 (801B5930), block +4 = id,
+    calls `LoadCostumePac`, sets cursor +0x18 = 2, then `ShowCostumeList` 801BE158(work, side) and `OpenCostumeList`
+    801B3F68(work, cursor, 1). `ShowCostumeList` ignores its id argument (reads block +4 + 0x64 side), calls
+    `GetCostumeFlags` (801BE1B0) and never `GetCostumeCount`, writes item +8 = owned for k = 0-4 and packs the owned rows
+    upward (label y 801BE28C, item +0x20 801BE298); `UpdateItemFadeIn` 801C4250 shows only rows with item +8 != 0.
+    `HideCostumeList` 801BDD34 does the same (its call 801BDD94). `OpenCostumeList` sets the count cursor +0xC0 =
+    `GetCostumeCount` (801B3FC0 / 801B4054), the items cursor +0x70 = work +0x32730 + 0xDC side, the labels cursor +0x6C, and
+    the selected item cursor +0xB4 = block +8 (801B4110 / 801B413C); it fills no item. `ListMoveVertical` 801C35F8 wraps with
+    cursor +0xC0 and skips items with +8 == 0. The label sprites are flat (`SpriteDef::SetupFlat` 80193B80: +0xC group, +0x10
+    index, no record pointer): group 5, index k + 1; `KSSprite::DrawPicture` 801C8488 calls `TexMan::Get` (801C84C4) on every
+    draw, and `KSSprite::Draw` 801C5CE4 takes an index 0-0xFE only. `TexMan::Get` 802CC200 has no bound.
+  - **Decide.** `HandleDecide` case 2 writes block +8 = cursor +0xB4 (801B5D74), then `HideCostumeList` (801B5D94) and opens
+    the support list (which resets cursor +0xB4) or, without supports (work +0xC != 0), sets state 5. It never calls
+    `CommitEntrant` 801B56B0 (callers 801B6860, 801B8788, 801B8CB0). Reopens read block +8 as the start item: `HandleCancel`
+    (801B54E0 / 801B54F0), `ReopenPreviousStep` (801B4B70 / 801B4B80, 801B440C).
+  - **Portrait of costume k.** In state 2 `UpdateGrid` 801B6E40 (after `ListHandleInput` 801B73B4 with the pad repeat word
+    +0x10 of port cursor +0x2C, or port 0 when work +0xE4 is 1, port 1's word ORed in the Tournament) writes graph +0x3C = id,
+    +0x44 = 0xD + id, +0x4C = cursor +0xB4 (801B7450-801B7464), gated on `TexMan::IsOpened(0xD + id)` and the pack's pending
+    flag work +0x32718 + 4 side; graph = `*(*(work +0xF8 + 4 side) + 0x14)`; `KSCharSelectCHGraph::Update` 801B3128 copies
+    +0x44 / +0x4C into its second sprite every frame, `UpdateCrossFade` 801B2B20 swaps the pairs at its end. So the picture of
+    costume k is index k of group 0xD + id (every costume, 0 too; the grid's hover shows group 6 = `char_sel_cos_def.pac`).
+  - **The random pick and the roll: no array of five besides the flags.** `UpdateRandomPick` 801B7850: rand at 801B79E8 (id =
+    rand % 24 until open), `GetCostumeFlags(sp +0xC, id)` 801B7A20 and rand at 801B7A30 (k = rand % 5 until flags[k]), then
+    `GetOwnSupports` 800737CC and rand at 801B7A6C; writes block +4 / +8 / +0xC + 0x64 side (801B7A9C-801B7AA8); it does not
+    open the list, and the next A's `ChooseCharacter` sets block +8 = 0 again (the random costume does not reach a battle in
+    the game either). `StateRandomFillCpu` 801BE6BC loops work +0xE8 .. block +0x808 with the same three draws (rand 801BE6F8,
+    `GetCostumeFlags` 801BE730 / rand 801BE734, rand 801BE770), writes block +4 / +8 / +0xC (side 0) and calls
+    `CommitEntrantFromTask`: `CommitEntrant` copies 100 bytes to block +0x108 + 0x64 n (Tournament, block +0x7F4 = 2) and sets
+    the entrant's face index id + 0xBD (+ (n + 0xD) x 0xB4 + 0x238). `LoadCostumePac` 801BA25C has no array of five either:
+    `TexMan::Open(0xD + id, 5)` (5 = the group's capacity), the loaded flag work +0x18 + 4 id, the close loop over ids 0-0x17,
+    `OnCostumePacLoaded` 801BA120 loads into group (entry attribute +0x10) + 0xD and sets work +0x78 + 4 id.
+- **The picker** (`select.costume_list`, runtime tier, attached always). A fighter is taken when its offered list
+  (`costume.list` filtered by `costume.owned`, list order) differs from the game's (the owned slots in index order); for any
+  other fighter each handler runs the layer under it. Then the items are rows: `ShowCostumeList` places a window of
+  min(5, n) rows (`Place`: the one that shows block +8's costume, kept on a reopen), its `GetCostumeFlags` call (lr
+  801BE1B4; `HideCostumeList`'s 801BDD98) answers rows 0 .. rows - 1, so the game lays them out; each label sprite gets its
+  row's label (a vanilla costume c: 5 / c + 1; another: `costume.label` as a text service picture at group 5 index 0xF5 + 5
+  side + row, served by the `TexMan::Get` fallback, else its base's label). `OpenCostumeList` runs with block +8 = the row,
+  then block +8 = the costume and cursor +0xC0 = the rows. In `UpdateGrid` (state 2) an up / down past the window's edge
+  takes the press from the pad word for the frame and scrolls (labels, the portrait written as the game writes it, sound 2
+  through `Sound::Play` 80231A20); a wrap moves the window to the list's start or end; after a move the portrait index the
+  game wrote becomes the costume's picture (a vanilla costume c: c; an added costume with `files.select_picture`: 0x10 +
+  index - 5 of group 0xD + id, a record of the PNG fitted to the pack's picture size, served by the fallback; else its base's
+  index); after A block +8 = the row's costume index (`[mods] select.costume_list: P1 picks costume-add:sun-vest (index 6,
+  model number 7)`). Logged `[mods] select.costume_list: P1 vanilla:luf rows 3-7 of 8: ...`.
+- **Random pick and Tournament roll.** `GetCostumeFlags` answers 1 0 0 0 0 to the random pick (lr 801B7A24) and the roll
+  (lr 801BE734) of a taken fighter, so the game's costume loop ends at once; `UpdateRandomPick`'s handler (outside step 6's
+  seed skip, one wrap row) writes block +8 = a costume of the offered list on a frame that drew, drawn with the game's rand
+  (seed 0x803F8488); `StateRandomFillCpu`'s handler does so for each entrant the roll committed (block +0x108 + 0x64 n +4).
+  Under it, `select.characters`' adapter (`StateRandomFillCpuAdapter`, BindSite) draws each entrant the roll committed as a
+  hidden open fighter again among the open fighters shown (costume 0, its support kept, its face index), so the Tournament
+  CPU roll never names a fighter without a cell (`[mods] select.characters: the Tournament roll drew N hidden fighter(s)
+  again`). The owned defaults call `GetCostumeFlags` through the guest with the caller's context (lr included), so the
+  handler takes a nested call as the game's (a first build recursed until the host stack overflowed).
+- **`select.costume_pac`.** `LoadCostumePac` for an id from 0x18 loads nothing (one note): the pack of an extended fighter
+  (slot 0x48 + i, a loaded flag in a side block; its entries name their group by attribute +0x10) comes with the runtime
+  pages of step 7, the first route that brings an extended id to the select. Not reached in a run.
+- **Labels.** The character select does not load group 0xB, so the text service has no font there (`the font is not read`)
+  and the game's menu font has no digits: `costume.label` texts ("Sun Vest (7P)", "Green", "6P") show their base's "nP"
+  picture. A label picture (a PNG path in `label`) is not read yet. The portrait works (`select_picture`).
+- **P187.** `opga_mod_points_tests`: a draw frame with nothing hidden and a draw whose first pick is shown keep the seed and the
+  game's pick.
+- **Checks** (2027-01-01, `programs/Recomp-p5` on `mod-p6-int`; translator unchanged, so no `dotnet test`): translate 9.2 s (six
+  wrap rows); build 22.6 s (30.5 s the first time: a reconfigure for the new files); ctest `^opga_` 48/48 4.2 s; check-tables
+  482/482, 0 unlisted, runtime literals 19 (18 vanilla, 1 moved, 0 open) 1.4 s; check-sites 361/361 0.9 s; m1 gate FINISHED 0.9 s;
+  `mods-check` headless 46/46 6.4 s.
+  - game `costume-pick` (headless, 48 s): rows `costume-add:straw-coat vanilla:luf/0 vanilla:luf/4 costume-add:sun-vest` (a
+    fresh save owns 0 and 4), the pick line, the probe P1 +0xC 0x0 costume 0x6 model 0x6, requests `chara/luf_e_1p_c.pac`,
+    `luf_e_7p_a.pac`, `luf_e_7p_b.pac` (the `_e` set against Crocodile), `ko:p2`. The route ends on RANDOM:
+    `fighter_select:stage=0xA` runs into unmapped touches in `PrjRecord::GetStageState` 800758FC (lr 801936E4, r3 a float's
+    bits) after the stage select's A also with no mod, so it is not this step's (kept out of the case).
+  - game `costume-random` (headless, 14-16 s): 25 random picks, index 0 x12 and 5 x13, 2 offered each, fighter 0x0 each (the
+    page of one fighter: the seed skip skipped 49 draws on the first).
+  - game `costume-picker` (windowed, three runs of about 13 s, 39 s): the rows lines 0-4, 1-5, 2-6, 3-7 of 8; the last
+    `vanilla:luf/2 vanilla:luf/3 vanilla:luf/4 costume-add:sun-vest costume-pick:green`; 228,703 / 228,706 / 228,703 green pixels
+    in the portrait box; label band mean difference 0.2 / 0.0 (a second batch 0.2 / 0.2) between the runs.
+  - routes: `hidden-select` 16 s (windowed), `stage-select-entry` 38 s, `chara-select-pick` 46 s, `costume-battle` 73 s (headless, two runs).
+  - Not reached in a run: the Tournament roll (no direct entry for the Tournament; its hidden-fighter redraw is unit-tested,
+    the costume draw shares the random pick's code), a reopen of the list after B from the supports, `LoadCostumePac` with an
+    extended id.
 
 ### Step 6: `select.characters` on the vanilla page
 

@@ -449,6 +449,19 @@
 //     elsewhere) and agrees between the three runs; the pointer adapter (mouse-menus) lists 27 cells, not 7;
 //   - chara-select-pick (headless): LEFT from Luffy's new cell onto Zolo, A A A, the CPU's Crocodile A A A, the stage
 //     select's A on RANDOM: the chara probe shows P1 Zolo (0x1 "zor") and P2 Crocodile (0x9 "crc"), ko:p2@frames=300.
+//
+// Phase 6 step 5 (docs/mod-system-phase6.md I6, step 5; fixtures costume-add and costume-picker):
+//   - costume-picker (windowed, three runs; costume-add + costume-pick: every Luffy costume owned, eight in his list,
+//     costume-pick:green with a solid green select_picture): fighter_select, A on Luffy, DOWN x6: the picker's rows line
+//     "rows 3-7 of 8", the green portrait in the portrait box, the label band alike on the three runs;
+//   - costume-pick (headless, costume-add on a fresh save: Luffy offers straw-coat, 0, 4, sun-vest): A, DOWN x2, A on
+//     sun-vest, the support, the CPU's picks, A on the stage select's RANDOM (fighter_select:stage=0xA ends in unmapped
+//     touches in PrjRecord::GetStageState after the stage select's A without any mod, so the route keeps RANDOM): the pick line and the battle's probe P1 costume
+//     0x6 with chara/luf(_e)_7p_a.pac;
+//   - costume-random (headless, costume-add + costume-random: only Luffy on the page, only his costumes 0 and
+//     costume-add:straw-coat (5) owned): five Y presses on the grid: every random pick's costume is 0 or 5 (never a locked
+//     one), at least one is 5. The Tournament roll has no direct entry; its handlers are covered by opga_mod_points_tests
+//     (the hidden-fighter redraw) and the draw by opga_costume_tests.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -5088,6 +5101,122 @@ gameTest('costume-look: the sun vest (costume-add:sun-vest) draws Luffy\'s magen
     if (hi - lo > 0.15 * hi) p.push(`the three runs disagree: ${own.join(', ')} magenta pixels`);
   }
   return [p, { ...runs[0], seconds: [...runs, base].reduce((s, r) => s + r.seconds, 0) }];
+});
+
+// ---- phase 6 step 5: the costume picker, the random pick and the Tournament roll (docs/mod-system-phase6.md I6, step 5;
+// fixtures costume-add, costume-picker) ----
+const PICKER_ROWS = /^\[mods\] select\.costume_list: P1 vanilla:luf rows (\d+)-(\d+) of (\d+): (.*)$/gm;
+const PICKER_PICK = /^\[mods\] select\.costume_list: P1 picks (\S+) \(index (\d+), model number (\d+)\)$/m;
+const PICKER_RANDOM = /^\[mods\] select\.costume_list: random pick P1 (0x[0-9A-F]+) costume (\S+) \(index (\d+) of (\d+) offered\)$/gm;
+// The portrait box of the 1P side (left half, around the big picture) and the 1P label band (x 0.2, y 0.3 + 0.08 k).
+const PORTRAIT_BOX = [0.0, 0.1, 0.5, 0.95];
+const LABEL_BAND = [0.12, 0.26, 0.3, 0.7];
+function pickerRoot(name, mods) {
+  const root = makeGameRoot(name, 'costume-add', mods, { skipLogos: true, skipMovie: true });
+  fs.cpSync(path.join(FIXTURES, 'costume-picker'), root.mods, { recursive: true });
+  writeDirectConfig(root.userData, mods);
+  return root;
+}
+function boxGreen(file, [fx0, fy0, fx1, fy1]) {
+  const { width, height, channels, pixels } = readPng(file);
+  const x0 = Math.floor(width * fx0), x1 = Math.ceil(width * fx1), y0 = Math.floor(height * fy0), y1 = Math.ceil(height * fy1);
+  let green = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * width + x) * channels, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      if (g >= 160 && r <= 80 && b <= 80) green++;
+    }
+  }
+  return { green, size: (x1 - x0) * (y1 - y0) };
+}
+function boxMeanDiff(fileA, fileB, [fx0, fy0, fx1, fy1]) {
+  const a = readPng(fileA), b = readPng(fileB);
+  const x0 = Math.floor(a.width * fx0), x1 = Math.ceil(a.width * fx1), y0 = Math.floor(a.height * fy0), y1 = Math.ceil(a.height * fy1);
+  let sum = 0, n = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * a.width + x) * a.channels, j = (y * b.width + x) * b.channels;
+      for (let c = 0; c < 3; c++) sum += Math.abs(a.pixels[i + c] - b.pixels[j + c]);
+      n += 3;
+    }
+  }
+  return n ? sum / n : 0;
+}
+
+gameTest('costume-picker: Luffy\'s eight owned costumes (costume-add, costume-pick) scroll in the five-row picker: DOWN x6 from costume 0 shows rows 3-7 with costume-pick:green\'s own portrait, the same on three runs', async () => {
+  const p = [];
+  const { userData } = pickerRoot('costume-picker', ['costume-add', 'costume-pick']);
+  const downs = [6.3, 6.7, 7.1, 7.5, 7.9, 8.3].map((t) => `+${t}:DOWN:0.1`).join(';');
+  const options = (prefix) => ({ headless: false, until: DIRECT_SELECT, shots: { prefix, times: [10] }, pad: `+5.5:A:0.15;${downs}`, killMs: 90000,
+    extraEnv: { OPGA_TEST_ENTER: 'fighter_select' } });
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(userData, options(`costume_picker_${i}_`)));
+  const files = [];
+  for (const [i, res] of runs.entries()) {
+    gameCommon(res, p);
+    const rows = [...res.output.matchAll(PICKER_ROWS)];
+    const last = rows.at(-1);
+    const file = res.captured.find((f) => f.endsWith(`costume_picker_${i}_10.png`));
+    const g = file ? boxGreen(file, PORTRAIT_BOX) : null;
+    console.log(`      run ${i + 1}: ${rows.length} rows line(s), last ${last ? `${last[1]}-${last[2]} of ${last[3]}: ${last[4]}` : '-'}; green ${g ? `${g.green} of ${g.size}` : '-'} in the portrait box; ${file ?? 'no capture'}; ${res.seconds.toFixed(1)} s`);
+    if (!res.seen || !file) { p.push(`run ${i + 1}: no capture 10 s after the scene change`); continue; }
+    files.push(file);
+    if (!rows.length || rows[0][1] !== '0' || rows[0][3] !== '8') p.push(`run ${i + 1}: the list did not open on rows 0-4 of 8`);
+    if (!last || last[1] !== '3' || last[2] !== '7') p.push(`run ${i + 1}: the window is not on rows 3-7 after DOWN x6`);
+    if (last && last[4] !== 'vanilla:luf/2 vanilla:luf/3 vanilla:luf/4 costume-add:sun-vest costume-pick:green') p.push(`run ${i + 1}: rows ${last[4]}`);
+    if (!g || g.green < 2000) p.push(`run ${i + 1}: only ${g?.green} green pixels in the portrait box (costume-pick:green's select_picture)`);
+  }
+  if (files.length === 3) {
+    const d = [boxMeanDiff(files[0], files[1], LABEL_BAND), boxMeanDiff(files[0], files[2], LABEL_BAND)];
+    console.log(`      label band mean difference against run 1: ${d.map((v) => v.toFixed(1)).join(', ')}`);
+    if (d.some((v) => v > 8)) p.push(`the label band differs between runs (${d.map((v) => v.toFixed(1)).join(', ')})`);
+  }
+  return [p, { ...runs[0], seconds: runs.reduce((s, r) => s + r.seconds, 0) }];
+});
+
+gameTest('costume-pick: A, DOWN x2, A picks costume-add:sun-vest (index 6) in the character select, and the battle loads its model number 7 (chara/luf_7p_a.pac, or the _e set against Crocodile) with P1 costume 0x6', async () => {
+  const p = [];
+  const { userData } = pickerRoot('costume-pick', ['costume-add']);
+  const pad = '+5.5:A:0.15;+6.3:DOWN:0.1;+6.7:DOWN:0.1;+7.5:A:0.15;+8.5:A:0.15;+9.7:A:0.15;+10.7:A:0.15;+11.7:A:0.15;+12.7:A:0.15;+15:A:0.15;+16:A:0.15';
+  const env = { OPGA_TEST_ENTER: 'fighter_select', OPGA_TEST_FORCE: 'ko:p2@frames=300', OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_CHARA_PROBE: '60' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1000, pad, killMs: 120000, extraEnv: env });
+  gameCommon(res, p);
+  const out = res.output;
+  const probe = charaProbe(out);
+  const rows = out.match(new RegExp(PICKER_ROWS.source, 'm'));
+  const pick = out.match(PICKER_PICK);
+  console.log(`      ${rows?.[0] ?? 'no rows line'}`);
+  console.log(`      ${pick?.[0] ?? 'no pick line'}; P1 +0xC ${probe.p1.id ?? '-'} costume ${probe.p1.costume ?? '-'} model ${probe.p1.model ?? '-'}; requests ${probe.p1.requests.join(', ') || '-'}; ${res.seconds.toFixed(1)} s`);
+  if (!rows || rows[4] !== 'costume-add:straw-coat vanilla:luf/0 vanilla:luf/4 costume-add:sun-vest') p.push('the list is not straw-coat, luf/0, luf/4, sun-vest');
+  if (!pick || pick[1] !== 'costume-add:sun-vest' || pick[2] !== '6') p.push('no "P1 picks costume-add:sun-vest (index 6 ...)" line');
+  if (probe.p1.id !== '0x0' || probe.p1.costume !== '0x6' || probe.p1.model !== '0x6') p.push(`P1 ${probe.p1.id} costume ${probe.p1.costume} model ${probe.p1.model} (0x0 0x6 0x6 expected)`);
+  // Against Crocodile the game asks for the _e set (chara/luf_e_7p_a.pac, phase 6 step 4); the model number 7 is what counts.
+  if (!probe.p1.requests.some((r) => /^0x0 chara\/luf(_e|_w|s)?_7p_a\.pac$/.test(r))) p.push('no request of chara/luf(_e)_7p_a.pac');
+  if (!res.seen) p.push('no battle.end (ko:p2@frames=300)');
+  return [p, res];
+});
+
+gameTest('costume-random: with only Luffy on the page and only his costumes 0 and 5 owned, every random pick (Y) draws Luffy in costume 0 or costume-add:straw-coat (5), never a locked one', async () => {
+  const p = [];
+  const { userData } = pickerRoot('costume-random', ['costume-add', 'costume-random']);
+  const pad = [5, 6.5, 8, 9.5, 11].map((t) => `+${t}:Y:0.1`).join(';');
+  const until = (out) => (out.match(PICKER_RANDOM) ?? []).length >= 25;
+  until.description = '25 random picks';
+  const res = await runGameTwice(userData, { headless: true, until, afterMs: 500, pad, killMs: 60000, extraEnv: { OPGA_TEST_ENTER: 'fighter_select' } });
+  gameCommon(res, p);
+  const picks = [...res.output.matchAll(PICKER_RANDOM)];
+  const counts = {};
+  for (const m of picks) counts[m[3]] = (counts[m[3]] ?? 0) + 1;
+  console.log(`      ${picks.length} random pick(s): ${Object.entries(counts).map(([k, v]) => `index ${k} x${v}`).join(', ') || '-'}; offered ${[...new Set(picks.map((m) => m[4]))].join('/') || '-'}; ${res.seconds.toFixed(1)} s`);
+  if (picks.length < 25) p.push(`only ${picks.length} random picks (25 expected from five Y presses)`);
+  for (const m of picks) {
+    if (m[1] !== '0x0') p.push(`a random pick drew fighter ${m[1]}, not Luffy`);
+    if (m[3] !== '0' && m[3] !== '5') p.push(`a random pick drew costume ${m[2]} (index ${m[3]}), which is locked`);
+    if (m[4] !== '2') p.push(`a random pick offered ${m[4]} costumes, not 2`);
+  }
+  if (!counts['5']) p.push('no random pick drew costume-add:straw-coat (index 5)');
+  if (!/^\[mods\] select\.characters: 1 of 24 fighters shown/m.test(res.output)) p.push('no "select.characters: 1 of 24 fighters shown" line');
+  return [p, res];
 });
 
 // ---- phase 4 step 6: the drop-in card (G15) ----

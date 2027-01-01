@@ -1,0 +1,12 @@
+[mod]
+id = "costume-pick"
+name = "Costume pick"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 5, with costume-add): a third added Luffy costume with its own select picture, and every Luffy costume owned, so his list holds eight and the picker scrolls."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

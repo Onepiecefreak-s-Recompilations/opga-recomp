@@ -406,6 +406,7 @@ set_tests_properties(opga_chara_tests PROPERTIES TIMEOUT 60)
 add_executable(opga_costume_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/costume_tests.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/costumes.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/costume_picker_layout.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/points/costume.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/hook_hub.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp"

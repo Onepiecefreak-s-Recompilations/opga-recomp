@@ -119,9 +119,9 @@ const StageInfo* Find(const State& s, uint32_t id) {
 }
 
 // A texture record of `image` in mod RAM (the layout of mods/text_service.h's records, format 6 RGBA8, no palette).
-uint32_t WriteRecord(const Image& image, const std::string& what) {
+uint32_t WriteRecordOf(const Image& image, const char* owner, const std::string& what) {
     const std::vector<uint8_t> texels = Rgba8Tiles(image);
-    const uint32_t block = modram::AllocateQuiet(0x60 + static_cast<uint32_t>(texels.size()), "runtime:stage-pages", what);
+    const uint32_t block = modram::AllocateQuiet(0x60 + static_cast<uint32_t>(texels.size()), owner, what);
     if (block == 0) return 0;
     const uint32_t record = block, entry = block + 0x18, header = block + 0x20, data = block + 0x60;
     for (uint32_t k = 0; k < 0x60; k += 4) Memory::Write32(block + k, 0);
@@ -141,6 +141,8 @@ uint32_t WriteRecord(const Image& image, const std::string& what) {
     for (size_t i = 0; i < texels.size(); ++i) Memory::Write8(data + static_cast<uint32_t>(i), texels[i]);
     return record;
 }
+
+uint32_t WriteRecord(const Image& image, const std::string& what) { return WriteRecordOf(image, "runtime:stage-pages", what); }
 
 std::optional<Image> LoadPng(const std::filesystem::path& file) {
     const auto png = aurora::gfx::png::load_png_file(file);
@@ -341,8 +343,18 @@ void HelpSetTextEntry(CpuContext* cpu) {
     next(cpu);
 }
 
+// The costume picker's pictures (phase 6 step 5): asked before the stage pages' own.
+std::atomic<uint32_t (*)(int32_t, int32_t)> g_pictureFallback{nullptr};
+
 void TexManGetEntry(CpuContext* cpu) {
     const SiteEntry next = HookHub::Next(site::game_TexMan__Get);
+    if (const auto fallback = g_pictureFallback.load(std::memory_order_acquire)) {
+        const uint32_t record = fallback(static_cast<int16_t>(cpu->gpr[3]), static_cast<int16_t>(cpu->gpr[4]));
+        if (record != 0) {
+            cpu->gpr[3] = record;
+            return;
+        }
+    }
     if (!g_active.load(std::memory_order_acquire)) {
         next(cpu);
         return;
@@ -369,6 +381,14 @@ void TexManGetEntry(CpuContext* cpu) {
 }
 
 }  // namespace
+
+uint32_t WritePictureRecord(const Image& image, const char* owner, const std::string& what) {
+    return WriteRecordOf(image, owner, what);
+}
+std::optional<Image> ReadPng(const std::filesystem::path& file) { return LoadPng(file); }
+void SetPictureFallback(uint32_t (*fallback)(int32_t group, int32_t index)) {
+    g_pictureFallback.store(fallback, std::memory_order_release);
+}
 
 void Attach() {
     // Always attached (the registries are planned after the freeze); without a visible extended stage every handler

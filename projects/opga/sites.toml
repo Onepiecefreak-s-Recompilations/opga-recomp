@@ -1129,7 +1129,7 @@ source    = "mods/points/menu.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["runtime:scripts"]
+users     = ["runtime:costume-picker", "runtime:scripts"]
 vault     = "entities/character-select"
 
 [[site]]
@@ -1166,6 +1166,80 @@ signature = "raw"
 effects   = "full"
 thread    = "game"
 users     = ["runtime:scripts"]
+vault     = "entities/character-select"
+
+# Phase 6 step 5 (docs/mod-system-phase6.md step 5; mods/costume_picker.h): the costume picker, the random pick's and
+# the Tournament roll's costumes (select.costume_list), select.costume_pac, and select.characters' roll.
+[[site]]
+address   = 0x80193574
+name      = "game.KSRecordQuery::GetCostumeFlags"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_picker.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costume-picker"]
+vault     = "entities/character-select"
+
+[[site]]
+address   = 0x801B3F68
+name      = "game.KSCharSelectCursor::OpenCostumeList"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_picker.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costume-picker"]
+vault     = "entities/character-select"
+
+[[site]]
+address   = 0x801B6E40
+name      = "game.KSCharSelectCursor::UpdateGrid"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_picker.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costume-picker"]
+vault     = "entities/character-select"
+
+[[site]]
+address   = 0x801BA25C
+name      = "game.KSCharSelect::LoadCostumePac"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_picker.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costume-picker"]
+vault     = "entities/character-select"
+
+[[site]]
+address   = 0x801BE158
+name      = "game.KSCharSelect::ShowCostumeList"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/costume_picker.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costume-picker"]
+vault     = "entities/character-select"
+
+[[site]]
+address   = 0x801BE6BC
+name      = "game.KSCharSelect::StateRandomFillCpu"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/menu.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:costume-picker", "runtime:scripts"]
 vault     = "entities/character-select"
 
 [[site]]
