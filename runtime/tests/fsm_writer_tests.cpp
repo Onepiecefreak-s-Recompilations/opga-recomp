@@ -7,6 +7,8 @@
 #include "mods/composed_file.h"
 #include "mods/fsm_writer.h"
 
+#include "test_temp_dir.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -682,7 +684,7 @@ void Disc() {
 
 int main() {
     std::error_code ec;
-    g_base = fs::temp_directory_path(ec) / "opga_fsm_writer_tests";
+    g_base = test::RunTempDir("opga_fsm_writer_tests");
     fs::remove_all(g_base, ec);
     fs::create_directories(g_base, ec);
     Method3();

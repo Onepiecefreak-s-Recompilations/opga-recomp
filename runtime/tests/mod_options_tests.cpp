@@ -6,6 +6,8 @@
 #include "mods/report.h"
 #include "runtime_config.h"
 
+#include "test_temp_dir.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -320,7 +322,7 @@ std::string ReadFile(const fs::path& path) {
 }
 
 void StoreRoundTrip() {
-    const fs::path dir = fs::temp_directory_path() / ("opga_mod_options_tests_" + std::to_string(std::rand()));
+    const fs::path dir = test::RunTempDir("opga_mod_options_tests");
     fs::create_directories(dir);
     const fs::path config = dir / "Config.toml";
     const std::string before = "# Written by the test\n[mods]\nenabled = [\"m\"]\n\n[mods.m]\n# By hand\nlevel = 5\n\n"
@@ -408,7 +410,7 @@ void ReportSection() {
 }
 
 void CollectFromFolder() {
-    const fs::path dir = fs::temp_directory_path() / ("opga_mod_options_collect_" + std::to_string(std::rand()));
+    const fs::path dir = test::RunTempDir("opga_mod_options_collect");
     fs::create_directories(dir);
     std::vector<mods::ReportLine> report;
     Check(opt::CollectOptions(dir, "m", report).options.empty() && report.empty(), "collect: no options.toml, nothing");

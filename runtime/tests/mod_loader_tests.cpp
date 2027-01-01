@@ -7,6 +7,8 @@
 #include "mods/report.h"
 #include "mods/version.h"
 
+#include "test_temp_dir.h"
+
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -967,7 +969,7 @@ int main() {
     Requirements();
 
     std::error_code ec;
-    g_base = fs::temp_directory_path(ec) / "opga_mod_loader_tests";
+    g_base = test::RunTempDir("opga_mod_loader_tests");
     fs::remove_all(g_base, ec);
     fs::create_directories(g_base, ec);
     if (ec) {

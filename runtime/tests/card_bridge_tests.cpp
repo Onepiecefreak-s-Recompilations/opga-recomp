@@ -4,6 +4,8 @@
 #include "memory.h"
 #include "system_bridge.h"
 
+#include "test_temp_dir.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -173,7 +175,7 @@ void Run() {
 } // namespace
 
 int main() {
-    const auto work = std::filesystem::temp_directory_path() / "opga_card_bridge_tests";
+    const auto work = test::RunTempDir("opga_card_bridge_tests");
     std::error_code ec;
     std::filesystem::remove_all(work, ec);
     std::filesystem::create_directories(work);

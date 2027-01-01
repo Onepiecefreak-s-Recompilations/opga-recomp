@@ -10,6 +10,8 @@
 // bgm value may be a music cue whose stream id comes later (PatchCell::cue).
 #include "mods/tables.h"
 
+#include "test_temp_dir.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -790,7 +792,7 @@ void DiscChecks() {
 
 int main() {
     std::error_code ec;
-    g_base = fs::temp_directory_path(ec) / "opga_tables_tests";
+    g_base = test::RunTempDir("opga_tables_tests");
     fs::remove_all(g_base, ec);
     fs::create_directories(g_base, ec);
     SchemaParse();

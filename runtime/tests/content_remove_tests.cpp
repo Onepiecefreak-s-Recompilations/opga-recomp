@@ -6,6 +6,8 @@
 #include "mods/menu_entries.h"
 #include "mods/report.h"
 
+#include "test_temp_dir.h"
+
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -97,7 +99,7 @@ void ParseCases() {
 }
 
 void CollectCases() {
-    const fs::path root = fs::temp_directory_path() / "opga-content-remove-tests";
+    const fs::path root = test::RunTempDir("opga-content-remove-tests");
     fs::remove_all(root);
     fs::create_directories(root / "a" / "content");
     fs::create_directories(root / "b");

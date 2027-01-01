@@ -13,6 +13,8 @@
 #include "mods/tables_layout.h"
 #include "system_bridge.h"
 
+#include "test_temp_dir.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -250,7 +252,7 @@ void TestAgainstDol() {
 // ---- content ----
 
 void TestContentFiles() {
-    const fs::path root = fs::temp_directory_path() / "opga_registry_tests" / "content";
+    const fs::path root = test::RunTempDir("opga_registry_tests") / "content";
     fs::remove_all(root);
     WriteText(root / "content/characters/probe/character.toml",
               "[character]\nbase = \"vanilla:luf\"\nsave_fallback = \"vanilla:luf\"\nvisible = true\ncode = \"prb\"\n\n"
@@ -471,7 +473,7 @@ void TestMap() {
     Check(rebuilt.mapRefused && rebuilt.mapChanged && Find(rebuilt, Kind::Character, "a:x")->id == 0x20 &&
               Has(rebuilt.report, "the id map is refused: USA/ModSaves/ids.toml:", ReportLine::Level::Error),
           "map: a refused map is rebuilt with a report error" + Dump(rebuilt.report));
-    const fs::path dir = fs::temp_directory_path() / "opga_registry_tests" / "map";
+    const fs::path dir = test::RunTempDir("opga_registry_tests") / "map";
     fs::remove_all(dir);
     const fs::path file = dir / "USA" / "ModSaves" / "ids.toml";
     std::string error;

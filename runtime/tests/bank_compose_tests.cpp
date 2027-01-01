@@ -14,6 +14,8 @@
 #include "mods/fsm_writer.h"
 #include "mods/pack_edit.h"
 
+#include "test_temp_dir.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -546,7 +548,7 @@ void Disc() {
 
 int main() {
     std::error_code ec;
-    g_base = fs::temp_directory_path(ec) / "opga_bank_compose_tests";
+    g_base = test::RunTempDir("opga_bank_compose_tests");
     fs::remove_all(g_base, ec);
     fs::create_directories(g_base, ec);
     Names();

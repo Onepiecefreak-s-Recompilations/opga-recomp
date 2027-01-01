@@ -18,6 +18,8 @@
 #include "mods/composed_file.h"
 #include "mods/sound_service.h"
 
+#include "test_temp_dir.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -791,7 +793,7 @@ void PopFix() {
 }  // namespace
 
 int main() {
-    g_base = fs::temp_directory_path() / "opga_sound_service_tests";
+    g_base = test::RunTempDir("opga_sound_service_tests");
     std::error_code ec;
     fs::remove_all(g_base, ec);
     fs::create_directories(g_base);

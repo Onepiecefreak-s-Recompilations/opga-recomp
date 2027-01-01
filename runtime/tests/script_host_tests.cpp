@@ -8,6 +8,8 @@
 #include "lua.h"
 #include "lualib.h"
 
+#include "test_temp_dir.h"
+
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -61,7 +63,7 @@ void InstallTestApi() {
 
 fs::path TempRoot() {
     static const fs::path root = [] {
-        const fs::path path = fs::temp_directory_path() / "opga_script_host_tests";
+        const fs::path path = test::RunTempDir("opga_script_host_tests");
         std::error_code ec;
         fs::remove_all(path, ec);
         fs::create_directories(path);

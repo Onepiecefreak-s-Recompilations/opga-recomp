@@ -16,6 +16,8 @@
 #include "system_bridge.h"
 #include "hle/audio/ax_internal.h"
 
+#include "test_temp_dir.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -423,7 +425,7 @@ void Mirrors() {
 // ---- the store ----
 
 fs::path TempRoot(const char* name) {
-    const fs::path root = fs::temp_directory_path() / ("opga_extended_record_tests_" + std::string(name));
+    const fs::path root = test::RunTempDir("opga_extended_record_tests") / name;
     std::error_code ec;
     fs::remove_all(root, ec);
     fs::create_directories(root, ec);
