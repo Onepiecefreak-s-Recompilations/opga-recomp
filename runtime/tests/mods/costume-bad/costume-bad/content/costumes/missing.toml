@@ -1,0 +1,10 @@
+[costume]
+character = "vanilla:nam"
+colour = "red"
+
+[files]
+pack_a = "gone_a.pac"
+hat = "hat.pac"
+
+[unlock]
+condition = "adventure.level:10"

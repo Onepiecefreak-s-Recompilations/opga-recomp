@@ -1,0 +1,5 @@
+# Anchored first in Luffy's list: the first extended index (5, model number 6).
+[costume]
+character = "vanilla:luf"
+base = "vanilla:luf/1"
+order = "first"

@@ -1,0 +1,4 @@
+# Anchored before red-one: slot 0.
+[costume]
+id = "red-zero"
+order = "before:costume-add:red-one"

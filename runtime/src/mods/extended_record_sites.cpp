@@ -4,6 +4,7 @@
 // LoadSaveKeepSound are also record.loaded), record.sanitise (CreateSaveBuffer) and the G16 guard (OnUnlock). Each
 // handler reaches the game's function through HookHub::Next. The card bridge's file observer feeds the save store.
 #include "mods/extended_record.h"
+#include "mods/costumes.h"
 
 #include "fiber_manager.h"
 #include "hle/card_bridge.h"
@@ -365,6 +366,8 @@ void ConfigureForBoot(const std::filesystem::path& userData, const std::vector<s
             if (entry.Vanilla()) continue;
             config.routed[static_cast<size_t>(kind.key)] = true;
             config.entries.push_back({kind.key, entry.id, entry.stringId, entry.mod, entry.base, entry.visible, entry.saveFallback});
+            // Phase 6 step 3: an extended fighter with costumes of its own owns the slots whose condition is "owned".
+            if (kind.key == Key::Character) config.entries.back().costumesOwned = costumes::Live().DefaultOwnedByte(entry.id);
         }
     }
     std::string routed;

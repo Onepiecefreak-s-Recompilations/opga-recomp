@@ -1,0 +1,6 @@
+[mod]
+id = "costume-more"
+name = "Costume more"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 3): a second mod's Luffy costume anchored after costume-add:sun-vest, and an edit of Luffy's vanilla costume 1."

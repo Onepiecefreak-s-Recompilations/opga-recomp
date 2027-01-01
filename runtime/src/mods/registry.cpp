@@ -136,6 +136,8 @@ void LoadVanilla(const std::vector<tables::EmbeddedFile>& files, Set& set, std::
                 fail(0, "no [registry] table");
             } else {
                 const TomlValue& head = doc.at("registry");
+                // Phase 6 step 3: registries/costume.toml is read by mods::costumes (mods/costumes.h), not here.
+                if (head.contains("kind") && head.at("kind").is_string() && head.at("kind").as_string() == "costume") continue;
                 const std::optional<Kind> kind = head.contains("kind") && head.at("kind").is_string()
                                                      ? KindFromName(head.at("kind").as_string())
                                                      : std::nullopt;

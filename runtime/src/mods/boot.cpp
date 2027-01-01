@@ -34,6 +34,8 @@
 #include "mods/stage_pages.h"
 #include "mods/stage_probe.h"
 #include "mods/chara_probe.h"
+#include "mods/costumes.h"         // phase 6 step 3
+#include "mods/points/costume.h"  // phase 6 step 3
 #include "mods/stage_slots.h"
 #include "mods/test_entry.h"
 #include "mods/thunks.h"
@@ -303,6 +305,42 @@ void PlanStages(BootResult& result) {
     }
 }
 
+// Phase 6 step 3 (mods/costumes.h): the vanilla costumes, the costume files of every folder mod that is on (load order),
+// their indexes over the live character registry, and the backend of the costume points (the guest record, the store).
+void PlanCostumes(BootResult& result) {
+    std::vector<costumes::Declaration> declarations;
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind != FoundMod::Kind::Folder) continue;
+        for (costumes::Declaration& declaration : costumes::CollectContent(mod->path, mod->id, result.plan.report)) {
+            declarations.push_back(std::move(declaration));
+        }
+    }
+    const registry::Set& set = registry::Live();
+    const costumes::VanillaTable vanilla =
+        costumes::LoadVanilla(registry::EmbeddedRegistryFiles(), set.Of(registry::Kind::Character));
+    costumes::Live() = costumes::Build(set, vanilla, declarations, result.plan.report);
+    points::costume::SetBackend(points::costume::GuestBackend());
+    const costumes::Plan& plan = costumes::Live();
+    result.costumes = costumes::Rows(plan, &points::costume::ProvidersOf);
+    for (const costumes::Costume& costume : plan.costumes) {
+        if (costume.vanilla) continue;
+        if (costume.label.rfind("@lang:", 0) == 0 && !costume.implicit && !text::Get(costume.mod, costume.label.substr(6))) {
+            result.plan.report.push_back({ReportLine::Level::Warning, costume.mod,
+                                          costume.file + ": label " + costume.label + " is in no lang/ file of the mod"});
+        }
+        std::fprintf(stderr, "[mods] costume %s: %s (0x%02X) index %u, model %u%s%s\n", costume.stringId.c_str(),
+                     costume.fighterId.c_str(), costume.fighter, costume.index, costume.ModelNumber(),
+                     costume.implicit ? ", the base's slot" : "", costume.Slot() ? "" : ", extended index");
+    }
+    size_t vanillaCount = 0, edited = 0;
+    for (const costumes::Costume& costume : plan.costumes) {
+        vanillaCount += costume.vanilla ? 1 : 0;
+        edited += costume.vanilla && !costume.editedBy.empty() ? 1 : 0;
+    }
+    std::fprintf(stderr, "[mods] costumes: %zu vanilla, %zu added, %zu edited vanilla costume(s), %zu conflict(s)\n",
+                 vanillaCount, plan.Added(), edited, plan.conflicts.size());
+}
+
 // Phase 3 step 6 (mods/options.h): the options.toml of each user mod that is on, with the values of Config.toml
 // [mods.<id>], into the live store; the Mods page's changes go to Config.toml through RuntimeConfigFile::WriteSetting.
 void LoadOptions(BootResult& result, const std::filesystem::path& configFile) {
@@ -377,6 +415,7 @@ void LoadScripts(BootResult& result) {
     host.SetStopListener(&RecordScriptStop);
     // Phase 3 step 5 (mods/script_api.h): the API modules, the game fiber check and its fatal report.
     scripts::api::Install();
+    scripts::api::InstallCostumeApi();  // phase 6 step 3: opga.costume (mods/costumes.h)
     scripts::api::SetFatalHandler([](const std::string& message) { detail::DefaultRegistryBackend().fatal(message); });
     scripts::api::SetFiberCheck([boot = std::this_thread::get_id()](std::string* where) {
         // The game fiber is the default guest thread (the scheduler's own context, which runs Main::RunGameLoop) on the
@@ -464,6 +503,7 @@ void Boot(const BootOptions& options) {
     stage_slots::Bind();  // phase 5 step 3: stage.load ... stage.draw (mods/stage_slots.h)
     stage_gimmicks::Bind();  // phase 5 step 5: gimmick.init ... gimmick.draw (mods/stage_gimmicks.h)
     stage_pages::Attach();   // phase 5 step 9: the stage select's runtime pages (mods/stage_pages.h)
+    points::BindCostume();   // phase 6 step 3: costume.list / owned / label (mods/points/costume.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -523,6 +563,8 @@ void Boot(const BootOptions& options) {
     PlanRegistries(result, options);
     // Phase 5 step 2: the stage keys of the added stages (their music is a table patch row).
     PlanStages(result);
+    // Phase 6 step 3: the costume registry over the live character registry (before the extended record's defaults).
+    PlanCostumes(result);
     PlanStageSlots(result);
     PlanGimmicks(result);
     PlanTablePatches(result);
@@ -728,6 +770,10 @@ void FillTableCopies() {
     }
     // Phase 5 step 2 (mods/stage_content.h H2, H13): the canonical file names and spawn points of the added stages.
     for (const std::string& line : stages::WriteRows(stages::Live(), *layout, memory, lines)) {
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
+    // Phase 6 step 3 (mods/costumes.h): the costume count byte of each extended fighter with costumes of its own.
+    for (const std::string& line : costumes::WriteRows(costumes::Live(), *layout, memory, lines)) {
         std::fprintf(stderr, "%s\n", line.c_str());
     }
     // Phase 5 step 3 (mods/stage_slots.h, docs/mod-system-phase5.md H7): a thunk in each provided slot of the stage.hooks

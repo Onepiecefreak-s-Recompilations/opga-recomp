@@ -1,0 +1,11 @@
+# Luffy's sun vest: appended to his list (index 6 once straw-coat takes 5), label from the script's provider.
+[costume]
+character = "vanilla:luf"
+label = "Sun Vest"
+
+[files]
+pack_a = "../../chara/sunvest_a.pac"
+
+[model]
+default_hide = 0x18
+head_offset_y = 0.5

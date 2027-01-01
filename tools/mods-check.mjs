@@ -362,6 +362,15 @@
 //     pixels in the lower middle of the capture 3 s after the round runs, many on each reskin run (their counts within
 //     2 %), none on arb_a.
 //
+// Phase 6 step 3 (docs/mod-system-phase6.md I5, step 3; fixtures costume-add, costume-bad):
+//   - headless costumes: the report's Costumes rows (indexes and model numbers after the order anchors, an extended
+//     fighter's slots 0-2, file roles and model keys, the script's costume.label provider, the edited vanilla:luf/1),
+//     the "[mods] costume ..." lines, the bindings (opga.api.has from the fixture's script); with costume-bad the
+//     refusals, warnings, the model conflict, and index 254 / model 255 as the last of 250 added costumes of a fighter.
+//   - costume-store (in `game`; headless, the fresh-save route with costume-add / costume-more): the fixture script's
+//     opga.costume owned / list / label / get through the game's record (GetCostumeFlags 80193574, the extended row of
+//     costume-add:red), its unlocks (robe into the store, red-two through SetCostumeOwned 80075B5C), the golden GCI and
+//     the store file costume-add.toml (red's owned byte 0x07, robe = true).
 // Phase 5 step 7 (docs/mod-system-phase5.md H10, step 7; design 18.2 R4b; tools/hsdc.mjs, fixture stage-collision):
 //   - headless hsdc: --check on the disc's oga2.apf (47 collision files identical, 17 of the older layout refused) and
 //     --selftest (arb_a exported and built back answers every floor query of a 0.25 grid as the vanilla file; raised by
@@ -1308,6 +1317,73 @@ test('stages (phase 5 step 2): the Stages rows with canonical names, the music a
   if (/\*\*(error|warning)\*\* `stage-reskin`/.test(res.report)) p.push('stage-reskin has errors or warnings');
   if (fs.existsSync(path.join(userData, 'USA'))) p.push('--mods-check wrote USA/');
   return [p, res];
+});
+
+// ---- phase 6 step 3: the costume registry (docs/mod-system-phase6.md I5, step 3) ----
+
+// A row of the report's Costumes section by costume string id, as its cells.
+const costumeRow = (report, stringId) => {
+  const at = report.indexOf('\n## Costumes\n');
+  if (at < 0) return null;
+  const end = report.indexOf('\n## ', at + 1);
+  const line = report.slice(at, end < 0 ? undefined : end).split('\n').find((l) => l.startsWith('| ') && l.split(' | ')[1] === `\`${stringId}\``);
+  return line ? line.slice(2, -2).split(' | ') : null;
+};
+
+test('costumes (phase 6 step 3): indexes, model numbers and anchors of costume-add / costume-more, an extended fighter\'s slots, the label provider, and the refusals and conflict of costume-bad', () => {
+  const p = [];
+  const { userData, mods } = makeRoot('costumes', ['costume-add'], ['costume-add', 'costume-more']);
+  const res = run(userData);
+  common(res, 0, p);
+  if (!res.report.includes('\n## Costumes\n')) p.push('report has no "## Costumes"');
+  // [fighter, costume, index, model, base, fallback, files, label, unlock, providers, mod, note]
+  const want = {
+    'costume-add:straw-coat': ['`vanilla:luf`', null, '5', '6', '`vanilla:luf/1`', '`vanilla:luf/1`', '-', 'the default', 'owned', '-', '`costume-add`', 'extended index, order first'],
+    'costume-add:sun-vest': ['`vanilla:luf`', null, '6', '7', '`vanilla:luf/0`', '`vanilla:luf/0`', 'pack_a `../../chara/sunvest_a.pac`; model: default_hide 0x18, head_offset_y 0.5', '`Sun Vest`', 'owned', 'costume.label (costume-add)', '`costume-add`', 'extended index'],
+    'costume-more:beach': ['`vanilla:luf`', null, '7', '8', '`vanilla:luf/0`', '`vanilla:luf/0`', '-', 'the default', 'owned', '-', '`costume-more`', 'extended index, order after:costume-add:sun-vest'],
+    'costume-add:robe': ['`vanilla:zor`', null, '5', '6', '`vanilla:zor/0`', '`vanilla:zor/4`', '-', 'the default', 'locked', '-', '`costume-add`', 'extended index'],
+    'costume-add:red-zero': ['`costume-add:red`', null, '0', '1', '`vanilla:uso/0`', '`vanilla:uso/0`', '-', 'the default', 'owned', '-', '`costume-add`', 'slot 0, order before:costume-add:red-one'],
+    'costume-add:red-one': ['`costume-add:red`', null, '1', '2', '`vanilla:uso/0`', '`vanilla:uso/0`', '-', 'the default', 'owned', '-', '`costume-add`', 'slot 1'],
+    'costume-add:red-two': ['`costume-add:red`', null, '2', '3', '`vanilla:uso/0`', '`vanilla:uso/0`', '-', 'the default', 'locked', '-', '`costume-add`', 'slot 2'],
+    'vanilla:luf/1': ['`vanilla:luf`', null, '1', '2', '-', '-', 'model: default_hide 0x10', '`Coat`', 'the record', '-', '`costume-more`', 'vanilla costume, edited by costume-more'],
+  };
+  for (const [id, cells] of Object.entries(want)) {
+    const row = costumeRow(res.report, id);
+    if (!row) { p.push(`no Costumes row of ${id}`); continue; }
+    cells.forEach((cell, i) => { if (cell !== null && row[i] !== cell) p.push(`${id} cell ${i}: "${row[i]}", expected "${cell}"`); });
+  }
+  for (const line of ['[mods] costume costume-add:straw-coat: vanilla:luf (0x00) index 5, model 6, extended index',
+    '[mods] costume costume-add:red-two: costume-add:red (0x20) index 2, model 3',
+    '[mods] costumes: 69 vanilla, 7 added, 1 edited vanilla costume(s), 0 conflict(s)',
+    '[mod:costume-add] costume points: list true, owned true, label true, api true']) {
+    if (!res.output.split(/\r?\n/).some((l) => l.includes(line))) p.push(`no stderr line "${line}"`);
+  }
+  if (/\*\*(error|warning)\*\* `costume-(add|more)`/.test(res.report)) p.push('costume-add / costume-more have errors or warnings');
+
+  // costume-bad: the refusals, the warnings, the conflict, and the 250 extended indexes of one fighter.
+  const bad = makeRoot('costumes-bad', ['costume-add', 'costume-bad'], ['costume-add', 'costume-more', 'costume-bad']);
+  for (let i = 0; i < 249; i++) {
+    fs.writeFileSync(path.join(bad.mods, 'costume-bad', 'content', 'costumes', `many-${String(i).padStart(3, '0')}.toml`),
+      '[costume]\ncharacter = "vanilla:nam"\n');
+  }
+  const two = run(bad.userData);
+  common(two, 0, p);
+  for (const [level, part] of [['error', 'costume costume-bad:dup refused: the id is already a costume'],
+    ['error', "costume costume-bad:nobody refused: character 'vanilla:xyz' is no fighter"],
+    ['error', "edit 'vanilla:luf/7' refused: it is no vanilla costume"],
+    ['error', "costume costume-bad:bad-base refused: base 'vanilla:smk/3' is no vanilla costume"],
+    ['error', "costume costume-bad:bad-fallback refused: save_fallback 'vanilla:zor/0' is no vanilla costume of vanilla:luf"],
+    ['error', "files.pack_a: 'gone_a.pac' is missing"],
+    ['error', 'costume costume-bad:missing refused: vanilla:nam has no index left'],
+    ['warning', "'colour' is not a key of [costume]"], ['warning', "'hat' is not a file role of a costume"],
+    ['warning', "unlock.condition 'adventure.level:10' is read in phase 7"]]) {
+    if (!reportLine(two.report, level, 'costume-bad', part)) p.push(`no ${level} of costume-bad: ${part}`);
+  }
+  if (!/conflict: vanilla:luf\/1 model: (costume-more, then costume-bad \(costume-bad wins\)|costume-bad, then costume-more \(costume-more wins\))/.test(two.report)) p.push('no model conflict on vanilla:luf/1');
+  const last = costumeRow(two.report, 'costume-bad:many-248');
+  if (!last || last[2] !== '254' || last[3] !== '255') p.push(`costume-bad:many-248 is ${last?.slice(2, 4).join(' / ')}, expected index 254 / model 255`);
+  if (fs.existsSync(path.join(userData, 'USA')) || fs.existsSync(path.join(bad.userData, 'USA'))) p.push('--mods-check wrote USA/');
+  return [p, two];
 });
 
 // ---- phase 5 step 9: the stage select's runtime pages (docs/mod-system-phase5.md H11, step 9) ----
@@ -4545,6 +4621,53 @@ gameTest('record-fail: a failed card write drops the mod save store\'s snapshot:
   if (!RECORD_PROBE_SET.test(res.output)) p.push('no "[mods] record probe (set)" line (nothing to keep)');
   if (!/^\[mods\] save store: the card write of Card A\/AF-GOQE-ONE PIECE_GRAND ADVENTURE failed \(result -5\); the snapshot is dropped, the store is unchanged$/m.test(res.output)) p.push('no "[mods] save store: the card write ... failed ...; the snapshot is dropped" line');
   if (fs.existsSync(path.join(userData, 'USA', 'ModSaves', 'Card A'))) p.push(`USA/ModSaves/Card A exists: ${filesOf(path.join(userData, 'USA', 'ModSaves', 'Card A')).join(', ')}`);
+  return [p, res];
+});
+
+// ---- phase 6 step 3: costume owned state in a game (docs/mod-system-phase6.md step 3) ----
+
+// The fresh-save route with costume-add and costume-more on (fixture costume-add): the fixture's script asks
+// opga.costume.owned / list / label / get on the first frame with a record (the guest backend: GetCostumeFlags 80193574,
+// an extended fighter's row through the extended record), unlocks robe (an extended index: the store) and red-two (slot
+// 2 of costume-add:red: SetCostumeOwned 80075B5C through the extended record) and logs them again; the GCI keeps the
+// golden record hash (no costume reaches the card) and the store file costume-add.toml holds costume-add:red's progress
+// row, whose owned byte (+4) is its costumes' default (red-zero and red-one owned, 0x03) with red-two's unlock (0x07),
+// and robe = true in [costumes].
+gameTest('costume-store: costume owned state, lists and labels through the game\'s record and the store; unlocks of a store costume and an extended fighter\'s slot; the GCI stays golden', async () => {
+  const p = [];
+  const { res, gci } = await freshSaveRun('costume-store', { fixture: 'costume-add', enabled: ['costume-add', 'costume-more'] });
+  gameCommon(res, p);
+  if (!res.seen) p.push('no "quick start: new save written"');
+  if (!gci) p.push(`no ${FRESH_SAVE_GCI}`);
+  else if (freshSaveHash(gci).sha256 !== FRESH_SAVE_GOLDEN) p.push(`the record hash ${freshSaveHash(gci).sha256} is not the golden one`);
+  const lines = res.output.split(/\r?\n/);
+  const find = (re) => lines.find((l) => re.test(l));
+  const before = find(/\[mod:costume-add\] costumes owned \(frame \d+\): /);
+  console.log(`      ${before ?? 'no owned line'}`);
+  const wantBefore = 'vanilla:luf/0=true vanilla:luf/1=false vanilla:luf/4=true vanilla:zor/1=false sun-vest=true robe=false red-zero=true red-one=true red-two=false';
+  if (!before?.endsWith(wantBefore)) p.push(`owned before: ${before}`);
+  for (const want of ['[mod:costume-add] costume list vanilla:luf: costume-add:straw-coat vanilla:luf/0 vanilla:luf/1 vanilla:luf/2 vanilla:luf/3 vanilla:luf/4 costume-add:sun-vest costume-more:beach',
+    '[mod:costume-add] costume list costume-add:red: costume-add:red-zero costume-add:red-one costume-add:red-two',
+    '[mod:costume-add] costume labels: sun-vest=Sun Vest (7P) vanilla:luf/1=Coat vanilla:luf/2=vanilla:2 robe=6P',
+    '[mod:costume-add] costume red-two: fighter 0x20 index 2 model 3 base vanilla:uso/0',
+    '[mods] costumes costume-add:red (0x20): character.attributes count 3 (was 5), 3 costume(s)',
+    '[mods] costume.unlock costume-add:robe (vanilla:zor 0x01 index 5): store of costume-add, now owned',
+    '[mods] costume.unlock costume-add:red-two (costume-add:red 0x20 index 2): SetCostumeOwned(0x20, 2, 1), now owned',
+    '[mod:costume-add] costumes owned after the unlocks: vanilla:luf/0=true vanilla:luf/1=false vanilla:luf/4=true vanilla:zor/1=false sun-vest=true robe=true red-zero=true red-one=true red-two=true']) {
+    if (!lines.some((l) => l.includes(want))) p.push(`no line "${want}"`);
+  }
+  const store = path.join(GAME_BASE, 'costume-store', 'UserData', 'USA', 'ModSaves', 'Card A', 'AF-GOQE-ONE PIECE_GRAND ADVENTURE', 'costume-add.toml');
+  const text = fs.existsSync(store) ? fs.readFileSync(store, 'utf8') : null;
+  if (!text) p.push('no store file costume-add.toml');
+  else {
+    const red = text.split('[entries."costume-add:red"]')[1]?.match(/^progress = "([0-9A-Fa-f]+)"/m)?.[1];
+    const owned = red ? parseInt(red.slice(8, 10), 16) : null;
+    const robe = /^"costume-add:robe" = true$/m.test(text);
+    console.log(`      store: costume-add:red progress +4 = ${owned === null ? 'none' : '0x' + owned.toString(16).padStart(2, '0')}; [costumes] robe ${robe}`);
+    // The script unlocks on the first frame with a record, long before quick start's new save copies the record.
+    if (owned !== 0x07) p.push(`costume-add:red's owned byte is ${owned}, not 0x07 (the default 0x03 and red-two's unlock)`);
+    if (!robe) p.push('no "costume-add:robe" = true in [costumes]');
+  }
   return [p, res];
 });
 

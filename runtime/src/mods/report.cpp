@@ -431,6 +431,22 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    if (!result.costumes.empty()) {
+        // Phase 6 step 3 (mods/costumes.h): each costume of a mod with its index and model number, base, save fallback,
+        // file roles, label, unlock condition and the providers keyed by it; edited vanilla costumes.
+        out << "\n## Costumes\n\n| Fighter | Costume | Index | Model | Base | Save fallback | Files | Label | Unlock | "
+               "Providers | Mod | Note |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n";
+        for (const CostumeRow& row : result.costumes) {
+            out << "| " << ReportCode(row.fighter) << " | " << ReportCode(row.stringId) << " | " << row.index << " | "
+                << row.model << " | " << (row.base.empty() ? std::string("-") : ReportCode(row.base)) << " | "
+                << (row.fallback.empty() ? std::string("-") : ReportCode(row.fallback)) << " | "
+                << (row.files.empty() ? std::string("-") : ReportCell(row.files)) << " | "
+                << (row.label.empty() ? std::string("the default") : ReportCode(row.label)) << " | " << row.unlock << " | "
+                << (row.providers.empty() ? std::string("-") : ReportCell(row.providers)) << " | " << ReportCode(row.mod)
+                << " | " << (row.note.empty() ? std::string("-") : ReportCell(row.note)) << " |\n";
+        }
+    }
+
     if (!result.tableCopies.empty()) {
         // Phase 4 step 2 (mods/tables_layout.h): the relocated tables' copies in mod RAM, which the game reads and the
         // table patches below write; the DOL's tables stay vanilla. Absent in a --no-tables build.
