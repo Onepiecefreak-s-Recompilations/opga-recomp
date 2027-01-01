@@ -1,0 +1,30 @@
+# The hazard registry of the mod system (phase 9 step 2, runtime/include/mods/registry.h; design 8.1, 12.8;
+# docs/mod-system-phase9.md L1, L8): the objects items create, "vanilla:<name>" = the stage-object type id
+# 0x1100-0x1109. Embedded in the executable (runtime/cmake/EmbeddedRegistries.cmake) and checked by opga_registry_tests
+# against the built-in type records (0x80307DE8, tables: vanilla; +8 the type id, +0xC the category). Names: vault
+# entities/battle-items "All items" (the objects the items create); 0x1108 and 0x1109 have no item source and keep
+# their numbers.
+#
+# Values: category = the record's +0xC: 7 blast or area, except the bee swarm 0x1105, whose record says 5 (carried).
+#
+# Extended ids 0x1300-0x1FFF, one block with the item registry (R11, L1). An added hazard names a vanilla item or hazard
+# as its base (default: vanilla:fire_patch, L8).
+
+[registry]
+kind = "hazard"
+page = "entities/battle-items (All items: the objects the items create)"
+source = "main.dol 0x80307DE8, the built-in type records 0x1100-0x1109 (tables: vanilla)"
+extended = [[0x1300, 0x1FFF]]
+sparse = true
+
+[entries]
+blast = { id = 0x1100, category = 7 }
+blast_2 = { id = 0x1101, category = 7 }
+oil_puddle = { id = 0x1102, category = 7 }
+bomb_blast = { id = 0x1103, category = 7 }
+bomb_blast_2 = { id = 0x1104, category = 7 }
+bee_swarm = { id = 0x1105, category = 5 }
+spore_cloud = { id = 0x1106, category = 7 }
+fire_patch = { id = 0x1107, category = 7 }
+hazard_1108 = { id = 0x1108, category = 7 }
+hazard_1109 = { id = 0x1109, category = 7 }

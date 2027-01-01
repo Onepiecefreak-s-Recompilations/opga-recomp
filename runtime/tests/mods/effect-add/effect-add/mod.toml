@@ -1,0 +1,6 @@
+[mod]
+id = "effect-add"
+name = "Effect add"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 2): three added item effects that act as vanilla slots, haste (the shoes), edge (the sword, in the item group) and wall (the shield), for the item_effect registry's ids."

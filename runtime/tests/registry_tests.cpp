@@ -8,7 +8,9 @@
 #include "gx_guest_write.h"
 #include "hle/audio/ax_internal.h"
 #include "memory.h"
+#include "mods/item_content.h"
 #include "mods/registry.h"
+#include "mods/status_content.h"
 #include "mods/tables.h"
 #include "mods/tables_layout.h"
 #include "system_bridge.h"
@@ -16,12 +18,15 @@
 #include "test_temp_dir.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -151,10 +156,12 @@ void WriteText(const fs::path& path, const std::string& text) {
 void TestVanilla() {
     const BuildResult result = Run({});
     Check(result.report.empty(), "vanilla: the embedded registries load without a report line" + Dump(result.report));
-    const uint32_t counts[kKindCount] = {24, 42, 54, 8, 124, 99};
+    // Phase 9 step 2: status, item_effect, item and hazard are sparse (Size = the highest id + 1).
+    const uint32_t counts[kKindCount] = {24, 42, 54, 8, 124, 99, 18, 10, 23, 10};
+    const uint32_t sizes[kKindCount] = {24, 42, 54, 8, 124, 99, 0x20, 10, 0x102B, 0x110A};
     for (size_t k = 0; k < kKindCount; ++k) {
         const Registry& registry = result.set.registries[k];
-        Check(registry.VanillaCount() == counts[k] && registry.AddedCount() == 0 && registry.Size() == counts[k],
+        Check(registry.VanillaCount() == counts[k] && registry.AddedCount() == 0 && registry.Size() == sizes[k],
               std::string("vanilla: ") + KindName(registry.kind) + " has " + std::to_string(counts[k]) + " entries");
         for (const Entry& entry : registry.entries) {
             Check(entry.Vanilla() && entry.visible && entry.saveFallback == entry.id && entry.stringId == "vanilla:" + entry.name,
@@ -170,6 +177,29 @@ void TestVanilla() {
     Check(Find(result, Kind::SpecialGame, "vanilla:box_crusher")->id == 5, "vanilla: box_crusher 5");
     Check(Find(result, Kind::Belonging, "vanilla:123")->id == 123 && Find(result, Kind::EnemyGroup, "vanilla:98")->id == 98,
           "vanilla: numeric names");
+    // Phase 9 step 2: the sparse registries and their values.
+    const Entry* burning = Find(result, Kind::Status, "vanilla:burning");
+    const Entry* dizzy = Find(result, Kind::Status, "vanilla:dizzy");
+    Check(burning != nullptr && burning->id == 0 && burning->Value("hit_type") == 1 && burning->Value("duration") == 300 &&
+              burning->Value("scaled_by_stat") == 1 && Find(result, Kind::Status, "vanilla:carried")->id == 0x12 &&
+              Find(result, Kind::Status, "vanilla:frozen")->Value("hit_type") == std::nullopt && dizzy != nullptr &&
+              dizzy->id == 0x1E && dizzy->Value("read_only") == 1 && Find(result, Kind::Status, "vanilla:invincible")->id == 0x1F,
+          "vanilla: status ids, hit types and the read-only states");
+    Check(result.set.Of(Kind::Status).FindId(8) == nullptr && result.set.Of(Kind::Status).FindId(0xA) == nullptr &&
+              result.set.Of(Kind::Status).FindId(0xB) == nullptr,
+          "vanilla: statuses 8, 0xA, 0xB are no entries");
+    Check(Find(result, Kind::ItemEffect, "vanilla:sword")->id == 0 && Find(result, Kind::ItemEffect, "vanilla:free_support")->id == 9 &&
+              Find(result, Kind::ItemEffect, "vanilla:jewel")->Value("mirror") == 0x100,
+          "vanilla: item-effect slots");
+    Check(Find(result, Kind::Item, "vanilla:barrel")->id == 0x1000 && Find(result, Kind::Item, "vanilla:capsule")->id == 0x102A &&
+              Find(result, Kind::Item, "vanilla:meat")->Value("category") == 3 && Find(result, Kind::Hazard, "vanilla:fire_patch")->id == 0x1107 &&
+              Find(result, Kind::Hazard, "vanilla:bee_swarm")->Value("category") == 5,
+          "vanilla: item and hazard type ids");
+    Check(result.set.Of(Kind::Item).extended.size() == 1 && result.set.Of(Kind::Item).extended[0].first == 0x1300 &&
+              result.set.Of(Kind::Hazard).extended[0].last == 0x1FFF && result.set.Of(Kind::Status).extended[0].first == 0x20 &&
+              result.set.Of(Kind::ItemEffect).extended[0].last == 0x3F && SharesIds(Kind::Item, Kind::Hazard) &&
+              !SharesIds(Kind::Item, Kind::Status),
+          "vanilla: the phase 9 extended ranges (item and hazard one block)");
     // Flags from tables.toml's sets.
     const Entry* luffy = Find(result, Kind::Character, "vanilla:luf");
     const Entry* nami = Find(result, Kind::Character, "vanilla:nam");
@@ -275,6 +305,100 @@ void TestAgainstDol() {
                      entry.Flag("pirate") == (pirate == 0x80073700u ? 1u : 0u);
     }
     Check(hookFields, "dol: support_class and pirate of the 24 fighters equal Support::Init's and IsCharaInFlagSet's tables");
+
+    // Phase 9 step 2: the item and hazard ids and categories against the 117 built-in type records (0xD0 bytes from
+    // 0x80307DE8: +8 the type id, +0xC the category). The item registry is every type below 0x1100 of categories 2-5
+    // but 0x102B; the hazard registry the types 0x1100-0x1109.
+    const uint8_t* records = at(0x80307DE8u, 117 * 0xD0);
+    std::map<uint32_t, uint32_t> category;
+    for (uint32_t i = 0; records != nullptr && i < 117; ++i) category[Be32(records + i * 0xD0 + 8)] = Be32(records + i * 0xD0 + 0xC);
+    Check(category.size() == 117, "dol: 117 type records with distinct ids");
+    std::set<uint32_t> items, hazards;
+    for (const auto& [id, value] : category) {
+        if (id < 0x1100 && value >= 2 && value <= 5 && id != 0x102B) items.insert(id);
+        if (id >= 0x1100 && id <= 0x1109) hazards.insert(id);
+    }
+    for (const auto& [kind, ids] : {std::pair<Kind, const std::set<uint32_t>*>{Kind::Item, &items}, {Kind::Hazard, &hazards}}) {
+        const Registry& registry = result.set.Of(kind);
+        bool same = registry.entries.size() == ids->size();
+        for (const Entry& entry : registry.entries) {
+            const auto found = category.find(entry.id);
+            same = same && ids->count(entry.id) == 1 && found != category.end() &&
+                   entry.Value("category") == static_cast<int64_t>(found->second);
+            if (!same) {
+                Check(false, std::string("dol: ") + KindName(kind) + " " + entry.stringId + " is a record of its id and category");
+                break;
+            }
+        }
+        Check(same, std::string("dol: the ") + KindName(kind) + " registry is the " + std::to_string(ids->size()) +
+                        " records of its range and categories");
+    }
+    // The statuses against CharaDamage::ApplyStatusEffect's jump table (0x80327058, 0x13 words): a case is li r31,<status>;
+    // li r30,<frames>; li r29,<scaled>; cases 0, 4, 5 and 0xB are the "no status" exit 8003B34C.
+    const uint8_t* cases = at(0x80327058u, 0x13 * 4);
+    std::map<uint32_t, uint32_t> statusOf;   // hit type -> status
+    bool table = cases != nullptr;
+    for (uint32_t hit = 0; table && hit < 0x13; ++hit) {
+        const uint32_t target = Be32(cases + 4 * hit);
+        if (target == 0x8003B34Cu) continue;
+        const uint8_t* body = at(target, 12);
+        table = body != nullptr && (Be32(body) & 0xFFFF0000u) == 0x3BE00000u && (Be32(body + 4) & 0xFFFF0000u) == 0x3BC00000u &&
+                (Be32(body + 8) & 0xFFFF0000u) == 0x3BA00000u;
+        if (!table) break;
+        const uint32_t status = Be32(body) & 0xFFFF, frames = Be32(body + 4) & 0xFFFF, scaled = Be32(body + 8) & 0xFFFF;
+        statusOf[hit] = status;
+        const Entry* entry = result.set.Of(Kind::Status).FindId(status);
+        Check(entry != nullptr && entry->Value("hit_type") == static_cast<int64_t>(hit) &&
+                  entry->Value("duration") == static_cast<int64_t>(frames) &&
+                  entry->Value("scaled_by_stat") == static_cast<int64_t>(scaled),
+              "dol: hit type " + std::to_string(hit) + " gives status " + std::to_string(status) + " for " +
+                  std::to_string(frames) + " frames (scaled " + std::to_string(scaled) + ") as status.toml says");
+    }
+    Check(table && statusOf.size() == 15, "dol: ApplyStatusEffect's table has 15 status cases, the rest the no-status exit");
+    for (const Entry& entry : result.set.Of(Kind::Status).entries) {
+        const std::optional<int64_t> hit = entry.Value("hit_type");
+        Check(!hit || statusOf.count(static_cast<uint32_t>(*hit)) == 1, "dol: " + entry.stringId + "'s hit type is a case");
+        Check(entry.id <= 0x12 || entry.Value("read_only") == 1, "dol: " + entry.stringId + " is a slot 0-0x12 or read-only");
+    }
+    // CharaStatus::Set 800921F0: cmpwi r4,0x13 (80092200), the group 0xE-0x10 (cmpwi 0x11 8009220C, cmpwi 0xE 80092214),
+    // then sth of the three slots' active words (+0x6C + 8 x id: +0xDC, +0xE4, +0xEC).
+    const uint8_t* set = at(0x800921F0u, 0x70);
+    std::set<uint32_t> group;
+    for (uint32_t i = 0; set != nullptr && i < 0x70; i += 4) {
+        if ((Be32(set + i) & 0xFFFF0000u) == 0xB0030000u) group.insert(((Be32(set + i) & 0xFFFF) - 0x6C) / 8);
+    }
+    Check(set != nullptr && Be32(set + 0x10) == 0x2C040013u && Be32(set + 0x1C) == 0x2C040011u && Be32(set + 0x24) == 0x2C04000Eu &&
+              group == std::set<uint32_t>{0xE, 0xF, 0x10},
+          "dol: CharaStatus::Set takes ids up to 0x13 and clears the group 0xE-0x10");
+    for (const Entry& entry : result.set.Of(Kind::Status).entries) {
+        Check((entry.Value("exclusive").value_or(0) != 0) == (group.count(entry.id) == 1), "dol: " + entry.stringId + "'s exclusive");
+    }
+    // The item-effect slots: the mirror masks of CharaStateFx::Update's table (0x80300B58 + 0x50) and the trees of
+    // SetStatusForDuration 8009276C / SetStatusDefaultDuration 80092824 (cmpwi r4,9; cmpwi r4,4 / bge: no timer for 4-8;
+    // cmpwi r4,0; stw r0 of the group's active words +0x1C + 8 x slot).
+    const uint8_t* masks = at(0x80300B58u + 0x50, 10 * 4);
+    for (const Entry& entry : result.set.Of(Kind::ItemEffect).entries) {
+        Check(masks != nullptr && entry.id < 10 && entry.Value("mirror") == static_cast<int64_t>(Be32(masks + 4 * entry.id)),
+              "dol: " + entry.stringId + "'s mirror bit is the table's");
+    }
+    for (const uint32_t setter : {0x8009276Cu, 0x80092824u}) {
+        const uint8_t* code = at(setter, 0x98);
+        std::set<uint32_t> cleared;
+        bool tree = code != nullptr && Be32(code + 0xC) == 0x2C040009u && Be32(code + 0x20) == 0x2C040004u &&
+                    Be32(code + 0x28) == 0x2C040000u;
+        for (uint32_t i = 0; tree && i < 0x98; i += 4) {
+            if ((Be32(code + i) & 0xFFFF0000u) == 0x90030000u) cleared.insert(((Be32(code + i) & 0xFFFF) - 0x1C) / 8);
+        }
+        char name[16];
+        std::snprintf(name, sizeof(name), "%08X", setter);
+        Check(tree && cleared == std::set<uint32_t>{0, 1, 2, 3, 9}, std::string("dol: the setter ") + name +
+                                                                      " tests 9, 4 and 0 and clears slots 0-3 and 9");
+        for (const Entry& entry : result.set.Of(Kind::ItemEffect).entries) {
+            Check((entry.Value("exclusive").value_or(0) != 0) == (cleared.count(entry.id) == 1) &&
+                      (entry.Value("timed").value_or(0) != 0) == (entry.id < 4 || entry.id == 9),
+                  "dol: " + entry.stringId + "'s group and timer follow the setters' tree");
+        }
+    }
 }
 
 // Phase 6 step 11 (mods/registry.h HookFieldFlags): the hook fields are known with tables.toml's flags, copied from the
@@ -911,9 +1035,190 @@ set = { character = 4 }
           "patches: an extended row of a schema that is not relocated is refused" + Dump(lines));
 }
 
+// ---- phase 9 step 2: statuses, item effects, items and hazards (mods/status_content.h, mods/item_content.h) ----
+
+struct Phase9 {
+    std::vector<ReportLine> report;
+    BuildResult built;
+    statuses::Plan statusPlan;
+    items::Plan itemPlan;
+};
+
+// The boot's order: collect, screen against the vanilla registries, build, plan.
+Phase9 RunPhase9(const fs::path& root, const std::vector<std::string>& mods, std::optional<std::string> map = std::nullopt) {
+    Phase9 out;
+    std::vector<statuses::Declaration> s;
+    std::vector<items::Declaration> i;
+    for (const std::string& mod : mods) {
+        for (statuses::Declaration& d : statuses::CollectContent(root / mod, mod, out.report)) s.push_back(std::move(d));
+        for (items::Declaration& d : items::CollectContent(root / mod, mod, out.report)) i.push_back(std::move(d));
+    }
+    const registry::Set vanilla = Run({}).set;
+    s = statuses::Screen(std::move(s), vanilla, out.report);
+    i = items::Screen(std::move(i), vanilla, out.report);
+    std::vector<Declaration> declarations;
+    for (const statuses::Declaration& d : s) declarations.push_back(statuses::ToRegistry(d));
+    for (const items::Declaration& d : i) declarations.push_back(items::ToRegistry(d));
+    out.built = Run(declarations, std::move(map));
+    for (ReportLine& line : out.built.report) out.report.push_back(line);
+    out.statusPlan = statuses::BuildPlan(out.built.set, s, out.report);
+    out.itemPlan = items::BuildPlan(out.built.set, out.statusPlan, i, out.report);
+    return out;
+}
+
+void TestPhase9Content() {
+    const fs::path root = test::RunTempDir("opga_registry_tests") / "phase9";
+    test::RemoveTree(root);
+    // The fixtures of docs/mod-system-phase9.md step 2 (status-add, effect-add, item-add, status-bad), in short.
+    WriteText(root / "status-add/content/statuses/statuses.toml",
+              "[[status]]\nid = \"soaked\"\nduration = 300\ntick = { percent = 1.0, interval = 30 }\nblocks = [\"vanilla:burning\"]\n\n"
+              "[[status]]\nid = \"venom\"\nduration = 240\nscaled_by_stat = true\ntick = { percent = 2.0, interval = 20, can_ko = true }\n\n"
+              "[[status]]\nid = \"slow\"\nduration = 600\nspeed = 0.5\nlook = { tint = [1, 2, 3] }\n");
+    WriteText(root / "status-add/content/statuses/fire.toml",
+              "[status]\nedit = \"vanilla:burning\"\nduration = 600\ntick = { percent = 1.0 }\nwobble = 1\n");
+    WriteText(root / "status-add/content/statuses/poison.toml", "[status]\nedit = \"vanilla:poison\"\nhidden = true\n");
+    WriteText(root / "effect-add/content/item_effects/effects.toml",
+              "[[item_effect]]\nid = \"haste\"\nduration = 600\nacts_as = [\"vanilla:shoes\"]\nmirror = 4\n\n"
+              "[[item_effect]]\nid = \"edge\"\nduration = 600\nacts_as = [\"vanilla:sword\"]\nmirror = 1\ngroup = \"item\"\n\n"
+              "[[item_effect]]\nid = \"wall\"\nacts_as = [\"vanilla:shield\"]\nmirror = 2\n");
+    WriteText(root / "item-add/content/items/items.toml",
+              "[[item]]\nid = \"crate\"\ncategory = \"container\"\nbase = \"vanilla:box\"\nmodel = \"vanilla:box\"\n\n"
+              "[[item]]\nid = \"tonic\"\ncategory = \"touch\"\nbase = \"vanilla:meat\"\ntouch = { heal = 0.2, status = \"status-add:soaked\" }\n\n"
+              "[[item]]\nid = \"firepot\"\ncategory = \"carried\"\nbase = \"vanilla:kagari\"\nmodel = \"models/firepot.gmf\"\n"
+              "attacks = [{ set = 0, damage = 120, status = \"status-add:venom\" }]\n");
+    WriteText(root / "item-add/models/firepot.gmf", "gmf");
+    WriteText(root / "item-add/content/hazards/puddle.toml", "[hazard]\nmodel = \"models/missing.gmf\"\n");
+    WriteText(root / "item-add/content/items/toadstool.toml", "[item]\nedit = \"vanilla:toadstool\"\nhidden = true\n");
+    WriteText(root / "status-bad/content/statuses/bad.toml",
+              "[[status]]\nid = \"nodur\"\ntick = { percent = 1.0 }\n\n[[status]]\nid = \"stolen\"\nduration = 60\nhit_type = 1\n\n"
+              "[[status]]\nid = \"free\"\nduration = 60\nhit_type = 5\n\n[[status]]\nid = \"twice\"\nduration = 60\nhit_type = 5\n\n"
+              "[[status]]\nid = \"gap\"\nduration = 60\nhit_type = 0x15\n\n[[status]]\nedit = \"vanilla:dizzy\"\nduration = 5\n");
+    WriteText(root / "status-bad/content/item_effects/bad.toml", "[item_effect]\nid = \"noslot\"\nacts_as = [\"vanilla:cape\"]\n");
+    WriteText(root / "status-bad/content/items/bad.toml",
+              "[[item]]\nid = \"helper\"\nbase = \"vanilla:kjg\"\n\n[[item]]\nid = \"nothing\"\n\n[[item]]\nid = \"odd\"\ncategory = \"weird\"\n");
+
+    const Phase9 run = RunPhase9(root, {"status-add", "effect-add", "item-add", "status-bad"});
+    const auto id = [&](Kind kind, const char* stringId) -> int64_t {
+        const Entry* entry = run.built.set.Of(kind).Find(stringId);
+        return entry != nullptr ? int64_t{entry->id} : -1;
+    };
+    Check(id(Kind::Status, "status-add:soaked") == 0x20 && id(Kind::Status, "status-add:venom") == 0x21 &&
+              id(Kind::Status, "status-add:slow") == 0x22 && id(Kind::Status, "status-bad:free") == 0x23,
+          "phase 9: statuses 0x20-0x23 in load order" + Dump(run.report));
+    Check(run.statusPlan.HitTypeOf("status-add:soaked") == 0x20u && run.statusPlan.HitTypeOf("status-add:venom") == 0x21u &&
+              run.statusPlan.HitTypeOf("status-bad:free") == 0x05u && run.statusPlan.HitTypeOf("vanilla:burning") == 0x01u,
+          "phase 9: an added status's hit type is its id, or the free vanilla one it names");
+    Check(id(Kind::ItemEffect, "effect-add:haste") == 0x10 && id(Kind::ItemEffect, "effect-add:edge") == 0x11 &&
+              id(Kind::ItemEffect, "effect-add:wall") == 0x12,
+          "phase 9: item effects 0x10-0x12");
+    Check(id(Kind::Item, "item-add:crate") == 0x1300 && id(Kind::Item, "item-add:tonic") == 0x1301 &&
+              id(Kind::Item, "item-add:firepot") == 0x1302 && id(Kind::Hazard, "item-add:puddle") == 0x1303,
+          "phase 9: items 0x1300-0x1302 and the hazard after them in the shared block");
+    for (const char* refused : {"status-bad:nodur", "status-bad:stolen", "status-bad:twice", "status-bad:gap", "status-bad:noslot",
+                                "status-bad:helper", "status-bad:nothing", "status-bad:odd"}) {
+        Check(id(Kind::Status, refused) < 0 && id(Kind::ItemEffect, refused) < 0 && id(Kind::Item, refused) < 0,
+              std::string("phase 9: ") + refused + " has no id");
+    }
+    for (const char* part : {"status-bad:nodur refused: an added status needs duration",
+                             "status-bad:stolen refused: hit type 0x01 gives vanilla:burning",
+                             "status-bad:twice refused: hit type 0x05 gives status-bad:free",
+                             "status-bad:gap refused: hit type 0x15 is no hit type a status can take",
+                             "vanilla:dizzy refused: vanilla:dizzy is a read-only state",
+                             "status-bad:noslot refused: acts_as 'vanilla:cape' is no vanilla item-effect slot",
+                             "status-bad:helper refused: base 'vanilla:kjg' is a support entry, not a vanilla item or hazard",
+                             "status-bad:nothing refused: an added item needs category",
+                             "status-bad:odd refused: category 'weird' is none of",
+                             "model 'models/missing.gmf' is missing"}) {
+        Check(Has(run.report, part, ReportLine::Level::Error), std::string("phase 9: error \"") + part + "\"" + Dump(run.report));
+    }
+    Check(Has(run.report, "'wobble' is not a key of [status]", ReportLine::Level::Warning), "phase 9: an unknown key is a warning");
+    // The plan's fields.
+    const statuses::Entry* soaked = run.statusPlan.Find(Kind::Status, "status-add:soaked");
+    Check(soaked != nullptr && soaked->duration == 300 && soaked->tick.percent == 1.0 && soaked->tick.interval == 30 &&
+              soaked->blocks == std::vector<uint32_t>{0},
+          "phase 9: soaked's fields");
+    const statuses::Entry* fire = run.statusPlan.Find(Kind::Status, "vanilla:burning");
+    Check(fire != nullptr && fire->duration == 600 && fire->editedBy == std::vector<std::string>{"status-add"} && fire->visible,
+          "phase 9: the burning edit");
+    Check(!run.statusPlan.Find(Kind::Status, "vanilla:poison")->visible && !Find(run.built, Kind::Status, "vanilla:poison")->visible,
+          "phase 9: hidden = true hides vanilla:poison");
+    const statuses::Entry* haste = run.statusPlan.Find(Kind::ItemEffect, "effect-add:haste");
+    Check(haste != nullptr && haste->actsAs == std::vector<uint32_t>{2} && haste->mirror == 4 &&
+              run.statusPlan.Find(Kind::ItemEffect, "effect-add:edge")->group == "item" &&
+              run.statusPlan.Find(Kind::ItemEffect, "vanilla:sword")->group == "item",
+          "phase 9: haste acts as the shoes with mirror 4, edge in the item group");
+    const items::Entry* crate = run.itemPlan.Find(Kind::Item, "item-add:crate");
+    const items::Entry* tonic = run.itemPlan.Find(Kind::Item, "item-add:tonic");
+    const items::Entry* firepot = run.itemPlan.Find(Kind::Item, "item-add:firepot");
+    const items::Entry* puddle = run.itemPlan.Find(Kind::Hazard, "item-add:puddle");
+    Check(crate != nullptr && crate->base == 0x1007 && crate->category == 2 && crate->model == "vanilla:box",
+          "phase 9: crate is a container on the box");
+    Check(tonic != nullptr && tonic->base == 0x1013 && tonic->touchStatus == 0x20u && tonic->touch.heal == 0.2,
+          "phase 9: tonic heals and gives soaked");
+    Check(firepot != nullptr && firepot->base == 0x1011 && firepot->category == 5 && firepot->model == "models/firepot.gmf" &&
+              firepot->attackHitTypes.size() == 1 && firepot->attackHitTypes[0] == 0x21u,
+          "phase 9: firepot's model and its attack's hit type (venom 0x21)");
+    Check(puddle != nullptr && puddle->base == 0x1107 && puddle->baseKind == Kind::Hazard && puddle->category == 7 && puddle->model.empty(),
+          "phase 9: a hazard without base takes the fire patch; its missing model is dropped");
+    Check(!Find(run.built, Kind::Item, "vanilla:toadstool")->visible, "phase 9: the toadstool is hidden");
+    // The report rows.
+    const std::vector<StatusItemRow> rows = statuses::Rows(run.statusPlan);
+    const auto row = [&](const std::vector<StatusItemRow>& list, const char* stringId) -> const StatusItemRow* {
+        for (const StatusItemRow& r : list) {
+            if (r.stringId == stringId) return &r;
+        }
+        return nullptr;
+    };
+    const StatusItemRow* soakedRow = row(rows, "status-add:soaked");
+    Check(soakedRow != nullptr && soakedRow->hitType == "0x20" && soakedRow->state == "added" &&
+              soakedRow->fields == "duration 300 (step 4); tick 1% every 30 (step 4); blocks vanilla:burning (step 4)",
+          "phase 9: soaked's row: " + (soakedRow ? soakedRow->fields : std::string("none")));
+    const StatusItemRow* slowRow = row(rows, "status-add:slow");
+    Check(slowRow != nullptr && slowRow->fields == "duration 600 (step 4); speed 0.5 (step 10); look (step 13)",
+          "phase 9: slow's row: " + (slowRow ? slowRow->fields : std::string("none")));
+    Check(row(rows, "vanilla:poison") != nullptr && row(rows, "vanilla:poison")->state == "hidden by `status-add`" &&
+              row(rows, "vanilla:frozen") == nullptr,
+          "phase 9: an edited vanilla status has a row, an untouched one none");
+    const std::vector<StatusItemRow> itemRows = items::Rows(run.itemPlan);
+    const StatusItemRow* firepotRow = row(itemRows, "item-add:firepot");
+    Check(firepotRow != nullptr && firepotRow->base == "vanilla:kagari" &&
+              firepotRow->fields == "category carried (step 6); model models/firepot.gmf (step 6); attacks set 0 damage 120 hit type "
+                                    "0x21 (status-add:venom) (step 6)",
+          "phase 9: firepot's row: " + (firepotRow ? firepotRow->fields : std::string("none")));
+
+    // The id map: the four kinds round-trip; an id in the shared block is free only when neither kind holds it.
+    const std::string text = run.built.mapText;
+    Check(text.find("\n[status]\n\"status-add:soaked\" = 0x20\n") != std::string::npos &&
+              text.find("\n[item_effect]\n\"effect-add:haste\" = 0x10\n") != std::string::npos &&
+              text.find("\n[item]\n\"item-add:crate\" = 0x1300\n") != std::string::npos &&
+              text.find("\n[hazard]\n\"item-add:puddle\" = 0x1303\n") != std::string::npos,
+          "phase 9: ids.toml holds the four kinds:\n" + text);
+    const Phase9 held = RunPhase9(root, {"item-add"}, std::string("[format]\nversion = 1\n\n[hazard]\n\"gone:pit\" = 0x1300\n"));
+    Check(held.built.set.Of(Kind::Item).Find("item-add:crate")->id == 0x1301,
+          "phase 9: a hazard id in the map is not handed to an item" + Dump(held.report));
+    std::array<std::vector<Range>, kKindCount> ranges;
+    for (size_t k = 0; k < kKindCount; ++k) ranges[k] = run.built.set.registries[k].extended;
+    const MapParse twice = ParseIdMap("[format]\nversion = 1\n[item]\n\"a:x\" = 0x1300\n[hazard]\n\"b:y\" = 0x1300\n", "ids.toml", ranges);
+    Check(!twice.Ok() && twice.errors.front().find("hazard id 0x1300 of 'b:y' is held twice") != std::string::npos,
+          "phase 9: one id as an item and a hazard is refused");
+
+    // The bound word of `item` (80126040) and the rows of FillCopies stay vanilla in this step.
+    const tables::BoundWord bounds[] = {{0x80126040u, "item", 0x75, 0, tables::BoundOver::Entries, tables::BoundBody::Read, -1, 0, 0, 0, 0x80030000u}};
+    const tables::EndWord ends[] = {{0x801260A0u, "item.hit_types", "hit_type", 225, 0x80030004u}};
+    const tables::Words words{1u, 0x80030000u, 0x80031000u, bounds, 1, ends, 1, nullptr, 0, nullptr, 0, nullptr, 0, 0, 0, 0};
+    const WordsResult planned = PlanWords(words, run.built.set);
+    Check(planned.widened.empty(), "phase 9: added items widen no word yet (step 6)");
+    bool rows9 = false;
+    for (const tables::ExtendedEntry& entry : ExtendedEntries(run.built.set)) {
+        rows9 = rows9 || entry.key == "item" || entry.key == "status";
+    }
+    Check(!rows9, "phase 9: FillCopies gets no rows for the phase 9 registries");
+}
+
 int main() {
     try {
         TestVanilla();
+        TestPhase9Content();
         TestAgainstDol();
         TestContentFiles();
         TestAddAndEdit();

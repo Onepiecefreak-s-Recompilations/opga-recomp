@@ -1,0 +1,45 @@
+# The item registry of the mod system (phase 9 step 2, runtime/include/mods/registry.h; design 8.1, 12.8 item 4;
+# docs/mod-system-phase9.md L1, L8): the battle item types, "vanilla:<model name>" = the stage-object type id. Embedded
+# in the executable (runtime/cmake/EmbeddedRegistries.cmake) and checked by opga_registry_tests against the 117
+# built-in type records (0xD0 bytes from 0x80307DE8, tables: vanilla; +8 the type id, +0xC the category): the types
+# below 0x1100 of categories 2-5, except 0x102B (a container the Maxim gondola code tests, no item source: vault
+# entities/battle-items "Not items"). Debris (category 8), helper models (0: 0x1027 cloud link, 0x1028 blade B), shots and
+# pieces (7: 0x100E, 0x1025) and the oil splash 0x102C are no entries. Names: the model files of the stage packs
+# (vault entities/battle-items "All items"); the capsule 0x102A has no model of its own.
+#
+# Values: category = the record's +0xC: 2 container, 3 touch, 4 coin, 5 carried (mods/item_content.h names them).
+#
+# Extended ids 0x1300-0x1FFF, one block with the hazard registry (R11, L1). An added item names a vanilla item or hazard
+# as its base (default: box, bat, meat or coin_00 by category, L8).
+
+[registry]
+kind = "item"
+page = "entities/battle-items (All items, Type-id ranges)"
+source = "main.dol 0x80307DE8, the built-in type records (+8 type id, +0xC category; tables: vanilla)"
+extended = [[0x1300, 0x1FFF]]
+sparse = true
+
+[entries]
+barrel = { id = 0x1000, category = 2 }
+beehive = { id = 0x1005, category = 5 }
+bomb = { id = 0x1006, category = 5 }
+box = { id = 0x1007, category = 2 }
+etp = { id = 0x100C, category = 5 }
+gaimon = { id = 0x100F, category = 5 }
+jewel = { id = 0x1010, category = 3 }
+kagari = { id = 0x1011, category = 5 }
+meat = { id = 0x1013, category = 3 }
+oil = { id = 0x1014, category = 5 }
+shield = { id = 0x1016, category = 3 }
+shoes = { id = 0x1017, category = 3 }
+sword = { id = 0x1018, category = 3 }
+toadstool = { id = 0x1019, category = 5 }
+treasure = { id = 0x101A, category = 2 }
+coin_00 = { id = 0x101F, category = 4 }
+coin_01 = { id = 0x1020, category = 4 }
+bat = { id = 0x1021, category = 5 }
+bblade = { id = 0x1022, category = 5 }
+denden = { id = 0x1023, category = 3 }
+goldi_env = { id = 0x1024, category = 5 }
+mdial = { id = 0x1026, category = 5 }
+capsule = { id = 0x102A, category = 2 }

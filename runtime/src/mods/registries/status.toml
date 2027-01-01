@@ -1,0 +1,45 @@
+# The status registry of the mod system (phase 9 step 2, runtime/include/mods/registry.h; design 8.1, 12.8;
+# docs/mod-system-phase9.md L1): the statuses of a fighter, "vanilla:<name>" = the CharaStatus slot (CHARAPARAM +0x6C +
+# 8 x id, ids 0-0x12; 8, 0xA and 0xB have no setter and are no entries) and two read-only states without a slot.
+# Embedded in the executable (runtime/cmake/EmbeddedRegistries.cmake) and checked by opga_registry_tests against the
+# jump table of CharaDamage::ApplyStatusEffect 8003B178 (0x13 words from 0x80327058, tables: vanilla; each case sets
+# r31 = the status, r30 = the frames and r29 = 1 when GetDamageStatFactor scales them; hit types 0, 4, 5 and 0xB join
+# the "no status" exit 8003B34C) and against CharaStatus::Set 800921F0 (ids 0-0x13, the group 0xE-0x10 cleared at
+# 8009220C-8009224C). Names: vault entities/status-effects "All effects".
+#
+# Values: hit_type = the attack word 2 value that gives the status (none: frozen 3 comes from damage reaction 19, and
+# the read-only states), duration = its frames (0 = no time limit), scaled_by_stat = the frames are multiplied by
+# GetDamageStatFactor(defender, 6), exclusive = one of the set 0xE-0x10 (setting one clears the others), read_only =
+# no slot: dizzy is damage reaction 15 (fighter +0x228 0x100), invincible the fighter timer +0x6094; an edit of them is
+# refused (mods/status_content.h). Their ids 0x1E / 0x1F lie in the gap below the extended ids, which no vanilla code
+# sets (Set refuses ids above 0x13).
+#
+# Extended ids 0x20-0xFF (L1): an added status's hit type is its own id unless its content names one of the free vanilla
+# hit types 4, 5, 0xB (mods/status_content.h).
+
+[registry]
+kind = "status"
+page = "entities/status-effects (All effects, Hit types)"
+source = "main.dol CharaDamage::ApplyStatusEffect 8003B178 (jump table 0x80327058, tables: vanilla), CharaStatus::Set 800921F0"
+extended = [[0x20, 0xFF]]
+sparse = true
+
+[entries]
+burning = { id = 0x00, hit_type = 0x01, duration = 300, scaled_by_stat = true }
+poison = { id = 0x01, hit_type = 0x02, duration = 600, scaled_by_stat = true }
+spin = { id = 0x02, hit_type = 0x03, duration = 300, scaled_by_stat = true }
+frozen = { id = 0x03 }
+oil = { id = 0x04, hit_type = 0x06, duration = 900, scaled_by_stat = true }
+bind = { id = 0x05, hit_type = 0x07, duration = 500, scaled_by_stat = true }
+strong_poison = { id = 0x06, hit_type = 0x08, duration = 600, scaled_by_stat = true }
+spin_model = { id = 0x07, hit_type = 0x09, duration = 300, scaled_by_stat = true }
+frozen_hold = { id = 0x09, hit_type = 0x0A, duration = 0, scaled_by_stat = true }
+script_timer = { id = 0x0C, hit_type = 0x0C, duration = 180, scaled_by_stat = false }
+shock_mark = { id = 0x0D, hit_type = 0x0D, duration = 120, scaled_by_stat = false }
+confusion = { id = 0x0E, hit_type = 0x0E, duration = 600, scaled_by_stat = true, exclusive = true }
+forced_combo = { id = 0x0F, hit_type = 0x0F, duration = 600, scaled_by_stat = true, exclusive = true }
+status_10 = { id = 0x10, hit_type = 0x10, duration = 600, scaled_by_stat = true, exclusive = true }
+overlay = { id = 0x11, hit_type = 0x11, duration = 60, scaled_by_stat = false }
+carried = { id = 0x12, hit_type = 0x12, duration = 0, scaled_by_stat = false }
+dizzy = { id = 0x1E, read_only = true }
+invincible = { id = 0x1F, read_only = true }

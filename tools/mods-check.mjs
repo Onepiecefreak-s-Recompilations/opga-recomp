@@ -1307,6 +1307,86 @@ test('registries-corrupt: a map that does not parse is refused with an error; --
   return [p, res];
 });
 
+// ---- phase 9 step 2: the status, item_effect, item and hazard registries (docs/mod-system-phase9.md step 2; fixtures
+// status-add, effect-add, item-add, status-bad) ----
+
+// item-add:firepot's model: the brazier's kagari.gmf from stage/arb_a_0.pac of the disc (no game bytes in the fixture).
+function writeItemAddModel(mods) {
+  const apf = path.join(ROOT, 'data', 'extract', 'files', 'oga2.apf');
+  const pack = fsm.readApfFile(apf, 'stage/arb_a_0.pac');
+  const entry = pack && fsm.pacEntries(pack).find((e) => e.name === 'kagari.gmf');
+  if (!entry) throw new Error('no kagari.gmf in stage/arb_a_0.pac of the disc');
+  const out = path.join(mods, 'item-add', 'models', 'firepot.gmf');
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, fsm.entryData(pack, entry));
+}
+// A row of the report's "Statuses and items" table.
+const statusItemRow = (report, stringId) => {
+  const at = report.indexOf('\n## Statuses and items\n');
+  if (at < 0) return null;
+  return report.slice(at).split('\n').find((l) => l.startsWith(`| \`${stringId}\` | `)) ?? null;
+};
+
+test('registries-status (phase 9 step 2): statuses 0x20-0x22 with their hit types, item effects 0x10-0x12, items 0x1300-0x1302; status-bad refused with one error each; the item count stays vanilla', () => {
+  const p = [];
+  const enabled = ['status-add', 'effect-add', 'item-add', 'status-bad'];
+  const { userData, mods } = makeRoot('registries-status', enabled, enabled);
+  writeItemAddModel(mods);
+  const res = run(userData);
+  common(res, 0, p);
+  for (const id of enabled) expectRow(res.report, id, 'on', p);
+  for (const row of ['| `status` | 18 | 3 | 0x23 | 0x20-0xFF |', '| `item_effect` | 10 | 3 | 0x13 | 0x10-0x3F |',
+    '| `item` | 23 | 3 | 0x1303 | 0x1300-0x1FFF |', '| `hazard` | 10 | 0 | 0x110A | 0x1300-0x1FFF |']) {
+    if (!res.report.includes(`\n${row}\n`)) p.push(`report has no registry row ${row}`);
+  }
+  if (!res.report.includes('\n## Statuses and items\n')) p.push('report has no "## Statuses and items"');
+  for (const [sid, row] of [
+    ['status-add:soaked', '| `status-add:soaked` | `status` | `0x20` | `0x20` | - | duration 300 (step 4); tick 1% every 30 (step 4); blocks vanilla:burning (step 4) | added | `status-add` |'],
+    ['status-add:venom', '| `status-add:venom` | `status` | `0x21` | `0x21` | - | duration 240 (step 4); scaled_by_stat true (step 4); tick 2% every 20, can_ko (step 4) | added | `status-add` |'],
+    ['status-add:slow', '| `status-add:slow` | `status` | `0x22` | `0x22` | - | duration 600 (step 4); speed 0.5 (step 10) | added | `status-add` |'],
+    ['effect-add:haste', '| `effect-add:haste` | `item_effect` | `0x10` | - | - | duration 600 (step 5); acts_as vanilla:shoes (step 5); mirror 0x04 (step 5) | added | `effect-add` |'],
+    ['effect-add:edge', '| `effect-add:edge` | `item_effect` | `0x11` | - | - | duration 600 (step 5); acts_as vanilla:sword (step 5); mirror 0x01 (step 5); group item (step 5) | added | `effect-add` |'],
+    ['effect-add:wall', '| `effect-add:wall` | `item_effect` | `0x12` | - | - | acts_as vanilla:shield (step 5); mirror 0x02 (step 5) | added | `effect-add` |'],
+    ['item-add:crate', '| `item-add:crate` | `item` | `0x1300` | - | `vanilla:box` | category container (step 6); model vanilla:box (step 6) | added | `item-add` |'],
+    ['item-add:tonic', '| `item-add:tonic` | `item` | `0x1301` | - | `vanilla:meat` | category touch (step 6); touch heal 0.2, status status-add:soaked (step 12) | added | `item-add` |'],
+    ['item-add:firepot', '| `item-add:firepot` | `item` | `0x1302` | - | `vanilla:kagari` | category carried (step 6); model models/firepot.gmf (step 6); attacks set 0 damage 120 hit type 0x21 (status-add:venom) (step 6) | added | `item-add` |'],
+  ]) {
+    const got = statusItemRow(res.report, sid);
+    if (got !== row) p.push(`row of ${sid}: ${got ?? 'missing'}`);
+  }
+  const mod = 'status-bad';
+  const refusals = [
+    ['error', 'status-bad:nodur refused: an added status needs duration = <frames> (0: no time limit)'],
+    ['error', 'status-bad:stolen refused: hit type 0x01 gives vanilla:burning'],
+    ['error', "status-bad:noslot refused: acts_as 'vanilla:cape' is no vanilla item-effect slot"],
+    ['error', "status-bad:helper refused: base 'vanilla:kjg' is a support entry, not a vanilla item or hazard"],
+  ];
+  for (const [level, part] of refusals) if (!reportLine(res.report, level, mod, part)) p.push(`no ${level} "${part}"`);
+  const lines = res.report.split('\n');
+  const badLines = lines.filter((l) => /^- \*\*(error|warning)\*\* `status-bad`: /.test(l));
+  if (badLines.length !== refusals.length) p.push(`status-bad has ${badLines.length} error / warning line(s), not ${refusals.length}: ${badLines.join(' / ')}`);
+  const others = lines.filter((l) => /^- \*\*(error|warning)\*\* /.test(l) && !l.includes('`status-bad`'));
+  if (others.length) p.push(`errors or warnings of the other mods: ${others.join(' / ')}`);
+  for (const sid of ['status-bad:nodur', 'status-bad:stolen', 'status-bad:noslot', 'status-bad:helper']) {
+    if (statusItemRow(res.report, sid) || entryRow(res.report, sid)) p.push(`the refused ${sid} has a row`);
+  }
+  const ids = idRows(res.report)?.map((r) => r.join(' ')).join('; ');
+  const expected = ['status status-add:soaked 0x20 assigned', 'status status-add:venom 0x21 assigned', 'status status-add:slow 0x22 assigned',
+    'item_effect effect-add:haste 0x10 assigned', 'item_effect effect-add:edge 0x11 assigned', 'item_effect effect-add:wall 0x12 assigned',
+    'item item-add:crate 0x1300 assigned', 'item item-add:tonic 0x1301 assigned', 'item item-add:firepot 0x1302 assigned'].join('; ');
+  if (ids !== expected) p.push(`id map rows: ${ids}`);
+  for (const line of ['[mods] registry status 0x20 = status-add:soaked (assigned, visible)',
+    '[mods] registry item 0x1302 = item-add:firepot (assigned, visible)',
+    '[mods] status 0x20 status-add:soaked: added, hit type 0x20', '[mods] item 0x1300 item-add:crate: added, base vanilla:box',
+    '[mods] ids: USA/ModSaves/ids.toml planned: --mods-check writes no map (9 assigned, 0 kept, 0 reserved, 0 refused)']) {
+    if (!res.output.split(/\r?\n/).includes(line)) p.push(`no stderr line "${line}"`);
+  }
+  // Step 6 widens the item count (80126040); until then the words stay vanilla.
+  if (/\| `0x80126040` \|/.test(res.report)) p.push('the item count 80126040 differs from the vanilla immediate');
+  if (fs.existsSync(path.join(userData, 'USA'))) p.push('--mods-check wrote USA/ModSaves');
+  return [p, res];
+});
+
 // ---- phase 5 step 7: tools/hsdc.mjs on the disc's collision files (docs/mod-system-phase5.md step 7) ----
 test('hsdc (phase 5 step 7): --check rebuilds the 47 collision files of the stage packs byte for byte (17 older-layout files refused); --selftest: export and build of arb_a answer every floor query as the vanilla file, raised by 2.0 2.0 higher', () => {
   const p = [];
@@ -3250,8 +3330,11 @@ const NEW_SAVE_WRITTEN = /quick start: new save written/;
 const TABLES_FILLED = /^\[tables\] (\d+) of (\d+) copies filled at 0x81800000 \+0x[0-9A-F]+ .*$/m;
 
 // One fresh-card run: a root without a card, quick start creating the save; returns the run and the GCI bytes (or null).
-async function freshSaveRun(name, { fixture = null, enabled = [], extraEnv = {} } = {}) {
-  const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+// more: further fixture cases copied into the mods folder; prepare(mods): writes what a fixture does not commit.
+async function freshSaveRun(name, { fixture = null, more = [], prepare = null, enabled = [], extraEnv = {} } = {}) {
+  const { userData, mods } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+  for (const c of more) fs.cpSync(path.join(FIXTURES, c), mods, { recursive: true });
+  if (prepare) prepare(mods);
   fs.writeFileSync(path.join(userData, 'Config.toml'),
     `# Written by tools/mods-check.mjs (${name}: the fresh save)\n[paths]\ndvd_root = "${DISC.replaceAll('\\', '/')}"\nmods_root = "../mods"\n\n` +
     `[mods]\ndisabled = []\nenabled = [${enabled.map((id) => JSON.stringify(id)).join(', ')}]\n\n[mods.quick-start]\nauto_load_save = true\nskip_logos = true\nskip_opening_movie = true\n\n` +
@@ -3379,8 +3462,10 @@ const REGISTRY_PROBE = ['rows:character.attributes:0x00', 'rows:character.attrib
 
 gameTest('registry-probe: a hidden character and stage get 0x20 / 0x40 through USA/ModSaves/ids.toml, their rows from their bases, the golden fresh save; the ids stay across starts, a removed mod\'s ids stay reserved, re-adding it gives them back', async () => {
   const p = [];
-  // Run 1: the fresh-save route with registry-probe.
-  const { res, gci } = await freshSaveRun('registry-probe', { fixture: 'registry-probe', enabled: ['registry-probe'], extraEnv: { OPGA_TEST_TABLE_PROBE: REGISTRY_PROBE } });
+  // Run 1: the fresh-save route with registry-probe; since phase 9 step 2 also status-add, effect-add and item-add (the
+  // status, item_effect and item registries: their ids in ids.toml, no table row and no record byte of their own).
+  const { res, gci } = await freshSaveRun('registry-probe', { fixture: 'registry-probe', more: ['status-add', 'effect-add', 'item-add'],
+    prepare: writeItemAddModel, enabled: ['registry-probe', 'status-add', 'effect-add', 'item-add'], extraEnv: { OPGA_TEST_TABLE_PROBE: REGISTRY_PROBE } });
   const userData = path.join(GAME_BASE, 'registry-probe', 'UserData');
   const mods = path.join(GAME_BASE, 'registry-probe', 'mods');
   gameCommon(res, p);
@@ -3392,6 +3477,15 @@ gameTest('registry-probe: a hidden character and stage get 0x20 / 0x40 through U
   if (!/; \d+ row\(s\) of extended entries$/.test(filled)) p.push(`run 1: the fill line names no rows of extended entries: ${filled || '-'}`);
   const map1 = idMapOf(userData);
   if (!map1 || !map1.includes('\n[character]\n"registry-probe:probe" = 0x20\n') || !map1.includes('\n[stage]\n"registry-probe:arena" = 0x40\n')) p.push(`run 1: ids.toml is ${map1 === null ? 'missing' : JSON.stringify(map1)}`);
+  // Phase 9 step 2: the four kinds in the map (hazards: none added).
+  for (const section of ['\n[status]\n"status-add:soaked" = 0x20\n"status-add:venom" = 0x21\n"status-add:slow" = 0x22\n',
+    '\n[item_effect]\n"effect-add:haste" = 0x10\n"effect-add:edge" = 0x11\n"effect-add:wall" = 0x12\n',
+    '\n[item]\n"item-add:crate" = 0x1300\n"item-add:tonic" = 0x1301\n"item-add:firepot" = 0x1302\n']) {
+    if (!map1?.includes(section)) p.push(`run 1: ids.toml has no ${JSON.stringify(section)}`);
+  }
+  for (const [kind, id, sid] of [['status', '0x20', 'status-add:soaked'], ['item_effect', '0x10', 'effect-add:haste'], ['item', '0x1300', 'item-add:crate']]) {
+    if (!registryLine(kind, id, sid, 'assigned').test(res.output)) p.push(`run 1: no "[mods] registry ${kind} ${id} = ${sid} (assigned ..." line`);
+  }
   const attributes = copyRows(res.output, 'after the DOL load', 'character.attributes');
   const hooks = copyRows(res.output, 'after the DOL load', 'stage.hooks');
   const own = copyRows(res.output, 'after the DOL load', 'character.own_supports');

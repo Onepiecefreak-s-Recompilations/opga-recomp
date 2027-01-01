@@ -1,0 +1,33 @@
+# The item_effect registry of the mod system (phase 9 step 2, runtime/include/mods/registry.h; design 8.1, 12.8;
+# docs/mod-system-phase9.md L1, L3): the item-effect slots of a fighter, "vanilla:<name>" = the slot (CHARAPARAM +0x1C +
+# 8 x slot, slots 0-9). Embedded in the executable (runtime/cmake/EmbeddedRegistries.cmake) and checked by
+# opga_registry_tests against the mirror masks of CharaStateFx::Update's table (0x80300B58 + 0x50 + 4 x slot, tables:
+# vanilla) and the tree of CharaParam::SetStatusForDuration 8009276C / SetStatusDefaultDuration 80092824 (cmpwi 9: the
+# group; > 9 and < 0 return; cmpwi 4 / bge: slots 4-8 without a timer; 0-3 and 9 first clear slots 0-3 and 9).
+# Names: vault entities/status-effects "Item effects (slots 0-9, R10)".
+#
+# Values: mirror = the bit ORed into fighter +0x230 while the slot is active (0: none, slot 8), exclusive = one of the
+# group "item" (0-3 and 9: setting one clears the others), timed = the setters give it a timer (0-3, 9; 4-8 are set
+# without one).
+#
+# Extended ids 0x10-0x3F (L1); an added item effect may act as vanilla slots (`acts_as`) and OR its own `mirror` bits
+# (L3, mods/status_content.h).
+
+[registry]
+kind = "item_effect"
+page = "entities/status-effects (Item effects)"
+source = "main.dol CharaStateFx::Update 80082BE4 (slot table 0x80300B58, tables: vanilla), CharaParam::SetStatusForDuration 8009276C"
+extended = [[0x10, 0x3F]]
+sparse = true
+
+[entries]
+sword = { id = 0, mirror = 0x1, exclusive = true, timed = true }
+shield = { id = 1, mirror = 0x2, exclusive = true, timed = true }
+shoes = { id = 2, mirror = 0x4, exclusive = true, timed = true }
+jewel = { id = 3, mirror = 0x100, exclusive = true, timed = true }
+stance = { id = 4, mirror = 0x8, exclusive = false, timed = false }
+level_1 = { id = 5, mirror = 0x10, exclusive = false, timed = false }
+level_2 = { id = 6, mirror = 0x20, exclusive = false, timed = false }
+level_3 = { id = 7, mirror = 0x40, exclusive = false, timed = false }
+speed = { id = 8, mirror = 0x0, exclusive = false, timed = false }
+free_support = { id = 9, mirror = 0x1000, exclusive = true, timed = true }

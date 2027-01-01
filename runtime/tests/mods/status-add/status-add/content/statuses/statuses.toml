@@ -1,0 +1,19 @@
+# Three added statuses in one file, so their ids follow this order: soaked 0x20, venom 0x21, slow 0x22 (their hit
+# types are their ids, docs/mod-system-phase9.md L1). Step 4 runs duration, tick and blocks, step 10 speed.
+
+[[status]]
+id = "soaked"
+duration = 300
+tick = { percent = 1.0, interval = 30 }
+blocks = ["vanilla:burning"]
+
+[[status]]
+id = "venom"
+duration = 240
+scaled_by_stat = true
+tick = { percent = 2.0, interval = 20, can_ko = true }
+
+[[status]]
+id = "slow"
+duration = 600
+speed = 0.5

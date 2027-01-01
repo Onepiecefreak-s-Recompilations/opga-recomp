@@ -320,10 +320,15 @@ set_tests_properties(opga_tables_relocation_tests PROPERTIES TIMEOUT 60)
 # refusals, flags (from a base, edits, the mask-flag refusal), extended-id allocation through the id map (load order,
 # the 0x40-0x5F gap, the 65th character, reserved ids, a re-added mod), the map's round trip and a refused map, the
 # rows FillCopies gives extended entries, Limit and MaskBits; table patches on registry ids (phase 4 step 7: keys and
-# values by string id, the relocated schemas' extended rows, numbers and unknown names).
+# values by string id, the relocated schemas' extended rows, numbers and unknown names). Phase 9 step 2
+# (docs/mod-system-phase9.md): the status, item_effect, item and hazard registries against main.dol (the type records,
+# ApplyStatusEffect's jump table, the item-effect setters and mirror masks), their content files and refusals
+# (status_content.cpp, item_content.cpp), the hit types, the shared item / hazard id block and the words left vanilla.
 add_executable(opga_registry_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/registry_tests.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/registry.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/status_content.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/item_content.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/tables_relocation.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/tables.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"

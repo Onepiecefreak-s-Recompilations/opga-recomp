@@ -159,6 +159,19 @@ struct RegistryFlagRow {
     std::string over;       // "vanilla", "base" or the earlier mod's id
 };
 
+// A status, item effect, item or hazard a mod adds or edits (phase 9 step 2, mods/status_content.h,
+// mods/item_content.h): the report's "Statuses and items" rows.
+struct StatusItemRow {
+    std::string registry;   // "status", "item_effect", "item", "hazard"
+    std::string stringId;   // "status-add:soaked", "vanilla:burning"
+    uint32_t id = 0;
+    std::string hitType;    // a status's: "0x20", or ""
+    std::string base;       // an item's or hazard's: "vanilla:box", or ""
+    std::string fields;     // "duration 300 (step 4); tick 1% every 30 (step 4)"
+    std::string state;      // "added", "edited by `a`", "hidden by `a`"
+    std::string mod;        // the adding mod, or "vanilla"
+};
+
 // An extended stage with its own content (phase 5 step 2, mods/stage_content.h): the report's "Stages" rows.
 struct StageRow {
     std::string stringId;   // "stage-reskin:docks"
@@ -303,6 +316,7 @@ struct BootResult {
     std::vector<StageRow> stages;                // phase 5 step 2: the extended stages' content (Boot, then DVDInit)
     std::vector<CharacterRow> characters;        // phase 6 step 2: the added fighters' content (Boot, then DVDInit)
     std::vector<CostumeRow> costumes;            // phase 6 step 3: the mods' costumes (Boot)
+    std::vector<StatusItemRow> statusItems;      // phase 9 step 2: added and edited statuses, item effects, items, hazards
     std::vector<SaveRow> saves;                  // phase 4 step 6: the sanitiser's fields (card writes and loads)
 
     // The user mods that are on, in load order.

@@ -1,0 +1,5 @@
+# Refused: an acts_as that is no vanilla item-effect slot.
+
+[item_effect]
+duration = 600
+acts_as = ["vanilla:cape"]
