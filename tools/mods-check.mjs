@@ -392,7 +392,8 @@
 //   - headless stage-pages: the report's note (2 stages on 1 runtime page), the Stages row's name picture, and
 //     opga_stage_pages_tests (layouts for 0, 1, 20, 21, 41 stages, the ring, the indexes, the RGBA8 tiles);
 //   - stage-pages (windowed, three runs and one without the mod; stage_select:stage=0): R at +0.5 s opens page 1 (cell 0
-//     magenta, cell 1 dark green, the rest empty; the runs agree), L at +2 s the vanilla page (equal to the no-mod band),
+//     magenta, cell 1 dark green, the rest empty; the runs agree), L at +5 s the vanilla page (equal to the no-mod band;
+//     P191: each capture 0.5 s after the game logs the page, cells 0-2 by robust measures: the animated cursor ring),
 //     and a pointer run (OPGA_PAD_ISOLATE=0, the keyboard and mouse let in): a click on the indicator's "> R"
 //     (OPGA_INPUT_SCRIPT, anchored) opens page 1 through mouse-menus (items 22 / 23 of its list);
 //   - stage-pages-pick (headless): R, then A on cell 0: result 6 with stage 0x40 mode 0, parameter +0x10 and StageMan +4
@@ -1498,7 +1499,12 @@ process.on('exit', () => { if (liveGame && liveGame.exitCode === null) liveGame.
 // One game run: ends `afterMs` after `until` (a RegExp, or a function of the output so far) shows in the output (and
 // after the captures, if any), or at `killMs` (GAME_KILL_MS). `pad` is the OPGA_PAD_SCRIPT (default CARD_ROUTE);
 // `extraEnv` adds environment variables (the table case's OPGA_TEST_TABLE_PROBE).
-function runGame(userData, { headless, until, afterMs = 1500, shots = null, input = null, killMs = GAME_KILL_MS, pad = CARD_ROUTE, extraEnv = {} }) {
+// `cues` (P191): captures started by the log instead of a fixed time after `until`: each { name, when (a function of the
+// output so far), delay (s), prefix } captures <prefix><delay>.png `delay` seconds after `when` first holds. With cues
+// the run ends once `until` was seen and every cue's capture is done (or `cueMs` after `until`). The result's `cues` has
+// per cue its file (null if it did not fire or capture) and `doneAt`, the output length when its capture ended (a line
+// at a lower index was logged before the capture).
+function runGame(userData, { headless, until, afterMs = 1500, shots = null, input = null, killMs = GAME_KILL_MS, pad = CARD_ROUTE, extraEnv = {}, cues = null, cueMs = 30000 }) {
   return new Promise((resolve) => {
     const started = Date.now();
     const args = headless ? ['--headless'] : [];
@@ -1511,10 +1517,32 @@ function runGame(userData, { headless, until, afterMs = 1500, shots = null, inpu
     const captured = [];
     const stop = () => { if (!done) { done = true; child.kill(); } };
     const timer = setTimeout(stop, killMs);
+    const cueState = (cues ?? []).map((c) => ({ name: c.name, fired: false, finished: false, file: null, doneAt: null }));
+    const cuesDone = () => cueState.every((c) => c.finished);
+    const fireCues = () => {
+      for (const [i, c] of (cues ?? []).entries()) {
+        const st = cueState[i];
+        if (st.fired || !c.when(out)) continue;
+        st.fired = true;
+        fs.mkdirSync(SHOTS, { recursive: true });
+        const file = path.join(SHOTS, `${c.prefix}${c.delay}.png`);
+        fs.rmSync(file, { force: true });
+        const cap = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'capture-window.ps1'),
+          '-Id', String(child.pid), '-Times', String(c.delay), '-Prefix', path.join(SHOTS, c.prefix)], { stdio: 'ignore', windowsHide: true });
+        cap.on('exit', () => {
+          st.finished = true;
+          st.doneAt = out.length;
+          if (fs.existsSync(file)) { st.file = file; captured.push(file); }
+          if (seen && cuesDone()) stop();
+        });
+      }
+    };
     const read = (b) => {
       out += b;
+      if (cues && !done) fireCues();
       if (seen || !(typeof until === 'function' ? until(out) : until.test(out))) return;
       seen = true;
+      if (cues) { if (cuesDone()) stop(); else setTimeout(stop, cueMs); return; }
       if (!shots) { setTimeout(stop, afterMs); return; }
       fs.mkdirSync(SHOTS, { recursive: true });
       for (const t of shots.times) fs.rmSync(path.join(SHOTS, `${shots.prefix}${t}.png`), { force: true });
@@ -1533,7 +1561,7 @@ function runGame(userData, { headless, until, afterMs = 1500, shots = null, inpu
     child.on('exit', (code, signal) => {
       clearTimeout(timer);
       liveGame = null;
-      resolve({ r: { status: code ?? signal }, output: out, seen, captured, seconds: (Date.now() - started) / 1000,
+      resolve({ r: { status: code ?? signal }, output: out, seen, captured, cues: cueState, seconds: (Date.now() - started) / 1000,
         report: fs.existsSync(path.join(userData, 'Logs', 'mods-report.md')) ? fs.readFileSync(path.join(userData, 'Logs', 'mods-report.md'), 'utf8') : '' });
     });
   });
@@ -4903,23 +4931,80 @@ const iconCore = (i) => { const [x0, y0, x1, y1] = stageCell(i); const dx = (x1 
 // The window point of the indicator's "> R" arrow (1280 x 960, the picture fills the window).
 const NEXT_ARROW = [Math.round(1280 * 0.95), Math.round(960 * 0.91)];
 
+// P191: the captures wait for the page change. Each mod run captures 0.5 s after the game logs page 1 (R) and 0.5 s after
+// it logs page 0 (L), not at fixed times after the anchor (under load R came after a 1.5 s capture); L comes at +5 s, and
+// a run whose L was logged before its page-1 capture ended is run once more. The stage cursor on cell 0 animates: its
+// ring's red and blue arms turn around it and reach into cells 1 and 2 at a different phase in every capture (they
+// covered up to a third of a box). So the cells near it (0-2) are measured robustly: a colour by the median of the box,
+// a difference by the mean of the smallest 60 % of the per-pixel differences; the other cells by the plain mean. A page
+// that did not change still differs everywhere (page 1's empty cells against the vanilla icons, magenta against fsm_a).
+const PAGES_PAD = '+0.5:R:0.1;+5:L:0.1';
+const NEAR_CURSOR = [0, 1, 2];
+// Median R, G, B of a box of a capture.
+function boxMedian(file, [fx0, fy0, fx1, fy1]) {
+  const png = readPng(file);
+  const x0 = Math.floor(png.width * fx0), x1 = Math.ceil(png.width * fx1), y0 = Math.floor(png.height * fy0), y1 = Math.ceil(png.height * fy1);
+  const ch = [[], [], []];
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = (y * png.width + x) * png.channels;
+    for (let c = 0; c < 3; c++) ch[c].push(png.pixels[i + c]);
+  }
+  return ch.map((v) => v.sort((a, b) => a - b)[v.length >> 1]);
+}
+// The mean of the smallest `keep` share of the per-pixel differences (mean over the channels) of two captures over a box.
+function boxDifferenceTrimmed(a, b, [fx0, fy0, fx1, fy1], keep = 0.6) {
+  const pa = readPng(a), pb = readPng(b);
+  if (pa.width !== pb.width || pa.height !== pb.height) return null;
+  const x0 = Math.floor(pa.width * fx0), x1 = Math.ceil(pa.width * fx1), y0 = Math.floor(pa.height * fy0), y1 = Math.ceil(pa.height * fy1);
+  const d = [];
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const ia = (y * pa.width + x) * pa.channels, ib = (y * pb.width + x) * pb.channels;
+    let s = 0;
+    for (let c = 0; c < 3; c++) s += Math.abs(pa.pixels[ia + c] - pb.pixels[ib + c]);
+    d.push(s / 3);
+  }
+  d.sort((p, q) => p - q);
+  const n = Math.max(1, Math.floor(d.length * keep));
+  return d.slice(0, n).reduce((t, v) => t + v, 0) / n;
+}
+const cellDifference = (a, b, c) => (NEAR_CURSOR.includes(c) ? boxDifferenceTrimmed(a, b, stageCell(c)) : boxDifference(a, b, stageCell(c)));
+// The output index of the first page-`page` line after the first page-1 line (-1: none).
+function pageLineAfterR(out, page) {
+  const all = [...out.matchAll(STAGE_PAGE_LINE)];
+  const r = all.findIndex((m) => m[1] === '1');
+  const m = r < 0 ? null : all.slice(page === 1 ? r : r + 1).find((x) => Number(x[1]) === page);
+  return m ? m.index : -1;
+}
+const pageCue = (name, page, prefix) => ({ name, delay: 0.5, prefix, when: (o) => pageLineAfterR(o, page) >= 0 });
+
 gameTest('stage-pages: R opens the runtime page of the fixture stage-pages (cell 0 the magenta icon of 0x40, cell 1 the dark green of the locked 0x41, the other cells empty), the same on three runs; L goes back to the vanilla page, equal to the no-mod band; a click on the indicator\'s "> R" (mouse-menus) opens the page', async () => {
   const p = [];
   const root = makeGameRoot('stage-pages', 'stage-pages', ['stage-pages'], { skipLogos: true, skipMovie: true });
   writeStagePagesPictures(root.mods);
-  const options = (prefix) => ({ headless: false, until: STAGE_SELECT_UP, shots: { prefix, times: [1.5, 3] }, pad: '+0.5:R:0.1;+2:L:0.1',
-    killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'stage_select:stage=0' } });
+  const options = (prefix) => ({ headless: false, until: STAGE_SELECT_UP, pad: PAGES_PAD, killMs: 90000,
+    cues: [pageCue('page1', 1, `${prefix}p1_`), pageCue('page0', 0, `${prefix}p0_`)], extraEnv: { OPGA_TEST_ENTER: 'stage_select:stage=0' } });
+  // The page-1 capture must be done before L's page 0 was logged.
+  const inOrder = (res) => { const l = pageLineAfterR(res.output, 0); return l < 0 || (res.cues[0].doneAt !== null && res.cues[0].doneAt <= l); };
   writeDirectConfig(root.userData, ['stage-pages']);
   const runs = [];
-  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(root.userData, options(`stagepages_${i}_`)));
+  for (let i = 0; i < 3; i++) {
+    let res = await runGameTwice(root.userData, options(`stagepages_${i}_`));
+    if (res.seen && !inOrder(res)) {
+      console.log(`      run ${i + 1}: L was logged before the page-1 capture ended; once more`);
+      res = await runGameTwice(root.userData, options(`stagepages_${i}_`));
+    }
+    if (!inOrder(res)) p.push(`run ${i + 1}: L was logged before the page-1 capture ended (twice)`);
+    runs.push(res);
+  }
   // The pointer run: the keyboard and mouse reach the game only without OPGA_PAD_ISOLATE (pad.cpp skips InputMapping and
-  // input.pad_read under it), so this run alone lets them in; the click is scripted (OPGA_INPUT_SCRIPT, anchored).
-  const pointer = await runGameTwice(root.userData, { headless: false, until: STAGE_SELECT_UP, shots: { prefix: 'stagepages_ptr_', times: [2.5] }, pad: '',
-    input: `+1:MOVE_${NEXT_ARROW[0]}_${NEXT_ARROW[1]};+1.4:MOUSE_LEFT:0.15`, killMs: 90000,
+  // input.pad_read under it), so this run alone lets them in; the click is scripted (OPGA_INPUT_SCRIPT, anchored); the
+  // capture waits for page 1.
+  const pointer = await runGameTwice(root.userData, { headless: false, until: STAGE_SELECT_UP, pad: '', cues: [pageCue('page1', 1, 'stagepages_ptr_')],
+    input: `+1:MOVE_${NEXT_ARROW[0]}_${NEXT_ARROW[1]};+1.4:MOUSE_LEFT:0.15`, killMs: 90000, cueMs: 15000,
     extraEnv: { OPGA_TEST_ENTER: 'stage_select:stage=0', OPGA_PAD_ISOLATE: '0' } });
   writeDirectConfig(root.userData, []);
-  const off = await runGameTwice(root.userData, options('stagepages_off_'));
-  const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
+  const off = await runGameTwice(root.userData, { headless: false, until: STAGE_SELECT_UP, shots: { prefix: 'stagepages_off_', times: [6] }, pad: PAGES_PAD,
+    killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'stage_select:stage=0' } });
   for (const [label, res] of [...runs.map((r, i) => [`run ${i + 1}`, r]), ['pointer run', pointer], ['no mod', off]]) {
     gameCommon(res, p);
     if (!res.seen) p.push(`${label}: the stage select did not take input`);
@@ -4946,30 +5031,33 @@ gameTest('stage-pages: R opens the runtime page of the fixture stage-pages (cell
   const pointerList = pointerUp ? (parseInt(pointerUp, 16) + 0x2250).toString(16).toUpperCase().padStart(8, '0') : null;
   const targetLines = pointerList ? [...pointer.output.matchAll(new RegExp(`mouse: menu CellListView ${pointerList} selected -?\\d+ items(.*)$`, 'gm'))] : [];
   if (!targetLines.some((m) => / 22:/.test(m[1]) && / 23:/.test(m[1]))) p.push('the pointer adapter lists no indicator arrows (items 22 / 23)');
-  const files = runs.map((r, i) => [1.5, 3].map((t) => shot(r, `stagepages_${i}_`, t)));
-  const offFiles = [1.5, 3].map((t) => shot(off, 'stagepages_off_', t));
-  const pointerFile = shot(pointer, 'stagepages_ptr_', 2.5);
-  if (files.flat().some((x) => !x) || offFiles.some((x) => !x) || !pointerFile) p.push('a capture is missing');
+  const files = runs.map((r) => [r.cues?.[0]?.file, r.cues?.[1]?.file]);
+  const offFile = off.captured.find((f) => f.endsWith('stagepages_off_6.png'));
+  const pointerFile = pointer.cues?.[0]?.file;
+  if (files.flat().some((x) => !x) || !offFile || !pointerFile) p.push('a capture is missing');
   else {
     const fmt = (v) => v.map((c) => c.toFixed(0)).join('/');
+    const magenta = (m) => m[0] > 2 * m[1] + 20 && m[2] > 2 * m[1] + 20;
     for (const [i, f] of files.entries()) {
-      const dock = boxMean(f[0], iconCore(0)), loft = boxMean(f[0], iconCore(1));
-      if (i === 0) console.log(`      page 1: cell 0 mean ${fmt(dock)}, cell 1 mean ${fmt(loft)}`);
-      if (!(dock[0] > 2 * dock[1] + 20 && dock[2] > 2 * dock[1] + 20)) p.push(`run ${i + 1}: cell 0 is not the magenta icon (${fmt(dock)})`);
+      const dock = boxMedian(f[0], iconCore(0)), loft = boxMedian(f[0], iconCore(1)), back = boxMedian(f[1], iconCore(0));
+      if (i === 0) console.log(`      page 1: cell 0 mean ${fmt(dock)}, cell 1 mean ${fmt(loft)}; after L cell 0 mean ${fmt(back)}`);
+      if (!magenta(dock)) p.push(`run ${i + 1}: cell 0 is not the magenta icon (${fmt(dock)})`);
       if (!(loft[1] > loft[0] + 5 && loft[1] > loft[2] + 5 && loft[1] < dock[0])) p.push(`run ${i + 1}: cell 1 is not the dark green icon (${fmt(loft)})`);
+      if (magenta(back)) p.push(`run ${i + 1}: after L cell 0 is still the magenta icon (${fmt(back)})`);
     }
-    const clicked = boxMean(pointerFile, iconCore(0));
+    const clicked = boxMedian(pointerFile, iconCore(0));
     console.log(`      pointer run, after the click: cell 0 mean ${fmt(clicked)}`);
-    if (!(clicked[0] > 2 * clicked[1] + 20 && clicked[2] > 2 * clicked[1] + 20)) p.push(`pointer run: after the click cell 0 is not the magenta icon (${fmt(clicked)})`);
-    const between = [1, 2].map((k) => [0, 1].map((c) => boxDifference(files[0][0], files[k][0], stageCell(c))));
-    console.log(`      page 1, run 1 vs runs 2 / 3 at cells 0 / 1: ${between.map((r) => r.map((d) => d?.toFixed(1)).join(' / ')).join(', ')}`);
+    if (!magenta(clicked)) p.push(`pointer run: after the click cell 0 is not the magenta icon (${fmt(clicked)})`);
+    const between = [1, 2].map((k) => [0, 1].map((c) => cellDifference(files[0][0], files[k][0], c)));
+    console.log(`      page 1, run 1 vs runs 2 / 3 at cells 0 / 1 (trimmed): ${between.map((r) => r.map((d) => d?.toFixed(1)).join(' / ')).join(', ')}`);
     if (between.flat().some((d) => d === null || d > 10)) p.push('the mod runs disagree at cells 0 / 1 of page 1');
-    // Back on the vanilla page (3 s): every cell of the icon band as without the mod (the cursor on fsm_a in both).
-    const vsOff = files.map((f) => Array.from({ length: 22 }, (_, c) => boxDifference(f[1], offFiles[1], stageCell(c))));
+    // Back on the vanilla page: every cell of the icon band as without the mod (the cursor on fsm_a in both; cells 0-2
+    // trimmed). Page 1 would fail here: its cells 2-21 are empty.
+    const vsOff = files.map((f) => Array.from({ length: 22 }, (_, c) => cellDifference(f[1], offFile, c)));
     console.log(`      vanilla page after L, run 1 vs no mod, worst cell: ${Math.max(...vsOff[0]).toFixed(1)}`);
     for (const [r, row] of vsOff.entries()) for (let c = 0; c < 22; c++) if (row[c] === null || row[c] > 10) p.push(`run ${r + 1}: after L, cell ${c} differs from the no-mod page by ${row[c]?.toFixed(1)}`);
-    const indicator = boxDifference(files[0][0], offFiles[0], [0.70, 0.885, 0.98, 0.935]);
-    console.log(`      indicator box, run 1 vs no mod: ${indicator?.toFixed(1)}`);
+    const indicator = boxDifference(files[0][0], offFile, [0.70, 0.885, 0.98, 0.935]);
+    console.log(`      indicator box, run 1 page 1 vs no mod: ${indicator?.toFixed(1)}`);
   }
   return [p, { ...runs[0], seconds: [...runs, pointer, off].reduce((t, r) => t + r.seconds, 0) }];
 });
