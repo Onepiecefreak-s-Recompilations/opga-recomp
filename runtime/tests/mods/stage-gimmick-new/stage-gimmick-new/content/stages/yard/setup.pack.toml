@@ -1,0 +1,12 @@
+# The composed setup files (types 0x2B / 0x2E, StageUnpac::UnpackStageObjTypeData 8012B244 / UnpackStageSetupData
+# 8012B174) in place of brt_a's own; both are written by tools/mods-check.mjs (case stage-gimmick-new) from the disc's
+# files through tools/objreg.mjs (addType / addRecord).
+[[entry]]
+name = "brt_a.obj_typ"
+op = "replace"
+file = "brt_a.obj_typ"
+
+[[entry]]
+name = "brt_a.obj_reg"
+op = "replace"
+file = "brt_a.obj_reg"

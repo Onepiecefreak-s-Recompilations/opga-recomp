@@ -77,6 +77,7 @@ subscribes only its own part.
 | stage-collision | `versus:stage=0xA,p2cpu=0` and `versus:stage=0x40,p2cpu=0` (fixture `stage-collision`, base arb_a, a collision built by `tools/hsdc.mjs`), `ko:p2@frames=600`, `OPGA_TEST_FIGHTER_PROBE` every 20 fight frames, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5 step 7) | about 37 s a run |
 | stage-script, stage-script-vanilla, stage-slots-identity | `versus:stage=0x40` with `ko:p2@frames=600` until the stage's Exit (`[stage-slots] exit of ...`, which follows `battle.end` without a pad press); `versus:stage=0` / `1` with `ko:p2@frames=120`; the identity run ends at the `OPGA_TEST_TABLE_PROBE=rows:stage.hooks:0-0x22` lines after the DOL load; headless | (new in phase 5 step 3) | 38 s, 29 s a run, 0.4 s |
 | stage-gimmick | `versus:stage=0x40` (base brt_a) with `ko:p2@frames=600` until the stage's Exit, `OPGA_TEST_GIMMICK_PROBE=0x114,0x101`; then no mod on `versus:stage=2` until the probe lines; headless | (new in phase 5 step 5) | 38 s, 16 s |
+| stage-gimmick-new | `versus:stage=0x40` (base brt_a, setup files written by `tools/objreg.mjs`) with `ko:p2@frames=600` until the stage's Exit, `OPGA_TEST_GIMMICK_PROBE=0xF80`; headless | (new in phase 5 step 6) | about 38 s |
 
 The guard cases (`guard-registry`, `guard-battle`) keep the full route on purpose: they look for table reads the map
 missed, and the menus on the way are part of what they read.

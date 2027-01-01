@@ -382,9 +382,19 @@
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
 // failed.
+//
+// Phase 5 step 6 (docs/mod-system-phase5.md H10, step 6; design 18.2 R4d; tools/objreg.mjs, fixture stage-gimmick-new):
+//   - headless objreg: --check on the disc's oga2.apf (the 128 .obj_reg / .obj_typ of the 64 stage packs identical when
+//     written back and through the TOML form; no pack type in 0xF80-0xFFF) and --selftest (an added type and object
+//     record round trip); skipped without data/extract;
+//   - stage-gimmick-new (headless, versus:stage=0x40, ko:p2@frames=600, OPGA_TEST_GIMMICK_PROBE=0xF80): the case writes
+//     brt_a.obj_typ with type 0x101 copied as 0xF80 and brt_a.obj_reg with the first 0x101 record copied as a record of
+//     0xF80 (flag 0x80000, a node name on effect 0); the object is created (init once, the game's answer 1), updated
+//     once a frame and exited after battle.end; the registration names it a new type of the pack.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
+import * as objreg from './objreg.mjs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawn, spawnSync } from 'node:child_process';
@@ -1284,6 +1294,22 @@ test('stages (phase 5 step 2): the Stages rows with canonical names, the music a
   if (/\*\*(error|warning)\*\* `stage-reskin`/.test(res.report)) p.push('stage-reskin has errors or warnings');
   if (fs.existsSync(path.join(userData, 'USA'))) p.push('--mods-check wrote USA/');
   return [p, res];
+});
+
+// ---- phase 5 step 6: tools/objreg.mjs on the disc's setup files (docs/mod-system-phase5.md step 6) ----
+test('objreg (phase 5 step 6): --check rebuilds the 128 .obj_reg / .obj_typ of the 64 stage packs byte for byte, also through the TOML form, and no pack type is in 0xF80-0xFFF; --selftest: an added type and object record round trip', () => {
+  const p = [];
+  const apf = path.join(ROOT, 'data', 'extract', 'files', 'oga2.apf');
+  const started = Date.now();
+  if (!fs.existsSync(apf)) return [p, { r: { status: 0 }, seconds: 0, output: `no ${apf}: skipped` }];
+  const lines = [];
+  const r = objreg.check(apf, (l) => lines.push(l));
+  if (r.packs !== 64 || r.ok !== 128 || r.bad !== 0 || r.tomlOk !== 128 || r.tomlBad !== 0) p.push(`--check: ${r.packs} packs, identical ${r.ok}, different ${r.bad}, TOML ${r.tomlOk} / ${r.tomlBad} (64, 128 / 0, 128 / 0 expected)`);
+  if (r.inNewRange !== 0) p.push(`${r.inNewRange} pack type(s) in the new-type block 0xF80-0xFFF`);
+  for (const l of lines.filter((x) => /^(TOML )?(DIFF|FAIL)/.test(x))) p.push(l);
+  p.push(...objreg.selftest(apf, (l) => lines.push(l)));
+  console.log(`      ${lines.filter((l) => l.startsWith('objreg')).join('; ')}`);
+  return [p, { r: { status: 0 }, seconds: (Date.now() - started) / 1000, output: lines.join('\n') }];
 });
 
 const GAME_CASES = [];
@@ -3816,6 +3842,80 @@ gameTest('stage-hazard: on stage-hazard:field (0x40, base fsm_a) stage.push drif
   const perf = (o) => [...o.matchAll(/busy ms\/frame over \d+ frames: avg ([\d.]+) median ([\d.]+) p95 ([\d.]+)/g)].map((m) => m.slice(1, 4).join(' / '));
   console.log(`      busy ms/frame (avg / median / p95), last window: no mod ${perf(base.output).pop() ?? '-'}; stage-hazard ${perf(out).pop() ?? '-'}`);
   return [p, { ...mod, seconds: base.seconds + mod.seconds }];
+});
+
+// ---- phase 5 step 6: a new gimmick type in composed setup files (docs/mod-system-phase5.md step 6, design 18.2 R4d) ----
+// Fixture stage-gimmick-new: stage-gimmick-new:yard (0x40, base vanilla:brt_a) whose files.main is brt_a's pack with
+// brt_a.obj_typ and brt_a.obj_reg replaced by the files this case writes through tools/objreg.mjs: type 0x101 copied as
+// 0xF80 (the RQ7 block), and brt_a's first 0x101 record copied as a record of 0xF80 with flag 0x80000 and a node name
+// on effect 0 (anchor 2; the record has no effects, so the name is only relocated). Stage::Update state 9 creates every
+// record without flag 0x10000 (HasFlagBit16 8010F24C at 80062F5C, StageObj::Create at 80062F70), so the added object is
+// created at load, before the round, and Create clears its 0x80000 (BeginRound 8005D9B4 would create it from round 2).
+const NEW_GIMMICK = objreg.NEW_TYPE_FIRST;
+function gimmickNewFiles() {
+  const typ = objreg.loadSource('vanilla:brt_a.obj_typ', APF).data, reg = objreg.loadSource('vanilla:brt_a.obj_reg', APF).data;
+  const added = objreg.addRecord(reg, { type: 0x101 }, (raw, r) => {
+    raw.writeUInt32BE(NEW_GIMMICK, 0);
+    raw.writeUInt32BE((raw.readUInt32BE(4) | 0x80000) >>> 0, 4);
+    raw[objreg.EFF0 + 0xE] = 2;
+    r.names.set(0, Buffer.from('beacon_node', 'latin1'));
+  });
+  return { typ: objreg.addType(typ, 0x101, NEW_GIMMICK), reg: added.data, index: added.index, base: added.base, typBytes: typ.length, regBytes: reg.length };
+}
+
+gameTest('stage-gimmick-new: on stage-gimmick-new:yard (0x40, base brt_a) the composed setup files add type 0xF80 and one object of it; the object is created, its script init / update / exit run (update once a frame), the round ends by ko:p2@frames=600', async () => {
+  const p = [];
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const files = gimmickNewFiles();
+  const { userData, mods } = makeGameRoot('stage-gimmick-new', 'stage-gimmick-new', ['stage-gimmick-new'], { skipLogos: true, skipMovie: true });
+  const yard = path.join(mods, 'stage-gimmick-new', 'content', 'stages', 'yard');
+  fs.writeFileSync(path.join(yard, 'brt_a.obj_typ'), files.typ);
+  fs.writeFileSync(path.join(yard, 'brt_a.obj_reg'), files.reg);
+  writeDirectConfig(userData, ['stage-gimmick-new']);
+  const env = { OPGA_TEST_ENTER: 'versus:stage=0x40', OPGA_TEST_FORCE: 'ko:p2@frames=600', OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_GIMMICK_PROBE: '0xF80' };
+  const res = await runGameTwice(userData, { headless: true, until: /^\[stage-slots\] exit of stage-gimmick-new:yard /m, afterMs: 1000, pad: '', killMs: 120000, extraEnv: env });
+  fs.writeFileSync(path.join(SHOTS, 'stage-gimmick-new.txt'), res.output);
+  gameCommon(res, p);
+  const out = res.output;
+  const lines = out.split(/\r?\n/).filter((l) => l.startsWith('[mod:stage-gimmick-new] ')).map((l) => l.slice('[mod:stage-gimmick-new] '.length));
+  console.log(`      files: brt_a.obj_typ ${files.typBytes} -> ${files.typ.length} bytes, brt_a.obj_reg ${files.regBytes} -> ${files.reg.length} bytes (record ${files.index} from record ${files.base})`);
+  if (!res.seen) p.push('no "[stage-slots] exit of stage-gimmick-new:yard" line');
+  if (!BATTLE_OVER.test(out)) p.push('no battle.end');
+  if (!/ko P2 \(frames 600/.test(out)) p.push('no "[test-entry] force: ko P2 (frames 600" line');
+  if (!/^\[mods\] stage 0x40 stage-gimmick-new:yard: files\.main \/stage\/x40_0\.pac composed from `vanilla:brt_a` \+ `setup\.pack\.toml`, \d+ bytes, FNV-1a 64 [0-9A-F]{16}, 2 entry operation\(s\)$/m.test(out)) p.push('no "files.main /stage/x40_0.pac composed ... 2 entry operation(s)" line');
+  if (!out.split(/\r?\n/).includes('[mods] oga2.apf:/stage/x40_0.pac from stage-gimmick-new')) p.push('no "[mods] oga2.apf:/stage/x40_0.pac from stage-gimmick-new" line');
+  // The registration after brt_a's Load: the new type's row in list 1 (the pack's rows), no words of the game.
+  const reg = {};
+  for (const m of out.matchAll(/^\[gimmicks\] stage-gimmick-new:yard \(0x40\): stage-gimmick-new:beacon type 0xF80 row (0x[0-9A-F]{8}) \(list (\d)\): (\w+) thunk (0x[0-9A-F]{8}) \((.*)\)$/gm)) {
+    reg[m[3]] = { row: m[1], list: m[2], thunk: m[4], was: m[5] };
+  }
+  for (const cb of ['init', 'exit', 'update']) if (reg[cb]?.was !== 'a new type of the pack' || reg[cb]?.list !== '1') p.push(`registration ${cb}: ${reg[cb] ? `${reg[cb].was} (list ${reg[cb].list})` : 'missing'}, not "a new type of the pack" (list 1)`);
+  if (Object.keys(reg).length !== 3) p.push(`${Object.keys(reg).length} registration lines, not 3`);
+  const probe = out.match(/^\[gimmick-probe\] stage 0x40 type 0xF80: row (0x[0-9A-F]{8}) \(list (\d)\) init (0x[0-9A-F]{8}) exit (0x[0-9A-F]{8}) update (0x[0-9A-F]{8}) draw (0x[0-9A-F]{8})$/m);
+  if (!probe || probe[1] !== reg.init?.row || probe[3] !== reg.init?.thunk || probe[4] !== reg.exit?.thunk || probe[5] !== reg.update?.thunk || probe[6] !== '0x00000000') p.push(`the 0xF80 row at fight frame 60: ${probe?.[0] ?? 'no probe line'} (init / exit / update thunks, draw 0)`);
+  // The object: one init of type 0xF80 (answer 1: the type has no init of the game), updated once a frame, one exit.
+  const inits = lines.filter((x) => x.startsWith('init stage-gimmick-new:beacon '));
+  const summary = lines.map((x) => x.match(/^summary stage-gimmick-new:beacon: (\d+) object\(s\), (\d+) update\(s\), (\d+) object-frame\(s\)$/)).find(Boolean);
+  const runtime = out.match(/^\[gimmicks\] exit of stage-gimmick-new:beacon object 0x[0-9A-F]{8} \(type 0xF80\): init (\d+)\/(\d+), exit (\d+)\/(\d+), update (\d+)\/(\d+), draw (\d+)\/(\d+) \(calls \/ vanilla\), (\d+) object\(s\) updated$/m);
+  console.log(`      ${inits.join('; ') || 'no init line'}; ${summary ? `${summary[1]} object(s), ${summary[2]} update(s) over ${summary[3]} object-frame(s)` : 'no summary'}; runtime ${runtime ? runtime.slice(1, 10).join(' ') : 'no exit line'}; ${res.seconds.toFixed(1)} s`);
+  if (inits.length !== 1 || !/ type 0xF80 record 0x[0-9A-F]+ at frame \d+: .* -> 1$/.test(inits[0] ?? '')) p.push(`init lines: ${inits.join('; ') || 'none'} (one, type 0xF80, answer 1)`);
+  if (!summary || Number(summary[1]) !== 1) p.push(`summary: ${summary?.[0] ?? 'none'} (one object)`);
+  else if (Math.abs(Number(summary[2]) - Number(summary[3])) > 2 || Number(summary[2]) < 500) p.push(`${summary[2]} updates over ${summary[3]} object-frames (once a frame, a 600-frame round)`);
+  if (!runtime) p.push('no "[gimmicks] exit of stage-gimmick-new:beacon" line (exit did not run)');
+  else {
+    const r = runtime.slice(1, 10).map(Number);
+    if (r[0] !== 1 || r[1] !== 1 || r[2] !== 1 || r[3] !== 1 || r[4] !== r[5] || r[6] !== 0 || r[8] !== 1 || (summary && r[4] !== Number(summary[2]))) p.push(`runtime counts ${r.join(' ')} (init 1/1, exit 1/1, update calls = vanilla = the script's, no draw, 1 object)`);
+  }
+  const exitAt = out.indexOf('[mod:stage-gimmick-new] exit stage-gimmick-new:beacon ');
+  if (exitAt < 0 || exitAt < out.search(BATTLE_OVER)) p.push('the beacon\'s exit did not run after battle.end');
+  for (const cb of ['init', 'exit', 'update']) {
+    const note = `- \`stage-gimmick-new\`: gimmick stage-gimmick-new:beacon on stage-gimmick-new:yard: its ${cb} of type 0xF80 is added (a new type of the pack)`;
+    if (!res.report.split(/\r?\n/).includes(note)) p.push(`no report line "${note}"`);
+  }
+  if (/\*\*(error|warning)\*\* `stage-gimmick-new`/.test(res.report)) p.push('the report has an error or warning of stage-gimmick-new');
+  const row = scriptRow(res.report, 'stage-gimmick-new');
+  if (!row || row[5] !== 'running') p.push(`the Scripts row of stage-gimmick-new is ${row?.[5] ?? 'missing'}`);
+  return [p, res];
 });
 
 gameTest('guard-fresh-save: the guard build boots, reaches the title and writes the quick-start save without a guard miss', async () => {

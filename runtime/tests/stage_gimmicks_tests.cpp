@@ -398,6 +398,13 @@ void Bindings() {
           "CallHook(Init) is refused");
 }
 
+// The id block of new gimmick types (step 6, RQ7): 0xF80-0xFFF, below the item banks of 0x1000.
+void NewTypeRange() {
+    Check(gimmicks::IsNewType(0xF80) && gimmicks::IsNewType(0xFFF), "0xF80 and 0xFFF are new-type ids");
+    Check(!gimmicks::IsNewType(0xF24) && !gimmicks::IsNewType(0xF7F) && !gimmicks::IsNewType(0x1000) && !gimmicks::IsNewType(0x1300),
+          "the last stage id 0xF24, 0xF7F, the item ids 0x1000 and 0x1300 are not");
+}
+
 }  // namespace
 
 int main() {
@@ -405,6 +412,7 @@ int main() {
     SearchOrder();
     Registration();
     Bindings();
+    NewTypeRange();
     Reset();
     if (test::g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", test::g_failures);

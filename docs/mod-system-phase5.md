@@ -729,6 +729,67 @@ run: the R4d check of 18.2.
     no traced reader are the base record's (R4c leftovers).
 - Fast tier, no translate; game cases: `stage-gimmick-new`, `stage-gimmick`.
 
+As built (`tools/objreg.mjs` (new, +x), `tools/fsm.mjs` (the FSM_v1.2 read side; byte-identical to step 7's file at
+b88c97d, so the two branches merge cleanly); `runtime/include/mods/stage_gimmicks.h` / `stage_gimmicks.cpp` (the RQ7
+block `kNewTypeFirst` / `kNewTypeLast` / `IsNewType`, named in the registration log and report); fixture
+`runtime/tests/mods/stage-gimmick-new`; headless case `objreg` and game case `stage-gimmick-new` in
+`tools/mods-check.mjs`; `NewTypeRange` in `opga_stage_gimmicks_tests`; no translate change):
+
+- **`tools/objreg.mjs`** ports `objreg.py` function for function (`parseReg` / `writeReg` with the canonical tail,
+  `parseTyp` / `writeTyp`, `--dump`, `--typ`) and adds the TOML form (`--to-toml` / `--from-toml`: named fields over a
+  `raw` record, `from = <n>` to copy an earlier record or type, tail blocks as `block24` / `camera` / `hook` /
+  `node_names`), `--check [<pack>...]` over the stage packs of `oga2.apf` (through `fsm.mjs`, entries by name, the later
+  of two equal names winning, as `extract.py` writes them), `addType` / `addRecord` for generated test files and
+  `--selftest`. It reads no extract tree and needs no Python.
+- **RQ7: new gimmick types take 0xF80-0xFFF.** The census of `--check` finds 1,105 type ids in the 64 packs, the highest
+  stage id 0xF24 and none in 0xF80-0xFFF; the built-in rows (`item.type_records`, 117 rows) hold 0x1000-0x1245, the
+  common list (`LoadCommonTable` 80125FBC, 4 rows from 0x8030DCF8) 0x203C / 0x203D and the shared list
+  (`LoadSharedTable` 80125F64, 8 rows from 0x8030E038) 0x203E; the hit-type table (225 rows of 0x8C at 0x80340120, id
+  at +0) and the `CanRegisterObjectKind` rows (0x802EE320) have no id in the block. A scan of every `cmpwi` / `cmplwi`
+  / `li` / `subi` immediate 0xF25-0xFFF in main.dol's text found 37 hits, none a type id (Ghidra opga, read-only:
+  sound-id bounds 0xF82 / 0xF84 in `BattleSound::GetSoundCategory` 800A6594, the 0xFFF model / motion placeholder of
+  `Support::OnCreate` 801243F0 (support sub-entry +0x10 / +0x12), a CRI AHX sync mask at 802AAE74, timers 0xFA0, sizes
+  and `lis` / `subi` address builds). Below 0x1000 is needed, not only free: `RebaseResourceIndices` 8012629C (`cmplwi
+  0x1000` at 801262B8) gives an id below 0x1000 the stage banks (models +0x116, motions +0x134) and from 0x1000 the
+  item banks (+0x176 / +0x174), so a copy of a stage type keeps its models only below 0x1000. Items keep 0x1300-0x1FFF
+  for phase 9 unchanged. The runtime does not enforce the block; it logs `(a new type of the pack)` for it.
+- **Correction to this step's plan and the vault (flag 0x80000).** `Stage::Update` state 9 creates every file record
+  without flag **0x10000** (`HasFlagBit16` 8010F24C at 80062F5C, `StageObj::Create` at 80062F70), 0x80000 or not, and
+  `Create` clears 0x80000 on a file record (`Stage::IsObjectRecord` 8005ADD4 at 800D29D4). `BeginRound` 8005D9B4
+  (loop 8005DA04-8005DA34, `HasFlagBit19` 8010F240) creates the records that still have 0x80000, that is 0x10000 |
+  0x80000, and returns at once while Stage +8 has 0x40000 (set by state 10, cleared only by `ResetAfterRoundTask`
+  8005E170), so it creates nothing in round 1. The added object (flag 0x12 | 0x80000) is therefore created at stage
+  load, not at round start; the check asserts exactly that.
+- **What else a new type needs** (Ghidra opga, read-only): the `.obj_typ` count raised (`LoadStageTable` copies only
+  `count` rows, `addType` / the writer do it); a record whose id, nth +0x72 and variant +0x94 find a row, because
+  `CloneToList` 8012504C has no not-found path (r26 = 0 at 80125274, then a read through it at 80125284 and a 200-byte
+  copy); category init +0x6E needs a row too (`Find` then `CallCategoryInit` 801248B8 without a null check). A type
+  without a hit-type row gets the default row 0x80347BA0 (id 0x1200) from `FindInfo` 801248EC, no fault.
+  `CanRegisterObjectKind` lets an unlisted id through.
+- **Fixture.** `stage-gimmick-new:yard` (0x40, base `vanilla:brt_a`): `files.main` is brt_a's pack with `brt_a.obj_typ`
+  and `brt_a.obj_reg` replaced (`setup.pack.toml`, `op = "replace"`) by files the case writes before the run: type
+  0x101 copied as 0xF80 (6,880 -> 7,088 bytes), and record 24 (the first 0x101 record, flags 0x12, a camera-hit block)
+  copied as record 33 of 0xF80 with flag 0x80000, effect 0's anchor mode 2 and the node name `beacon_node` (49,220 ->
+  50,720 bytes; the record has no effects, so the name is only relocated). Every other byte of record 33 is record 24's
+  (the R4c leftovers). No game bytes are committed. `gimmicks.toml` declares `beacon`, type 0xF80; the script gives it
+  init / update / exit that call `vanilla()`.
+- **Checks** (2027-01-01, in `programs/Recomp-p5`, branch `mod-p5-s6`):
+  - translate 10 s (no codegen change; run once after the branch switch); build 53 s after the switch, 20 s after the
+    header edit; check-tables 466/466, 0 runtime literals open (1.3 s; the header first named `item.type_records`'
+    address and was reworded); check-sites 337/337 (0.8 s); m1 gate FINISHED (0.8 s).
+  - ctest `-R '^opga_'`: 44/44 (4.3 s), `opga_stage_gimmicks_tests` with `NewTypeRange`.
+  - `mods-check` headless 41/41 (4.9 s), the new `objreg` case 0.2 s: 64 packs, 128 files identical, 128 identical
+    through TOML, 0 pack types in 0xF80-0xFFF; `--selftest` 0 problems (brt_a: type 0xF80 from 0x101, record 33 from
+    record 24 with a camera-hit block and a 34-byte name in two slots, 11 tail offsets moved by 0x588 / 0x5BC).
+    `objreg.py --check <tree> --all` on the same 128 files: identical 128.
+  - game `stage-gimmick-new` 38.4 s: the composed `x40_0.pac` with 2 entry operations; the registration of 0xF80 in
+    list 1 (row 0x8156F670) writes init / exit / update thunks "(a new type of the pack)", the probe at fight frame 60
+    shows them (draw 0); one init of type 0xF80 (object 0x80EB8CA8, record 0x8156D368, stage frame 0, the game's answer
+    1); 1,675 updates over 1,673 object-frames (the two early updates of step 5); runtime init 1/1, exit 1/1, update
+    1675/1675, 1 object; the exit after `battle.end`; `ko:p2@frames=600` ended the round; no fault.
+  - routes this step touches: `stage-gimmick` 54.4 s (registration wording unchanged for pack and vanilla types),
+    `stage-reskin` 38.3 s, `stage-base` 76.7 s, `fresh-save` 11.1 s (golden `ed95981b...`, two runs agree).
+
 ### Step 7: collision tool (`hsdc.mjs`) and a generated collision (R4b)
 
 Goal: a stage whose `_hit.hsd` was produced by `hsdc` from a mesh collides like the vanilla file: the R4b check.
