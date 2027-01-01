@@ -41,6 +41,15 @@ bool Contains(const std::string& text, const std::string& needle) { return text.
 std::map<std::string, std::map<std::string, scripts::Handler>> g_kept;  // mod -> name -> handler
 int g_counted = 0;
 
+// The budget test's clock (P199): the host reads it at every interrupt and call edge. Each read moves it by 0.01 ms, so a
+// loop that never ends still reaches a limit (3,000 safepoints for 30 ms); opga.test.advance(ms) moves it by ms, the
+// time a handler "spends". The limits are then checked against the test's time, not the machine's.
+double g_fakeMs = 1000.0;
+double FakeClock() {
+    g_fakeMs += 0.01;
+    return g_fakeMs;
+}
+
 void InstallTestApi() {
     scripts::Host::RegisterApi("test", [](lua_State* L, scripts::Vm&) {
         lua_newtable(L);
@@ -57,6 +66,11 @@ void InstallTestApi() {
             return 0;
         }, "opga.test.count");
         lua_setfield(L, -2, "count");
+        lua_pushcfunction(L, [](lua_State* S) {
+            g_fakeMs += luaL_checknumber(S, 1);
+            return 0;
+        }, "opga.test.advance");
+        lua_setfield(L, -2, "advance");
         lua_setfield(L, -2, "test");
     });
 }
@@ -251,12 +265,14 @@ void TestCallsBudgetAndPassThrough() {
     limits.callWarnMs = 1.0;
     limits.frameStopMs = 50.0;
     scripts::Host host(limits);
+    host.SetClockForTesting(&FakeClock);  // the fake clock (P199); TestLoopFixture keeps a real-clock check
     std::vector<std::string> stops;
     host.SetStopListener([&](scripts::Vm& vm) { stops.push_back(vm.Mod()); });
+    // spin(ms): ms of the fake clock pass, then a loop gives the interrupt its safepoints.
     const char* busy = R"(
         local function spin(ms)
-            local t = os.clock()
-            while (os.clock() - t) * 1000 < ms do end
+            opga.test.advance(ms)
+            for i = 1, 20 do end
         end
         opga.test.keep('add', function(a, b) return a + b end)
         opga.test.keep('spin', spin)
