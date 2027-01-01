@@ -445,6 +445,17 @@ target_compile_features(opga_stage_pages_tests PRIVATE cxx_std_20)
 add_test(NAME opga_stage_pages_tests COMMAND opga_stage_pages_tests)
 set_tests_properties(opga_stage_pages_tests PROPERTIES TIMEOUT 60)
 
+# The Command Chart's names (runtime/src/mods/command_chart_names.cpp, docs/mod-system-phase6.md step 8): the lang/ keys
+# chart.<name>.0-24, the names collected, the size of a text picture at the chart's 23-px names, the report's index list.
+# The guest side (command_chart.cpp) runs in the game cases chart-own and chart-base.
+add_executable(opga_command_chart_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/command_chart_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/command_chart_names.cpp")
+target_include_directories(opga_command_chart_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_compile_features(opga_command_chart_tests PRIVATE cxx_std_20)
+add_test(NAME opga_command_chart_tests COMMAND opga_command_chart_tests)
+set_tests_properties(opga_command_chart_tests PROPERTIES TIMEOUT 60)
+
 # The extended record and the mod save store (runtime/src/mods/extended_record.cpp, save_store.cpp;
 # docs/mod-system-phase4.md step 5) on two fake records in guest memory with fake base bodies: every routed accessor
 # with a vanilla id and an extended id, the three handlers, a nested call, the OnUnlock guard, the record 0 / 1 choice,

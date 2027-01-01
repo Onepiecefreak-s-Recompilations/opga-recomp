@@ -31,6 +31,7 @@
 #include "mods/tables_layout.h"
 #include "mods/stage_content.h"
 #include "mods/chara_content.h"
+#include "mods/command_chart.h"
 #include "mods/stage_gimmicks.h"
 #include "mods/stage_pages.h"
 #include "mods/stage_probe.h"
@@ -296,6 +297,13 @@ void PlanCharacters(BootResult& result) {
                      fighter.content.base >= 0 ? fighter.content.baseStringId.c_str() : "none (template vanilla:luf)",
                      files.empty() ? "the base's" : files.c_str());
     }
+    // Phase 6 step 8 (mods/command_chart.h I9): the Command Chart names of the added fighters from their lang/ keys.
+    std::vector<command_chart::Fighter> charts;
+    for (const characters::Fighter& fighter : characters::Live().fighters) {
+        charts.push_back({fighter.content.id, fighter.content.stringId, fighter.content.mod,
+                          fighter.files[static_cast<size_t>(characters::Role::CommandChart)].set});
+    }
+    for (const std::string& line : command_chart::Configure(charts, result.plan.report)) std::fprintf(stderr, "%s\n", line.c_str());
 }
 
 // Phase 5 step 2 (mods/stage_content.h): the stage.toml keys of every added stage of the live registries.
@@ -543,6 +551,7 @@ void Boot(const BootOptions& options) {
     stage_slots::Bind();  // phase 5 step 3: stage.load ... stage.draw (mods/stage_slots.h)
     stage_gimmicks::Bind();  // phase 5 step 5: gimmick.init ... gimmick.draw (mods/stage_gimmicks.h)
     stage_pages::Attach();   // phase 5 step 9: the stage select's runtime pages (mods/stage_pages.h)
+    command_chart::Attach();  // phase 6 step 8: the Command Chart names of extended fighters (mods/command_chart.h)
     points::BindCostume();   // phase 6 step 3: costume.list / owned / label (mods/points/costume.h)
     costume_battle::Attach();  // phase 6 step 4: the five-slot row readers (mods/costume_battle.h)
     costume_picker::Attach();  // phase 6 step 5: the costume picker, random pick and Tournament roll (mods/costume_picker.h)

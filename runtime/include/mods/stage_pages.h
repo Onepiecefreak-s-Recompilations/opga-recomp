@@ -102,11 +102,10 @@ std::vector<uint8_t> Rgba8Tiles(const Image& image);
 
 // Shared with the costume picker (phase 6 step 5, mods/costume_picker.h), the other runtime owner of pictures in the
 // select screens: a texture record of `image` in mod RAM for `owner` (the layout of the stage pages' records: format 6
-// RGBA8, no palette), a PNG read (nullopt when it cannot be read), and the fallback the TexMan::Get handler asks first:
-// a record for (group, index), or 0 for the layer under it. One fallback; null clears it.
+// RGBA8, no palette) and a PNG read (nullopt when it cannot be read). Each owner answers TexMan::Get through its own
+// module of the runtime tier (mods/texman_runtime.h).
 uint32_t WritePictureRecord(const Image& image, const char* owner, const std::string& what);
 std::optional<Image> ReadPng(const std::filesystem::path& file);
-void SetPictureFallback(uint32_t (*fallback)(int32_t group, int32_t index));
 
 // ---- the product's glue (stage_pages.cpp) ----
 

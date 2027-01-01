@@ -84,8 +84,8 @@ inline constexpr uint32_t kLabelBase = 0xF5;  // group 5 indexes 0xF5 .. 0xFE: t
 // Whether the offered list (costume indexes in list order) differs from the game's (the owned vanilla indexes in order).
 bool Differs(const std::vector<uint32_t>& offered, const std::vector<uint32_t>& vanilla);
 
-// Before the Hook Hub freezes (mods::Boot): the runtime-tier handlers above and the picture fallback of the
-// TexMan::Get handler (mods/stage_pages.h).
+// Before the Hook Hub freezes (mods::Boot): the runtime-tier handlers above and the pictures module of the
+// TexMan::Get runtime tier (mods/texman_runtime.h).
 void Attach();
 
 }  // namespace mods::costume_picker

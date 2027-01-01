@@ -12,6 +12,7 @@
 #include "mods/sites.h"
 #include "mods/stage_pages.h"
 #include "mods/text_service.h"
+#include "mods/texman_runtime.h"
 
 #include <algorithm>
 #include <array>
@@ -135,12 +136,12 @@ struct Side {
 std::array<Side, 2> g_sides;
 
 // Pictures: the labels of rows (group 5, kLabelBase + 5 side + row) and the added costumes' select pictures (group 0xD +
-// id, PortraitIndex). Read by the TexMan::Get fallback on the game thread.
+// id, PortraitIndex). Read by the module of the TexMan::Get runtime tier (mods/texman_runtime.h) on the game thread.
 std::array<uint32_t, 10> g_labelRecords{};
 std::map<std::pair<uint32_t, uint32_t>, uint32_t> g_portraits;  // (fighter, costume index) -> record (0: none)
 std::atomic<bool> g_pictures{false};
 
-uint32_t PictureFallback(int32_t group, int32_t index) {
+uint32_t PictureFallback(int32_t group, int32_t index, uint32_t /*caller*/) {
     if (!g_pictures.load(std::memory_order_acquire) || index < 0) return 0;
     if (group == static_cast<int32_t>(kLabelGroup)) {
         if (index < static_cast<int32_t>(kLabelBase) || index >= static_cast<int32_t>(kLabelBase + g_labelRecords.size())) return 0;
@@ -544,7 +545,7 @@ void Attach() {
     HookHub::AttachRuntime(site::game_KSCharSelectCursor__UpdateRandomPick, &UpdateRandomPickEntry, "runtime:costume-picker random");
     HookHub::AttachRuntime(site::game_KSCharSelect__StateRandomFillCpu, &StateRandomFillCpuEntry, "runtime:costume-picker roll");
     HookHub::AttachRuntime(site::game_KSCharSelect__LoadCostumePac, &LoadCostumePacEntry, "runtime:costume-picker pac");
-    stage_pages::SetPictureFallback(&PictureFallback);
+    texman_runtime::Add(&PictureFallback, "runtime:costume-picker pictures");  // TexMan::Get 802CC200 (mods/texman_runtime.h)
 }
 
 }  // namespace mods::costume_picker

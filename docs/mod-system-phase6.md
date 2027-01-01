@@ -688,8 +688,9 @@ Note from step 6 (b3eac9e): step 6 already wraps `UpdateRandomPick` `801B7850` (
 
 As built (`runtime/include/mods/costume_picker.h`, `runtime/src/mods/costume_picker.cpp` (seven runtime-tier handlers, owner
 `runtime:costume-picker`), `runtime/src/mods/costume_picker_layout.cpp` (the window, the draw, the portrait index: pure);
-`select.characters`' Tournament roll adapter in `mods/points/menu.{h,cpp}`; `WritePictureRecord` / `ReadPng` /
-`SetPictureFallback` in `mods/stage_pages.{h,cpp}` (the one runtime handler of `TexMan::Get` asks the picker first); six new
+`select.characters`' Tournament roll adapter in `mods/points/menu.{h,cpp}`; `WritePictureRecord` / `ReadPng` in
+`mods/stage_pages.{h,cpp}`; the picker's pictures a module of the `TexMan::Get` runtime tier (`mods/texman_runtime.h`; at the merge of step 8 this
+replaced a `SetPictureFallback` in `stage_pages`, which is a plain module of that tier again); six new
 `wrap` rows and the runtime user of `801B7850` in `projects/opga/sites.toml`; `opga_costume_tests` `TestPicker`,
 `opga_mod_points_tests` (the harness's site 67, P187's two draws, the roll); fixture `runtime/tests/mods/costume-picker`; the
 game cases `costume-picker`, `costume-pick`, `costume-random` of `tools/mods-check.mjs`; `docs/test-entry.md`):
@@ -911,7 +912,60 @@ Goal: the chart of an extended fighter shows its own names and command rows.
     base's bytes, the chart opens (`CommandList_Init` logged), no fault.
 - Fast tier, no translate; game cases `chart-own`, `chart-base`, `quirk-chart`, `pause-item`.
 
-As built: (to be filled when committed)
+As built (`runtime/include/mods/command_chart.h`, `runtime/src/mods/command_chart.cpp`, `command_chart_names.cpp`;
+`runtime/include/mods/texman_runtime.h`, `runtime/src/mods/texman_runtime.cpp`; `PlanCharacters` and `Boot` in
+`mods/boot.cpp`; the two wrap rows `game.PauseMenu::Destroy` 80160B7C and `game.CommandListLoad::Init` 80161F6C of
+`projects/opga/sites.toml`; the TexMan::Get handler of `mods/stage_pages.cpp` moved into the shared runtime tier; test
+`opga_command_chart_tests` (new); fixture `runtime/tests/mods/chart-own`; the game cases `chart-own`, `chart-base` of
+`tools/mods-check.mjs`; `docs/test-entry.md`):
+
+- **RQ7** (Ghidra `opga`, read-only, decompiled 2027-01-01). The group is opened by `PauseMenu::Init` 80160CC0, not by
+  80161F6C: `TexMan::Open(-1, 0x1B)` after the item list, stored at pause work +0xD4 and passed with
+  `BattleParam::GetPlayerCharacter(player)` to `CommandListLoad::Init` 80161F6C(fighter id, group) at 80160FF8 (load
+  work +0 group s16, +4 fighter id; `CommandListLoad::Update` 80161D70 names the file with `GetCharaCode` of that id);
+  `PauseMenu::Destroy` 80160B7C closes it (`TexMan::Close` of work +0xD4). `CommandList::DrawRow` 8016202C calls
+  `TexMan::Get(group, index)` for every name each time it draws a row (no record is kept); the support row's name is
+  `TexMan::Get(0xB, 0x86 + support)` (0xB:0xBC "Cannot be called."), never the chart's group, so a fighter's support row
+  shows the vanilla support names (I14). The file's own lookups: `TexMan::LoadGroup` 802CCE24 (the unpack) gets every
+  record of the group and writes the image header into it (+0, +0xC, +0x10, +0x12, +4 = the TPL block for image 0).
+- **Two sources, combined** (I9). The role `command_chart` is step 2's (a whole pack, a derived pack, or the base's file
+  under `cmd_x<id>.pac_eng`). `lang/` keys `chart.<name>.0`-`.24` (`<name>` the registry name) replace single names:
+  `Configure` (after `PlanCharacters`) makes a text service picture of each key (owner the mod); a key whose text the
+  pause font cannot draw is a report warning and that index keeps the file's name; 25 and 26 stay the file's. Boot line
+  `[mods] command chart 0x20 chart-own:own: 24 name(s) from lang/ (0-2, 4-24), the others from the base's file` and a
+  report note; with the role set the note says the names are drawn over the file's.
+- **The runtime tier of TexMan::Get** (`mods/texman_runtime.h`). The hub allows one runtime-tier handler per site and
+  `stage_pages` held it, so `texman_runtime` is now that handler: it asks each module's answer in order (the stage
+  pages, then the chart, then the costume picker's pictures since the merge into the integration branch; first nonzero
+  record wins, else menu.texture and the game). A handler also gets the guest
+  return address. Step 7's face, name and portrait indexes can join it the same way.
+- **Answer only the draw.** The chart's handler answers a lookup of the live chart group only when the return address
+  lies in `DrawRow` (8016202C-80162B7C): the unpack's lookups (seen in runs: the first is index 0 from 0x802CCED0, inside
+  `TexMan::LoadGroup`) must reach the game's records, else `AttachHeader` would write the file's header and the TPL
+  block pointer into a runtime record. The answer is a record of its own in mod RAM (owner `runtime:command-chart`, 0x18
+  bytes a picture): the text picture's image entry and format with the size scaled to the chart's 23-px names
+  (`ChartSize`: a 33-px label of width w draws round(w x 23 / 33) x 23; the file's names are C4, 23 px high, read from
+  `cmd_luf.pac_eng` / `cmd_zor.pac_eng`). While the pause font is not read the file's record is used. The live chart is
+  set by `CommandListLoad::Init` for an added fighter (any of them, so a fighter without names logs its load and first
+  draw too) and cleared by `PauseMenu::Destroy`.
+- **Seen in runs** (chart-own): the chart of `chart-own:own` (Luffy-based) opens on page 2 with "Magenta Storm", "Magenta
+  Fury", "Magenta Hammer" in the three Super rows (the third shown: `third_super` copied from Luffy), "Grand Magenta
+  Finish" and "Magenta Comet" (index 24: the fighter takes Luffy's Secret variant 1, as Luffy does); the support row
+  still shows the vanilla "Kung Fu Jugon"; `chart-own:pack`'s chart equals Zolo's in the name column.
+- **Checks** (2027-01-01, in `programs/Recomp-p5c`; the translator did not change, so no `dotnet test`):
+  - translate 10 s after the branch switch, 8 s with the two wrap rows; build 67 s (first, CMake reconfigured) / 21 s
+    incremental; ctest 49/49 (4.5 s; `opga_command_chart_tests` new); check-tables 482/482, 0 unlisted, 0 open runtime
+    literals (1.0 s); check-sites 347/347 (0.8 s); m1 gate FINISHED (0.9 s); `mods-check` headless 46/46 (6.7 s).
+  - game `chart-own` (120 s, windowed, six runs of about 20 s under the build lock): the name column (Super rows /
+    Secret row) differs from vanilla:luf's by 18.5 / 30.7-30.9 on the three runs, the runs agree within 0.1 / 0.3,
+    `chart-own:pack` against vanilla:zor 0.0 / 0.0 and against vanilla:luf 14.6 / 21.9; names 19-22 and 24 served from
+    lang/, the warning for `chart.own.3` ("Tornado Dash": no 'T'). A first try had `chart.own.16` "Air Dive" (no 'v' in
+    the font: refused, as designed) and one capture of only the window frame (160 x 28 px), which the case now takes
+    again once.
+  - game `chart-base` (21 s, headless): `cmd_x22.pac_eng` read from the composed oga2.apf, loaded into group 0x32 with
+    0 lang names, the first DrawRow lookup index 25, no lang picture, no fault.
+  - routes: `quirk-chart` 45 s, `pause-item` 74 s (windowed), `chara-files` 54 s (headless), and `stage-pages` 51 s
+    (windowed), whose TexMan::Get handler moved into the shared runtime tier.
 
 ### Step 9: voice sets
 
