@@ -67,10 +67,40 @@ struct ApfLimits {
     uint64_t maxSize = 0x7FFFFFFFull;
 };
 
+// A file of an extended stage (phase 5 step 2, mods/stage_content.h H2 / H3), composed under its canonical name after the
+// files/, packs/ and bank layers: a whole pack of the mod (`host`), or a derived pack: a copy of `from` (an archive
+// path, as the earlier layers left it) or of `fromHost` (a mod file), with the entry edits of `edits` (pack.toml rows,
+// mods/pack_edit.h) applied. A derived pack is written to <cacheDirectory>/packs/<path> with its stamp, like a rebuilt
+// pack. A canonical path a mod's files/ layer also names is replaced (warning).
+struct ApfStageFile {
+    std::string path;                     // the canonical archive path: "stage/x40_0.pac"
+    std::string stage;                    // "stage-reskin:docks"
+    std::string key;                      // "files.main"
+    std::filesystem::path host;           // a whole pack; empty: derived
+    std::string from;                     // derived: the archive path of the source pack; empty: fromHost
+    std::filesystem::path fromHost;       // derived from a mod file
+    std::filesystem::path edits;          // derived: the edits file (pack.toml format); empty: a plain copy
+    std::string shown;                    // "content/stages/docks/stage.toml files.main", for messages
+};
+
+// What became of a stage file.
+struct ApfStageResult {
+    std::string path;                     // "stage/x40_0.pac"
+    std::string stage;
+    std::string key;
+    std::string mod;
+    bool ok = false;
+    uint64_t size = 0;
+    uint64_t fnv = 0;                     // FNV-1a 64 of the served bytes
+    size_t operations = 0;                // entry operations of a derived pack
+    std::string why;                      // !ok: the reason
+};
+
 struct ApfSource {
     std::string id;                        // the mod's id
     std::filesystem::path directory;       // <mod>/files/oga2.apf; empty: none
     std::filesystem::path packsDirectory;  // <mod>/packs/oga2.apf; empty: none (step 3)
+    std::vector<ApfStageFile> stageFiles;  // phase 5 step 2: the files of its extended stages
 };
 
 // A pack the composition rebuilt from pack edits (step 3).
@@ -110,6 +140,7 @@ struct ApfComposeResult {
     std::vector<PackEdit> packEdits;     // the entry operations of the rebuilt packs, by pack, then load order
     std::vector<ApfRebuiltPack> packs;   // by path
     std::vector<ApfComposedBank> banks;  // by path (step 4)
+    std::vector<ApfStageResult> stageFiles;  // phase 5 step 2: every stage file of the sources, in source order
     std::vector<ReportLine> report;
     bool refused = false;
     Head head = Head::None;

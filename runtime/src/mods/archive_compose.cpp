@@ -205,7 +205,9 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
             packLayers.push_back({layer, input.sources[layer].id, std::move(file)});
         }
     }
-    if (modFiles.empty() && packLayers.empty()) return result;
+    bool stageFiles = false;  // phase 5 step 2: the canonical files of extended stages
+    for (const ApfSource& source : input.sources) stageFiles = stageFiles || !source.stageFiles.empty();
+    if (modFiles.empty() && packLayers.empty() && !stageFiles) return result;
 
     // 2. The archive's header and node table.
     std::error_code sizeEc;
@@ -255,6 +257,28 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
     std::set<std::string> warnedFolders;
     std::vector<std::pair<std::string, ArchiveEntry>> keyedEntries;
     std::map<std::string, std::vector<BankSlotFile>> bankFiles;  // bank key -> its slot files, load order (step 4)
+    // A new entry: its directories, then the file node (names upper case, as on the disc).
+    const auto addEntry = [&](const std::string& rel, const std::string& key) {
+        fsm::DirNode* parent = &tree->root;
+        size_t start = 0;
+        for (size_t slash = rel.find('/'); slash != std::string::npos; slash = rel.find('/', start)) {
+            const std::string dirKey = key.substr(0, slash);
+            const auto known = dirs.find(dirKey);
+            if (known != dirs.end()) {
+                parent = known->second;
+            } else {
+                auto child = std::make_unique<fsm::DirNode>();
+                child->name = ApfUpper(rel.substr(start, slash - start));
+                fsm::DirNode* made = child.get();
+                parent->dirs.push_back(std::move(child));
+                dirs.emplace(dirKey, made);
+                parent = made;
+            }
+            start = slash + 1;
+        }
+        parent->files.push_back({ApfUpper(rel.substr(start)), 0, 0, 0, {}});
+        files.emplace(key, ApfFileRef{parent, parent->files.size() - 1});
+    };
     for (const ApfModFile& mod : modFiles) {
         const std::string& id = input.sources[mod.layer].id;
         const std::string key = fsm::GameLower(mod.rel);
@@ -304,26 +328,7 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
             const auto known = owner.find(key);
             over = known == owner.end() ? input.baseOwner : known->second;
         } else {
-            // A new entry: its directories, then the file node (names upper case, as on the disc).
-            fsm::DirNode* parent = &tree->root;
-            size_t start = 0;
-            for (size_t slash = mod.rel.find('/'); slash != std::string::npos; slash = mod.rel.find('/', start)) {
-                const std::string dirKey = key.substr(0, slash);
-                const auto known = dirs.find(dirKey);
-                if (known != dirs.end()) {
-                    parent = known->second;
-                } else {
-                    auto child = std::make_unique<fsm::DirNode>();
-                    child->name = ApfUpper(mod.rel.substr(start, slash - start));
-                    fsm::DirNode* made = child.get();
-                    parent->dirs.push_back(std::move(child));
-                    dirs.emplace(dirKey, made);
-                    parent = made;
-                }
-                start = slash + 1;
-            }
-            parent->files.push_back({ApfUpper(mod.rel.substr(start)), 0, 0, 0, {}});
-            files.emplace(key, ApfFileRef{parent, parent->files.size() - 1});
+            addEntry(mod.rel, key);
         }
         owner[key] = id;
         if (changes.count(key) == 0) changeOrder.push_back(key);
@@ -551,6 +556,174 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
         if (changes.count(key) == 0) changeOrder.push_back(key);
         changes[key] = std::move(bankChange);
         result.banks.push_back(std::move(info));
+    }
+
+    // 3d. The files of extended stages (phase 5 step 2, mods/stage_content.h): a whole pack of the mod, or a copy of a
+    // pack (as the layers above left it, or a mod file) with its entry edits, added under the canonical name.
+    std::set<std::string> stageKeys;
+    for (size_t layer = 0; layer < input.sources.size(); ++layer) {
+        const ApfSource& source = input.sources[layer];
+        for (const ApfStageFile& stage : source.stageFiles) {
+            ApfStageResult done{stage.path, stage.stage, stage.key, source.id};
+            const std::string key = fsm::GameLower(stage.path);
+            const auto fail = [&](const std::string& why) {
+                done.why = why;
+                result.report.push_back({ReportLine::Level::Error, source.id,
+                                         stage.shown + ": /" + key + " of " + stage.stage + " is not composed: " + why});
+                result.stageFiles.push_back(done);
+            };
+            if (!stageKeys.insert(key).second) {
+                fail("another stage file has that name");
+                continue;
+            }
+            if (dirs.count(key) != 0) {
+                fail(name + " has a folder /" + key);
+                continue;
+            }
+            Change change;
+            change.layer = layer;
+            if (!stage.host.empty()) {
+                std::error_code ec;
+                const uint64_t size = fs::file_size(stage.host, ec);
+                if (ec || size > 0xFFFFFFFFull) {
+                    fail(ec ? "cannot read " + ApfUtf8(stage.host) : std::string("4 GiB or larger"));
+                    continue;
+                }
+                const auto bytes = cache::ReadWhole(stage.host);
+                if (!bytes) {
+                    fail("cannot read " + ApfUtf8(stage.host));
+                    continue;
+                }
+                done.fnv = cache::Fnv1a64(*bytes);
+                change.host = stage.host;
+                change.size = static_cast<uint32_t>(size);
+            } else {
+                // The source pack: a mod file, or an archive path as the layers above left it.
+                std::vector<uint8_t> source_;
+                std::string sourceOwner = "vanilla";
+                if (!stage.fromHost.empty()) {
+                    const auto bytes = cache::ReadWhole(stage.fromHost);
+                    if (!bytes) {
+                        fail("cannot read " + ApfUtf8(stage.fromHost));
+                        continue;
+                    }
+                    source_ = *bytes;
+                    sourceOwner = source.id;
+                } else {
+                    const std::string fromKey = fsm::GameLower(stage.from);
+                    const auto file = files.find(fromKey);
+                    if (file == files.end()) {
+                        fail(name + " has no pack /" + fromKey);
+                        continue;
+                    }
+                    const auto earlier = changes.find(fromKey);
+                    if (earlier != changes.end() && earlier->second.rebuilt) {
+                        source_ = *earlier->second.rebuilt;
+                        sourceOwner = owner[fromKey];
+                    } else if (earlier != changes.end() && earlier->second.parts.empty()) {
+                        const auto bytes = cache::ReadWhole(earlier->second.host);
+                        if (!bytes) {
+                            fail("cannot read " + ApfUtf8(earlier->second.host));
+                            continue;
+                        }
+                        source_ = *bytes;
+                        sourceOwner = owner[fromKey];
+                    } else if (earlier != changes.end()) {
+                        fail("/" + fromKey + " is a bank of packs, not a pack");
+                        continue;
+                    } else {
+                        const fsm::FileNode& node = file->second.dir->files[file->second.index];
+                        if (!ApfReadRange(base, header->DataStart() + uint64_t{node.block} * header->align, node.size,
+                                          source_)) {
+                            fail("cannot read /" + fromKey + " from " + ApfUtf8(input.base));
+                            continue;
+                        }
+                        sourceOwner = input.baseOwner;
+                    }
+                }
+                std::vector<uint8_t> bytes = std::move(source_);
+                if (!stage.edits.empty()) {
+                    const auto text = cache::ReadWhole(stage.edits);
+                    if (!text) {
+                        fail("cannot read " + ApfUtf8(stage.edits));
+                        continue;
+                    }
+                    PackEditFile edits;
+                    edits.pack = key;
+                    edits.toml = stage.edits;
+                    edits.shown = stage.shown + " edits";
+                    std::vector<std::string> errors;
+                    edits.rows = ParsePackToml(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()),
+                                               edits.shown, errors);
+                    for (const std::string& error : errors) {
+                        result.report.push_back({ReportLine::Level::Error, source.id, error + " (row skipped)"});
+                    }
+                    const size_t rows = edits.rows.size();
+                    PackBuildInput build;
+                    build.archive = name;
+                    build.pack = "/" + key;
+                    build.base = bytes;
+                    build.baseOwner = sourceOwner;
+                    build.layers.push_back({layer, source.id, std::move(edits)});
+                    PackBuildResult built = BuildPack(build);
+                    bool failed = false;
+                    for (ReportLine& line : built.report) {
+                        failed = failed || line.level == ReportLine::Level::Error;
+                        result.report.push_back(std::move(line));
+                    }
+                    if (!errors.empty() || failed || !built.bytes || built.edits.size() != rows) {
+                        fail(std::to_string(built.edits.size()) + " of the " + std::to_string(rows + errors.size()) +
+                             " entry edit(s) of " + ApfUtf8(stage.edits.filename()) + " applied (the errors above)");
+                        continue;
+                    }
+                    bytes = std::move(*built.bytes);
+                    done.operations = built.edits.size();
+                    for (PackEdit& edit : built.edits) result.packEdits.push_back(std::move(edit));
+                }
+                if (bytes.size() > 0xFFFFFFFFull) {
+                    fail("4 GiB or larger");
+                    continue;
+                }
+                done.fnv = cache::Fnv1a64(bytes);
+                change.size = static_cast<uint32_t>(bytes.size());
+                change.rebuilt = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+                if (!input.cacheDirectory.empty()) {
+                    const fs::path packPath = input.cacheDirectory / kModPacksFolder / fs::path(key);
+                    const fs::path stampPath = fs::path(packPath).concat(".stamp");
+                    const std::string stamp = cache::StampText(
+                        "The pack /" + key + " of " + name + " derived for the stage " + stage.stage +
+                            " (runtime/src/mods/archive_compose.cpp).",
+                        "A start that builds other bytes (writer, disc, mod files or edits changed) writes both files again.",
+                        kPackWriterVersion, input.base, baseSize, *change.rebuilt, "pack");
+                    if (cache::StoreStamped(packPath, stampPath, *change.rebuilt, stamp) != cache::Stored::Failed) {
+                        change.host = packPath;
+                        change.cached = true;
+                    } else {
+                        result.report.push_back({ReportLine::Level::Warning, "",
+                                                 "cannot write " + ApfUtf8(packPath) + "; the stage pack is served from memory"});
+                    }
+                }
+            }
+            std::string over = "new";
+            if (files.find(key) == files.end()) {
+                addEntry(stage.path, key);
+                change.added = true;
+            } else {
+                const auto known = owner.find(key);
+                over = known == owner.end() ? input.baseOwner : known->second;
+                change.added = changes.count(key) != 0 && changes[key].added;
+                result.report.push_back({ReportLine::Level::Warning, source.id,
+                                         stage.shown + ": /" + key + " is the canonical file of " + stage.stage +
+                                             "; it replaces the entry of " + over});
+            }
+            owner[key] = source.id;
+            if (changes.count(key) == 0) changeOrder.push_back(key);
+            done.ok = true;
+            done.size = change.size;
+            changes[key] = std::move(change);
+            keyedEntries.push_back({key, {name, "/" + key, source.id, over == "new" ? std::string() : over}});
+            result.stageFiles.push_back(done);
+        }
     }
     if (changes.empty()) return result;
 

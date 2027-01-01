@@ -412,6 +412,25 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    if (!result.stages.empty()) {
+        // Phase 5 step 2 (mods/stage_content.h): each added stage's files under their canonical names (or its base's),
+        // music, names, spawn points and the providers keyed by it.
+        out << "\n## Stages\n\n| Stage | Id | Base | Main | Sound | Preview | Music | Names | Spawn points | Providers | Mod |\n"
+               "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n";
+        for (const StageRow& row : result.stages) {
+            char id[16];
+            std::snprintf(id, sizeof(id), "0x%02X", row.id);
+            out << "| " << ReportCode(row.stringId) << " | " << ReportCode(id) << " | "
+                << (row.base.empty() ? std::string("-") : ReportCode(row.base)) << " | " << ReportCell(row.files[0]) << " | "
+                << ReportCell(row.files[1]) << " | " << ReportCell(row.files[2]) << " | "
+                << (row.music.empty() ? std::string("the base's") : ReportCode(row.music)) << " | "
+                << (row.names.empty() ? std::string("-") : ReportCell(row.names)) << " | "
+                << (row.spawnSet ? std::to_string(row.spawnPoints) : std::string("the base's")) << " | "
+                << (row.providers.empty() ? std::string("-") : ReportCell(row.providers)) << " | " << ReportCode(row.mod)
+                << " |\n";
+        }
+    }
+
     if (!result.tableCopies.empty()) {
         // Phase 4 step 2 (mods/tables_layout.h): the relocated tables' copies in mod RAM, which the game reads and the
         // table patches below write; the DOL's tables stay vanilla. Absent in a --no-tables build.

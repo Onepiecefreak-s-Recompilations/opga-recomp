@@ -1,0 +1,8 @@
+# Kept with its base's files: every file key is refused, and so is the track.
+[stage]
+base = "vanilla:arb_b"
+music = "vanilla:no_such_track"
+files.main = "gone_0.pac"
+files.sound = { from = "vanilla:arb_b", edits = "broken.pack.toml" }
+files.preview = { from = "vanilla:sp_sou" }
+weather = "rain"

@@ -430,9 +430,13 @@ Declaration ParseDeclaration(std::string_view text, const std::string& shown, co
     const auto error = [&](int line, const std::string& message) {
         report.push_back({ReportLine::Level::Error, mod, At(shown, line) + ": " + message});
     };
+    // Phase 5 step 2: the stage keys of mods/stage_content.h are read by the stage plan, not here.
+    const bool stage = kind == Kind::Stage;
     for (const auto& [key, value] : doc.as_table()) {
         if (key == info.name || key == "flags") continue;
-        warn(ValueLine(value), "'" + key + "' is read by " + info.phase + " (ignored in phase 4)");
+        warn(ValueLine(value), stage ? "'" + key + "' is not read yet (stage slot providers and gimmicks come with later "
+                                                   "steps of phase 5; ignored)"
+                                     : "'" + key + "' is read by " + info.phase + " (ignored in phase 4)");
     }
     if (!doc.contains(info.name) || !doc.at(info.name).is_table()) {
         error(0, std::string("no [") + info.name + "] table (file skipped)");
@@ -459,7 +463,12 @@ Declaration ParseDeclaration(std::string_view text, const std::string& shown, co
     }
     for (const auto& [key, value] : head.as_table()) {
         if (key == "edit" || key == "id" || key == "base" || key == "save_fallback" || key == "visible") continue;
-        warn(ValueLine(value), std::string("'") + key + "' is read by " + info.phase + " (ignored in phase 4)");
+        if (stage && (key == "name" || key == "help" || key == "icon" || key == "music" || key == "files" ||
+                      key == "spawn_points")) {
+            continue;
+        }
+        warn(ValueLine(value), stage ? "'" + key + "' is not a key of [stage] (ignored)"
+                                     : std::string("'") + key + "' is read by " + info.phase + " (ignored in phase 4)");
     }
     if (folderFile && !declaration.edit.empty()) {
         error(declaration.line, std::string("an edit is content/") + info.folder + "/<name>.toml, not a " + info.name +
@@ -618,6 +627,21 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
         entry.file = declaration.file;
         entry.line = declaration.line;
         entry.visible = false;
+        // Phase 5 step 2 (docs/mod-system-phase5.md H1): a stage plays as its base, one of the 34 stages with a hook
+        // record (ids 0-0x21); db0-db7 have neither a record nor files.
+        if (declaration.kind == Kind::Stage && declaration.base.empty()) {
+            refuse("no base: a stage needs base = \"vanilla:<code>\" (one of the 34 stages with a hook record, ids "
+                   "0-0x21) until a stage can bring all 18 hook slots of its own");
+            continue;
+        }
+        if (declaration.kind == Kind::Stage) {
+            const Entry* base = VanillaEntry(registry, declaration.base);
+            if (base != nullptr && base->id >= 0x22) {
+                refuse("base '" + declaration.base + "' has no hook record and no files (ids 0x22-0x29, db0-db7, are no "
+                       "base; a base is one of the ids 0-0x21)");
+                continue;
+            }
+        }
         if (!declaration.base.empty()) {
             const Entry* base = VanillaEntry(registry, declaration.base);
             if (base == nullptr) {

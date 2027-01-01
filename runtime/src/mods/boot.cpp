@@ -29,6 +29,7 @@
 #include "mods/text_service.h"
 #include "mods/tables.h"
 #include "mods/tables_layout.h"
+#include "mods/stage_content.h"
 #include "mods/stage_probe.h"
 #include "mods/test_entry.h"
 #include "mods/thunks.h"
@@ -145,6 +146,17 @@ void PlanTablePatches(BootResult& result) {
     std::vector<tables::PatchRow>& rows = BootTableRows();
     rows.clear();
     for (const PlannedMod* mod : result.Ordered()) {
+        // Phase 5 step 2 (mods/stage_content.h H4): a stage's music is a stage.music row keyed by its string id, before
+        // the mod's own patches/ files (their cells win).
+        for (const stages::Stage& stage : stages::Live().stages) {
+            if (stage.content.mod != mod->id) continue;
+            const std::string text = stages::PatchText(stage.content);
+            if (text.empty()) continue;
+            for (tables::PatchRow& row : tables::ParsePatchFile(text, stage.content.shown, mod->id, catalog,
+                                                                result.plan.report, &ids)) {
+                rows.push_back(std::move(row));
+            }
+        }
         std::vector<tables::PatchRow> modRows =
             tables::CollectPatches(mod->path / kModPatchesFolder, mod->id, catalog, result.plan.report, &ids);
         for (tables::PatchRow& row : modRows) rows.push_back(std::move(row));
@@ -238,6 +250,41 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
         result.idMap.push_back({registry::KindName(id.kind), id.stringId, id.id, id.state});
     }
     registry::SetLive(std::move(built.set));
+}
+
+// Phase 5 step 2 (mods/stage_content.h): the stage.toml keys of every added stage of the live registries.
+void PlanStages(BootResult& result) {
+    std::vector<std::pair<std::string, std::filesystem::path>> folders;
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind == FoundMod::Kind::Folder) folders.emplace_back(mod->id, mod->path);
+    }
+    stages::Live() = stages::BuildPlan(registry::Live(), folders, result.plan.report);
+    // H6: the base-keyed switches route an id by the live registries.
+    points::stage::SetRouter([](uint32_t id, const std::function<bool(const std::string&)>& provided) {
+        const stages::SwitchRoute route = stages::RouteFor(registry::Live(), id, provided);
+        return points::stage::Route{route.key, route.baseId, route.stringId};
+    });
+    result.stages = stages::Rows(stages::Live(), &points::stage::ProvidersOf);
+    for (const stages::Stage& stage : stages::Live().stages) {
+        // A text id names a string of the mod's lang/ files (the text service loaded them before).
+        for (const std::string* text : {&stage.content.name, &stage.content.help}) {
+            if (text->rfind("@lang:", 0) != 0) continue;
+            if (!text::Get(stage.content.mod, text->substr(6))) {
+                result.plan.report.push_back({ReportLine::Level::Warning, stage.content.mod,
+                                              stage.content.shown + ": " + *text + " is in no lang/ file of the mod"});
+            }
+        }
+        std::string files;
+        for (size_t k = 0; k < stages::kFileKeys; ++k) {
+            if (!stage.files[k].set) continue;
+            files += std::string(files.empty() ? "" : ", ") + stages::FileKeyName(static_cast<stages::FileKey>(k)) + " " +
+                     stage.files[k].path;
+        }
+        std::fprintf(stderr, "[mods] stage 0x%02X %s: files %s; music %s; spawn points %s\n", stage.content.id,
+                     stage.content.stringId.c_str(), files.empty() ? "the base's" : files.c_str(),
+                     stage.content.musicWritten.empty() ? "the base's" : stage.content.musicWritten.c_str(),
+                     stage.content.spawnSet ? std::to_string(stage.content.spawn.size()).c_str() : "the base's");
+    }
 }
 
 // Phase 3 step 6 (mods/options.h): the options.toml of each user mod that is on, with the values of Config.toml
@@ -422,6 +469,8 @@ void Boot(const BootOptions& options) {
 
     // Phase 4 step 7: the registries first, so the table patches name their entries.
     PlanRegistries(result, options);
+    // Phase 5 step 2: the stage keys of the added stages (their music is a table patch row).
+    PlanStages(result);
     PlanTablePatches(result);
     // Phase 4 step 5: the extended record's routed keys and entries from the live registries, its region in mod RAM,
     // and the mod save store of USA/ModSaves (none under --mods-check, which runs no game).
@@ -495,6 +544,20 @@ void RecordArchiveEntries(std::vector<ArchiveEntry> entries, std::vector<ReportL
 void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLine> lines) {
     BootResult& result = BootState();
     result.textureLayers = std::move(layers);
+    AddBootLines(result, std::move(lines));
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
+void ConfirmStageFiles(const std::set<std::string>& composed, const std::vector<ApfStageResult>& results) {
+    BootResult& result = BootState();
+    if (stages::Live().stages.empty()) return;
+    RuntimeGuestMemory memory;
+    std::vector<ReportLine> lines;
+    for (const std::string& line :
+         stages::ConfirmFiles(stages::Live(), composed, results, tables::LinkedLayout(), &memory, lines)) {
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
+    result.stages = stages::Rows(stages::Live(), &points::stage::ProvidersOf);
     AddBootLines(result, std::move(lines));
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
@@ -608,6 +671,10 @@ void FillTableCopies() {
             std::fprintf(stderr, "[tables] %s\n", problem.c_str());
             lines.push_back({ReportLine::Level::Error, "", problem});
         }
+    }
+    // Phase 5 step 2 (mods/stage_content.h H2, H13): the canonical file names and spawn points of the added stages.
+    for (const std::string& line : stages::WriteRows(stages::Live(), *layout, memory, lines)) {
+        std::fprintf(stderr, "%s\n", line.c_str());
     }
     AddBootLines(result, std::move(lines));
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());

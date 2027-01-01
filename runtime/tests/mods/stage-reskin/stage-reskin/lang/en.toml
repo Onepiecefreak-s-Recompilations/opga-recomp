@@ -1,0 +1,5 @@
+# stage-reskin's strings (docs/mod-system-phase5.md H4): the stage's name and help ("@lang:stage.docks"), drawn by the
+# runtime pages (step 8).
+[stage]
+docks = "Magenta Docks"
+docks_help = "Alabasta A, repainted."

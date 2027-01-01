@@ -35,6 +35,7 @@
 #include "mods/hook_hub.h"
 #include "mods/points/battle.h"
 #include "mods/points/scene.h"
+#include "mods/registry.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -69,6 +70,7 @@ enum class Target { None, Versus, FighterSelect, MainMenu, CaptainSelect, Dump }
 struct Entry {
     Target target = Target::None;
     std::map<std::string, int32_t> keys;
+    std::map<std::string, std::string> texts;  // values that are no number: stage=<mod>:<name> (phase 5 H14)
     int32_t Key(const char* name, int32_t fallback) const {
         const auto it = keys.find(name);
         return it == keys.end() ? fallback : it->second;
@@ -122,7 +124,15 @@ Entry ParseEntry(const char* text) {
         pos = end + 1;
         const size_t eq = item.find('=');
         if (eq == std::string::npos) continue;
-        e.keys[item.substr(0, eq)] = static_cast<int32_t>(std::strtol(item.substr(eq + 1).c_str(), nullptr, 0));
+        const std::string value = item.substr(eq + 1);
+        char* stop = nullptr;
+        const long number = std::strtol(value.c_str(), &stop, 0);
+        if (!value.empty() && stop != nullptr && *stop == '\0') {
+            e.keys[item.substr(0, eq)] = static_cast<int32_t>(number);
+        } else {
+            e.keys[item.substr(0, eq)] = 0;
+            e.texts[item.substr(0, eq)] = value;
+        }
     }
     return e;
 }
@@ -183,12 +193,24 @@ void WriteVersusSettings(uint32_t root, const Entry& e) {
     default: Line("time must be 60, 99, 0, 10 or 30; 60 used"); break;
     }
     const bool fixedStage = e.keys.count("stage") != 0;
+    int32_t stage = e.Key("stage", 0);
+    // Phase 5 H14: stage=<mod>:<name> (or vanilla:<code>) is a string id of the stage registry (mods/registry.h), which
+    // mods::Boot built before the game started.
+    if (const auto text = e.texts.find("stage"); text != e.texts.end()) {
+        const registry::Entry* entry = registry::Live().Of(registry::Kind::Stage).Find(text->second);
+        if (entry != nullptr) {
+            stage = static_cast<int32_t>(entry->id);
+            Line("stage " + text->second + " = " + Hex(entry->id));
+        } else {
+            Line("stage '" + text->second + "' is no entry of the stage registry; stage 0 used");
+        }
+    }
     Memory::Write32(s + 0xCC, 1);
     Memory::Write32(s + 0xD0, static_cast<uint32_t>(e.Key("wins", 1)));
     Memory::Write32(s + 0xD4, static_cast<uint32_t>(timeCode));
     Memory::Write32(s + 0xD8, static_cast<uint32_t>(e.Key("items", 0)));
     Memory::Write32(s + 0xDC, static_cast<uint32_t>(e.Key("gauge", 1)));
-    Memory::Write32(s + 0xE4, static_cast<uint32_t>(e.Key("stage", 0)));
+    Memory::Write32(s + 0xE4, static_cast<uint32_t>(stage));
     Memory::Write32(s + 0xE8, static_cast<uint32_t>(e.Key("stage_mode", fixedStage ? 0 : 2)));
 }
 

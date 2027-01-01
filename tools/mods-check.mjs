@@ -346,7 +346,19 @@
 //     and the HitStage words equal, the round ends by the forced KO;
 //   - stage-base-drm: 0x41 has drm_a's slots and files, face_hit and as:0x8, the face-hit word 1
 //     (SetFaceHitCallback(1)) and GetSideValue(4) = 0xC (drm_a's side; without the split at 801247A4 the game read
-//     far outside memory).
+//     far outside memory); since step 2 also the light colour of drm_a (195 147 199 255), the base's case of H6.
+//
+// Phase 5 step 2 (docs/mod-system-phase5.md H1-H6, H14; fixtures stage-reskin, stage-bad):
+//   - headless stages: the report's Stages rows (canonical names, sources, music, names, spawn points), the stage music
+//     as a stage.music table patch row, and the refusals (no base, db0 as a base, a missing pack, an edits file without
+//     a valid row, a preview of a stage without one, an unknown track, eleven spawn points, an unknown key);
+//   - stage-reskin (headless, versus:stage=stage-reskin:docks): the loader asks for stage/x40_0.pac and stage/x40_9.pac,
+//     the composed oga2.apf serves both (first-read log lines; the derived pack's size and FNV-1a 64 logged), stage
+//     0x41's pack edit on a missing entry is refused and its row keeps stage/fsm_a_0.pac, the stage's track bgm_tours
+//     0x80BF plays on slot 0 (AX trace) instead of arb_a's 0x808F, the light colour is arb_a's, the round ends;
+//   - stage-reskin-look (windowed, three runs and one on 0xA; p2cpu=0, so both fighters stand still): magenta floor
+//     pixels in the lower middle of the capture 3 s after the round runs, many on each reskin run (their counts within
+//     2 %), none on arb_a.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -1191,6 +1203,55 @@ const GAME_KILL_MS = 45000;
 const CARD_ROUTE = '8:LEFT:0.2;9:A:0.2;11:A:0.2';
 const LOGO_TEXTURE = 'tex1_256x128_3bfcee483ef6be60_5.png';
 const GAME_FORBID = [/Structured exception/, /crash artifacts written/, /DUMPING CPU STATE/, /terminate called/];
+// ---- phase 5 step 2: reskinned stages ----
+
+// A row of the report's Stages section by string id, as its cells.
+const stageRow = (report, stringId) => {
+  const at = report.indexOf('\n## Stages\n');
+  if (at < 0) return null;
+  const end = report.indexOf('\n## ', at + 1);
+  const line = report.slice(at, end < 0 ? undefined : end).split('\n').find((l) => l.startsWith(`| \`${stringId}\` | `));
+  return line ? line.slice(2, -2).split(' | ') : null;
+};
+
+test('stages (phase 5 step 2): the Stages rows with canonical names, the music as a stage.music patch row, and the refusals of stage-bad', () => {
+  const p = [];
+  const { userData, mods } = makeRoot('stages', ['stage-reskin', 'stage-bad'], ['stage-reskin', 'stage-bad']);
+  fs.writeFileSync(path.join(mods, 'stage-reskin', 'content', 'stages', 'docks', 'icon.png'), solidPng(8, 8, [255, 0, 255, 255]));
+  const res = run(userData);
+  common(res, 0, p);
+  if (!res.report.includes('\n## Stages\n')) p.push('report has no "## Stages"');
+  const docks = stageRow(res.report, 'stage-reskin:docks');
+  const id = docks?.[1]?.replaceAll('`', '');
+  const code = id ? `x${id.slice(2).toLowerCase()}` : 'x??';
+  if (!docks) p.push('no Stages row of stage-reskin:docks');
+  else {
+    const want = [`\`stage/${code}_0.pac\` from \`vanilla:arb_a\` + \`floor.pack.toml\`, planned`, `\`stage/${code}_9.pac\` from \`vanilla:arb_a\`, planned`,
+      `\`buff/stage/${code}.pac\` from \`vanilla:arb_a\`, planned`, '`vanilla:bgm_tours`',
+      'name `@lang:stage.docks`, help `@lang:stage.docks_help`, icon `icon.png`', '2'];
+    const got = [docks[3], docks[4], docks[5], docks[6], docks[7], docks[8]];
+    for (let i = 0; i < want.length; i++) if (got[i] !== want[i]) p.push(`docks cell ${i + 3}: "${got[i]}", expected "${want[i]}"`);
+    if (docks[2] !== '`vanilla:arb_a`') p.push(`docks base ${docks[2]}`);
+  }
+  const line = res.output.split(/\r?\n/).find((l) => l.startsWith(`[mods] stage ${id} stage-reskin:docks: `));
+  if (line !== `[mods] stage ${id} stage-reskin:docks: files main stage/${code}_0.pac, sound stage/${code}_9.pac, preview ${code}; music vanilla:bgm_tours; spawn points 2`) p.push(`stderr line: ${line}`);
+  // The music is a stage.music row keyed by the stage's string id (the Table patches section).
+  if (!res.report.split('\n').some((l) => l.startsWith('| `stage.music` |') && l.includes('stage-reskin:docks') && l.includes('0x80BF'))) p.push('no stage.music table patch row for stage-reskin:docks (0x80BF)');
+  const missing = stageRow(res.report, 'stage-bad:missing');
+  if (!missing || missing[3] !== "the base's `stage/arb_b_0.pac`" || missing[4] !== "the base's `stage/arb_b_9.pac`" || missing[5] !== "the base's `arb_b`") p.push(`stage-bad:missing row ${missing?.join(' | ')}`);
+  const crowd = stageRow(res.report, 'stage-bad:crowd');
+  if (!crowd || crowd[8] !== "the base's") p.push(`stage-bad:crowd spawn points ${crowd?.[8]}`);
+  for (const [level, part] of [['error', 'stage-bad:nobase refused: no base'], ['error', "stage-bad:db refused: base 'vanilla:db0' has no hook record"],
+    ['error', "files.main: 'gone_0.pac' is missing"], ['error', "files.sound.edits: 'broken.pack.toml' has no entry edit"],
+    ['error', 'files.preview: vanilla:sp_sou has no preview pack'], ['error', "'vanilla:no_such_track' is not a name of bgm"],
+    ['error', '11 spawn points, more than the 10'], ['warning', "'weather' is not a key of [stage]"]]) {
+    if (!reportLine(res.report, level, 'stage-bad', part)) p.push(`no ${level} of stage-bad: ${part}`);
+  }
+  if (/\*\*(error|warning)\*\* `stage-reskin`/.test(res.report)) p.push('stage-reskin has errors or warnings');
+  if (fs.existsSync(path.join(userData, 'USA'))) p.push('--mods-check wrote USA/');
+  return [p, res];
+});
+
 const GAME_CASES = [];
 const gameTest = (name, fn, page = false) => GAME_CASES.push({ name, fn, page });
 
@@ -3279,7 +3340,100 @@ gameTest('stage-base-drm: versus:stage=0x41 (stage-base:drum, base drm_a) has fa
   // StageObjType::GetSideValue(4): drm_a is side 0 of type 4 (0x80347C2C[8] = 0xC); without the split it read the caller's r31.
   if (a.side !== '0xC') p.push(`0x41: side value (type 4) ${a.side}, not drm_a's 0xC`);
   if (a.faceHit !== '0x1') p.push(`0x41: the face-hit callback word is ${a.faceHit}, not 0x1 (SetFaceHitCallback(1) for drm_a's face_hit)`);
+  // Phase 5 step 2 (H6): GetStageLightColor answers the base's case (drm_a: 195 147 199 255, not the default white).
+  if (a.light !== '195 147 199 255') p.push(`0x41: light colour ${a.light}, not drm_a's 195 147 199 255`);
   return [p, drm.res];
+});
+
+// ---- phase 5 step 2: the reskinned stage in the game ----
+
+const RESKIN_ENTER = 'versus:stage=stage-reskin:docks';
+const ROUND_RUNS = /^\[test-entry\] versus: the round is running$/m;
+function reskinRoot(name) {
+  const root = makeGameRoot(name, 'stage-reskin', ['stage-reskin'], { skipLogos: true, skipMovie: true });
+  fs.writeFileSync(path.join(root.mods, 'stage-reskin', 'content', 'stages', 'docks', 'icon.png'), solidPng(8, 8, [255, 0, 255, 255]));
+  writeDirectConfig(root.userData, ['stage-reskin']);
+  return root;
+}
+
+gameTest('stage-reskin: versus:stage=stage-reskin:docks loads stage/x40_0.pac and x40_9.pac from the composed oga2.apf, plays bgm_tours on slot 0, lights as arb_a; 0x41\'s bad pack edit keeps fsm_a\'s file', async () => {
+  const p = [];
+  const { userData } = reskinRoot('stage-reskin');
+  const env = { OPGA_TEST_ENTER: RESKIN_ENTER, OPGA_TEST_FORCE: 'ko:p2@frames=600', OPGA_TEST_STAGE_PROBE: String(STAGE_PROBE_FRAMES),
+    OPGA_TEST_BATTLE_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 120000, extraEnv: env });
+  const probe = stageProbe(res.output);
+  stageCommon('0x40', { res, probe }, '0x40', p);
+  const out = res.output.split(/\r?\n/);
+  const has = (text) => out.includes(text);
+  for (const text of ['[test-entry] stage stage-reskin:docks = 0x40', '[mods] stage 0x40 stage-reskin:docks: stage.files slot 0 = stage/x40_0.pac',
+    '[mods] stage 0x40 stage-reskin:docks: stage.files slot 3 = stage/x40_9.pac', '[mods] stage 0x40 stage-reskin:docks: stage.code = x40',
+    '[mods] stage 0x40 stage-reskin:docks: stage.enemy_spawn_points = 2 point(s)', '[mods] oga2.apf:/stage/x40_0.pac from stage-reskin',
+    '[mods] oga2.apf:/stage/x40_9.pac from stage-reskin', '[mods] stage 0x41 stage-reskin:zbroken: files.main not composed; stage.files keeps stage/fsm_a_0.pac']) {
+    if (!has(text)) p.push(`no line "${text}"`);
+  }
+  if (!registryLine('stage', '0x40', 'stage-reskin:docks', 'assigned').test(res.output)) p.push('no "[mods] registry stage 0x40 = stage-reskin:docks (assigned" line');
+  const derived = res.output.match(/^\[mods\] stage 0x40 stage-reskin:docks: files\.main \/stage\/x40_0\.pac composed from `vanilla:arb_a` \+ `floor\.pack\.toml`, (\d+) bytes, FNV-1a 64 ([0-9A-F]{16}), 2 entry operation\(s\)$/m);
+  if (!derived) p.push('no "files.main /stage/x40_0.pac composed from ..." line');
+  if (!probe.requests.includes('0x40 0 stage/x40_0.pac') || !probe.requests.includes('0x40 3 stage/x40_9.pac')) p.push(`the loader asked for ${probe.requests.join(', ') || 'nothing'}`);
+  if (!probe.files?.startsWith('0 "stage/x40_0.pac"') || !probe.files.includes('3 "stage/x40_9.pac"')) p.push(`stage.files of 0x40: ${probe.files}`);
+  if (probe.light !== '255 255 255 255') p.push(`light colour ${probe.light}, not arb_a's 255 255 255 255`);
+  if (!probe.same?.includes('0xA')) p.push(`the hook slots equal ${probe.same?.join(' ') ?? '-'}, not arb_a's`);
+  const track = res.output.match(/^\[mods\] battle probe stage\.music track (0x[0-9A-F]+)/m)?.[1];
+  if (track !== '0x80BF') p.push(`stage.music track ${track}, not bgm_tours 0x80BF`);
+  const slots = streamSlots(res.output);
+  if (!slots.some((s) => s.slot === 0 && s.file === '0x80BF')) p.push(`no AX voice of slot 0 playing 0x80BF (${slots.map((s) => `${s.slot}:${s.file}`).join(', ')})`);
+  if (slots.some((s) => s.file === '0x808F')) p.push('arb_a\'s own track 0x808F played');
+  if (!/- \*\*error\*\* `stage-reskin`: .*zbroken\/stage\.toml files\.main: \/stage\/x41_0\.pac of stage-reskin:zbroken is not composed/.test(res.report)) p.push('no report error for 0x41\'s refused pack edit');
+  const docks = stageRow(res.report, 'stage-reskin:docks');
+  if (!docks?.[3]?.startsWith('`stage/x40_0.pac` from `vanilla:arb_a` + `floor.pack.toml`, composed (')) p.push(`report Stages main cell: ${docks?.[3]}`);
+  console.log(`      stage-reskin: derived x40_0.pac ${derived?.[1] ?? '-'} bytes FNV ${derived?.[2] ?? '-'}; requests ${probe.requests.join(', ')}; track ${track}; ` +
+    `slot 0 ${slots.filter((s) => s.slot === 0).map((s) => s.file).join(' ')}; light ${probe.light}; ${res.seconds.toFixed(1)} s`);
+  return [p, res];
+});
+
+// Magenta floor pixels (the fixture paints arb_field.gmf's textures RGB565 0xF81F) in the lower middle of the capture.
+const FLOOR_BOX = [0.1, 0.55, 0.9, 0.95];
+function floorMagenta(file) {
+  const { width, height, channels, pixels } = readPng(file);
+  const [fx0, fy0, fx1, fy1] = FLOOR_BOX;
+  const x0 = Math.floor(width * fx0), x1 = Math.ceil(width * fx1), y0 = Math.floor(height * fy0), y1 = Math.ceil(height * fy1);
+  let magenta = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * width + x) * channels, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      if (r >= g + 60 && b >= g + 60) magenta++;
+    }
+  }
+  return { magenta, size: (x1 - x0) * (y1 - y0) };
+}
+
+gameTest('stage-reskin-look: the reskinned floor draws magenta 3 s after the round runs on three runs, and arb_a (0xA) draws none', async () => {
+  const p = [];
+  const { userData } = reskinRoot('stage-reskin-look');
+  const options = (prefix, stage) => ({ headless: false, until: ROUND_RUNS, shots: { prefix, times: [3] }, pad: '', killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: `versus:stage=${stage},p2cpu=0` } });  // both fighters human and idle: a still scene
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(userData, options(`reskin_${i}_`, 'stage-reskin:docks')));
+  const base = await runGameTwice(userData, options('reskin_base_', '0xA'));
+  const counts = [];
+  for (const [label, res, prefix] of [...runs.map((r, i) => [`run ${i + 1}`, r, `reskin_${i}_`]), ['0xA', base, 'reskin_base_']]) {
+    gameCommon(res, p);
+    const file = res.captured.find((f) => f.endsWith(`${prefix}3.png`));
+    if (!res.seen || !file) { p.push(`${label}: no capture 3 s after the round runs`); counts.push(null); continue; }
+    const c = floorMagenta(file);
+    counts.push(c.magenta);
+    console.log(`      ${label}: ${c.magenta} magenta of ${c.size} pixels in the floor box; ${file}; ${res.seconds.toFixed(1)} s`);
+  }
+  const [r1, r2, r3, b] = counts;
+  const reskin = [r1, r2, r3].filter((c) => c !== null);
+  if (b === null || b > 200) p.push(`arb_a (0xA): ${b} magenta pixels in the floor box`);
+  for (const [i, c] of [r1, r2, r3].entries()) if (c !== null && c < 20000) p.push(`run ${i + 1}: only ${c} magenta pixels in the floor box`);
+  if (reskin.length === 3) {
+    const lo = Math.min(...reskin), hi = Math.max(...reskin);
+    if (hi - lo > 0.02 * hi) p.push(`the three runs disagree: ${reskin.join(', ')} magenta pixels`);
+  }
+  return [p, { ...runs[0], seconds: [...runs, base].reduce((s, r) => s + r.seconds, 0) }];
 });
 
 gameTest('guard-fresh-save: the guard build boots, reaches the title and writes the quick-start save without a guard miss', async () => {

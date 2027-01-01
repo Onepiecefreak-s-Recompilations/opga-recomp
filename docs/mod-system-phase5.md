@@ -339,6 +339,102 @@ cases are the base's.
     by more than the fixture's colour change and agrees between the three runs.
 - Fast tier with translate (two wrap sites); game cases: `stage-reskin`, `stage-reskin-look`, `stage-base`.
 
+As built (`runtime/include/mods/stage_content.h`, `runtime/src/mods/stage_content.cpp`; `ApfStageFile` /
+`ApfStageResult` and step 3d of `ComposeApf` in `mods/archive_compose.{h,cpp}`; `PlanStages`, the music rows of
+`PlanTablePatches`, `stages::WriteRows` in `FillTableCopies` and `ConfirmStageFiles` in `mods/boot.cpp`; the stage files
+of `ComposeModArchives` in `hle/storage/dvd.cpp`; `stage.light_color` / `stage.damage_ignore` in `mods/points/stage.{h,cpp}`
+and two `wrap` rows of `projects/opga/sites.toml`; the stage rules of `registry::Build` / `ParseDeclaration`; the
+report's "Stages" section; `stage=<mod>:<name>` in `mods/test_entry.cpp`; tests `opga_stage_tests` (new),
+`opga_pack_edit_tests` `StageFiles`, `opga_mod_points_tests` `StageSwitches`, `opga_registry_tests`; fixtures
+`runtime/tests/mods/stage-reskin`, `stage-bad`; the headless case `stages` and the game cases `stage-reskin`,
+`stage-reskin-look` of `tools/mods-check.mjs`; `docs/test-entry.md`):
+
+- **RQ2** (offline on `main.dol` with the R5k decoder, like step 1's census; Ghidra was not needed).
+  `StageUnpac::LoadStagePack` `8012C080` registers thirteen ext-type callbacks through
+  `FsmArchive::SetExtTypeCallback` `80252638` (types 0x2B, 0x2E, 0x2A, 0x21, 0x22, 0x23, 0x25, 0x24, 0x27, 0x2C, 0x2D,
+  0x2F, 0x26), starts one whole-pack job (`LibFile::CreateJob` `80253E9C`) and clears the thirteen callbacks again: the
+  entries are found by type, and nothing reads the pack's own name, so a renamed pack loads. `LibFile::
+  ReadFileAsyncToHandle` `8029AD24` only allocates the request and copies the path (`strcpy` at `8029AD88`); the game
+  run shows the open goes through the composed `oga2.apf` lookup: the loader asks for `stage/x40_0.pac` and
+  `stage/x40_9.pac` and the DVD layer logs the first read of each from the mod's range.
+- **RQ3** (same decoder). `Battle::GetStageLightColor` `8004BEA8` reads the id once (`bl BattleParam::GetStageId`
+  `8005A67C` at `8004BEBC`: battle parameter `*(0x803F85A0)` +0x10), switches through `0x80329C3C` and calls nothing
+  else (every case stores four bytes and branches to the epilogue `8004C24C`). `StageObjHit::IsDamageIgnoredByStage`
+  `800F8280` does **not** read the battle parameter: it reads `Stage::GetStageId` `80060078` (StageMan `*(0x803F85B0)`
+  +4) once at `800F82A0`; its callees (`StageObj::GetInfo` `800CB2A8`, `HitContMan::GetObjectOwner` `800587E8`,
+  `StageObj::GetType` `800C9260`, `BattleParam::GetBattleType` `8005A6B4`, `StageObj::GetAttackIndex` `800CA5FC`) read
+  no stage id. So H6's wrap swaps battle parameter +0x10 for the light colour and StageMan +4 for the damage-ignore
+  case, each for the length of the base call. Non-white light colours (r g b a): fsm_b 1 and sp_twn_b 0x1C 255 174 100;
+  lgt_b 7 and sfx_b 0x13 144 164 174; drm_a 8 195 147 199; arb_b 0xB 240 170 150; sky_b 0xF, mxm_a 0x10, sp_det_b
+  0x18, sp_shp_b 0x1A, sp_mry_b 0x1E and sp_mrf_b 0x20 114 131 149 (alpha 255); every other id white.
+- **Keys of stage.toml** (H2-H4) are read by the stage plan (`stages::ParseContent`), not the registry: `name` / `help`
+  (text ids; a plain text warns, an `@lang:` key missing from the mod's `lang/` files warns), `icon` (a PNG next to
+  stage.toml), `music` (a number, `"vanilla:<bgm>"` or a cue id), `files.main` / `files.sound` / `files.preview` (a
+  pack path, or `{ from, edits }`) and `[stage.spawn_points] points`. A path is relative to stage.toml's folder and
+  must stay in the mod; a whole pack and a `from` path must carry the `FSM_v1.2` header. `vanilla:<code>` as `from`
+  names that stage's slot 0 / slot 3 pack (`kVanillaFiles`: the 34 rows of `0x8030E948`, checked against `main.dol`
+  by `opga_stage_tests`; the sp stages' packs are not named after their codes: `sp_sou` -> `stage/sp_sou_a_0.pac`,
+  `sp_rac` -> `stage/sp_rac_c_0.pac`) or `buff/stage/<code>.pac` (ids 0-0x13 only: the sp stages have no preview). The
+  edits file is parsed at boot too, so `--mods-check` reports its row errors; a key whose edits file has no valid row
+  is dropped. Other keys of `[stage]` are warnings ("not a key of [stage]"), other tables ("not read yet"). The phase 4
+  warnings for these keys are gone.
+- **Refusals** (H1). `registry::Build` refuses a stage without a base and one whose base is db0-db7 (0x22-0x29): no
+  id, a report error naming the missing key. `opga_registry_tests` fixtures that added stages without a base
+  (`registry-other:field`, the map test's `a:y`) now give one. A refused key keeps the base's name, a refused
+  `spawn_points` (more than 10, a short `pos`, a group outside 0-5) the base's row.
+- **Canonical rows** (H2). `FillTableCopies` writes, after the fill and the words, `stage/x<id>_0.pac` into slot 0 and
+  `stage/x<id>_9.pac` into slot 3 of the `stage.files` copy and `x<id>` (lower-case hex) into `stage.code`, each only
+  for a key the stage sets, and its spawn points into `stage.enemy_spawn_points` (ten 0x14-byte points: x, y, z, yaw
+  as f32, the group mask; unused points zero). Logged `[mods] stage 0x40 stage-reskin:docks: stage.files slot 0 =
+  stage/x40_0.pac`. The clamp `800626DC` still keeps extended ids out of the spawner (phase 8).
+- **Composition** (H3). `ComposeApf` step 3d, after the files/, packs/ and bank layers: a whole pack is served from
+  the mod's file; a derived pack is read from the archive path as the layers above left it (or from a mod file),
+  `BuildPack` applies the edits file's rows, and the bytes go to `Cache/mods/<set>/packs/stage/x40_0.pac` with a
+  stamp; no edits is a plain copy. Each canonical path is a new archive entry (a mod's `files/oga2.apf/` file of the
+  same path is replaced, warning). A file whose edits do not all apply, or whose source is missing, is not added
+  (report error). At the end of `ComposeModArchives` `ConfirmStageFiles` writes the row of every file the composition
+  did not serve back to the base's bytes (copied from the vanilla table at the base's row), before any stage loads, and
+  logs each served file with its size, FNV-1a 64 and entry operations. Stage files alone make `oga2.apf` composed.
+- **Music** (H4) is a `stage.music` row keyed `"<mod>:<name>"`, parsed by `tables::ParsePatchFile` from
+  `stages::PatchText` before the mod's own `patches/` (they win a cell), with blank lines in front so its messages
+  cite the music's line of stage.toml. File cues wait for `oga_bgm.afs` like any cue cell.
+- **Switches** (H6). `stage.light_color` (`ProviderPoint<std::string, LightColor, uint32_t>`, 0xRRGGBBAA) and
+  `stage.damage_ignore` (`ProviderPoint<std::string, DamageIgnore, bool>`) are keyed by string id ("vanilla:arb_a",
+  "<mod>:<name>"), because the registries are planned after the hub freezes. Both sites are runtime-tier handlers
+  (`HookHub::AttachRuntime`, "runtime:stage-base", always attached; check-sites 335 -> 337); a router set by
+  `PlanStages` (`stages::RouteFor` over the live registries) gives each id its key (its own provider, else its base's)
+  and its base id, cached per id on the first call. A vanilla id without a provider runs `HookHub::Next` as it is.
+  Script bindings: light colour `{ r, g, b, a }`, damage-ignore a boolean; fields `stage`, `base`, `stage_id` (and
+  `object`, `hit`); a key without `<mod>:` is a stage of the script's own mod. The report's Stages rows list the
+  providers keyed by each stage. Not checked: a script provider in a game run (no fixture binds one).
+- **Test entry** (H14): `versus:stage=<mod>:<name>` resolves through the live registries (`[test-entry] stage
+  stage-reskin:docks = 0x40`).
+- **Fixtures.** `stage-reskin`: `docks` (0x40; base arb_a; files.main a copy of `stage/arb_a_0.pac` whose
+  `arb_field.gmf` and `arb_fieldshadow.gmf` CMPR textures are painted RGB565 0xF81F by two patch rows; files.sound and
+  files.preview plain copies; bgm_tours; two spawn points; name / help in `lang/en.toml`; `icon.png` written by
+  mods-check) and `zbroken` (0x41; base fsm_a; a patch of an entry fsm_a's pack lacks). `arb_fieldshadow.gmf` holds the
+  floor the battle camera shows; `arb_field.gmf`'s textures alone painted only a small patch. `stage-bad`: the
+  refusals. The "pack edit on a missing entry" refusal needs the DVD layer, so it is checked by `opga_pack_edit_tests`
+  and the game case `stage-reskin`, not by the headless case.
+- **Checks** (2027-01-01, main checkout; no translator change, so no `dotnet test`):
+  - translate 14.6 s (two wrap sites); build 18-20 s incremental (105 s for the first, CMake and the unity files
+    rebuilt); ctest 317 passed plus the 14 NOT_BUILT placeholders (4.7 s; `opga_stage_tests` new, `StageFiles`,
+    `StageSwitches` added); check-tables 466/466, 0 unlisted, runtime literals 9 (8 vanilla, 1 moved, 0 open) 1.1 s;
+    check-sites 337/337 0.9 s; m1 gate FINISHED 0.9 s; `mods-check` headless 40/40 4.7 s (`stages` new).
+  - game `stage-reskin` (38.6 s, headless): `[test-entry] stage stage-reskin:docks = 0x40`, the four row lines, the
+    loader requests `0x40 0 stage/x40_0.pac` and `0x40 3 stage/x40_9.pac`, `[mods] oga2.apf:/stage/x40_0.pac from
+    stage-reskin` and the same for `x40_9.pac`, the derived pack 1,233,783 bytes (arb_a_0.pac 1,213,047) with 2 entry
+    operations, 0x41's file refused with its row back at `stage/fsm_a_0.pac`, stage.music track 0x80BF and AX slot 0
+    playing 0x80BF (never arb_a's 0x808F), light 255 255 255 255 (arb_a's), the hook slots arb_a's, `ko:p2@frames=600`
+    and `battle.end`.
+  - game `stage-reskin-look` (70.3 s, windowed, four runs of 17-18 s; `p2cpu=0`, both fighters idle): magenta pixels in
+    the floor box (x 10-90 %, y 55-95 % of the capture) 3 s after the round runs: 326,277, 323,812 and 325,183 of
+    416,238 on the three reskin runs (within 0.8 %), 0 on arb_a (0xA). A first try with only `arb_field.gmf` painted
+    gave 13 / 0 / 0, and one with the CPU fighting gave 278,971 / 128,710 / 249,196 (the fight occludes the floor).
+  - routes this step touches: `stage-base` 75.1 s, `stage-base-drm` 38.4 s (now also light 195 147 199 255, drm_a's,
+    not white: H6), `table-registry` 1.7 s, `archive` 29.8 s, `archive-many` 16.2 s, `fresh-save` 11.2 s (the golden
+    hash, no `USA/ModSaves`), and windowed `pack` 44.2 s and `bank` 81.7 s (the layers before step 3d).
+
 ### Step 3: stage slot providers 0-5
 
 Goal: a script on a stage's Update and HandleEvent runs for every frame and event of that stage and nowhere else, with

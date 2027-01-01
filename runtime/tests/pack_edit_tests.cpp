@@ -651,6 +651,64 @@ void Compose() {
           "compose: a pack.toml for a missing pack and one outside a pack folder are warnings");
 }
 
+// ---- the files of an extended stage (phase 5 step 2, ApfStageFile) ----
+
+void StageFiles() {
+    const fs::path root = NewRoot("stage");
+    const std::vector<uint8_t> pac = SyntheticPack({{"ARB_A.OBJ_REG", 0, Bytes(std::string(0x40, 'r')), 0x2E},
+                                                    {"ARB_FIELD.GMF", 7, Bytes(std::string(0x300, 'F')), 0x21}});
+    const std::vector<uint8_t> sound = SyntheticPack({{"OGA2_ARB_A.HD", 0, Bytes(std::string(0x20, 'h')), 0x25}});
+    const fs::path apf = root / "oga2.apf";
+    WriteFile(apf, Outer({{"STAGE/ARB_A_0.PAC", pac}, {"STAGE/ARB_A_9.PAC", sound}}));
+    const fs::path folder = root / "m" / "content" / "stages" / "docks";
+    WriteFile(folder / "floor.pack.toml",
+              std::string("[[entry]]\nname = \"arb_field.gmf\"\nop = \"patch\"\npatch = [{ offset = 0, bytes = \"F81FF81F00000000\", repeat = 2 }]\n"));
+    WriteFile(folder / "missing.pack.toml", std::string("[[entry]]\nname = \"nothere.gmf\"\nop = \"patch\"\npatch = [{ offset = 0, u8 = 1 }]\n"));
+    const std::vector<uint8_t> whole = SyntheticPack({{"OGA2_DOCKS.HD", 0, Bytes(std::string(0x30, 'w')), 0x25}});
+    WriteFile(folder / "docks_9.pac", whole);
+    // A mod's files/ layer names a canonical path too: the stage file replaces it (warning).
+    WriteFile(root / "m" / "files" / "oga2.apf" / "stage" / "x41_0.pac", std::string("a loose file"));
+    ApfSource source{"m", root / "m" / "files" / "oga2.apf", {}, {}};
+    source.stageFiles = {
+        {"stage/x40_0.pac", "m:docks", "files.main", {}, "stage/arb_a_0.pac", {}, folder / "floor.pack.toml", "docks files.main"},
+        {"stage/x40_9.pac", "m:docks", "files.sound", folder / "docks_9.pac", {}, {}, {}, "docks files.sound"},
+        {"stage/x41_0.pac", "m:copy", "files.main", {}, "stage/arb_a_0.pac", {}, {}, "copy files.main"},
+        {"stage/x42_0.pac", "m:bad", "files.main", {}, "stage/arb_a_0.pac", {}, folder / "missing.pack.toml", "bad files.main"},
+        {"stage/x43_0.pac", "m:nope", "files.main", {}, "stage/nope_0.pac", {}, {}, "nope files.main"},
+    };
+    ApfComposeInput input;
+    input.base = apf;
+    input.sources = {source};
+    input.cacheDirectory = root / "cache";
+    const ApfComposeResult r = ComposeApf(input);
+    PrintLines(r.report);
+    Check(r.file && r.stageFiles.size() == 5, "stage: oga2.apf composed with five stage file results");
+    if (!r.file || r.stageFiles.size() != 5) return;
+    Check(r.stageFiles[0].ok && r.stageFiles[0].operations == 1 && r.stageFiles[1].ok && r.stageFiles[1].size == whole.size() &&
+              r.stageFiles[2].ok && r.stageFiles[2].size == pac.size() && !r.stageFiles[3].ok && !r.stageFiles[4].ok,
+          "stage: a derived pack, a whole pack and a copy are served; a bad edit and a missing source are not");
+    Check(r.stageFiles[3].why.find("0 of the 1 entry edit(s) of missing.pack.toml applied") != std::string::npos &&
+              r.stageFiles[4].why == "oga2.apf has no pack /stage/nope_0.pac",
+          "stage: the reasons (" + r.stageFiles[3].why + "; " + r.stageFiles[4].why + ")");
+    Check(HasLine(r.report, ReportLine::Level::Error, "/stage/x42_0.pac of m:bad is not composed", "m") &&
+              HasLine(r.report, ReportLine::Level::Warning, "is the canonical file of m:copy; it replaces the entry of m", "m"),
+          "stage: the error of the bad edit and the warning over the loose file");
+    const auto derived = Entries(ComposedEntry(*r.file, "stage/x40_0.pac"));
+    Check(derived.size() == 2 && derived[0].data == Bytes(std::string(0x40, 'r')) && derived[1].data.size() == 0x300 &&
+              derived[1].data[0] == 0xF8 && derived[1].data[1] == 0x1F && derived[1].data[7] == 0 && derived[1].data[15] == 0 &&
+              derived[1].data[16] == 'F',
+          "stage: the derived pack holds arb_a's entries with the field texture patched");
+    Check(ComposedEntry(*r.file, "stage/x40_9.pac") == whole && ComposedEntry(*r.file, "stage/x41_0.pac") == pac &&
+              ComposedEntry(*r.file, "stage/arb_a_0.pac") == pac && ComposedEntry(*r.file, "stage/x42_0.pac").empty(),
+          "stage: the whole pack and the copy served under their names, arb_a_0 unchanged, x42 absent");
+    Check(r.stageFiles[0].fnv == cache::Fnv1a64(ComposedEntry(*r.file, "stage/x40_0.pac")), "stage: the FNV of the served bytes");
+    Check(fs::exists(root / "cache" / "packs" / "stage" / "x40_0.pac") && fs::exists(root / "cache" / "packs" / "stage" / "x40_0.pac.stamp"),
+          "stage: the derived pack in the set's cache");
+    bool added = false;
+    for (const ArchiveEntry& e : r.entries) added = added || (e.path == "/stage/x40_0.pac" && e.mod == "m" && e.over.empty());
+    Check(added && r.added == 3, "stage: the canonical files are new archive entries");
+}
+
 // ---- the disc ----
 
 fs::path DiscApf() {
@@ -819,6 +877,7 @@ int main() {
     Toml();
     Edits();
     Compose();
+    StageFiles();
     Disc();
     fs::remove_all(g_base, ec);
     if (g_failures != 0) {

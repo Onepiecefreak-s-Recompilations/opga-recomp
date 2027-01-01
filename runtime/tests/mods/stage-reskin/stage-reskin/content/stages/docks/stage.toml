@@ -1,0 +1,20 @@
+# A reskinned test stage (0x40 on a fresh map; docs/mod-system-phase5.md step 2): Alabasta A's hook record, collision
+# and setup under the canonical names stage/x40_0.pac, stage/x40_9.pac and buff/stage/x40.pac. files.main is a copy of
+# arb_a's pack with the CMPR textures of arb_field.gmf and arb_fieldshadow.gmf painted magenta (floor.pack.toml); the
+# sound bank and the preview are plain copies. Another track (bgm_tours, 0x80BF, in place of arb_a's bgm_arb_1) and two
+# spawn points. icon.png is written by tools/mods-check.mjs.
+[stage]
+base = "vanilla:arb_a"
+name = "@lang:stage.docks"
+help = "@lang:stage.docks_help"
+icon = "icon.png"
+music = "vanilla:bgm_tours"
+files.main = { from = "vanilla:arb_a", edits = "floor.pack.toml" }
+files.sound = { from = "vanilla:arb_a" }
+files.preview = { from = "vanilla:arb_a" }
+
+[stage.spawn_points]
+points = [
+    { pos = [0.0, 0.0, -3.0], yaw = 1.57, groups = [0, 1, 2, 3, 4, 5] },
+    { pos = [2.0, 0.0, 3.0], yaw = -1.57, groups = [1] },
+]

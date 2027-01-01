@@ -1,0 +1,4 @@
+[[entry]]
+name = "no_such_entry.gmf"
+op = "patch"
+patch = [{ offset = 0, u8 = 0xFF }]

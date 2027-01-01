@@ -27,7 +27,9 @@ wrote on the old battle route (recorded with `dump`): Luffy against the CPU's Cr
 60 s, random stage.
 
 `stage` takes any id the registry knows, the extended ones too: `versus:stage=0x40` plays the first hidden stage of a
-fresh id map. `PrjRoot::PickStage` 80071848 returns the settings block's +0xE4 unchanged for stage mode 0 (no range
+fresh id map. Since phase 5 step 2 it also takes a string id of the stage registry, `versus:stage=<mod>:<name>` (or
+`vanilla:<code>`), resolved through the live registries when the settings block is written (`[test-entry] stage
+<mod>:<name> = 0x40`); a name that is no entry logs a line and stage 0 is used. `PrjRoot::PickStage` 80071848 returns the settings block's +0xE4 unchanged for stage mode 0 (no range
 check, no mask: `lwz r3,0x7CC(r4)` 80071860), so the id reaches the battle parameter (+0x10) and StageMan (+4) as it
 is; the registry fills its table rows, hook record and quirk flags from its base (docs/mod-system-phase5.md step 1).
 
@@ -57,6 +59,8 @@ hook record), the vanilla records with the same 18 slots, the five `stage.files`
 | hidden-select | `fighter_select`, captures 4 and 4.6 s after the scene change | Proceed! at 78 s | about 8 s a run |
 | record-crew | `captain_select:reset=1`, `+0.3:A:0.2`, headless | card question, title, RIGHT x5 | about 5 s |
 | stage-base, stage-base-drm | `versus:stage=0x40` / `0xA` / `0x41`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s a run |
+| stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
+| stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, a capture 3 s after the round runs, windowed | (new in phase 5) | about 17 s a run |
 
 The guard cases (`guard-registry`, `guard-battle`) keep the full route on purpose: they look for table reads the map
 missed, and the menus on the way are part of what they read.

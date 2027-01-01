@@ -22,6 +22,26 @@
 //                        "<mod>:<id>" or "vanilla:<bgm name>", a music cue with an oga_bgm.afs stream (SetCueResolver).
 //
 // Script binding: stage.music (filter, integer track), fields type and stage (battle parameter +4 / +0x10).
+//
+// Phase 5 step 2 (docs/mod-system-phase5.md H6): two base-keyed stage switches, providers keyed by a stage's string id
+// ("vanilla:arb_a", "<mod>:<name>"; a script key without "<mod>:" is its own mod's stage).
+//
+//   stage.light_color    provider  Battle::GetStageLightColor 8004BEA8(GXColor* out): the jump table on
+//                                  BattleParam::GetStageId 8005A67C (battle parameter +0x10, read once at 8004BEBC;
+//                                  cmplwi 0x20 at 8004BEC0, table 0x80329C3C, white past it) writes r, g, b, a; no callee.
+//                                  The answer is 0xRRGGBBAA; scripts return { r, g, b, a } (0-255).
+//   stage.damage_ignore  provider  StageObjHit::IsDamageIgnoredByStage 800F8280(obj, unused, hit): the jump table on
+//                                  Stage::GetStageId 80060078 (StageMan *(0x803F85B0) +4, read once at 800F82A0;
+//                                  cmplwi 0xE at 800F82A4, table 0x8033EA78); returns 1 to ignore the hit. Its callees
+//                                  (StageObj::GetInfo 800CB2A8, HitContMan::GetObjectOwner 800587E8, StageObj::GetType
+//                                  800C9260, BattleParam::GetBattleType 8005A6B4, StageObj::GetAttackIndex 800CA5FC)
+//                                  read no stage id. Scripts return a boolean.
+//
+// Both sites are runtime-tier wraps ("runtime:stage-base", always attached: the registries are planned after the hub
+// freezes). A call for a vanilla stage with no provider is the base body as it is. For an extended stage with a base
+// the chain is the stage's own provider, else its base's (design: "an extended stage takes the provider of its base
+// stage"), and vanilla() runs the base body with the id word the function reads (battle parameter +0x10, StageMan +4)
+// set to the base's id for the length of the call, then restored, so an extended stage gets its base's case.
 
 #include "mods/hook_hub.h"
 
@@ -39,6 +59,36 @@ struct Music {
 };
 
 extern FilterPoint<Music, uint32_t> music;  // "stage.music"
+
+// Phase 5 step 2: the base-keyed switches.
+struct LightColor {
+    int32_t stage;       // the stage id the battle runs (battle parameter +0x10)
+    int32_t base;        // its base's id for an extended stage, else the id
+    std::string stageId; // its string id
+};
+struct DamageIgnore {
+    int32_t stage;       // StageMan +4
+    int32_t base;
+    std::string stageId;
+    uint32_t object;     // r3: the stage object
+    uint32_t hit;        // r5: the hit
+};
+extern ProviderPoint<std::string, LightColor, uint32_t> light_color;  // "stage.light_color", 0xRRGGBBAA
+extern ProviderPoint<std::string, DamageIgnore, bool> damage_ignore;  // "stage.damage_ignore"
+
+// The providers keyed by a stage's string id, for the report ("stage.light_color (mod), stage.damage_ignore (mod)").
+std::string ProvidersOf(const std::string& stringId);
+
+// How a switch call for a stage id runs (mods/stage_content.h RouteFor over the live registries): the provider key
+// whose chain runs (empty: none), the id the base body sees (-1: the id as it is) and the stage's string id. mods::Boot
+// sets the router; unset, every call runs the base body as it is.
+struct Route {
+    std::string key;
+    int32_t baseId = -1;
+    std::string stringId;
+};
+using Router = std::function<Route(uint32_t id, const std::function<bool(const std::string&)>& provided)>;
+void SetRouter(Router router);
 
 // A cue id a script returns from stage.music -> its stream id, or nullopt with `why` (the script's error). mods::Boot
 // sets the sound service's MusicStream; unset, a string result is refused.

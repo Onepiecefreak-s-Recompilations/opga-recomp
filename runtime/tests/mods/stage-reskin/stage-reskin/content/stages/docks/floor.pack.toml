@@ -1,0 +1,15 @@
+# Alabasta A's field models in stage/arb_a_0.pac, painted magenta: every 8-byte CMPR (format 14) block of their .tpl
+# (magic 0x0020AF30) becomes colour 0 = colour 1 = RGB565 0xF81F with every index 0.
+#   arb_field.gmf (0x1C4E0 bytes unpacked): .tpl at 0x4960, eight CMPR textures from 0x4AE0 to the entry's end 0x1C4E0
+#   (64x64, 256x128, 256x256, 128x128, 64x64, 64x64, 256x256, 32x32; 0x17A00 bytes);
+#   arb_fieldshadow.gmf (0x1F880 bytes): .tpl at 0x8000, fourteen CMPR textures from 0x8280 to the end 0x1F880 (the
+#   sand, stone and grass floor the battle camera shows; 0x17600 bytes).
+[[entry]]
+name = "arb_field.gmf"
+op = "patch"
+patch = [{ offset = 0x4AE0, bytes = "F81FF81F00000000", repeat = 12096 }]
+
+[[entry]]
+name = "arb_fieldshadow.gmf"
+op = "patch"
+patch = [{ offset = 0x8280, bytes = "F81FF81F00000000", repeat = 11968 }]

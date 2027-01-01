@@ -29,6 +29,18 @@ users     = ["bundled:cheats-menu"]
 vault     = "references/moveset-files"
 
 [[site]]
+address   = 0x8004BEA8
+name      = "game.Battle::GetStageLightColor"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/stage.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:stage-base", "runtime:scripts"]
+vault     = "entities/stage-select"
+
+[[site]]
 address   = 0x8004E428
 name      = "game.Battle::StartStageBgm"
 kind      = "wrap"
@@ -687,6 +699,18 @@ effects   = "full"
 thread    = "game"
 users     = ["runtime:scripts"]
 vault     = "entities/battle-flow-and-hud"
+
+[[site]]
+address   = 0x800F8280
+name      = "game.StageObjHit::IsDamageIgnoredByStage"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/stage.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:stage-base", "runtime:scripts"]
+vault     = "entities/stage-select"
 
 [[site]]
 address   = 0x8015EA5C

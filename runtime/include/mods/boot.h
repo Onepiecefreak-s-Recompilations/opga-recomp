@@ -15,9 +15,11 @@
 // its cache folder, the mods root, the bundled mods on and off, and the report's path. `--mods-check` (main.cpp) runs
 // Boot, prints reportPath and exits with AllEnabledLoaded().
 
+#include "mods/archive_compose.h"
 #include "mods/report.h"
 
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -57,6 +59,11 @@ void RecordFileOverrides(std::vector<FileOverride> overrides, std::vector<Report
 void RecordArchiveEntries(std::vector<ArchiveEntry> entries, std::vector<ReportLine> lines = {},
                           std::vector<PackEdit> packEdits = {});
 void RecordTextureLayers(std::vector<TextureLayer> layers, std::vector<ReportLine> lines = {});
+// Phase 5 step 2 (mods/stage_content.h): the DVD layer's composition of oga2.apf is done (DVDInit, before any stage
+// loads). `composed` holds the canonical stage files it serves (lower case); the row of every other stage file is
+// written back to its base's name (stages::ConfirmFiles). Logs each file, updates the report's "Stages" rows and
+// rewrites Logs/mods-report.md.
+void ConfirmStageFiles(const std::set<std::string>& composed, const std::vector<ApfStageResult>& results);
 // Phase 3 step 2: reads the mod RAM arena's blocks and the thunks taken again (mods/mod_ram.h, mods/thunks.h), adds
 // the allocations that failed since the last time as errors, and rewrites Logs/mods-report.md. Boot does the same once;
 // an owner that allocates after the boot calls this when its allocations are done (one call for many quiet ones).

@@ -284,10 +284,10 @@ void TestContentFiles() {
           "content: the fields of an add");
     Check(Has(report, "content/characters/probe/character.toml:5: 'code' is read by phase 6", ReportLine::Level::Warning) &&
               Has(report, "'stats' is read by phase 6", ReportLine::Level::Warning) &&
-              Has(report, "'music' is read by phase 5", ReportLine::Level::Warning) &&
-              Has(report, "'logic' is read by phase 5", ReportLine::Level::Warning) &&
+              !Has(report, "'music'", ReportLine::Level::Warning) &&  // a stage key since phase 5 step 2 (stage_content.h)
+              Has(report, "'logic' is not read yet", ReportLine::Level::Warning) &&
               Has(report, "'type' is read by phase 6", ReportLine::Level::Warning),
-          "content: the keys of later phases are warnings naming the phase" + Dump(report));
+          "content: the keys of later phases are warnings naming the phase (a stage's music is read now)" + Dump(report));
     Check(Has(report, "a new character is content/characters/<name>/character.toml; this file needs edit", ReportLine::Level::Error) &&
               Has(report, "an edit is content/characters/<name>.toml", ReportLine::Level::Error) &&
               Has(report, "'Bad Name' is not a name", ReportLine::Level::Error) &&
@@ -409,7 +409,7 @@ void TestAllocation() {
                                    Add(Kind::Stage, "registry-probe", "arena", "vanilla:arb_a")});
     Check(Find(first, Kind::Character, "registry-probe:probe")->id == 0x20 && Find(first, Kind::Stage, "registry-probe:arena")->id == 0x40,
           "ids: the first start assigns 0x20 and 0x40");
-    const BuildResult second = Run({Add(Kind::Character, "registry-other", "other"), Add(Kind::Stage, "registry-other", "field"),
+    const BuildResult second = Run({Add(Kind::Character, "registry-other", "other"), Add(Kind::Stage, "registry-other", "field", "vanilla:fsm_a"),
                                     Add(Kind::Character, "registry-probe", "probe", "vanilla:luf"),
                                     Add(Kind::Stage, "registry-probe", "arena", "vanilla:arb_a")},
                                    first.mapText);
@@ -445,7 +445,7 @@ void TestAllocation() {
 }
 
 void TestMap() {
-    const BuildResult built = Run({Add(Kind::Character, "a", "x"), Add(Kind::Stage, "a", "y"), Add(Kind::Support, "b", "z")});
+    const BuildResult built = Run({Add(Kind::Character, "a", "x"), Add(Kind::Stage, "a", "y", "vanilla:fsm_a"), Add(Kind::Support, "b", "z")});
     std::array<std::vector<Range>, kKindCount> ranges;
     for (size_t k = 0; k < kKindCount; ++k) ranges[k] = built.set.registries[k].extended;
     const MapParse parsed = ParseIdMap(built.mapText, "ids.toml", ranges);

@@ -45,7 +45,7 @@ extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
 
 // --- the site table: the bundled mods' 40 wrap rows and the heap watch's 2, in address order, then the 7 of the menu
 // lists (phase 2 step 6), the frame point and StartNextScene (phase 3 step 5), the battle, AI level and stage music sites
-// (phase 3 step 8) ----------------------
+// (phase 3 step 8), the two base-keyed stage switches (phase 5 step 2) ----------------------
 
 #define TEST_SITES(X)                                                                          \
     X(0, 0x8003EA30u, "game.CharaDamage::DamageMain", game_CharaDamage__DamageMain)                \
@@ -105,9 +105,11 @@ extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
     X(54, 0x8005A3F4u, "game.BattleParam::GetPlayerCpuLevel", game_BattleParam__GetPlayerCpuLevel) \
     X(55, 0x800A2958u, "game.BattleMain::CheckKnockout", game_BattleMain__CheckKnockout) \
     X(56, 0x800A3D00u, "game.BattleMain::Create", game_BattleMain__Create) \
-    X(57, 0x800A7364u, "game.BattleSound::PlayStream", game_BattleSound__PlayStream)
+    X(57, 0x800A7364u, "game.BattleSound::PlayStream", game_BattleSound__PlayStream) \
+    X(58, 0x8004BEA8u, "game.Battle::GetStageLightColor", game_Battle__GetStageLightColor) \
+    X(59, 0x800F8280u, "game.StageObjHit::IsDamageIgnoredByStage", game_StageObjHit__IsDamageIgnoredByStage)
 
-constexpr size_t kSiteCount = 58;
+constexpr size_t kSiteCount = 60;
 
 namespace mods::detail {
 SiteEntry opga_site_slots[kSiteCount] = {};

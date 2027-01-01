@@ -159,6 +159,20 @@ struct RegistryFlagRow {
     std::string over;       // "vanilla", "base" or the earlier mod's id
 };
 
+// An extended stage with its own content (phase 5 step 2, mods/stage_content.h): the report's "Stages" rows.
+struct StageRow {
+    std::string stringId;   // "stage-reskin:docks"
+    uint32_t id = 0;
+    std::string base;       // "vanilla:arb_a"
+    std::string files[3];   // main, sound, preview: "`stage/x40_0.pac` from ..., composed (n bytes)", or "the base's ..."
+    std::string music;      // as written, or ""
+    std::string names;      // "name `@lang:stage.docks`, help ..., icon `icon.png`", or ""
+    uint32_t spawnPoints = 0;
+    bool spawnSet = false;
+    std::string providers;  // "stage.light_color (mod)", or ""
+    std::string mod;
+};
+
 // A bound or end word of the tables region that differs from the vanilla immediate (phase 4 step 4, G7): the row's
 // instruction, its key and kind ("ids/read", "end of item.hit_types"), the vanilla value and the word.
 struct BoundWordRow {
@@ -255,6 +269,7 @@ struct BootResult {
     std::string idMapState;                      // "written", "unchanged", "planned (--mods-check writes no map)", ...
     std::vector<BoundWordRow> boundWords;        // phase 4 step 4: the words that differ from vanilla (Boot)
     uint32_t boundWordCount = 0;                 // every bound and end word (0: no words linked)
+    std::vector<StageRow> stages;                // phase 5 step 2: the extended stages' content (Boot, then DVDInit)
     std::vector<SaveRow> saves;                  // phase 4 step 6: the sanitiser's fields (card writes and loads)
 
     // The user mods that are on, in load order.

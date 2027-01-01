@@ -644,6 +644,77 @@ void ModelOutlineMod() {
     Check(Logged("body 802E13F8"), "--disable-mod model-outline: the site runs the game's code, whatever the setting");
 }
 
+// Phase 5 step 2 (mods/points/stage.h H6): the base-keyed switches on a router that makes 0x40 "t:docks" an extended
+// stage of base 0xA ("vanilla:arb_a").
+void StageSwitches() {
+    const auto router = [](uint32_t id, const std::function<bool(const std::string&)>& provided) {
+        points::stage::Route route;
+        if (id == 0x40) {
+            route.stringId = "t:docks";
+            route.baseId = 0xA;
+            route.key = provided("t:docks") ? "t:docks" : provided("vanilla:arb_a") ? "vanilla:arb_a" : "";
+        } else if (id == 0xA || id == 0xB) {
+            route.stringId = id == 0xA ? "vanilla:arb_a" : "vanilla:arb_b";
+            route.key = provided(route.stringId) ? route.stringId : "";
+        }
+        return route;
+    };
+    constexpr uint32_t kParam = 0x80100000u, kStageMan = 0x80110000u, kOut = 0x80120000u;
+    const auto setup = [&](uint32_t id) {
+        Memory::Write32(0x803F85A0u, kParam);
+        Memory::Write32(kParam + 0x10, id);
+        Memory::Write32(0x803F85B0u, kStageMan);
+        Memory::Write32(kStageMan + 4, id);
+        // The bodies: arb_a's light colour 0x11223344 and damage-ignore 1; every other id white and 0.
+        g_bodyHooks[0x8004BEA8u] = [](CpuContext* cpu) {
+            Memory::Write32(cpu->gpr[3], Memory::Read32(Memory::Read32(0x803F85A0u) + 0x10) == 0xA ? 0x11223344u : 0xFFFFFFFFu);
+        };
+        g_bodyHooks[0x800F8280u] = [](CpuContext* cpu) { cpu->gpr[3] = Memory::Read32(Memory::Read32(0x803F85B0u) + 4) == 0xA ? 1 : 0; };
+    };
+    const auto light = [&](uint32_t id) {
+        setup(id);
+        CpuContext cpu = NewCpu();
+        cpu.gpr[3] = kOut;
+        Call(0x8004BEA8u, cpu);
+        return Memory::Read32(kOut);
+    };
+    const auto damage = [&](uint32_t id) {
+        setup(id);
+        CpuContext cpu = NewCpu();
+        cpu.gpr[3] = 0x80130000u;
+        cpu.gpr[5] = 0x80140000u;
+        Call(0x800F8280u, cpu);
+        return cpu.gpr[3];
+    };
+
+    Boot(nullptr);
+    points::stage::SetRouter(router);
+    Check(light(0xB) == 0xFFFFFFFFu && Memory::Read32(kParam + 0x10) == 0xB, "stage switches: a vanilla stage runs its body");
+    Check(light(0x40) == 0x11223344u && Memory::Read32(kParam + 0x10) == 0x40,
+          "stage switches: an extended stage gets its base's light colour, the id word restored");
+    Check(damage(0x40) == 1 && Memory::Read32(kStageMan + 4) == 0x40 && damage(0xB) == 0,
+          "stage switches: an extended stage gets its base's damage-ignore case (StageMan +4 restored)");
+    points::stage::SetRouter({});
+    Check(light(0x40) == 0xFFFFFFFFu, "stage switches: without a router every call is the base body as it is");
+
+    // A provider of the base stage reaches its extended stages; the extended stage's own provider wins.
+    Boot([](OwnerId owner) {
+        points::stage::light_color.Provide(owner, "vanilla:arb_a",
+                                           [](points::stage::LightColor& ctx, const auto& vanilla) { return vanilla(ctx) ^ 0xFFu; });
+        points::stage::damage_ignore.Provide(owner, "t:docks", [](points::stage::DamageIgnore& ctx, const auto&) {
+            return ctx.stage == 0x40 && ctx.base == 0xA && ctx.stageId == "t:docks" && ctx.hit == 0x80140000u ? false : true;
+        });
+    });
+    points::stage::SetRouter(router);
+    Check(light(0x40) == 0x112233BBu && light(0xA) == 0x112233BBu && light(0xB) == 0xFFFFFFFFu,
+          "stage switches: the base's provider answers for the base and its extended stage");
+    Check(damage(0x40) == 0 && damage(0xA) == 1, "stage switches: the extended stage's own provider answers (its context)");
+    Check(points::stage::ProvidersOf("t:docks") == "stage.damage_ignore (test)" &&
+              points::stage::ProvidersOf("vanilla:arb_a") == "stage.light_color (test)",
+          "stage switches: ProvidersOf names the point and owner");
+    points::stage::SetRouter({});
+}
+
 }  // namespace
 
 int main() {
@@ -658,6 +729,7 @@ int main() {
         Battle();
         GfxAndInput();
         ModelOutlineMod();
+        StageSwitches();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "FAIL: exception: %s (log: %s)\n", error.what(), Joined().c_str());
         return 1;

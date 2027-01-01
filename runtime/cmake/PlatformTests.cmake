@@ -343,6 +343,34 @@ endif()
 add_test(NAME opga_registry_tests COMMAND opga_registry_tests)
 set_tests_properties(opga_registry_tests PROPERTIES TIMEOUT 60)
 
+# Reskinned stages (runtime/src/mods/stage_content.cpp, docs/mod-system-phase5.md step 2): the vanilla stage file names
+# against main.dol (OPGA_TEST_DISC_DOL; skipped without it), the canonical names, every stage.toml key and its refusals,
+# the stage refusals of the registry (no base, db0-db7), the rows written into relocated copies on a buffer, the music
+# patch row, the archive files, a file written back to its base's name, and the routes of the base-keyed switches.
+add_executable(opga_stage_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/stage_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/stage_content.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/registry.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables_relocation.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
+    ${MKW_MOD_ARCHIVE_SOURCES}
+    "${MKW_MEMORY_TEST_MAPPING_SOURCE}"
+    "${MKW_MOD_SCHEMAS_SOURCE}"
+    "${MKW_MOD_REGISTRIES_SOURCE}")
+target_include_directories(opga_stage_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_stage_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_definitions(opga_stage_tests PRIVATE "OPGA_TEST_DISC_DOL=\"${MKW_TEST_DISC_DOL}\"")
+target_compile_features(opga_stage_tests PRIVATE cxx_std_20)
+if(MKW_PLATFORM_WINDOWS)
+    target_link_libraries(opga_stage_tests PRIVATE dbghelp)
+endif()
+add_test(NAME opga_stage_tests COMMAND opga_stage_tests)
+set_tests_properties(opga_stage_tests PROPERTIES TIMEOUT 60)
+
 # The extended record and the mod save store (runtime/src/mods/extended_record.cpp, save_store.cpp;
 # docs/mod-system-phase4.md step 5) on two fake records in guest memory with fake base bodies: every routed accessor
 # with a vanilla id and an extended id, the three handlers, a nested call, the OnUnlock guard, the record 0 / 1 choice,

@@ -1,0 +1,6 @@
+[mod]
+id = "stage-reskin"
+name = "Stage reskin"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 2): a reskinned Alabasta A under canonical file names (its field textures painted magenta by a pack edit), another track and spawn points; a second stage whose pack edit names no entry keeps its base's file."

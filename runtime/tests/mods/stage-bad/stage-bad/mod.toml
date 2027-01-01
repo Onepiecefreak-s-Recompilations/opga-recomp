@@ -1,0 +1,6 @@
+[mod]
+id = "stage-bad"
+name = "Stage refusals"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 2): stage.toml files the runtime refuses whole or in part (no base, db0 as a base, a missing pack, an edits file without a valid row, a preview of a stage that has none, an unknown track, eleven spawn points)."

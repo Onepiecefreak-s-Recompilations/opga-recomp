@@ -1,0 +1,5 @@
+# A second test stage (0x41): its pack edit names an entry Fountain Square A's pack does not have, so the composed
+# oga2.apf refuses the file and stage.files slot 0 of 0x41 keeps stage/fsm_a_0.pac (written back at DVDInit).
+[stage]
+base = "vanilla:fsm_a"
+files.main = { from = "vanilla:fsm_a", edits = "nothere.pack.toml" }
