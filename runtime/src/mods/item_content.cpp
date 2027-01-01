@@ -19,11 +19,11 @@ using registry::Kind;
 using statuses::KeyRule;
 
 const std::vector<KeyRule> kItemKeys = {
-    {"category", 6}, {"base", 6},      {"model", 6},  {"attacks", 6},  {"touch", 12}, {"use", 12},
+    {"category", 6}, {"base", 6},      {"model", 6},  {"motion", 6},  {"attacks", 6},  {"touch", 12}, {"use", 12},
     {"life", 12},    {"uses", 12},     {"contents", 12}, {"ai", 12},   {"appear", 15}, {"look", 13},
 };
 const std::vector<KeyRule> kHazardKeys = {
-    {"category", 6}, {"base", 6}, {"model", 6}, {"attacks", 6}, {"life", 12}, {"look", 13},
+    {"category", 6}, {"base", 6}, {"model", 6}, {"motion", 6}, {"attacks", 6}, {"life", 12}, {"look", 13},
 };
 const std::vector<KeyRule> kNoKeys;
 
@@ -144,6 +144,24 @@ std::optional<Declaration> ParseTable(const TomlValue& head, const std::string& 
                 } else {
                     d.model = value.as_string();
                     d.modelHost = host;
+                }
+            }
+        } else if (key == "motion") {
+            // Phase 9 step 6: a .gaf of the mod beside the model (the stage packs' 0x22 entry; mods/item_types.h).
+            if (!value.is_string() || value.as_string().empty()) {
+                bad("a .gaf path in the mod");
+            } else if (!InsideMod(value.as_string())) {
+                error(line, "motion '" + value.as_string() + "' leaves the mod (ignored; the base's motion stays)");
+                ok = false;
+            } else {
+                const fs::path host = folder / fs::path(std::u8string(value.as_string().begin(), value.as_string().end()));
+                std::error_code ec;
+                if (!fs::is_regular_file(host, ec)) {
+                    error(line, "motion '" + value.as_string() + "' is missing (ignored; the base's motion stays)");
+                    ok = false;
+                } else {
+                    d.motion = value.as_string();
+                    d.motionHost = host;
                 }
             }
         } else if (key == "attacks") {
@@ -443,6 +461,10 @@ Plan BuildPlan(const registry::Set& set, const statuses::Plan& statusPlan, const
                 e.modelHost = d.modelHost;
             }
         }
+        if (!d.motion.empty()) {
+            e.motion = d.motion;
+            e.motionHost = d.motionHost;
+        }
         if (!d.attacks.empty()) {
             e.attacks = d.attacks;
             e.attackHitTypes.clear();
@@ -536,6 +558,7 @@ std::string FieldsText(const Entry& e) {
         std::string text = key;
         if (key == "category") text += std::string(" ") + CategoryText(e.category);
         else if (key == "model" && !e.model.empty()) text += " " + e.model;
+        else if (key == "motion" && !e.motion.empty()) text += " " + e.motion;
         else if (key == "attacks") {
             std::string sets;
             for (size_t i = 0; i < e.attacks.size(); ++i) {

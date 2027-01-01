@@ -480,6 +480,20 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    if (!result.itemTypes.empty()) {
+        // Phase 9 step 6 (mods/item_types.h): each added item and hazard with the type record and hit-type rows appended
+        // to the relocated tables and the model key its stage-pack entry uses.
+        out << "\n## Items\n\n| Entry | Registry | Id | Base | Category | Model | Hit rows | Mod |\n"
+               "| --- | --- | --- | --- | --- | --- | --- | --- |\n";
+        for (const ItemTypeRow& row : result.itemTypes) {
+            char id[16];
+            std::snprintf(id, sizeof(id), "0x%04X", row.id);
+            out << "| " << ReportCode(row.stringId) << " | " << ReportCode(row.registry) << " | " << ReportCode(id) << " | "
+                << ReportCode(row.base) << " | " << ReportCell(row.category) << " | " << ReportCell(row.model) << " | "
+                << ReportCell(row.rows) << " | " << ReportCode(row.mod) << " |\n";
+        }
+    }
+
     if (!result.tableCopies.empty()) {
         // Phase 4 step 2 (mods/tables_layout.h): the relocated tables' copies in mod RAM, which the game reads and the
         // table patches below write; the DOL's tables stay vanilla. Absent in a --no-tables build.

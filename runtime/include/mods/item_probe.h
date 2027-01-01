@@ -9,7 +9,12 @@
 //       "words: 80126040 <w> 80124800 <w> 801260A0 <w>"       the region words of the bound rows (LoadStageTable's
 //                                                              addi count, GetTypeCount) and of the end site (the
 //                                                              hit-type rows), vanilla 0x75, 0xE1, 0xE1;
-//       "copy: <name> <addr> rows <n> capacity <n>"           the relocated item.type_records / item.hit_types.
+//       "copy: <name> <addr> rows <n> capacity <n>"           the relocated item.type_records / item.hit_types;
+//       "item type: <id> <string id> record <copy addr> in the type table <addr|missing> category <c> hit rows <n>
+//        from (row <k> of item.hit_types) model key <k|the base's> slot <s> registered (model <p>)|queued for
+//        release|empty"                                         phase 9 step 6: each appended type (mods/item_types.h),
+//                                                              its record in the heap table, and the DataBank model slot
+//                                                              its rebased +0x1C names (0x803E2F48 -> bank 0, 0x14 each).
 //     At each tick, per fighter (Chara *(0x803F7E18 + 4i)):
 //       "held: P1 object <obj> type <t> (entry <e>) at <n>" / "held: P1 none at <n>"  fighter +0x10D4 is the held
 //                                                              object's hit-container entry (PickUpItem 8002EEA8 stores

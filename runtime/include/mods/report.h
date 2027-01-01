@@ -172,6 +172,18 @@ struct StatusItemRow {
     std::string mod;        // the adding mod, or "vanilla"
 };
 
+// An appended item or hazard type (phase 9 step 6, mods/item_types.h): the report's "Items" rows.
+struct ItemTypeRow {
+    std::string registry;   // "item", "hazard"
+    std::string stringId;
+    uint32_t id = 0;
+    std::string base;       // "vanilla:box"
+    std::string category;   // "container"
+    std::string model;      // "0x29 `models/firepot.gmf` as x1302.gmf", "the key of vanilla:box"
+    std::string rows;       // "2 (the base's), attacks edited", "at the game's start"
+    std::string mod;
+};
+
 // An extended stage with its own content (phase 5 step 2, mods/stage_content.h): the report's "Stages" rows.
 struct StageRow {
     std::string stringId;   // "stage-reskin:docks"
@@ -317,6 +329,7 @@ struct BootResult {
     std::vector<CharacterRow> characters;        // phase 6 step 2: the added fighters' content (Boot, then DVDInit)
     std::vector<CostumeRow> costumes;            // phase 6 step 3: the mods' costumes (Boot)
     std::vector<StatusItemRow> statusItems;      // phase 9 step 2: added and edited statuses, item effects, items, hazards
+    std::vector<ItemTypeRow> itemTypes;          // phase 9 step 6: the appended types (Boot, then FillTableCopies)
     std::vector<SaveRow> saves;                  // phase 4 step 6: the sanitiser's fields (card writes and loads)
 
     // The user mods that are on, in load order.

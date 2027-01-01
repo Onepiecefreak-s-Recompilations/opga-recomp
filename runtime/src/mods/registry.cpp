@@ -982,8 +982,8 @@ namespace {
 const Registry* RegistryOf(const Set& set, const char* key) {
     if (key == nullptr) return nullptr;
     const std::optional<Kind> kind = KindFromName(key);
-    // Phase 9 step 2: the words and tables keyed by the phase 9 registries (the `item` count 80126040) stay vanilla
-    // until the step that appends their rows (step 6, docs/mod-system-phase9.md TQ1).
+    // Phase 9 step 2: the phase 9 registries do not size the words and tables of their keys; step 6 widens the `item`
+    // count 80126040 and the `hit_type` words through count spaces (PlanWords, docs/mod-system-phase9.md TQ1).
     if (!kind || Info(*kind).ownContent) return nullptr;
     const Registry& registry = set.Of(*kind);
     return registry.entries.empty() ? nullptr : &registry;
@@ -1023,12 +1023,24 @@ uint32_t VanillaFlag(const tables::Flags* flags, std::string_view key, std::stri
 
 }  // namespace
 
-WordsResult PlanWords(const tables::Words& words, const Set& set) {
+WordsResult PlanWords(const tables::Words& words, const Set& set, const CountSpaces& spaces) {
     WordsResult result;
+    // Phase 9 step 6 (TQ1): the rows appended to the tables of a key no registry sizes.
+    const auto spaceOf = [&](const char* key) -> const CountSpace* {
+        if (key == nullptr || RegistryOf(set, key) != nullptr) return nullptr;
+        for (const CountSpace& space : spaces) {
+            if (space.key == key && space.added != 0) return &space;
+        }
+        return nullptr;
+    };
     for (uint32_t i = 0; i < words.boundCount; ++i) {
         const tables::BoundWord& bound = words.bounds[i];
         uint32_t value = bound.vanilla;
-        if (const Registry* registry = RegistryOf(set, bound.key)) {
+        if (const CountSpace* space = spaceOf(bound.key)) {
+            const bool counts = bound.over == tables::BoundOver::Entries && bound.body != tables::BoundBody::Write &&
+                                bound.stepBytes == 0 && bound.walk != static_cast<int32_t>(tables::Fill::Order);
+            if (counts) value = bound.vanilla + space->added;
+        } else if (const Registry* registry = RegistryOf(set, bound.key)) {
             const Over over = bound.over == tables::BoundOver::Ids ? Over::Ids : Over::Entries;
             const Body body = bound.body == tables::BoundBody::Order ? Body::Order
                               : bound.body == tables::BoundBody::Read ? Body::Read
@@ -1047,7 +1059,10 @@ WordsResult PlanWords(const tables::Words& words, const Set& set) {
     for (uint32_t i = 0; i < words.endCount; ++i) {
         const tables::EndWord& end = words.ends[i];
         const Registry* registry = RegistryOf(set, end.key);
-        const uint32_t value = registry != nullptr ? std::max(registry->Size(), end.rows) : end.rows;
+        const CountSpace* space = spaceOf(end.key);
+        const uint32_t value = registry != nullptr ? std::max(registry->Size(), end.rows)
+                               : space != nullptr  ? end.rows + space->added
+                                                   : end.rows;
         ++result.ends;
         if (value != end.rows) {
             result.widened.push_back({end.at, end.key ? end.key : "", std::string("end of ") + (end.table ? end.table : "?"), end.rows, value});
@@ -1056,8 +1071,9 @@ WordsResult PlanWords(const tables::Words& words, const Set& set) {
     return result;
 }
 
-WordsResult WriteWords(const tables::Words& words, const Set& set, const tables::Flags* flags, tables::GuestMemory& memory) {
-    WordsResult result = PlanWords(words, set);
+WordsResult WriteWords(const tables::Words& words, const Set& set, const tables::Flags* flags, tables::GuestMemory& memory,
+                       const CountSpaces& spaces) {
+    WordsResult result = PlanWords(words, set, spaces);
     const WordsResult planned = result;
     // The bound words, in the order PlanWords gave them.
     for (uint32_t i = 0; i < words.boundCount; ++i) {
@@ -1193,7 +1209,7 @@ std::vector<tables::ExtendedEntry> ExtendedEntries(const Set& set) {
     std::vector<tables::ExtendedEntry> out;
     for (const Registry& registry : set.registries) {
         // Phase 9 step 2: no rows for statuses, item effects, items and hazards (item.type_records is a searched
-        // table whose id is at +8, not word 0: step 6 fills it itself, docs/mod-system-phase9.md L7).
+        // table whose id is at +8, not word 0: mods/item_types.h (step 6) fills it, docs/mod-system-phase9.md L7).
         if (Info(registry.kind).ownContent) continue;
         for (const Entry& entry : registry.entries) {
             if (entry.Vanilla()) continue;

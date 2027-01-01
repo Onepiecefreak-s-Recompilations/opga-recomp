@@ -109,6 +109,19 @@ struct ApfAliasRule {
     std::string key;                      // "files" (for messages)
 };
 
+// Phase 9 step 6 (mods/item_types.h): a model (0x21) or motion (0x22) entry of an added item or hazard, added to every
+// stage pack (stage/<name>_0.pac) that carries the vanilla item set (a 0x21 entry whose key 3 is the barrel 0x1000),
+// after its last file entry, with keys [type, key, typeId, 0]. The packs are rebuilt after every layer above (so an
+// extended stage's derived pack gets them too) and cached as <cacheDirectory>/packs/items/<pack path>.
+struct ApfItemModel {
+    std::string name;                     // the entry name: "x1302.gmf"
+    uint32_t type = 0x21;                 // key word 1: 0x21 model, 0x22 motion
+    uint32_t key = 0;                     // key word 2: the model or motion key
+    uint32_t typeId = 0;                  // key word 3
+    std::filesystem::path host;           // the mod's file
+    std::string owner;                    // "item-add:firepot"
+};
+
 struct ApfSource {
     std::string id;                        // the mod's id
     std::filesystem::path directory;       // <mod>/files/oga2.apf; empty: none
@@ -116,6 +129,7 @@ struct ApfSource {
     std::vector<ApfStageFile> stageFiles;  // phase 5 step 2: the files of its extended stages
     std::vector<ApfStageFile> charaFiles;  // phase 6 step 2: the role files of its fighters (after the stage files)
     std::vector<ApfAliasRule> aliases;     // phase 6 step 2: the base files of its fighters under canonical names
+    std::vector<ApfItemModel> itemModels;  // phase 9 step 6: the model and motion entries of its added items
 };
 
 // A pack the composition rebuilt from pack edits (step 3).
@@ -156,6 +170,8 @@ struct ApfComposeResult {
     std::vector<ApfRebuiltPack> packs;   // by path
     std::vector<ApfComposedBank> banks;  // by path (step 4)
     std::vector<ApfStageResult> stageFiles;  // phase 5 step 2: every stage file of the sources, in source order
+    uint32_t itemPacks = 0;                  // phase 9 step 6: stage packs that got the item model entries
+    uint32_t itemEntries = 0;                // ... and the entries added to each
     std::vector<ReportLine> report;
     bool refused = false;
     Head head = Head::None;

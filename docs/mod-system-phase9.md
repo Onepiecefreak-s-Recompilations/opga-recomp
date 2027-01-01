@@ -742,6 +742,78 @@ spawned, picked up, thrown and broken as its base.
 - Fast tier, no translate (the bound and end words exist); game cases `item-type`, `item-types-identity`, `archive`,
   `archive-many`, `pack`, `stage-base`, `stage-reskin`, `registry-probe`.
 
+As built (2027-01-01, branch `mod-p9-s6`):
+
+- **`mods/item_types.{h,cpp}`** (pure: plan, keys, records, rows, attacks on byte buffers; unit-tested) and
+  **`mods/item_types_guest.cpp`** (the provider). `BuildPlan` (in `PlanRegistries`, after `items::Live()`) takes every
+  added item and hazard in id order; model keys 0x29-0x2F go to items with a model file of their own, motion keys 9-0x1F
+  to those with a motion file (an eighth model / 24th motion is a report error, the item keeps its base's; a motion
+  without an own model is a warning). `model = "vanilla:<item>"` copies that type's record +0x18 / +0x1C / +0x3C. An
+  edit of a vanilla entry's `model`, `motion` or `attacks` is a warning: this step appends added types only.
+- **Content `motion`** (`item_content`, key read in step 6): a `.gaf` of the mod, the stage packs' 0x22 entry. With an own
+  model and no motion file, record +0x3C is set to -1 (a new model does not play its base's motion).
+- **Records** (`Write`, in `FillTableCopies` after `FillCopies` and before the words): the base's record from the
+  copy's rows 0-116 (first match of +8), +0/+4 cleared, +8 the id, +0xC the category, +0x1C / +0x3C the keys, +0x14 bit
+  0x400000 cleared; at copy rows 117, 118, ... . **Hit rows**: every row of the base (word 0 = base id, table order) at
+  225, 226, ... with word 0 the new id; with `attacks`, the row's attack array (+0x14 count x 0x50 from +0x18) copied to
+  mod RAM (`runtime:item-types`), record `set` given `type` (word 0), `reaction` (word 1), the hit type (word 2) and
+  `damage` (s16 +0x10), +0x18 repointed; `set` past the count is a warning. Stderr `[mods] item type 0x1302
+  item-add:firepot: record ... (row 119 of item.type_records), base vanilla:kagari, category 5, hit rows 228, 229,
+  attacks in mod RAM, model key 0x29`.
+- **TQ1 count spaces** (`registry::CountSpace`, `PlanWords` / `WriteWords` take `CountSpaces`): for a key no registry
+  sizes, an entries row (order or read; not write, step_bytes or an order-table walk) = vanilla + added, an end word =
+  rows + added. `item` = the appended records (at boot: every planned type), `hit_type` = the appended rows, known only
+  after `Write` read the base's rows from guest memory: `--mods-check` and the boot report list `0x80126040 item 0x75 ->
+  0x78` and the Items rows "at the game's start"; `FillTableCopies` rewrites the report's bound words and Items rows.
+  Seen: `80126040 0x78 80124800 0xE6 801260A0 0xE6` with item-add (3 records; crate 2 rows, tonic 1, firepot 2).
+- **`item.find_hit_type`** (`[[site]]` `game.StageObjType::FindInfo` 801248EC, runtime tier `runtime:item-types`, attached
+  in `mods::Boot` before the freeze, so it is there without mods and runs the base body): for 0x1300-0x1FFF a type of
+  the plan with rows gets its n-th row (n from 0; n past the rows: the first, as the game's pass 2), any other type the
+  base body (a planned type without rows too: the game's miss, row 224 of the copy). RQ1 confirmed (Ghidra, read-only):
+  pass 1 decrements n on each match (`8012494C`) and returns the match with n == 0 (`80124934`-`80124944`); only
+  FindInfo calls GetTable / GetTypeCount (`80124EBC`, `80124F50` / `80124F0C`, `80124F44`).
+- **Models** (`ComposeApf` 3f, `ApfSource::itemModels` from `item_types::ArchiveModels` in `dvd.cpp`): after every other
+  layer, each `stage/<name>_0.pac` whose pack has a 0x21 entry with key 3 = 0x1000 (62 of 64: not `db5_a`, `dbg5_0`) is
+  rebuilt with one entry per model / motion (`x1302.gmf`, keys [0x21, key, id, 0]; `x1302_00.gaf`, [0x22, ...]) after its
+  last file entry (so after `obj_typ`, always the pack's first entry), through `BuildPack`'s add rows, cached as
+  `Cache/mods/<set>/packs/items/<pack>`; an extended stage's derived pack (3d) gets them too (it is a `stage/x40_0.pac`
+  key by then). One report note (`oga2.apf: 1 item model entry (item-add:firepot) added to 62 stage pack(s); 2 without
+  the vanilla item set left as they are`), no per-pack entry rows.
+- **RQ6a** (Ghidra, read-only): DataBank is a static block at `0x803E2F48` (Initialize `802C3568`); word b points at
+  bank b's slots (0x14 bytes: +0 / +4 release-queue links, +8 the data, +0xC the release callback; bank 0 models, 1
+  motions; `802C3628`-`802C3644`); `Register` `802C2F9C` stores the data at +8 (`802C3008`) and clears the links;
+  `Release` `802C2E18` queues bank 0 / 1 / 5 / 9 slots (+0 != 0) and `UpdateReleaseQueue` `802C3174` frees them later.
+  UnpackStageModel calls `DataBank::UnpacModel` `802C39AC`(entry, &slot), which calls Register(model, 0, slot,
+  `0x802C3978`). The item probe reads it: `item type: 0x1302 item-add:firepot record ... category 0x5 hit rows 2 from
+  (row 228 of item.hit_types) model key 0x29 slot 0x19F registered (model 0x8135E880)` (seen).
+- **Report** "## Items" (`ItemTypeRow`): entry, registry, id, base, category, model (``0x29 `models/firepot.gmf` as
+  x1302.gmf`` / `the key of vanilla:box`), hit rows (`2 (the base's), attacks edited`), mod.
+- **Seen in `item-type`** (`versus:p1=0,p2=0,p2cpu=0,stage=0xA`, item-add + status-add): the crate 0x1300 (category 2)
+  uses row 225, is held from 81; swung at P2 with release mode 3 at 120 it hits P2 (100 HP at 144) and breaks into its
+  base's contents (three coins 0x101F and a toadstool 0x1019 at 142: the box's break flags and list B). The firepot
+  0x1302 (category 5) uses row 228, model slot 0x19F registered, held from 321; swung at 360 it hits P2 for exactly 120
+  (the content's damage on attack set 0; Item rule x 1.0), then breaks into its base's blast 0x1100 at 436 (P2 burns from 453, inferred from the blast; a spore cloud of the crate's toadstool poisons P2 at 440);
+  its hit type 0x21 gives no status before step 4 (RQ8). Release mode 1 (the plan's "thrown") dropped both items without
+  a hit in this entry, so the case uses mode 3 (the strong swing of `ItemAttackStrongMain`).
+- **`item-types-identity` changed from the plan**: the fight's drops are random between runs (two runs without a mod
+  spawned a barrel and a box, then a chest 0x101A and a box, at other spawn points), so equal create lines cannot be
+  asserted. The case asserts equal setup create lines (31 stage objects: types, positions, hit rows), as many fight-time
+  creates, all of vanilla types with one hit row per type below 225, the words vanilla without the mod and 0x78 / 0xE6
+  / 0xE6 with it, and a type table of 3 more records (156 / 159).
+- **Tests**: `opga_registry_tests` (`item_types.cpp` added): the count spaces widen 80126040 / 80124800 / 801260A0 (an
+  empty one nothing), the plan's order and keys, the records, rows, attack copies and `FindRow` on a buffer, the Items
+  rows; headless `registries-status` now expects the bound row `0x80126040 item 0x75 -> 0x78` and the firepot's Items row
+  (rows "at the game's start"), no end word.
+- **Checks** (2027-01-01, worktree `programs/Recomp-bug`): translate 10 s (one new site); build 72 s (the new files) /
+  101 s (the branch's first); check-tables 482/482 (1.3 s); check-sites 382/382 (0.9 s); ctest `^opga_` 51/51 (4.4 s); m1
+  gate FINISHED (1.0 s); `mods-check` headless 49/49 (10 s); game `item-type` 42 s, `item-types-identity` 103 s (two
+  runs), `archive` 30 s, `archive-many` 17 s, `pack` 45 s (windowed, under the build lock), `stage-base` 77 s, `stage-reskin` 39 s, `registry-probe` 10 s
+  (run 1 has item-add: the composed packs and the golden fresh save). No `dotnet test` (no translator or table-tooling
+  change).
+- **Not built**: a model / motion edit of a vanilla item (warning); an item model bank past key 0x2F ("Not built"); the
+  type-keyed code still sees the new id (step 8's `remap`), so a based item misses its base's cases (the crate is not
+  rolled as contents, the firepot's brazier update runs through its copied callbacks only).
+
 ### Step 7: the `status` hook points for mods and scripts
 
 Goal: scripts and C++ mods query, set, veto, watch and replace statuses (A.10 `status.*` without the look and

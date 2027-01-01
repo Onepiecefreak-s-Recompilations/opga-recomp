@@ -208,7 +208,8 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
     }
     bool stageFiles = false;  // phase 5 step 2: the canonical files of extended stages
     for (const ApfSource& source : input.sources) {
-        stageFiles = stageFiles || !source.stageFiles.empty() || !source.charaFiles.empty() || !source.aliases.empty();
+        stageFiles = stageFiles || !source.stageFiles.empty() || !source.charaFiles.empty() || !source.aliases.empty() ||
+                     !source.itemModels.empty();
     }
     if (modFiles.empty() && packLayers.empty() && !stageFiles) return result;
 
@@ -806,6 +807,119 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
                 result.stageFiles.push_back(done);
             }
         }
+    }
+    // 3f. Phase 9 step 6 (mods/item_types.h): the model and motion entries of the added items in every stage pack that
+    // carries the vanilla item set (a 0x21 entry of the barrel 0x1000), over the pack as the layers above left it.
+    std::vector<std::pair<size_t, const ApfItemModel*>> itemModels;
+    for (size_t layer = 0; layer < input.sources.size(); ++layer) {
+        for (const ApfItemModel& model : input.sources[layer].itemModels) itemModels.emplace_back(layer, &model);
+    }
+    if (!itemModels.empty()) {
+        static const std::regex stagePack(R"(stage/[^/]+_0\.pac)", std::regex::ECMAScript);
+        std::vector<std::string> packKeys;
+        for (const auto& [key, ref] : files) {
+            if (std::regex_match(key, stagePack)) packKeys.push_back(key);
+        }
+        std::set<std::string> owners;
+        for (const auto& [layer, model] : itemModels) owners.insert(model->owner);
+        uint32_t skipped = 0;
+        for (const std::string& key : packKeys) {
+            std::vector<uint8_t> bytes;
+            std::string baseOwner = input.baseOwner;
+            size_t minLayer = 0;
+            const auto change = changes.find(key);
+            if (change != changes.end()) {
+                const Change& c = change->second;
+                baseOwner = owner[key];
+                minLayer = c.layer;
+                if (!c.parts.empty()) continue;
+                if (c.rebuilt) {
+                    bytes = *c.rebuilt;
+                } else if (c.aliasOffset >= 0) {
+                    if (!ApfReadRange(base, header->DataStart() + static_cast<uint64_t>(c.aliasOffset), c.size, bytes)) continue;
+                } else if (const auto read = cache::ReadWhole(c.host)) {
+                    bytes = *read;
+                } else {
+                    result.report.push_back({ReportLine::Level::Error, baseOwner,
+                                             "cannot read " + ApfUtf8(c.host) + " for the item models of /" + key});
+                    continue;
+                }
+            } else {
+                const ApfFileRef ref = files[key];
+                const fsm::FileNode& node = ref.dir->files[ref.index];
+                if (!ApfReadRange(base, header->DataStart() + uint64_t{node.block} * header->align, node.size, bytes)) {
+                    result.report.push_back({ReportLine::Level::Error, "", "cannot read /" + key + " for the item models"});
+                    continue;
+                }
+            }
+            const std::optional<pack::Pack> read = pack::ReadPack(bytes.data(), bytes.size());
+            const bool items = read && std::any_of(read->items.begin(), read->items.end(), [](const pack::Item& item) {
+                return !item.directory && item.node.keys.size() > 3 && (item.node.keys[1] & 0xFFFF) == 0x21 &&
+                       item.node.keys[3] == 0x1000;
+            });
+            if (!items) {
+                ++skipped;
+                continue;
+            }
+            PackBuildInput build;
+            build.archive = name;
+            build.pack = "/" + key;
+            build.base = std::move(bytes);
+            build.baseOwner = baseOwner;
+            for (const auto& [layer, model] : itemModels) {
+                PackEditFile file;
+                file.pack = key;
+                file.toml = model->host.parent_path() / kPackTomlFile;
+                file.shown = model->owner + " (" + ApfUtf8(model->host.filename()) + ")";
+                PackEditRow row;
+                row.name = model->name;
+                row.op = PackOp::Add;
+                row.type = model->type;
+                row.keys = std::vector<uint32_t>{model->type, model->key, model->typeId, 0};
+                row.file = ApfUtf8(model->host.filename());
+                file.rows.push_back(std::move(row));
+                build.layers.push_back({std::max(layer, minLayer), input.sources[layer].id, std::move(file)});
+            }
+            PackBuildResult built = BuildPack(build);
+            bool failed = false;
+            for (ReportLine& line : built.report) {
+                failed = failed || line.level == ReportLine::Level::Error;
+                result.report.push_back(std::move(line));
+            }
+            if (failed || !built.bytes || built.edits.size() != itemModels.size() || built.bytes->size() > 0xFFFFFFFFull) {
+                result.report.push_back({ReportLine::Level::Error, "",
+                                         "/" + key + ": the item model entries are not added (the errors above)"});
+                continue;
+            }
+            Change rebuilt;
+            rebuilt.layer = static_cast<size_t>(std::max<int64_t>(built.lastLayer, static_cast<int64_t>(minLayer)));
+            rebuilt.size = static_cast<uint32_t>(built.bytes->size());
+            rebuilt.added = change != changes.end() && change->second.added;
+            rebuilt.rebuilt = std::make_shared<const std::vector<uint8_t>>(std::move(*built.bytes));
+            if (!input.cacheDirectory.empty()) {
+                const fs::path packPath = input.cacheDirectory / kModPacksFolder / "items" / fs::path(key);
+                const fs::path stampPath = fs::path(packPath).concat(".stamp");
+                const std::string stamp = cache::StampText(
+                    "The stage pack /" + key + " of " + name + " with the item models of this set (runtime/src/mods/archive_compose.cpp).",
+                    "A start that builds other bytes (writer, disc, mod files or items changed) writes both files again.",
+                    kPackWriterVersion, input.base, baseSize, *rebuilt.rebuilt, "pack");
+                if (cache::StoreStamped(packPath, stampPath, *rebuilt.rebuilt, stamp) != cache::Stored::Failed) {
+                    rebuilt.host = packPath;
+                    rebuilt.cached = true;
+                }
+            }
+            if (changes.count(key) == 0) changeOrder.push_back(key);
+            changes[key] = std::move(rebuilt);
+            ++result.itemPacks;
+        }
+        result.itemEntries = static_cast<uint32_t>(itemModels.size());
+        std::string names;
+        for (const std::string& o : owners) names += (names.empty() ? "" : ", ") + o;
+        result.report.push_back({ReportLine::Level::Note, "",
+                                 name + ": " + std::to_string(itemModels.size()) + " item model entr" +
+                                     (itemModels.size() == 1 ? "y" : "ies") + " (" + names + ") added to " +
+                                     std::to_string(result.itemPacks) + " stage pack(s); " + std::to_string(skipped) +
+                                     " without the vanilla item set left as they are"});
     }
     if (changes.empty()) return result;
 
