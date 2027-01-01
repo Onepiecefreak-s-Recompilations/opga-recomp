@@ -1,0 +1,8 @@
+# Zolo's robe, locked until costume.unlock.
+[costume]
+id = "robe"
+character = "vanilla:zor"
+save_fallback = "vanilla:zor/4"
+
+[unlock]
+condition = "locked"

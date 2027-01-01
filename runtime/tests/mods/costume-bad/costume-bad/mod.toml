@@ -1,0 +1,6 @@
+[mod]
+id = "costume-bad"
+name = "Costume bad"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 3): costume refusals (an id taken twice, an unknown fighter, an edit of no vanilla costume, a base and a save fallback that do not fit, a missing file), a conflicting edit, and the warnings."

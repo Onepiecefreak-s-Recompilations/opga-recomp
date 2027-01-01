@@ -132,6 +132,9 @@ struct EntryInfo {
     bool visible = false;
     int64_t saveFallback = -1;  // the vanilla id the card gets in a record field (mods/sanitiser.h); -1: the field's empty value
     int64_t defaultState = -1;  // phase 6 step 2: a fighter's [unlock] default (0 open, 2 locked, 3 hidden) while visible; -1: the rule above
+    // Phase 6 step 3 (mods/costumes.h): the default of the progress row's owned-costume byte (+4) of an extended fighter
+    // with costumes of its own (the slots whose condition is "owned"); nullopt: the base's byte.
+    std::optional<uint8_t> costumesOwned;
 };
 
 struct Config {

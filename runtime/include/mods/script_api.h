@@ -104,6 +104,9 @@ inline constexpr size_t kStackReserve = 256 * 1024;
 void Install();
 // opga.sound (script_sound.cpp), registered by Install.
 void InstallSoundApi();
+// opga.costume (script_costume.cpp; phase 6 step 3), registered by mods::Boot after Install (it reads the costume
+// registry, mods/costumes.h, which the script API's own tests do not link).
+void InstallCostumeApi();
 
 // After Host::Load, before HookHub::Freeze: subscribes "runtime:scripts" to `frame` when a VM of `host` runs.
 void Arm(Host& host);

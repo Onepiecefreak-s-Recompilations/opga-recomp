@@ -499,7 +499,61 @@ nothing draws them yet.
   - game `fresh-save` (the golden hash: no costume reaches the card).
 - Fast tier, no translate; game case `fresh-save`, `record-store`.
 
-As built: (to be filled when committed)
+As built (`runtime/include/mods/costumes.h`, `runtime/src/mods/costumes.cpp`, `runtime/src/mods/registries/costume.toml`;
+the points `runtime/src/mods/points/costume.{h,cpp}` with the guest backend `points/costume_guest.cpp`; `opga.costume` in
+`runtime/src/mods/script_costume.cpp`; `PlanCostumes` and the attribute byte in `mods/boot.cpp`; the report's
+"Costumes" section; fixtures `costume-add`, `costume-bad`; the headless case `costumes` and the game case
+`costume-store` of `tools/mods-check.mjs`; `opga_costume_tests`):
+
+- **Registry.** `registries/costume.toml` (`[registry] kind = "costume"`, `[counts]` by code) is embedded with the
+  other registries; `registry::Build` skips that kind, `costumes::LoadVanilla` reads it. 69 vanilla costumes
+  `vanilla:<code>/<index>`; `opga_costume_tests` checks every count against byte 0 of `0x802EF460 + 2 x id` and every
+  vanilla costume's model number (`0x80300DF0 + 5 x id + index`) = index + 1 against `main.dol` (the plan named
+  `opga_registry_tests`; the check sits in the new test so the registry tests stay step 2's).
+- **Content.** `content/costumes/*.toml` and `content/characters/<name>/costumes/*.toml` (the fighter defaults to
+  `<mod>:<name>`); keys as in the header of `mods/costumes.h` (12.2.8's, plus `id`, `[unlock] condition = "owned" |
+  "locked"`, and `[costume] edit = "vanilla:<code>/<i>"` with label / `[model]` / `[files]` to change a vanilla
+  costume). File roles are checked (inside the mod, present) and kept for step 4; `[model]` keys (`default_hide`,
+  `hide`, `show`, `parts`, `head_offset_y`) likewise. Any other `[unlock]` condition is phase 7's: a warning, the costume
+  stays locked. `base` defaults to costume 0 of the fighter (of its base for an extended one); `save_fallback` to the base
+  when it is the fighter's (the base's), else costume 0; it must be a vanilla costume of the fighter or its base.
+- **Indexes (I5).** The list is the vanilla costumes, then each mod costume at its `order` anchor (`first`, `last`,
+  `after:<id>`, `before:<id>`; a missing anchor appends with a warning) in load order; then the added costumes of a
+  vanilla fighter take 5, 6, ... in list order (so an anchor `first` still gets 5), an extended fighter's fill slots 0-4
+  first. An extended fighter without costumes of its own has its base's slots as `"<fighter>/<k>"` (rows "the base's
+  slot"); one without base and costumes has none (a warning). Index 254 (model number 255) is the last: the 251st added
+  costume of a fighter is refused.
+- **Counts and owned bytes.** `WriteRows` (in `FillTableCopies`, after the stage rows) writes byte 0 of an extended
+  fighter's `character.attributes` copy row = its slots filled (`[mods] costumes <id> (0x20): character.attributes count
+  3 (was 5), ...`). `GetCostumeCount` keeps the vanilla count for 0-0x17, so `InitDefaults` and the card are unchanged.
+  The extended record's default progress row of such a fighter gets byte +4 = the slots whose condition is `owned`
+  (`EntryInfo::costumesOwned`, set by `ConfigureForBoot` from `Plan::DefaultOwnedByte`); the row goes to the mod save
+  store with the entry, never to the GCI.
+- **Points** (group costume, no site in this step; `points::BindCostume` from `mods::Boot`): `costume.list` (list,
+  context `fighter` / `character`, items the costume string ids; script adds resolve by id, another fighter's costume is
+  dropped with a note), `costume.owned` (filter, context `fighter` / `character` / `costume` / `index`; default: a slot is
+  its bit of `KSRecordQuery::GetCostumeFlags` `80193574`, both records, through the guest; past the slots
+  `Store::CostumeOwned` of the costume's mod, else the condition), `costume.label` (provider keyed by the costume's
+  string id; default the label as written, else `vanilla:<index>` = `eng_str.tpl` <index> for a slot, else `<n>P`),
+  `costume.unlock` (action: `SetCostumeOwned` `80075B5C(c, index, 1)` for a slot, routed to the extended row for an
+  extended fighter; the store for the rest). The guest backend answers nothing while `*(0x803F85F0)` is 0 (no record).
+- **Scripts.** `opga.costume.list(fighter)`, `.get(costume)`, `.owned(costume)`, `.label(costume)`,
+  `.unlock(costume)` (queued to the frame point); a bare name is of the script's mod. Registered by `mods::Boot`
+  (`scripts::api::InstallCostumeApi`) after `Install`, so the script API's own tests do not link the costume registry.
+- **Report.** "Costumes": every costume of a mod, every base's slot of an extended fighter, every edited vanilla
+  costume (fighter, index, model number, base, save fallback, files and model keys, label, unlock, providers, mod, note).
+  Two mods changing the model or the same file role of one vanilla costume: a warning `conflict: vanilla:luf/1 model: a,
+  then b (b wins)`; a second costume with a taken id, an unknown fighter, an edit of no vanilla costume and a bad base or
+  fallback are errors that refuse the costume.
+- **Checks** (2027-01-01, in `programs/Recomp-p5c`; no translate: no table or site changed; times of this worktree):
+  translate 8 s (only to refresh the worktree's older build), build 45-50 s (reconfigure for the new files), ctest
+  `^opga_` 47/47 (5 s; `opga_costume_tests` new, 0.13 s), check-tables 482/482, 0 open runtime literals (1.1-1.4 s),
+  check-sites 342/342 (0.9 s), m1 gate FINISHED (0.9 s), `mods-check` headless 44/44 (6-7 s; `costumes` new, 0.2 s);
+  game cases (headless): `fresh-save` 12 s (golden hash), `record-store` 25 s, `card-dropin` 25 s (the extended record
+  changed), `costume-store` 6 s (new: on frame 1 the fixture script reads `vanilla:luf/0=true vanilla:luf/1=false
+  vanilla:luf/4=true vanilla:zor/1=false sun-vest=true robe=false red-zero=true red-one=true red-two=false`, the lists and
+  labels, unlocks `robe` and `red-two`, both read true on the next frame; the GCI keeps the golden hash; `costume-add.toml`
+  holds `costume-add:red`'s progress row with byte +4 = 0x07 and `"costume-add:robe" = true`).
 
 ### Step 4: the five-slot row readers and costume files in battle
 

@@ -1,0 +1,4 @@
+# A hidden fighter based on Usopp with three costumes of its own (content/characters/red/costumes).
+[character]
+base = "vanilla:uso"
+save_fallback = "vanilla:uso"
