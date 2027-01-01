@@ -77,6 +77,17 @@ bool IsPack(const fs::path& file) {
     return stream.gcount() == sizeof(head) && std::memcmp(head + 8, "FSM_v1.2", 8) == 0;
 }
 
+// A PNG (the 8-byte signature) or a GX TPL (magic 0x0020AF30): the pictures files.stage_flag takes (P194).
+bool IsFlagPicture(const fs::path& file) {
+    std::ifstream stream(file, std::ios::binary);
+    unsigned char head[8] = {};
+    stream.read(reinterpret_cast<char*>(head), sizeof(head));
+    if (stream.gcount() != sizeof(head)) return false;
+    static constexpr unsigned char kPng[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    static constexpr unsigned char kTpl[4] = {0x00, 0x20, 0xAF, 0x30};
+    return std::memcmp(head, kPng, 8) == 0 || std::memcmp(head, kTpl, 4) == 0;
+}
+
 const tables::TableCopy* TableNamed(const tables::Layout& layout, std::string_view name) {
     for (uint32_t i = 0; i < layout.count; ++i) {
         if (name == layout.tables[i].name) return &layout.tables[i];
@@ -290,10 +301,28 @@ Content ParseContent(std::string_view text, const registry::Entry& entry, const 
         }
         content.roles[static_cast<size_t>(role)] = std::move(spec);
     };
+    // [files] stage_flag (P194): a PNG or a GX TPL in the mod; the runtime reads it when stage 0x12 loads the flags.
+    const auto parseStageFlag = [&](const TomlValue& value) {
+        const int line = ValueLine(value);
+        const std::string stays = " (ignored; the base's flag stays)";
+        if (!value.is_string()) return error(line, "files.stage_flag must be the path of a PNG or a TPL" + stays);
+        std::string why;
+        const auto file = InsideMod(content.folder, modFolder, value.as_string(), why);
+        if (!file) return error(line, "files.stage_flag: " + why + stays);
+        if (!fs::is_regular_file(*file)) return error(line, "files.stage_flag: '" + value.as_string() + "' is missing" + stays);
+        if (!IsFlagPicture(*file)) return error(line, "files.stage_flag: '" + value.as_string() + "' is neither a PNG nor a TPL" + stays);
+        content.stageFlag = *file;
+        content.stageFlagWritten = value.as_string();
+        content.stageFlagLine = line;
+    };
     const auto roleTable = [&](const TomlValue& table, bool menu) {
         for (const auto& [name, value] : table.as_table()) {
             const std::string what = std::string(menu ? "files.menu." : "files.") + name;
             if (!menu && name == "menu") continue;
+            if (!menu && name == "stage_flag") {
+                parseStageFlag(value);
+                continue;
+            }
             size_t index = kRoles;
             for (size_t r = 0; r < kRoles; ++r) {
                 if (name == kRoleNames[r] && MenuRole(static_cast<Role>(r)) == menu) index = r;
@@ -306,7 +335,7 @@ Content ParseContent(std::string_view text, const registry::Entry& entry, const 
                     report.push_back({ReportLine::Level::Note, entry.mod,
                                       At(content.shown, ValueLine(value)) + ": " + what + " is kept; it is read in phase 7"});
                 } else {
-                    warn(ValueLine(value), what + " is not a file role of " + (menu ? "[files.menu]" : "[files] (a, b, c, d)") +
+                    warn(ValueLine(value), what + " is not a file role of " + (menu ? "[files.menu]" : "[files] (a, b, c, d, stage_flag)") +
                                                " (ignored)");
                 }
                 continue;
@@ -692,6 +721,7 @@ std::vector<CharacterRow> Rows(const Plan& plan) {
         }
         for (const std::string& later : content.later) row.menu += "; " + later + " (read in phase 7)";
         if (fighter.aliases) row.files += "; " + std::to_string(fighter.aliases) + " file(s) of `" + content.baseCode + "` under `" + CanonicalCode(content.id) + "`";
+        if (!content.stageFlag.empty()) row.files += "; stage_flag `" + content.stageFlagWritten + "` (the pirate flag of stage 0x12, 9:6 / 9:7)";
         for (const auto& [name, value] : content.stats) row.stats += (row.stats.empty() ? "" : ", ") + name + " " + std::to_string(value);
         if (content.supportsSet) {
             for (const std::string& name : content.supportNames) row.supports += (row.supports.empty() ? "" : ", ") + name;

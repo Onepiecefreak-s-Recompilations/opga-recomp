@@ -1,0 +1,9 @@
+# A hidden test fighter (0x20 on a fresh map; P194): Luffy's rows and files under x20, and its own pirate flag on stage
+# 0x12. flag.png is not in the fixture: tools/mods-check.mjs writes it (a magenta picture with a green band) before the
+# run; without it the role is a report error and the fighter shows Luffy's flag.
+[character]
+base = "vanilla:luf"
+save_fallback = "vanilla:luf"
+
+[files]
+stage_flag = "flag.png"

@@ -374,10 +374,13 @@ set_tests_properties(opga_stage_tests PROPERTIES TIMEOUT 60)
 # Fighters with their own code and files (runtime/src/mods/chara_content.cpp, docs/mod-system-phase6.md step 2): the
 # secret names against main.dol (skipped without it), the canonical names, every character.toml key and its problems,
 # the refusals of a fighter without a base, the template fill, the rows written into relocated copies on a buffer, the
-# stats patch rows, the archive files and alias rules, and ConfirmFiles.
+# stats patch rows, the archive files and alias rules, ConfirmFiles, and the stage flag role (P194: files.stage_flag,
+# the PNG / TPL texture, its mod RAM block and the record it points).
 add_executable(opga_chara_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/chara_tests.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/chara_content.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/chara_stage_flag.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/stage_pages_layout.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/registry.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/tables_relocation.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/tables.cpp"

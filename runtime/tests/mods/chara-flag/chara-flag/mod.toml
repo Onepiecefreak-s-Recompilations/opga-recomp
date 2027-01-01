@@ -1,0 +1,6 @@
+[mod]
+id = "chara-flag"
+name = "Character flag"
+version = "1.0.0"
+api = "1"
+description = "Check (P194): a Luffy-based fighter with its own pirate flag on stage 0x12 (files.stage_flag, a PNG tools/mods-check.mjs writes), and one without the role that keeps Luffy's flag."

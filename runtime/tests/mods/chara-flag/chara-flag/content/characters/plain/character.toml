@@ -1,0 +1,4 @@
+# A hidden test fighter (0x21 on a fresh map; P194): Luffy-based, no stage_flag, so stage 0x12 shows Luffy's flag.
+[character]
+base = "vanilla:luf"
+save_fallback = "vanilla:luf"

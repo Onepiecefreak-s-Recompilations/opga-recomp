@@ -519,6 +519,41 @@ headless case `characters` and the game cases `chara-files`, `chara-look` of `to
   mod; Luffy's scene has no effect models) and `esoteric-identity` (no mod: no row swapped, `luf` on the attacker's
   fighter). Also: `chara-stage-sfx` now checks the stage at settings +0xE4 (what `PickStage` 80071848 returns), not +0x70
   (0x12 in every run).
+- **P194: a fighter's own pirate flag on stage 0x12** (`[files] stage_flag`; `mods/chara_stage_flag.{h,cpp}` (pure), the
+  wrap of P190 in `mods/chara_stage.cpp`, `Content::stageFlag` in `mods/chara_content.{h,cpp}`; Ghidra `opga`, read-only,
+  2027-01-01). The 24 `stg_sfx<code>.tpl` of `stage/sfx_a_0.pac` are one image each, 256 x 256 CMPR (14), no palette, wrap
+  clamp / clamp, filter linear / linear, LOD 0 0 0 (read from the disc's oga2.apf). On screen they are the two WANTED
+  posters behind the ring (the left one 1P, the right one 2P; seen in runs). `TexMan::LoadGroup` 802CCE24 writes the record:
+  +0 the entry (`TexObj::AttachHeader`), +4 the chunk's block (image 0 only), +0xC format, +0x10 / +0x12 width / height.
+  `StageObjSfx::InitFlags` 80110B7C gives the record pointer to `LMDisp::SetTexReplaceObject` (material +0x6C), and
+  `LMDisp::LoadTexture` 802D1A98 reads record word 0 on every draw. The override branch takes `TexObj::InitGXTexObj`
+  802CCBD4 when the entry's palette word (+4) is 0 (a plain RGBA8 entry draws), else `InitGXTexObjCI` 802CCAD4 (palette header
+  +0 count, +4 format, +8 data). `TexMan::Close` 802CC228 calls `TexObj::Destroy` 802CCA74 on a record whose +4 is nonzero: it
+  frees +4 and clears the record, never word 0. So the role is served after the game's body ran: when the call filled slot
+  6 + player (P190's test) and that player's fighter (`BattleParam::GetPlayerCharacter` 8005A460, the game's own call at
+  8012AD58) has `stage_flag`, the record's word 0 points at the fighter's entry in mod RAM (owner `runtime:characters`, read
+  once per fighter) and +0xC / +0x10 / +0x12 say its format and size. +4 keeps the base's chunk, which `TexMan::Close` frees as
+  before. The slot is computed as the game computes it (player x entry +0x18 + 6; +0x18 is 1 in all 24 chunks).
+  - The role takes a PNG (box-filtered to 256 x 256 with `stage_pages::Fit`, GX RGBA8, clamp, linear: 0x40060 bytes of mod
+    RAM) or a GX TPL (image 0 as written, any format the flag can draw, a palette for C4 / C8 / C14X2). The parse refuses a
+    path outside the mod, a missing file, a file that is neither a PNG nor a TPL and a value that is not a string (report
+    errors, the base's flag stays); a TPL or PNG that cannot be decoded at the load is logged once and the base's flag
+    stays. The report's Characters row lists it (``stage_flag `flag.png` (the pirate flag of stage 0x12, 9:6 / 9:7)``).
+    Without the role nothing changes (P190's base flag).
+  - Not a `TexMan::Get` handler (step 8's multiplexer): `InitFlags` asks for the record once, and the draw reads the record
+    itself, so a handler would have to answer `InitFlags` alone; the record is the game's and lives as long as the stage.
+  - Log: `[mods] stage flag 9:6 (P1) of chara-flag:flag: flag.png, 256 x 256 format 6, entry 0x8191BEA0`.
+  - Checks (2027-01-01, in `programs/Recomp-p5c` on `mod-p194` from 2614b38): unit `opga_chara_tests` (`TestStageFlag`: the
+    role parsed and refused, the report row, texture sizes, a PNG's texture, TPL image 0 with and without a palette and five
+    refused TPLs, the block layout, the record written with +4 kept); game `chara-stage-flag` (windowed, fixture `chara-flag`
+    with `flag.png` written by `tools/mods-check.mjs`, five runs: three of `chara-flag:flag`, one of `chara-flag:plain`, one of
+    vanilla Luffy, `versus:...,p2=1,p2cpu=0,stage=0x12`, a capture 3 s after the round runs): 56,208 of 72,059 pixels magenta in
+    the 1P flag box on each of the three runs, a mean difference of 58.3 to Luffy's poster; `plain` 0 magenta and 1.7 to
+    Luffy's. Times: translate 10.3 s after the branch switch (8.1 s at the end; no site row added); build 24.5 s (CMake
+    reconfigured for the new file); ctest `^opga_` 48/48 4.3 s; check-tables 482/482, 0 unlisted, 0 open runtime literals
+    1.1 s; check-sites 359/359 0.9 s; m1 gate FINISHED 1.0 s; `mods-check` headless 46/46 7.0 s; `chara-stage-flag` 82 s (five
+    windowed runs of about 16 s under the build lock); `chara-stage-sfx` 37 s, `chara-files` 54 s, `chara-base` 73 s
+    (headless), each passing as before.
 
 ### Step 3: the costume registry and its list points
 

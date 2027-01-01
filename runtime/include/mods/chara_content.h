@@ -16,8 +16,9 @@
 //   a = { from = "vanilla:luf", edits = "red.pack.toml" }   # a derived pack (a copy with pack entry edits), or
 //   b = "red_b.pac"                     # a whole pack; left out: the base's pack under the canonical name
 //   c = { from = "vanilla:luf" }
+//   stage_flag = "red_flag.png"         # P194: its own pirate flag on stage 0x12 (a PNG or a GX TPL; mods/chara_stage_flag.h)
 //
-//   [files.menu]                        # select_portrait, menu_portrait, vs, command_chart, secret_model the same way;
+//   [files.menu]                       # select_portrait, menu_portrait, vs, command_chart, secret_model the same way;
 //   command_chart = { from = "vanilla:luf" }   # new_skill, party_portrait and unlock_notice are kept for phase 7
 //
 //   [stats]                             # character.start_stats / start_exp (a table patch row, phase 4 step 7)
@@ -121,6 +122,11 @@ struct Content {
     std::vector<std::string> supportNames;
     std::optional<uint32_t> unlockDefault;  // 0 open, 2 locked, 3 hidden
     std::string unlockWritten;
+    // [files] stage_flag (P194, mods/chara_stage_flag.h): a PNG or a GX TPL in the mod, the fighter's pirate flag on
+    // stage 0x12 (stage texture group 9 slot 6 / 7); empty: the base's flag.
+    std::filesystem::path stageFlag;
+    std::string stageFlagWritten;
+    int stageFlagLine = 0;
 };
 
 // Parses the keys of `text` (the character.toml of an added fighter; registry::Build has taken the entry).
