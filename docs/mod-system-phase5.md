@@ -1220,13 +1220,19 @@ and 18.2 (R4b and R4d settled); `README.md` (the stage content, the tools, the t
 
 | Check | What | Result | Time |
 |--|--|--|--|
-| `dotnet test translator/Translator.sln` | the translator tests phase 5 touched (`TablesFlagsTests`, `TablesManifestTests`) | pending | |
-| translate, build, ctest | `tools/build.ps1 -Stage translate`, `build/all.ps1 build`, `ctest -R '^opga_'` | pending | |
-| check-tables, check-sites, m1 gate | `node tools/check-tables.mjs`, `node tools/check-sites.mjs`, `node tools/m1-gate.mjs` | pending | |
-| `mods-check` headless | every headless case (`stages`, `hsdc`, `objreg`, `stage-pages` among them) | pending | |
-| game cases phase 5 added | `stage-base`, `stage-base-drm`, `stage-reskin`, `stage-reskin-look`, `stage-collision`, `stage-script`, `stage-script-vanilla`, `stage-slots-identity`, `stage-hazard`, `stage-gimmick`, `stage-gimmick-new`, `stage-random`, `stage-various`, `stage-training`, `stage-pool-identity`, `stage-select-entry`, `stage-select-list`, `stage-pages`, `stage-pages-pick`, `stage-pages-locked` | pending | |
-| cases of the areas phase 5 touched | `battle`, `table-relocated`, `table-relocated-battle`, `table-registry`, `registry-probe`, `hidden-select`, `quirk-edit`, `quirk-chart`, `archive`, `pack`, `fresh-save`, `record-crew`, `scripts-api`, `scripts-menu`, `pause-item` | pending | |
-| the guard | `tools/build.ps1 -TableGuard -Stage translate` / `configure` / `compile`, `node tools/mods-check.mjs guard` (`guard-fresh-save`, `guard-registry`, `guard-battle`, `guard-stage`) | pending | |
+| `dotnet test translator/Translator.sln` | the translator tests phase 5 touched (`TablesFlagsTests`, `TablesManifestTests`) | 921/921 | 22.2 s |
+| translate, build | `tools/build.ps1 -Stage translate`, `build/all.ps1 build` | exit 0; ninja: no work to do (the tree's generated code and build were current) | 8.6 s + 0.3 s |
+| ctest | `ctest --test-dir build/native -R '^opga_'` | 46/46 | 4.1 s |
+| check-tables | `node tools/check-tables.mjs` | 466/466 (81 tables, 68 relocated, 180 quirks), 0 unlisted, runtime literals 10 (9 vanilla, 1 moved, 0 open), region +0xF33A0 | 1.0 s |
+| check-sites, m1 gate | `node tools/check-sites.mjs`, `node tools/m1-gate.mjs` | 342/342 (226 platform, 116 wrap); FINISHED | 0.9 s, 0.9 s |
+| `mods-check` headless | every headless case (`stages`, `hsdc`, `objreg`, `stage-pages` among them) | 43/43 | 5.1 s |
+| game cases phase 5 added (headless) | `stage-base` 76.7, `stage-base-drm` 38.3, `stage-reskin` 38.5, `stage-collision` 74.5, `stage-script` 38.4, `stage-script-vanilla` 59.0, `stage-slots-identity` 0.5, `stage-hazard` 69.4, `stage-gimmick` 54.4, `stage-gimmick-new` 38.4, `stage-random` 33.4, `stage-various` 47.3, `stage-training` 19.3, `stage-pool-identity` 50.0, `stage-select-entry` 37.5, `stage-pages-pick` 39.0, `stage-pages-locked` 12.9 | 17/17 pass | 728 s |
+| game cases phase 5 added (windowed, under the lock) | `stage-reskin-look` 71.2 / 70.3, `stage-select-list` 40.1, `stage-pages` 52.6 | 3/3 pass; `stage-reskin-look` failed once (magenta 245,336 / 248,813 / 327,817: arb_a's sand swirl crossed the floor box at the capture in two runs; the reskin drew in all three) and passed on the rerun (323,953 / 327,151 / 325,677, 0 on 0xA): a capture-timing flake, not a regression | 234 s |
+| cases of the areas phase 5 touched | headless: `battle` 68.6, `table-relocated` 5.7, `table-relocated-battle` 44.3, `table-registry` 1.7, `registry-probe` 9.0, `quirk-edit` 11.3, `archive` 29.9, `fresh-save` 11.4 (the golden hash), `record-crew` 6.9, `scripts-api` 22.9; windowed: `hidden-select` 15.9, `quirk-chart` 44.9, `pause-item` 73.9, `pack` 44.0, `scripts-menu` 98.1 | 15/15 pass | 489 s |
+| the guard build | `tools/build.ps1 -TableGuard -Stage translate` / `configure` / `compile` | exit 0 | 7.9 s + 2.0 s + 97.6 s |
+| `mods-check guard` (windowed, under the lock) | `guard-fresh-save` 10.1, `guard-registry` 229.0, `guard-battle` 242.2, `guard-stage` 68.2 (docks 0x40 with `stage/x40_0.pac`, arena 0x42 with 7 slot thunks) | 5/5 pass, 0 guard misses in every run; `build/guard/native/UserData` untouched | 550 s |
+
+The developer's memory card (`build/native/UserData/USA/Card A`, 24,640 bytes, sha256 `ffdfb4d8...`) is unchanged.
 
 ## Uncertainties
 
