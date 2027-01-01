@@ -31,7 +31,7 @@
 //                       (6-10), to record what the menus write.
 //     Keys of versus / fighter_select / stage_select (the defaults are the mods-check battle route's: Luffy against the CPU's
 //     Crocodile at CPU level 1 with support 0x12, one win, 60 s, random stage; the block equals the one the menus
-//     wrote on that route, recorded with "dump"): p1, p2 (character ids), p1cpu, p2cpu (0 human, 1-4),
+//     wrote on that route, recorded with "dump"): p1, p2 (character ids, or string ids "vanilla:<code>" / "<mod>:<name>" of the registry: phase 6 step 1), p1cpu, p2cpu (0 human, 1-4),
 //     p1support, p2support, p1costume, p2costume, wins (1-3), time (60, 99, 0 = none, 10, 30), stage (an id, an extended one
 //     too: PickStage 80071848 hands mode 0's id on unchecked; the stage mode becomes 0, fixed), stage_mode (0 fixed, 2 random, 3 random each round), items (0-2), gauge (0-2).
 //     Each entry logs "[test-entry] <scene> ..." when it is made. The pad script anchor (hle/opga/pad_script.h,

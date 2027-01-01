@@ -1,0 +1,4 @@
+# A hidden test fighter (0x20 on a fresh map): Luffy's rows and quirk flags (pack_b_per_costume, gum_gum_storm, ...).
+[character]
+base = "vanilla:luf"
+save_fallback = "vanilla:luf"

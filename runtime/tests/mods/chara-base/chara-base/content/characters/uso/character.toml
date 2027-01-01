@@ -1,0 +1,4 @@
+# A hidden test fighter (0x21 on a fresh map): Usopp's rows and quirk flags (firearm_own_slot, pack_b_per_costume, ...).
+[character]
+base = "vanilla:uso"
+save_fallback = "vanilla:uso"

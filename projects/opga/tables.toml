@@ -4874,3 +4874,181 @@ vanilla_id = 0x13
 test = "split"
 ranges = [[0x00, 0x14], [0x40, -1]]
 branch = "le"
+
+# ================================================================ characters: argument-borne id tests (RQ1, phase 6 step 1)
+#
+# docs/mod-system-phase6.md I4 / step 1 RQ1. Source: main.dol read with the R5j decoder (programs/ModResearch/r5j
+# ppc.py; a census of every cmpwi / cmplwi with an immediate 0-0x1C in CharaLoad 8003FBF4-80040158, the BattleData
+# character getters 800AD3B4-800AD46C, VSCall, BattleTitle, EsotericDataload, the voice pickers 80098764-800994E4 and
+# PickVoiceId 80091F68, CharaStateFx and KSCharSelect*, each register traced to its definition, plus every lwzx / add of
+# a lis-formed data address with an index register in the same functions). Ghidra was not needed. Vault:
+# references/character-ids "Argument-borne id tests (phase 6 RQ1)".
+#
+# Rows (below): the three path-builder trees (pack letter b keeps the model variant + 1 only for ids 0, 1, 3, 4; every
+# other id loads _1p_b), the Gum Gum Storm tests on a settings-block or cell id (KSTopMenu::SetSecretAttackValues
+# 801CF758, found by following the select's cell-0 test to its reader; outside the census modules) and three per-id
+# tables of EsotericDataload (an extended id read past their ends into other tables or jump-table words).
+#
+# Kept as code (no row):
+# - the voice pickers: their fighter / opponent id tests are the [[unmapped]] hook rows of PickIntroVoice 80098FC8,
+#   PickWinVoice 800994E4 and the four adventure pickers 80098798-80098D14 (phase 6 step 9 wraps them);
+# - CharaStateFx::Update: every id compare is a fighter +0xC test already a row (80083194, 800833AC, 80083680,
+#   80083FA8, 800844D0); the rest are counters, states and the slash level;
+# - VSCall: no id compare; +0x54 (StartLoad 8007B144, BuildLayout 80079CF4, the search at 8007A1C0 over 0x8033BEA4) is
+#   the call type 0-0x12, and the ids +0x10 / +0x28 only reach GetCharaCode (8007B170, 8007B214, 8007B2BC);
+# - BattleTitle: state words only; BattleData 800AD3B4-800AD46C: no compare (800AD4EC-800AD504 is the stage camera
+#   type getter); EsotericDataload: AllocPoolEntries 80145E74 (pool kind 0-0x19, jump table 0x80347F90), ParseKeyTracks
+#   801466B4-801466EC (track kind), the state word +0x124, loop counters; Init 80149840 / 80149864 are split rows;
+# - KSCharSelect: the cell values reach only the 0x18 split rows and UpdateGrid 801B7050 (below); ToggleProgressData
+#   801BD408 / UpdateHoverInfo 801BE434 compare with 0 as the lower end of 0-0x17 (kept, as their split rows say);
+#   StatePlaceCells 801BF958 cmpwi 0x1C is reached only by values 0x18-0x1F (the split at 801BF950 sends extended ids
+#   to the character path first); StateCreateCursors 801BF3D4 / 801BF454 compare the settings block's +4 / +0x68 with
+#   0 and 0x19 (the markers "take the last fighter"; an extended id is searched in the cell list by FindItemByValue
+#   801C4BEC, which finds no runtime cell before phase 6 step 7); SetupOwnSupportSprites 801BB79C-801BB7B4 compares
+#   the own-support count; the lhzx of CharaStateFx (SDA tables at r2-0x72E0 / -0x72E8) index states, not ids;
+# - RequestCharaPac 800400D8 is the stage row as:0x21 (Duck Race variant 3).
+
+# CharaLoad::MakeCharaPacPath 8003FE64(out, letter r27, id r28, costume): n = GetModelVariant + 1 (8003FE98); letter 1
+# (b) runs this tree on the id: 0, 1, 3, 4 keep n (exit 8003FEE4), every other id takes n = 1 (8003FED8). Letter 2 (c)
+# is n = 1 for every id (8003FEE0), letters 0 / 3 keep n.
+[[quirk]]
+at = 0x8003FEB4                      # cmpwi 2 beq / bge, cmpwi 0 bge (8003FEC0), cmpwi 5 bge (8003FECC); 8003FED8 = n 1
+key = "character"
+flag = "pack_b_per_costume"
+vanilla_id = [0, 1, 3, 4]
+test = "tree"
+span = [0x8003FEB4, 0x8003FED8]
+
+[[quirk]]
+at = 0x8003FDE0                      # MakeCharaPacPathVariant 8003FD64: the same tree on r27 (8003FDE0-8003FE00); 8003FE04 = n 1
+key = "character"
+flag = "pack_b_per_costume"
+vanilla_id = [0, 1, 3, 4]
+test = "tree"
+span = [0x8003FDE0, 0x8003FE04]
+
+[[quirk]]
+at = 0x8004009C                      # RequestCharaPac 80040000 (the battle's loader, Chara::UpdateLoad): the same tree on r24 (8004009C-800400BC); 800400C0 = n 1
+key = "character"
+flag = "pack_b_per_costume"
+vanilla_id = [0, 1, 3, 4]
+test = "tree"
+span = [0x8004009C, 0x800400C0]
+
+# Gum Gum Storm (vault entities/character-select "Hidden L"): L with A on a cell of value 0 writes 2 into the side's
+# +0x18 (UpdateGrid 801B7050, the cell value); KSTopMenu::SetSecretAttackValues 801CF758 turns it into 0 (Storm) and
+# anything else into 1 (Cannon) for a side whose fighter is 0, else 0 (the nine tests below, one per side and result
+# case; jump table 0x8034939C); RequestSecretFiles then picks luf / lufa by the value (secret_variant_self rows above).
+# Without these rows a fighter based on Luffy kept 0 = Gum Gum Storm in every battle, unlocked or not.
+[[quirk]]
+at = 0x801B7050                      # KSCharSelectCursor::UpdateGrid: cell +0 == 0 (Luffy) and HasGumGumStorm -> side +0x18 = 2
+key = "character"
+flag = "gum_gum_storm"
+vanilla_id = 0
+test = "eq"
+
+[[quirk]]
+at = 0x801CF784                      # SetSecretAttackValues result 6 / 10: side 0 (+4)
+key = "character"
+flag = "gum_gum_storm"
+vanilla_id = 0
+test = "eq"
+
+[[quirk]]
+at = 0x801CF7B4                      # result 6 / 10: side 1 (+0x68)
+key = "character"
+flag = "gum_gum_storm"
+vanilla_id = 0
+test = "eq"
+
+[[quirk]]
+at = 0x801CF7E8                      # result 7 (Arena): side 0
+key = "character"
+flag = "gum_gum_storm"
+vanilla_id = 0
+test = "eq"
+
+[[quirk]]
+at = 0x801CF828                      # result 8 (Tournament, 4 rounds of the loop 801CF820): side 0 of the round's block
+key = "character"
+flag = "gum_gum_storm"
+vanilla_id = 0
+test = "eq"
+
+[[quirk]]
+at = 0x801CF858                      # result 8: side 1
+key = "character"
+flag = "gum_gum_storm"
+vanilla_id = 0
+test = "eq"
+
+[[quirk]]
+at = 0x801CF888                      # result 8: side 2 (+0xCC)
+key = "character"
+flag = "gum_gum_storm"
+vanilla_id = 0
+test = "eq"
+
+[[quirk]]
+at = 0x801CF8B8                      # result 8: side 3 (+0x130)
+key = "character"
+flag = "gum_gum_storm"
+vanilla_id = 0
+test = "eq"
+
+[[quirk]]
+at = 0x801CF8F8                      # result 0xD (Grand Adventure): the player (+0x58)
+key = "character"
+flag = "gum_gum_storm"
+vanilla_id = 0
+test = "eq"
+
+[[quirk]]
+at = 0x801CF928                      # result 0xD: the opponent (+0xBC; reads +0x70, writes +0xD4: the vault's "wrong field")
+key = "character"
+flag = "gum_gum_storm"
+vanilla_id = 0
+test = "eq"
+
+# EsotericDataload::RequestSecretFiles 80148604 (P1 / P2 ids from the secret attack work *(r13-0x7628) +8 / +0xC that
+# Init 8014979C stores, the variant 0-2
+# r5 / r30 from the rows above): besides character.secret_attack_files (0xC per id, the scene files) it reads an effect
+# pack name per id and variant and a sound pack name per opponent; EsotericDataload::BeginSceneLoad 80149528(side)
+# sizes the scene pool by the side's id. Past row 0x17 these read other tables (0x80348200, the strings of 0x80348260)
+# and jump-table words (0x80348310: 80149E54 ... as a count), so an extended fighter's Secret Attack used garbage.
+
+[[table]]
+name = "character.secret_effect_files"   # 2 file-name pointers per id (variants 0 / 1): esoteric/luf_efc.pac, lufa_efc.pac; snjm / snjw; 0 = none
+key = "character"
+address = 0x80348140
+stride = 8
+rows = 24
+capacity = 256
+writable = false
+sites = [0x801487A4, 0x80148A0C, 0x80148A3C]   # addi r0,r3,-0x7EC0; rlwinm id,3 + add, lwzx by variant * 4 (801487AC, 80148A14, 80148A44)
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.secret_sound_files"    # 1 file-name pointer per id: esoteric/sfx<code>.pac (sfxsnj for Sanji), loaded for P2 when P1 is Luffy with the variant word set, and the reverse
+key = "character"
+address = 0x80348200
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x8014883C, 0x80148AD4, 0x80148B28]   # addi r23 / r25,r3,-0x7E00; lwzx by id * 4 (80148840, 80148AD8, 80148B2C)
+end_sites = []
+data_refs = []
+
+[[table]]
+name = "character.secret_scene_entries"  # 1 word per id: scene pool entries (0x24BC Luffy ... 0x1770 Zeff), BeginSceneLoad allocates 0x18 bytes each
+key = "character"
+address = 0x803482B0
+stride = 4
+rows = 24
+capacity = 256
+writable = false
+sites = [0x80149574]                 # addi r5,r5,-0x7D50; lwzx by work +8 + 4 side (80149580), stored at scene work +0x1E2C
+end_sites = []
+data_refs = []

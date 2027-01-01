@@ -1,0 +1,8 @@
+# A third hidden test fighter (0x22 on a fresh map): Luffy's rows, but pack_b_per_costume cleared, so its pack b is
+# _1p_b for every costume, as every extended id loaded before the rows of phase 6 step 1.
+[character]
+base = "vanilla:luf"
+save_fallback = "vanilla:luf"
+
+[flags]
+pack_b_per_costume = false

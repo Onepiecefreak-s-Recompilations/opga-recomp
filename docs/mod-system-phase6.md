@@ -316,7 +316,68 @@ path-builder tests of I4 hold for the new id.
 - Fast tier with translate; game cases `chara-base`, `chara-base-cpu`, `fresh-save`, `registry-probe`,
   `hidden-select` (its route reads the select's character rows).
 
-As built: (to be filled when committed)
+As built (`projects/opga/tables.toml` section "characters: argument-borne id tests (RQ1, phase 6 step 1)";
+`runtime/include/mods/chara_probe.h`, `runtime/src/mods/chara_probe.cpp`, armed in `mods/boot.cpp` beside the stage
+probe; `p1=` / `p2=` string ids in `mods/test_entry.cpp`; fixture `runtime/tests/mods/chara-base`; the game cases
+`chara-base` and `chara-base-cpu` of `tools/mods-check.mjs`; tests `TablesFlagsTests`, `TablesManifestTests`,
+`opga_registry_tests` `TestWords`; `docs/test-entry.md`):
+
+- **RQ1 census.** Done offline on `main.dol` with the R5j decoder (`programs/ModResearch/r5j/ppc.py`; Ghidra was not
+  needed): every `cmpwi` / `cmplwi` with an immediate 0-0x1C in `CharaLoad` 8003FBF4-80040158, the BattleData character
+  getters, `VSCall`, `BattleTitle`, `EsotericDataload`, the voice pickers and `PickVoiceId`, `CharaStateFx` and
+  `KSCharSelect*` (1482 compares), each register traced to its definition (argument, load, call result), and every
+  `lwzx` / `add` of a lis-formed data address with an index register in the same functions, outside the map (28 hits).
+  **16 rows**: the three trees of I4 (`pack_b_per_costume`, vanilla 0, 1, 3, 4: `8003FEB4` span to `8003FED8`,
+  `8003FDE0` to `8003FE04`, `8004009C` to `800400C0`), ten `eq` rows `gum_gum_storm` (vanilla 0) and three tables. Kept
+  lines are listed in the section (the voice pickers are the existing [[unmapped]] hooks of step 9; every CharaStateFx
+  id compare already was a row; VSCall +0x54 is the call type; the select's cell values reach only the 0x18 split rows,
+  the two 0-compares that are the lower end of 0-0x17, `StatePlaceCells` 801BF958 (only 0x18-0x1F reach it) and
+  `StateCreateCursors` 801BF3D4 / 801BF454 (0 and 0x19 are markers; an extended start fighter is searched in the cells,
+  step 6 RQ5)).
+- **Gum Gum Storm** (not in the plan; found by following `UpdateGrid` 801B7050's cell-0 test to its reader):
+  `KSTopMenu::SetSecretAttackValues` 801CF758 turns a side's +0x18 into 0 (Storm, after L+A) or 1 (Cannon) only for a
+  side whose fighter is 0, nine tests over the result cases (jump table `0x8034939C`); `RequestSecretFiles` then picks
+  `luf` / `lufa` by it. Without the rows a Luffy-based fighter (which has `secret_variant_self`) kept 0 and always got
+  Gum Gum Storm. The test entry writes the side's +0x18 from the flag (`StormWord`): 1 for Luffy and a fighter with
+  `gum_gum_storm`.
+- **Secret Attack tables** (the plan's `0x80348140` / `0x80348200`, and a third): `character.secret_effect_files`
+  `0x80348140` (8 per id: `esoteric/<code>_efc.pac` for variants 0 / 1, `lufa_efc`, `snjm` / `snjw`), `character.
+  secret_sound_files` `0x80348200` (4 per id: `esoteric/sfx<code>.pac`, loaded for the opponent of a Luffy with the
+  variant word set) and `character.secret_scene_entries` `0x803482B0` (4 per id: the scene pool entries
+  `EsotericDataload::BeginSceneLoad` 80149528 allocates 0x18 bytes each, 0x24BC for Luffy; row 0x18 up are jump-table
+  words `0x80149E54`..., which an extended id read as a count). The ids come from the secret attack work
+  `*(r13-0x7628)` +8 / +0xC, not the battle parameter.
+- **Translation.** check-tables 482/482, 0 unlisted, runtime literals 12 / 0 open (84 tables, 71 relocated, 193
+  quirks); rewrites 172 quirk rows / 21 kept (159 before), 290 instructions (271), 67 flag tables (65; new
+  `pack_b_per_costume`, `gum_gum_storm`); the region is `0x81800000` +0xF45A0 (+0x1200: three copies of 256 rows), the
+  words at `0x818EECC0`.
+- **`pack_b_per_costume`** and **`gum_gum_storm`** are registry fields like `face_hit`: the translator derives their
+  vanilla ids; `runtime/src/mods/registries/character.toml` names them in its header. An added fighter copies them
+  from its base; `[flags] pack_b_per_costume = false` works (fixture fighter `chara-base:zflat`).
+- **`OPGA_TEST_CHARA_PROBE=<frames>`** in its own file: the pack requests (polled at Chara +0x94 each frame: the slot
+  handles `RequestCharaPac` stores; the path at request +0xC; letter d is kept in slot 1, so the letter is read from the
+  path), then at the fight anchor + N per fighter +0xC / +0x10 / +0x1C, `GetCharaCode`, `GetModelVariant`,
+  `GetCharaSoundIdOffset(id, variant)`, `GetCharaTableEntry(id, variant)` (two arguments: `0x80302448[0xC id + 4
+  variant]`, variant 0 when that word is -1), seven named rows, for each of the 31 id-filled character tables the
+  vanilla rows equal to the id's row, and the character flags. "Served from" is the file log's (step 2 adds mod files);
+  the voice and AI lines of I16 come with the wraps of steps 9 and 10.
+- **Fixture.** `chara-base`: `chara-base:luf` 0x20 (base luf), `chara-base:uso` 0x21 (base uso), `chara-base:zflat`
+  0x22 (base luf, `pack_b_per_costume = false`).
+- **Checks** (2027-01-01, in `programs/Recomp-p5`; times of this worktree):
+  - translate 7 s; `dotnet test` 921/921 (5 s, after `TablesManifestTests`' table count 81 -> 84); check-tables
+    482/482 (1 s); check-sites 342/342 (1 s); m1 gate FINISHED (1 s); build 50 s (reconfigure) / 18-19 s incremental;
+    ctest `^opga_` 46/46 (4 s); `mods-check` headless 43/43 (6 s).
+  - game `chara-base` (72 s, two headless runs of 36 s): `versus:p1=chara-base:luf,p2=0`, probe at fight frame 180:
+    P1 +0xC 0x20, code `luf`, requests `chara/luf_1p_c.pac`, `_1p_a`, `_1p_b` in that order; model variant, sound
+    offset, table entry, the seven rows and the flags (`ai_item_4000_stop gum_gum_storm pack_b_per_costume
+    secret_variant_self third_super variant_e_self`) equal P2's (id 0), every id-filled table's row equals vanilla
+    row 0; `ko:p2@frames=600`, `battle.end`. Second run `p1costume=1`: `luf_1p_c`, `luf_2p_a`, `luf_2p_b`; its P2
+    `chara-base:zflat` with `p2costume=1` asks `luf_2p_a` but `luf_1p_b` (the flag drives the rewritten tree).
+  - game `chara-base-cpu` (36 s): `versus:p1=0,p2=chara-base:uso,p2cpu=1`: P2 0x21 `uso`, `uso_1p_c` / `_a` / `_b`,
+    `firearm_own_slot=1` and `pack_b_per_costume=1`, no `gum_gum_storm`, rows equal vanilla 3; 600 fight frames, no
+    fault, `ko:p2`.
+  - routes: `fresh-save` 12 s (golden hash), `registry-probe` 9 s, `quirk-edit` 12 s (headless); `hidden-select` 16 s
+    and `quirk-chart` 46 s (windowed, under the build lock).
 
 ### Step 2: canonical code and file roles
 
