@@ -37,6 +37,25 @@
 //                                            loaded slot's id changed, and after ShowHelpText 801B171C entries 0-5 of
 //                                            the help table +0x87C get word 0 = id + 1 (ScrollTelop::SetText 8019A670
 //                                            again). Saves are untouched (E7).
+//   select.stages            list            KSStageSelect::BuildStageList 801C95CC(work) (A.4; phase 5 step 8, H11): the
+//                                            vanilla page's 20 stage cells in place order (places 0-9 and 12-21 of the
+//                                            11 x 2 grid; RANDOM and VARIOUS stay at places 10 / 11), ids "vanilla:<code>"
+//                                            (the stage registry's string ids), entry = the stage id. After the base (22
+//                                            items of 0x2C at work +0x1864: +0 value, -1 locked, +4 the dark icon's id, +8
+//                                            state 1 open / 2 locked / 3 "?") the adapter lays the page out again: a
+//                                            removed stage leaves its cell empty in place (value -1, state 4, icon sprite
+//                                            +0x77C + 0xB4 i flagged 0x2000000, which KSSprite::Draw 801C5CE4 skips and
+//                                            StatePlaceIcons / StateIconsAppear never clear); the stages left fill the
+//                                            other cells in the list's order, each with its own item words (a locked one
+//                                            stays locked). State 4 keeps the cell counted by CountActiveItems 801C4BBC,
+//                                            so the grid's left / right wrap (ListMoveHorizontal 801C3B58 wraps by that
+//                                            count) stays the game's; the D-pad cursor may rest on an empty cell, where A
+//                                            is refused like on a locked stage (value -1, sound 6), and the pointer
+//                                            adapter steps over it (states 0 and 4). Adds are refused (extended stages
+//                                            come on runtime pages, step 9). When the settings block (work +0x2308) asks
+//                                            for a fixed stage (+0xE8 = 0) that is no longer on the page, +0xE8 becomes 2
+//                                            (the cursor starts on RANDOM: StateSetupCursor 801C9FE4 would store
+//                                            FindItemByValue's -1 as the index). With no subscriber the base runs alone.
 //   menu.texture             provider        TexMan::Get 802CC200(group, index): the texture record of a picture
 //                            (key: group << 16 | index, s16 each)  (*(*TexManSlot(group)) + index * 0x18, texman.slots);
 //                                            vanilla() runs the lookup.
@@ -68,6 +87,7 @@
 //                                 one entry shown at least, every id once) apply to what the last one left.
 //   menu.top.mode                 bound as an event (read-only use): `mode`, the mode KSTopMenu::Create opens in after
 //                                 the C++ subscribers' filters (credits-skip). Scripts read it; they cannot change it.
+//   select.stages                 list, no context fields: ids(), contains, remove and move (adds refused).
 //   menu.pause                    list (phase 3 step 9, F14: the one list scripts may add to), field `mode` (the
 //                                 battle mode, battle parameter block +4). The ids are "item.<type>" for the game's items
 //                                 (and cheats-menu's "cheats-menu.cheats"); a script may remove and move them and add
@@ -169,8 +189,23 @@ struct BattleMenu {
 using TopList = ListPoint<TopMenu, uint32_t>;          // entries: the game's entry ids (mods/menu_entries.h)
 using GrandBattleList = ListPoint<BattleMenu, uint32_t>;
 
+struct StageSelect {
+    CpuContext* cpu;
+    uint32_t work;  // r3: KSStageSelect work (task +0x14)
+};
+using StageList = ListPoint<StageSelect, uint32_t>;   // entries: stage ids of the vanilla page's cells
+
+// The vanilla page's layout (select.stages): the 22 cells in item order, each the stage id it shows, -1 for an empty
+// cell, 0x14 / 0x15 for RANDOM / VARIOUS. "order" is the game's place order (the table stage.select_order as the game reads it, 20 ids);
+// "shown" the stage ids the list's subscribers left, in their order. Stages of "order" not in "shown" leave their cell
+// empty; the others fill the remaining cells in the order of "shown". Ids in "shown" that are not in "order", and repeats,
+// are dropped (with a note each in notes).
+std::vector<int32_t> StagePage(const std::vector<uint32_t>& order, const std::vector<uint32_t>& shown,
+                               std::vector<std::string>* notes = nullptr);
+
 extern TopList top;                                      // "menu.top"
 extern GrandBattleList grandBattle;                      // "menu.grand_battle"
+extern StageList stages;                                 // "select.stages"
 extern FilterPoint<TopMenuCreate, uint32_t> topMode;     // "menu.top.mode"
 extern FilterPoint<TopMenu, bool> topAutoSave;           // "menu.top.auto_save"
 extern PhasedFilterPoint<TopMenu> topAutoSaveTest;       // "menu.top.auto_save_test"

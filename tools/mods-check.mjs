@@ -368,6 +368,16 @@
 //     frames): the case writes arb_a_hit.hsd built by hsdc (arb_a raised by 2.0, faces at x below -1 dropped); P1 stands
 //     2.0 higher than on arb_a at fight frame 120, P2 (start x -3, floor on arb_a) falls below -5 and rings out (-300).
 //
+// Phase 5 step 8 (docs/mod-system-phase5.md step 8, H11, H14; docs/test-entry.md stage_select):
+//   - stage-select-entry (headless, no mod): OPGA_TEST_ENTER=stage_select goes through the Versus character select (3, 8),
+//     the runtime ends the picks as KSCharSelectCursor::HandleDecide does, the game's own exit opens the stage select;
+//     the anchor (its input state 801C9CCC) within 10 s of the first PADRead, the cursor on RANDOM (item 10, 0x14); A at
+//     +0.5 s starts a battle with stage mode 2 (the result 6 line), ended by ko:p2@frames=300;
+//   - stage-select-list (windowed; fixture stage-select-list: select.stages hides vanilla:fsm_a and swaps arp_a / lgt_b):
+//     the entry's item line shows the page (cell 0 empty, state 4; cells 4 / 6 swapped); the icon band (y 0.55-0.80)
+//     1 s after the anchor, per cell, differs from a no-mod run at cells 0, 4 and 6 only and agrees between the three mod
+//     runs; the pointer adapter (mouse-menus) lists the cells it can point at without cell 0.
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -3815,6 +3825,108 @@ gameTest('guard-fresh-save: the guard build boots, reaches the title and writes 
   if (!res.seen) p.push('no "quick start: new save written"');
   guardSummary('fresh save', res, p);
   return [p, res];
+});
+
+// ---- phase 5 step 8: the stage_select entry and select.stages on the vanilla page (docs/mod-system-phase5.md step 8) ----
+
+const STAGE_SELECT_UP = /^\[test-entry\] stage_select: the stage select takes input \(work (0x[0-9A-F]+), cursor item (-?\d+) value (0x[0-9A-F]+)\); items (.*)$/m;
+const PAD_ANCHOR = /PAD: script anchor at ([\d.]+) s/;
+// The 22 cells of the page (vault entities/stage-select "Input details and hit areas"): centre x = 0.07 + 0.087 column,
+// y = 0.61 + 0.12 row (+0.03 on odd columns); item 2k the top of column k, 2k + 1 the bottom; icons 48 x 56 of 640 x 480.
+const stageCell = (i) => {
+  const col = Math.floor(i / 2), row = i % 2;
+  const x = 0.07 + 0.087 * col, y = 0.61 + 0.12 * row + (col % 2 ? 0.03 : 0);
+  return [x - 0.036, y - 0.055, x + 0.036, y + 0.055];
+};
+const stageItems = (text) => (text ?? '').split(' ').map((w) => { const [v, st] = w.split('/'); return { value: v, state: Number(st) }; });
+
+gameTest('stage-select-entry: OPGA_TEST_ENTER=stage_select reaches the stage select\'s input within 10 s of the first PADRead; A on RANDOM starts a battle with stage mode 2', async () => {
+  const p = [];
+  const { userData } = makeGameRoot('stage-select-entry', null, [], { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, []);
+  const env = { OPGA_TEST_ENTER: 'stage_select', OPGA_TEST_FORCE: 'ko:p2@frames=300', OPGA_TEST_BATTLE_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1000, pad: '+0.5:A:0.2', killMs: 120000, extraEnv: env });
+  gameCommon(res, p);
+  const out = res.output;
+  const up = out.match(STAGE_SELECT_UP);
+  const anchor = out.match(PAD_ANCHOR);
+  const result = out.match(/^\[test-entry\] stage_select: result 6, stage (0x[0-9A-F]+) mode (\d+), settings/m);
+  console.log(`      ${out.match(/^\[test-entry\] stage_select: the character select decides.*$/m)?.[0] ?? 'no decide line'}; anchor at ${anchor?.[1] ?? '-'} s; ` +
+    `cursor item ${up?.[2] ?? '-'} value ${up?.[3] ?? '-'}; result 6 stage ${result?.[1] ?? '-'} mode ${result?.[2] ?? '-'}; ${res.seconds.toFixed(1)} s`);
+  if (!/^\[test-entry\] stage_select: result \d+ -> \(3, 8\), settings/m.test(out)) p.push('no "stage_select: result .. -> (3, 8)" line');
+  if (!/^\[test-entry\] stage_select: the character select decides \(KSCharSelect work 0x[0-9A-F]+, \d pick\(s\)\): StateMoveCursorsOut 801BF16C$/m.test(out)) p.push('no decide line');
+  if (!up) p.push('the stage select did not take input (no anchor line)');
+  else if (up[2] !== '10' || up[3] !== '0x14') p.push(`the cursor starts on item ${up[2]} value ${up[3]}, not RANDOM (10, 0x14)`);
+  if (up && stageItems(up[4]).some((c) => c.state === 4)) p.push('a cell of state 4 without a mod');
+  if (!anchor || Number(anchor[1]) > 10) p.push(`the anchor at ${anchor?.[1] ?? 'no'} s of the script clock (10 s at most)`);
+  if (!result || result[2] !== '2') p.push(`no battle with stage mode 2 (${result?.[0] ?? 'no result 6 line'})`);
+  if (!res.seen) p.push('no battle.end (ko:p2@frames=300)');
+  if (!/ko P2 \(frames 300/.test(out)) p.push('no "[test-entry] force: ko P2 (frames 300" line');
+  if (/\[mods\] select\.stages:/.test(out)) p.push('select.stages arranged a page without a mod');
+  return [p, res];
+});
+
+gameTest('stage-select-list: select.stages (fixture stage-select-list) empties fsm_a\'s cell and swaps arp_a / lgt_b on the vanilla page; the icon band differs from the no-mod page at those three cells only, the same on three runs; the pointer adapter skips the empty cell', async () => {
+  const p = [];
+  const root = makeGameRoot('stage-select-list', 'stage-select-list', ['stage-select-list'], { skipLogos: true, skipMovie: true });
+  const options = (prefix) => ({ headless: false, until: STAGE_SELECT_UP, shots: { prefix, times: [1] }, pad: '', killMs: 90000,
+    extraEnv: { OPGA_TEST_ENTER: 'stage_select' } });
+  writeDirectConfig(root.userData, ['stage-select-list']);
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(root.userData, options(`stagesel_${i}_`)));
+  writeDirectConfig(root.userData, []);
+  const off = await runGameTwice(root.userData, options('stagesel_off_'));
+  const shot = (res, prefix) => res.captured.find((f) => f.endsWith(`${prefix}1.png`));
+  for (const [label, res] of [...runs.map((r, i) => [`run ${i + 1}`, r]), ['no mod', off]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: the stage select did not take input`);
+  }
+  const first = runs[0].output;
+  const page = stageItems(first.match(STAGE_SELECT_UP)?.[4]);
+  const want = { 0: ['-1', 4], 4: ['0x7', 1], 6: ['0x4', 1], 10: ['0x14', 1], 11: ['0x15', 1] };
+  for (const [cell, [value, state]] of Object.entries(want)) {
+    if (page[cell]?.value !== value || page[cell]?.state !== state) p.push(`run 1: cell ${cell} is ${page[cell]?.value}/${page[cell]?.state}, not ${value}/${state}`);
+  }
+  const vanillaPage = stageItems(off.output.match(STAGE_SELECT_UP)?.[4]);
+  for (let c = 0; c < 22; c++) {
+    if ([0, 4, 6].includes(c)) continue;
+    if (page[c]?.value !== vanillaPage[c]?.value || page[c]?.state !== vanillaPage[c]?.state) p.push(`cell ${c}: ${page[c]?.value}/${page[c]?.state} with the mod, ${vanillaPage[c]?.value}/${vanillaPage[c]?.state} without`);
+  }
+  if (!/^\[mods\] select\.stages: 19 of 20 stages shown \(hidden: vanilla:fsm_a\); cells /m.test(first)) p.push('no "[mods] select.stages: 19 of 20 stages shown (hidden: vanilla:fsm_a)" line');
+  if (!/select\.stages: .* \(removed true, moved true true, added false\)/.test(first)) p.push('the script\'s edit line (removed true, moved true true, added false) is missing');
+  if (/\[mods\] select\.stages:/.test(off.output)) p.push('no mod: select.stages arranged the page');
+  // The pointer adapter's item line of the stage select list (work +0x2250): cell 0 is not a target.
+  const work = first.match(STAGE_SELECT_UP)?.[1];
+  const list = work ? (parseInt(work, 16) + 0x2250).toString(16).toUpperCase().padStart(8, '0') : null;
+  const targets = list ? first.match(new RegExp(`mouse: menu CellListView ${list} selected -?\\d+ items(.*)$`, 'm')) : null;
+  if (!targets) p.push(`no "mouse: menu CellListView ${list}" line (the pointer adapter did not list the page)`);
+  else {
+    const ids = [...targets[1].matchAll(/ (\d+):/g)].map((m) => Number(m[1]));
+    console.log(`      pointer targets of the page: ${ids.join(' ')}`);
+    if (ids.includes(0) || ids.length !== 21) p.push(`the pointer adapter lists cells ${ids.join(' ')} (21 without cell 0 expected)`);
+  }
+  // Thresholds from the first runs (2027-01-01): the three changed cells differ by 77-118, the others by 0-4.1; the
+  // cells next to the cursor (RANDOM, item 10: cells 8, 11, 12) move by up to 4 between two runs of the same page.
+  const files = runs.map((r, i) => shot(r, `stagesel_${i}_`));
+  const offFile = shot(off, 'stagesel_off_');
+  if (files.some((x) => !x) || !offFile) p.push('a capture 1 s after the anchor is missing');
+  else {
+    const vsOff = files.map((x) => Array.from({ length: 22 }, (_, c) => boxDifference(x, offFile, stageCell(c))));
+    const between = [1, 2].map((k) => Array.from({ length: 22 }, (_, c) => boxDifference(files[0], files[k], stageCell(c))));
+    const fmt = (row) => row.map((d, c) => `${c}:${d?.toFixed(1)}`).join(' ');
+    console.log(`      run 1 vs no mod, per cell: ${fmt(vsOff[0])}`);
+    console.log(`      run 1 vs runs 2 / 3, worst cell: ${Math.max(...between.flat()).toFixed(2)}`);
+    for (const [r, row] of vsOff.entries()) {
+      for (let c = 0; c < 22; c++) {
+        const moved = [0, 4, 6].includes(c);
+        if (row[c] === null) { p.push(`run ${r + 1}: capture sizes differ`); break; }
+        if (moved && row[c] < 30) p.push(`run ${r + 1}: cell ${c} differs from the no-mod page by only ${row[c].toFixed(1)}`);
+        if (!moved && row[c] > 10) p.push(`run ${r + 1}: cell ${c} differs from the no-mod page by ${row[c].toFixed(1)}`);
+      }
+    }
+    for (const row of between) for (let c = 0; c < 22; c++) if (row[c] === null || row[c] > 10) p.push(`the mod runs disagree at cell ${c} (${row[c]?.toFixed(1)})`);
+  }
+  return [p, { ...runs[0], seconds: [...runs, off].reduce((t, r) => t + r.seconds, 0) }];
 });
 
 // ---- phase 4 step 5: the extended record and the mod save store ----

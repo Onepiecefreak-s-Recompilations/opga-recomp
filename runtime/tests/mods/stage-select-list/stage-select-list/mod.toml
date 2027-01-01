@@ -1,0 +1,12 @@
+[mod]
+id = "stage-select-list"
+name = "Script: stage select page"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 8): select.stages on the vanilla stage select page hides Fusha Village A and swaps Arlong Park A with Rogue Town B."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

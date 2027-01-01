@@ -14,7 +14,7 @@
 //   input      A.2   input.pad_read (the PADRead HLE, no site)
 //   menu       A.3   menu.top, menu.grand_battle (phase 2 step 6), menu.top.mode, menu.top.auto_save,
 //                    menu.top.auto_save_test, menu.texture, menu.pause, menu.pause.input, menu.pause.selector,
-//                    menu.update (17 screens)
+//                    menu.update (17 screens); select.stages (A.4, 801C95CC; phase 5 step 8)
 //   card       A.5   card.task.start, card.task.update, card.window, the action card.follow_up
 //   battle     A.8   battle.tick, battle.damage, battle.hit_result, battle.clock, battle.start, battle.round_start,
 //                    battle.ko, battle.end (phase 3 step 8)

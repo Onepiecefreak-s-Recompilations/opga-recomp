@@ -463,6 +463,88 @@ void MenuLists() {
           "menu.grand_battle: label textures 0x58 + id on the slots whose id changed");
 }
 
+// ------------------------------------------------------------------------------------ select.stages (phase 5 step 8)
+
+// The game's BuildStageList on a fresh record: places 0-9 and 12-21 from stage.select_order, RANDOM / VARIOUS at 10 / 11,
+// the eight open stages value = id, state 1; the locked ones value -1, +4 the id, state 2.
+void FillStagePage(uint32_t work, const std::vector<uint32_t>& order) {
+    const uint32_t lockedMask = 0xBE666u;
+    for (uint32_t cell = 0; cell < 22; ++cell) {
+        const uint32_t item = work + 0x1864 + 0x2C * cell;
+        Memory::Write32(work + 0x77C + 0xB4 * cell, 9);
+        if (cell == 10 || cell == 11) {
+            Memory::Write32(item, 0x14 + (cell - 10));
+            Memory::Write32(item + 8, 1);
+            continue;
+        }
+        const uint32_t id = order[cell < 10 ? cell : cell - 2];
+        const bool locked = (lockedMask >> id & 1u) != 0;
+        Memory::Write32(item, locked ? 0xFFFFFFFFu : id);
+        Memory::Write32(item + 4, locked ? id : 0);
+        Memory::Write32(item + 8, locked ? 2 : 1);
+    }
+}
+
+void StageList() {
+    const std::vector<uint32_t> order = {0, 1, 3, 2, 4, 5, 7, 6, 8, 9, 11, 10, 18, 19, 12, 13, 14, 15, 17, 16};
+    // StagePage: a removed stage leaves its cell empty, the others fill the rest in the list's order.
+    std::vector<uint32_t> shown(order.begin() + 1, order.end());
+    std::swap(shown[3], shown[5]);  // arp_a (place 4) and lgt_b (place 6) after fsm_a's removal
+    std::vector<std::string> notes;
+    std::vector<uint32_t> withExtra = shown;
+    withExtra.push_back(0x40);
+    withExtra.push_back(1);
+    const std::vector<int32_t> page = points::menu::StagePage(order, withExtra, &notes);
+    const std::vector<int32_t> expected = {-1, 1, 3, 2, 7, 5, 4, 6, 8, 9, 0x14, 0x15, 11, 10, 18, 19, 12, 13, 14, 15, 17, 16};
+    Check(page == expected, "select.stages: StagePage empties fsm_a's cell and swaps arp_a / lgt_b");
+    Check(notes.size() == 1 && notes[0].find("64") != std::string::npos, "select.stages: an id off the page is noted, a repeat dropped");
+    std::vector<uint32_t> all(order.begin(), order.end());
+    std::vector<int32_t> vanilla(22);
+    for (uint32_t c = 0; c < 22; ++c) vanilla[c] = c == 10 ? 0x14 : c == 11 ? 0x15 : static_cast<int32_t>(order[c < 10 ? c : c - 2]);
+    Check(points::menu::StagePage(order, all) == vanilla, "select.stages: the whole list gives the game's page");
+    Check(points::menu::StagePage(order, {}) ==
+              std::vector<int32_t>{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0x14, 0x15, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+          "select.stages: an empty list leaves RANDOM and VARIOUS");
+
+    // The adapter on 801C95CC: the script-like subscriber removes fsm_a and swaps arp_a with lgt_b.
+    bool edit = true;
+    Boot([&](OwnerId owner) {
+        points::menu::stages.Subscribe(owner, [&](points::menu::StageSelect&, points::menu::StageList::Edit& e) {
+            if (!edit) return;
+            e.Remove("vanilla:fsm_a");
+            e.Move("vanilla:lgt_b", mods::Anchor::Before("vanilla:arp_a"));
+            e.Move("vanilla:arp_a", mods::Anchor::After("vanilla:arp_b"));
+            e.Add("x:new", 0x40);
+        });
+    });
+    for (uint32_t p = 0; p < 20; ++p) Memory::Write32(0x80318360u + 4 * p, order[p]);
+    const uint32_t kWork = 0x80C00000u, kMenu = 0x80C10000u;
+    g_bodyHooks[0x801C95CCu] = [&](CpuContext*) { FillStagePage(kWork, order); };
+    Memory::Write32(kWork + 0x2308, kMenu);
+    Memory::Write32(kMenu + 0xE4, 0);  // the last battle on fsm_a, fixed
+    Memory::Write32(kMenu + 0xE8, 0);
+    CpuContext cpu = NewCpu();
+    cpu.gpr[3] = kWork;
+    Call(0x801C95CCu, cpu);
+    const auto item = [&](uint32_t cell, uint32_t o) { return Memory::Read32(kWork + 0x1864 + 0x2C * cell + o); };
+    const auto drawn = [&](uint32_t cell) { return (Memory::Read32(kWork + 0x77C + 0xB4 * cell) & kNoDraw) == 0; };
+    Check(item(0, 0) == 0xFFFFFFFFu && item(0, 4) == 0 && item(0, 8) == 4 && !drawn(0),
+          "select.stages: fsm_a's cell is empty (value -1, state 4, icon not drawn)");
+    Check(item(4, 0) == 7 && item(4, 8) == 1 && item(6, 0) == 4 && item(6, 8) == 1 && drawn(4) && drawn(6),
+          "select.stages: arp_a and lgt_b swapped with their own words");
+    Check(item(5, 0) == 0xFFFFFFFFu && item(5, 4) == 5 && item(5, 8) == 2 && item(1, 4) == 1 && item(1, 8) == 2,
+          "select.stages: locked stages stay locked in place");
+    Check(item(10, 0) == 0x14 && item(11, 0) == 0x15 && drawn(10) && drawn(11), "select.stages: RANDOM and VARIOUS at 10 / 11");
+    Check(Memory::Read32(kMenu + 0xE8) == 2, "select.stages: the hidden fixed stage makes the cursor start on RANDOM");
+    // No edit: the game's page stays, word for word.
+    edit = false;
+    Memory::Write32(kMenu + 0xE8, 0);
+    Call(0x801C95CCu, cpu);
+    bool same = true;
+    for (uint32_t cell = 0; cell < 22; ++cell) same = same && drawn(cell) && item(cell, 8) != 4;
+    Check(same && item(0, 0) == 0 && Memory::Read32(kMenu + 0xE8) == 0, "select.stages: a subscriber that edits nothing leaves the page");
+}
+
 // -------------------------------------------------------------------------------------------------------- adventure
 
 void Adventure() {
@@ -725,6 +807,7 @@ int main() {
         Card();
         Menu();
         MenuLists();
+        StageList();
         Adventure();
         Battle();
         GfxAndInput();

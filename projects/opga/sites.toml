@@ -1001,6 +1001,18 @@ users     = ["bundled:mouse-menus"]
 vault     = "entities/menu-framework"
 
 [[site]]
+address   = 0x801C95CC
+name      = "game.KSStageSelect::BuildStageList"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/menu.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "entities/stage-select"
+
+[[site]]
 address   = 0x801C9CCC
 name      = "game.KSStageSelect::StateInput"
 kind      = "wrap"

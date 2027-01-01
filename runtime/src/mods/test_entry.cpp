@@ -27,6 +27,23 @@
 // - Fighters *(0x803F7E18 + 4i), active when +0x38 & 5 == 5 (IsFighterActive 800975A0), CHARAPARAM at +0x1E8 (+0x120
 //   max HP, +0x122 HP taken, s16). CharaParam::ChangeHp 80092F88(cp, s16 amount, flags, attack, fx) accepts attack 0
 //   (the KO style falls to its default 7); BattleMain::CheckKnockout 800A2958 reads max - taken of every active fighter.
+// - stage_select (phase 5 step 8, RQ8; Ghidra opga, read-only, 2027-01-01): the Versus character select (3, 8) is
+//   KSCharSelect (Create 801C13B4, Task::Create 80258D90 class 0x46 at 801C13FC, work = task +0x14, 0x39F78 bytes), a
+//   child of KSBattleMenu (class 0x41, li r4,0x41 at 801B04F4; menu work +0x82C / +0x830 / +0x834 = KSMenuObj child
+//   slots 0-2, SetChildTask 801C4E74 stores obj +0xC + 4 slot; +0x830 is the character select). Its state word is work
+//   +0x39F74; with the cursors made it idles in StateIdle 801BEC38 (set at 801BF388) while the cursor tasks (work +0xF0
+//   + 4i, cursor work = task +0x14) take input: cursor state +0x108 = UpdateActiveGrid 801B8B18 (the grid; seen in the game), sub-state +0x18 = 0.
+//   KSCharSelectCursor::HandleDecide 801B59AC ends a pick with cursor +0x18 = 5, +0x1C = 2 (costume) or 3 (support),
+//   +8 = 1 (done), work +0xE8 + 1, and once max(work +0xE0, +0xE4) == +0xE8 it sets the state to StateMoveCursorsOut
+//   801BF16C and cursor +0x108 = 0 (801B6038, 801B6AEC). The exit runs 801BF16C > 801BEF7C > 801BEE74 > 801BECBC (the
+//   faces fade) > StateFinishAndExit 801BEC3C, which calls OnCharSelectDecided 801AE330(*(work +0x39F68) +0x824, the menu
+//   task; bl at 801BECA4). 801AE330 suspends the select (SuspendForStageSelect 801C1218) and, for menu +0x7F4 = 0 or 2,
+//   creates KSStageSelect 801CA8C8 (class 0x47 at 801CA908, 0x2314 bytes) as child 2 with the menu work as its settings
+//   block (SetSettingsBlock 801CA8A4 at 801AE3C4). Nothing after it reads what the picks wrote except the block words
+//   (+4 / +8 / +0xC, +0x68 / +0x6C / +0x70), which the entry's settings already hold. So the entry writes what
+//   HandleDecide writes and the game runs its own exit; its anchor is the stage select's input state 801C9CCC
+//   (menu.update, screen StageSelect). B on the stage select (801C9C24 > 801AE2C4 > ResumeSelections 801C063C) reopens
+//   the last picker's support list, as after a real support pick.
 #include "mods/test_entry.h"
 
 #include "hle/opga/guest_call.h"
@@ -34,9 +51,11 @@
 #include "memory.h"
 #include "mods/hook_hub.h"
 #include "mods/points/battle.h"
+#include "mods/points/menu.h"
 #include "mods/points/scene.h"
 #include "mods/registry.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -51,6 +70,7 @@ namespace {
 
 namespace scene = ::mods::points::scene;
 namespace battle = ::mods::points::battle;
+namespace menu = ::mods::points::menu;
 
 constexpr uint32_t kMenuBranch = 0x40;
 constexpr uint32_t kSettings = 0x8BC;          // rootWork +0x8BC: the Grand Battle menu's settings block
@@ -64,8 +84,13 @@ constexpr uint32_t kTaskList = 0x80395948;     // *(...) +4: the first task; eac
 constexpr uint32_t kCapSelClass = 0x42;
 constexpr uint32_t kCapSelInput = 0x80191B80;
 constexpr uint32_t kTopMenuClass = 0x40;
+constexpr uint32_t kCharSelClass = 0x46;       // KSCharSelect (801C13FC)
+constexpr uint32_t kCharSelSize = 0x39F78;
+constexpr uint32_t kCharSelState = 0x39F74, kCharSelIdle = 0x801BEC38, kCharSelMoveCursorsOut = 0x801BF16C;
+constexpr uint32_t kCharSelCursors = 0xF0, kCursorGrid = 0x801B8B18;  // KSCharSelectCursor::UpdateActiveGrid
+constexpr uint32_t kStageSelItems = 0x1864, kStageSelIndex = 0x22C0;  // KSStageSelect work: 0x2C-byte items, list selected
 
-enum class Target { None, Versus, FighterSelect, MainMenu, CaptainSelect, Dump };
+enum class Target { None, Versus, FighterSelect, StageSelect, MainMenu, CaptainSelect, Dump };
 
 struct Entry {
     Target target = Target::None;
@@ -111,6 +136,7 @@ Entry ParseEntry(const char* text) {
     const std::string name = all.substr(0, colon);
     if (name == "versus") e.target = Target::Versus;
     else if (name == "fighter_select") e.target = Target::FighterSelect;
+    else if (name == "stage_select") e.target = Target::StageSelect;
     else if (name == "main_menu") e.target = Target::MainMenu;
     else if (name == "captain_select") e.target = Target::CaptainSelect;
     else if (name == "dump") e.target = Target::Dump;
@@ -240,7 +266,15 @@ void BeforeResult(scene::Result& end) {
         if (end.result >= 6 && end.result <= 10) Line("dump: result " + std::to_string(end.result) + " settings" + SettingsText(end.root));
         return;
     }
-    if (g_entered) return;
+    if (g_entered) {
+        // stage_select: the battle the stage select started (the Grand Battle menu's destructor 801ADA80 reported result
+        // 6 with the block the stage select wrote: +0xE4 stage, +0xE8 mode).
+        if (g_entry.target == Target::StageSelect && end.root == g_root && end.result == kResultVersus) {
+            Line("stage_select: result 6, stage " + Hex(Memory::Read32(end.root + kSettings + 0xE4)) + " mode " +
+                 std::to_string(Memory::Read32(end.root + kSettings + 0xE8)) + ", settings" + SettingsText(end.root));
+        }
+        return;
+    }
     g_entered = true;
     g_root = end.root;
     const uint32_t was = end.result;
@@ -251,10 +285,12 @@ void BeforeResult(scene::Result& end) {
         Line("versus: result " + std::to_string(was) + " -> 6, settings" + SettingsText(end.root));
         break;
     case Target::FighterSelect:
+    case Target::StageSelect:
         WriteVersusSettings(end.root, g_entry);
         QueueScene(end.root, 3, 8);
         end.result = kResultNothing;
-        Line("fighter_select: result " + std::to_string(was) + " -> (3, 8), settings" + SettingsText(end.root));
+        Line(std::string(g_entry.target == Target::FighterSelect ? "fighter_select" : "stage_select") + ": result " +
+             std::to_string(was) + " -> (3, 8), settings" + SettingsText(end.root));
         break;
     case Target::MainMenu:
     case Target::CaptainSelect:
@@ -270,10 +306,13 @@ void BeforeResult(scene::Result& end) {
 void OnChange(scene::Result& c) {
     static bool done = false;
     if (!g_entered || done || c.root != g_root) return;
-    if (g_entry.target != Target::FighterSelect && g_entry.target != Target::MainMenu) return;
+    if (g_entry.target != Target::FighterSelect && g_entry.target != Target::MainMenu &&
+        g_entry.target != Target::StageSelect) {
+        return;
+    }
     done = true;
     Line("scene (" + std::to_string(c.to.type) + ", " + Hex(c.to.sub) + ") queued");
-    OpgaPad::SetScriptAnchor();
+    if (g_entry.target != Target::StageSelect) OpgaPad::SetScriptAnchor();  // stage_select: at the stage select's input
 }
 
 uint32_t FindTask(uint32_t cls) {
@@ -316,6 +355,65 @@ void OnFrame(scene::Frame&) {
     Memory::Write32(work + 0x10, 0x8000);
     Memory::Write32(work + 0xC, 1);
     Line("captain_select: decide on RESET (KSCapSel work " + Hex(work) + ", item 5 value 5)");
+}
+
+// frame (stage_select): once the character select has idled with its cursors on the grid for kSettle frame points, the
+// entry ends the picks the way HandleDecide 801B59AC does (see the facts at the top) and the game runs its own exit
+// into OnCharSelectDecided 801AE330 and the stage select.
+void OnStageSelectFrame(scene::Frame&) {
+    static int settled = 0;
+    static bool decided = false;
+    constexpr int kSettle = 30;
+    if (!g_entered || decided) return;
+    const uint32_t task = FindTask(kCharSelClass);
+    const uint32_t work = task ? Memory::Read32(task + 0x14) : 0;
+    if (!work || !Memory::Contains(work, kCharSelSize) || Memory::Read32(work + kCharSelState) != kCharSelIdle) {
+        settled = 0;
+        return;
+    }
+    const uint32_t first = Memory::Read32(work + kCharSelCursors);
+    const uint32_t cursor = first ? Memory::Read32(first + 0x14) : 0;
+    if (!cursor || !Memory::Contains(cursor, 0x110) || Memory::Read32(cursor + 0x108) != kCursorGrid ||
+        Memory::Read32(cursor + 0x18) != 0) {
+        settled = 0;
+        return;
+    }
+    if (++settled < kSettle) return;
+    decided = true;
+    const uint32_t pickers =
+        std::max<uint32_t>(1, std::min<uint32_t>(4, std::max(Memory::Read32(work + 0xE0), Memory::Read32(work + 0xE4))));
+    for (uint32_t i = 0; i < 4; ++i) {
+        const uint32_t t = Memory::Read32(work + kCharSelCursors + 4 * i);
+        const uint32_t c = t ? Memory::Read32(t + 0x14) : 0;
+        if (!c || !Memory::Contains(c, 0x110)) continue;
+        Memory::Write32(c + 0x18, 5);    // the pick is done
+        Memory::Write32(c + 0x1C, 3);    // at the support step (ResumeFromTask 801B8CC4 reopens it after B)
+        Memory::Write32(c + 0x08, 1);    // done
+        Memory::Write32(c + 0x108, 0);   // no cursor state
+    }
+    Memory::Write32(work + 0xE8, pickers);
+    Memory::Write32(work + kCharSelState, kCharSelMoveCursorsOut);
+    Line("stage_select: the character select decides (KSCharSelect work " + Hex(work) + ", " + std::to_string(pickers) +
+         " pick(s)): StateMoveCursorsOut 801BF16C");
+}
+
+// menu.update on KSStageSelect::StateInput 801C9CCC (r3 = work): the stage select takes input (the anchor).
+void OnStageSelectInput(menu::Update& u) {
+    static bool anchored = false;
+    if (anchored || u.screen != menu::Screen::StageSelect || !g_entered || u.work == 0) return;
+    anchored = true;
+    const int32_t index = static_cast<int32_t>(Memory::Read32(u.work + kStageSelIndex));
+    const uint32_t value =
+        index >= 0 && index < 22 ? Memory::Read32(u.work + kStageSelItems + 0x2C * static_cast<uint32_t>(index)) : 0xFFFFFFFFu;
+    std::string values;
+    for (uint32_t i = 0; i < 22; ++i) {
+        const int32_t v = static_cast<int32_t>(Memory::Read32(u.work + kStageSelItems + 0x2C * i));
+        values += (i ? " " : "") + (v < 0 ? std::string("-1") : Hex(static_cast<uint32_t>(v))) + "/" +
+                  std::to_string(Memory::Read32(u.work + kStageSelItems + 0x2C * i + 8));
+    }
+    Line("stage_select: the stage select takes input (work " + Hex(u.work) + ", cursor item " + std::to_string(index) +
+         " value " + Hex(value) + "); items " + values);
+    OpgaPad::SetScriptAnchor();
 }
 
 uint32_t ParamWord(uint32_t offset) {
@@ -368,6 +466,10 @@ void Arm() {
         scene::change.Subscribe(owner, &OnChange);
     }
     if (g_entry.target == Target::CaptainSelect) scene::frame.Subscribe(owner, &OnFrame);
+    if (g_entry.target == Target::StageSelect) {
+        scene::frame.Subscribe(owner, &OnStageSelectFrame);
+        menu::update.Subscribe(owner, &OnStageSelectInput);
+    }
     if (g_entry.target == Target::Versus || !g_forces.empty()) {
         battle::tick.Subscribe(owner, &OnTick);
         battle::damage.Subscribe(owner, nullptr, [](battle::Damage& d) {

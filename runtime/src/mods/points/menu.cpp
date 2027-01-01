@@ -11,6 +11,7 @@
 #include "mods/points/points.h"
 #include "mods/script_bindings.h"
 #include "mods/sites.h"
+#include "mods/tables_layout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -40,6 +41,7 @@ OPGA_SITE(game_KSMenuCursor__HandleInput)         // 801C19DC
 OPGA_SITE(game_KSMenuCursor__ListHandleInput)     // 801C320C
 OPGA_SITE(game_KSCharSelectCursor__Update)        // 801B8FD4
 OPGA_SITE(game_KSStageSelect__StateInput)         // 801C9CCC
+OPGA_SITE(game_KSStageSelect__BuildStageList)     // 801C95CC
 OPGA_SITE(game_KSAdvPartySel__StateSelectFighter) // 80180EC0
 OPGA_SITE(game_PauseMenu__UpdateItemLayout)       // 8016046C
 OPGA_SITE(game_KSAdvWorldMap__StateSelectPoint)   // 80176F10
@@ -57,6 +59,7 @@ namespace mods::points::menu {
 
 TopList top("menu.top");
 GrandBattleList grandBattle("menu.grand_battle");
+StageList stages("select.stages");
 FilterPoint<TopMenuCreate, uint32_t> topMode("menu.top.mode");
 FilterPoint<TopMenu, bool> topAutoSave("menu.top.auto_save");
 PhasedFilterPoint<TopMenu> topAutoSaveTest("menu.top.auto_save_test");
@@ -323,6 +326,101 @@ void BattleMenuHelpAdapter(CpuContext* cpu) {
     if (RewriteHelp(work + kBattleHelpTable, work + kBattleItems, entries::GrandBattleList().Count()) && line != 0) {
         detail::CallGuest(*cpu, kScrollTelopSetText, {line, work + kBattleHelpTable});
     }
+}
+
+// ----------------------------------------------------------------------------------------------------- select.stages
+
+// KSStageSelect work (vault entities/stage-select): items +0x1864 (0x2C each: +0 value, +4 dark icon id, +8 state), icon
+// sprites +0x77C + 0xB4 i, the settings block pointer +0x2308 (the menu work: +0xE4 stage, +0xE8 mode).
+constexpr uint32_t kStageItems = 0x1864, kStageIcons = 0x77C, kStageSettings = 0x2308;
+constexpr uint32_t kStageCells = 22, kStagePlaces = 20, kRandomCell = 10, kVariousCell = 11;
+constexpr uint32_t kSelectOrder = 0x80318360;  // tables: vanilla (stage.select_order, 20 ids by place; read through Resolve)
+constexpr uint32_t kHiddenState = 4;
+constexpr const char* kStageCodes[kStagePlaces] = {"fsm_a", "fsm_b", "brt_a", "brt_b", "arp_a", "arp_b", "lgt_a",
+                                                   "lgt_b", "drm_a", "drm_b", "arb_a", "arb_b", "mrj_a", "mrj_b",
+                                                   "sky_a", "sky_b", "mxm_a", "mxm_b", "sfx_a", "sfx_b"};
+
+// The stage registry's string id of a vanilla selectable stage (runtime/src/mods/registries/stage.toml).
+std::string StageStringId(uint32_t id) { return id < kStagePlaces ? std::string("vanilla:") + kStageCodes[id] : std::string(); }
+
+// Item index of place p (0-19): places 10 and 11 are RANDOM and VARIOUS.
+uint32_t CellOfPlace(uint32_t p) { return p < kRandomCell ? p : p + 2; }
+
+void BuildStageListAdapter(CpuContext* cpu) {
+    const uint32_t work = cpu->gpr[3];
+    Sites::Base(site::game_KSStageSelect__BuildStageList)(cpu);
+    if (work == 0 || stages.SubscriberCount() == 0 || !Memory::Contains(work, 0x2314)) return;
+    std::vector<uint32_t> order;
+    std::vector<bool> seen(kStagePlaces, false);
+    for (uint32_t p = 0; p < kStagePlaces; ++p) {
+        const uint32_t id = Memory::Read32(mods::tables::Resolve(kSelectOrder + 4 * p));  // the copy BuildStageList 801C95DC reads
+        if (id >= kStagePlaces || seen[id]) {
+            HookHub::Note("list select.stages: stage.select_order is not the 20 stages once each; the page is left as the game made it");
+            return;
+        }
+        seen[id] = true;
+        order.push_back(id);
+    }
+    std::vector<StageList::Item> items;
+    for (const uint32_t id : order) items.push_back({StageStringId(id), id});
+    StageSelect ctx{cpu, work};
+    stages.Apply(ctx, items);
+    std::vector<uint32_t> shown;
+    std::vector<std::string> notes;
+    for (const auto& item : items) {
+        if (item.id.rfind("vanilla:", 0) != 0 || item.entry >= kStagePlaces || StageStringId(item.entry) != item.id) {
+            notes.push_back("list select.stages: '" + item.id + "' is no stage of the vanilla page; extended stages come on runtime pages (ignored)");
+            continue;
+        }
+        shown.push_back(item.entry);
+    }
+    const std::vector<int32_t> page = StagePage(order, shown, &notes);
+    for (const std::string& note : notes) HookHub::Note(note);
+    // The game's words of each stage's cell, then the page written over them.
+    struct Words { uint32_t value, dark, state; };
+    std::vector<Words> byStage(kStagePlaces);
+    for (uint32_t p = 0; p < kStagePlaces; ++p) {
+        const uint32_t item = work + kStageItems + 0x2C * CellOfPlace(p);
+        byStage[order[p]] = {Memory::Read32(item), Memory::Read32(item + 4), Memory::Read32(item + 8)};
+    }
+    bool changed = false;
+    std::string layout, hidden;
+    for (uint32_t p = 0; p < kStagePlaces; ++p) {
+        const uint32_t cell = CellOfPlace(p);
+        const uint32_t item = work + kStageItems + 0x2C * cell;
+        const uint32_t sprite = work + kStageIcons + kSpriteSize * cell;
+        const int32_t stage = page[cell];
+        Words w{};
+        if (stage < 0) {
+            w = {0xFFFFFFFFu, order[p], kHiddenState};
+            hidden += (hidden.empty() ? "" : ", ") + StageStringId(order[p]);
+            Memory::Write32(sprite, Memory::Read32(sprite) | kNoDraw);
+        } else {
+            w = byStage[static_cast<uint32_t>(stage)];
+            Memory::Write32(sprite, Memory::Read32(sprite) & ~kNoDraw);
+        }
+        changed = changed || stage != static_cast<int32_t>(order[p]);
+        Memory::Write32(item, w.value);
+        Memory::Write32(item + 4, w.dark);
+        Memory::Write32(item + 8, w.state);
+        char text[16];
+        std::snprintf(text, sizeof(text), stage < 0 ? "%u:-" : "%u:0x%X", cell, static_cast<uint32_t>(stage));
+        layout += (layout.empty() ? "" : " ") + std::string(text);
+    }
+    if (!changed) return;
+    // A fixed stage (the last battle's) that left the page: the cursor starts on RANDOM instead of at index -1.
+    const uint32_t settings = Memory::Read32(work + kStageSettings);
+    if (settings != 0 && Memory::Contains(settings + 0xE4, 8) && Memory::Read32(settings + 0xE8) == 0) {
+        const uint32_t fixed = Memory::Read32(settings + 0xE4);
+        bool onPage = false;
+        for (uint32_t cell = 0; cell < kStageCells; ++cell) onPage = onPage || Memory::Read32(work + kStageItems + 0x2C * cell) == fixed;
+        if (!onPage) {
+            Memory::Write32(settings + 0xE8, 2);
+            HookHub::Note("list select.stages: the fixed stage " + StageStringId(fixed) + " is not on the page; the cursor starts on RANDOM");
+        }
+    }
+    std::fprintf(stderr, "[mods] select.stages: %zu of %u stages shown (hidden: %s); cells %s\n", shown.size(), kStagePlaces,
+                 hidden.empty() ? "none" : hidden.c_str(), layout.c_str());
 }
 
 // ---------------------------------------------------------------------------------------------------------- textures
@@ -688,11 +786,35 @@ bindings::Binding PauseBinding() {
 void BindScripts() {
     bindings::Register(bindings::List(top, {}, {}, kAddRefusal));
     bindings::Register(bindings::List(grandBattle, {}, {}, kAddRefusal));
+    bindings::Register(bindings::List(stages, {}, {},
+                                      "extended stages come on runtime pages; scripts may remove and move the vanilla page's stages"));
     bindings::Register(TopModeBinding());
     bindings::Register(PauseBinding());
 }
 
 }  // namespace
+
+std::vector<int32_t> StagePage(const std::vector<uint32_t>& order, const std::vector<uint32_t>& shown,
+                               std::vector<std::string>* notes) {
+    std::vector<int32_t> page(kStageCells, -1);
+    page[kRandomCell] = 0x14;
+    page[kVariousCell] = 0x15;
+    std::vector<uint32_t> kept;
+    for (const uint32_t id : shown) {
+        if (std::find(order.begin(), order.end(), id) == order.end()) {
+            if (notes) notes->push_back("list select.stages: stage " + std::to_string(id) + " is not on the vanilla page (ignored)");
+            continue;
+        }
+        if (std::find(kept.begin(), kept.end(), id) != kept.end()) continue;
+        kept.push_back(id);
+    }
+    size_t next = 0;
+    for (uint32_t p = 0; p < order.size() && p < kStagePlaces; ++p) {
+        const bool stays = std::find(kept.begin(), kept.end(), order[p]) != kept.end();
+        if (stays && next < kept.size()) page[CellOfPlace(p)] = static_cast<int32_t>(kept[next++]);
+    }
+    return page;
+}
 
 void SetWarningSink(std::function<void(const std::string&)> sink) {
     WarningSink() = std::move(sink);
@@ -722,6 +844,8 @@ void mods::points::BindMenu() {
                       {&menu::grandBattle});
     HookHub::BindSite(site::game_KSBattleMenu__ShowHelpText, &menu::BattleMenuHelpAdapter, "menu.grand_battle@801B171C",
                       {&menu::grandBattle});
+    HookHub::BindSite(site::game_KSStageSelect__BuildStageList, &menu::BuildStageListAdapter, "select.stages@801C95CC",
+                      {&menu::stages});
     HookHub::BindSite(site::game_KSTopMenu__Create, &menu::TopMenuCreateAdapter, "menu.top.mode@801CF608", {&menu::topMode});
     HookHub::BindSite(site::game_KSTopMenu__DispatchMode, &menu::DispatchModeAdapter, "menu.top.auto_save@801CEC28",
                       {&menu::topAutoSave});

@@ -535,6 +535,10 @@ add_executable(opga_mod_points_tests
     "${MKW_TEST_RUNTIME_DIR}/src/mods/hook_hub.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/script_bindings.cpp"
+    # select.stages reads stage.select_order through mods::tables::Resolve (phase 5 step 8)
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables_relocation.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
     "${MKW_MEMORY_TEST_MAPPING_SOURCE}")

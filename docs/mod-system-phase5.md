@@ -823,6 +823,79 @@ Goal: a direct entry into the stage select, and the `select.stages` list over th
 - Fast tier with translate (wrap site); game cases: `stage-select-entry`, `stage-select-list`, `mouse-menus` cases
   that open the stage select (their route is the Versus menu: run the stage-select ones only).
 
+As built (`stage_select` in `mods/test_entry.{h,cpp}` and `docs/test-entry.md`; `select.stages` in `mods/points/menu.{h,cpp}`
+(`BuildStageListAdapter`, `StagePage`, the script binding) and one `wrap` row of `projects/opga/sites.toml`; test
+`opga_mod_points_tests` `StageList` (the harness's site 60); fixture `runtime/tests/mods/stage-select-list`; the game cases
+`stage-select-entry` and `stage-select-list` of `tools/mods-check.mjs`):
+
+- **RQ8** (Ghidra `opga`, read-only, through the ghidra-mcp agent). `KSCharSelect::StateFinishAndExit` starts at
+  `801BEC3C` (`801BECA4` is its `bl 801AE330`); it passes `*(work +0x39F68) +0x824`, the menu work's own task, and writes
+  nothing itself. The picks end in `KSCharSelectCursor::HandleDecide` `801B59AC`: cursor +0x18 = 5, +0x1C = 2 or 3, +8 = 1,
+  work +0xE8 + 1, and when max(+0xE0, +0xE4) == +0xE8 the state word +0x39F74 = `StateMoveCursorsOut` `801BF16C` and cursor
+  +0x108 = 0 (`801B6038`, `801B6AEC`); the exit runs `801BF16C` > `801BEF7C` > `801BEE74` > `801BECBC` > `801BEC3C`.
+  `OnCharSelectDecided` `801AE330` reads only menu +0x830, +0x7F4 and +0xB9C: +0x830 (KSMenuObj child slot 1 of
+  `SetChildTask` `801C4E74`, which stores obj +0xC + 4 slot; slot 0 +0x82C, slot 2 +0x834) is the character select, always
+  suspended first (`SuspendForStageSelect` `801C1218`: processes removed, state 0; the task stays); modes 0 / 2 create the
+  stage select, whose settings block is the menu work itself (`or r4,r31,r31` at `801AE3BC`). Nothing after it reads what
+  only the picks write: the battle uses the block words +4 / +8 / +0xC and +0x68 / +0x6C / +0x70, which the entry's block
+  holds. **The minimal state is therefore the Versus block, the scene (3, 8), and HandleDecide's words**: the entry waits
+  until the select idles (`StateIdle` `801BEC38`, the first cursor's +0x108 = `KSCharSelectCursor::UpdateActiveGrid`
+  `801B8B18` with sub-state 0, for 30 frame points), writes those words for every cursor (+0x1C = 3, the support step) and
+  lets the game run its exit, so the lists drop and the faces fade as after real picks (a direct call of `801AE330` would
+  leave the two draws `801B9EE0` / `801B9F8C`, whose handles `801C13B4` never stores, drawing the grid). The agent named
+  `801B8B24` as the grid state; the game run showed `801B8B18` (MAP.txt `UpdateActiveGrid`). Task classes: KSBattleMenu
+  0x41 (`801B04F4`), KSCharSelect 0x46 (`801C13FC`, 0x39F78 bytes), KSStageSelect 0x47 (`801CA908`, 0x2314 bytes). B on
+  the stage select (`801C9C24` > `OnStageSelectCancel` `801AE2C4` > `ResumeSelections` `801C063C`) reopens the last
+  picker's support list (`ResumeFromTask` `801B8CC4` unless +0x1C is 4), as after a real support pick; no check presses it.
+- **RQ9** (the same session). `KSStageSelect::HandleInput` `801C96C0` reads B 0x10000 from the held word (`801C9760`), A
+  0x8000 from the trigger word (`801C97E0`), up 0x81 / down 0x102 / left 0x204 / right 0x408 from the repeat word
+  (`801C9910`-`801C9928`, then `ListHandleInput` `801C320C`); nothing reads L or R. The menu bit table `0x80356820` maps
+  PAD L 0x40 to menu bit 0x100000 and R 0x20 to 0x200000 (`PadInput::Decode` `802578D8` adds analog L / R above 8 as PAD
+  0x10 / 0x20). So step 9's L / R page switch shadows no game action.
+- **The page and its list** (same session). `BuildStageList` `801C95CC` writes only items +0 / +4 / +8 (open: value = id,
+  state 1; state 2: value -1, +4 = id; other: value -1, state 3, +4 unwritten); its one caller `StatePlaceIcons`
+  `801CA2BC` (`bl` at `801CA2DC`) then sets each icon's texture from those words (RANDOM 0x18, VARIOUS 0x19, "?" 0x17 for
+  -1 with state 3, dark `0x1A + (+4)` for -1, else `0x1A + value`) and its position from the index only. Nothing writes an
+  icon sprite's whole flag word afterwards (`StateIconsAppear` `801CA220` flips bit 0 only), and `KSSprite::Draw`
+  `801C5CE4` skips a sprite with 0x2000000. `ListMoveVertical` `801C35F8` stays in the column and steps over state 0;
+  `ListMoveHorizontal` `801C3B58` wraps by `CountActiveItems` `801C4BBC` (items with +8 != 0), so **a state-0 cell in the
+  middle shifts the left / right wrap** (item 0 hidden: right from 20 lands on 1, from 21 on 2). `StateSetupCursor`
+  `801C9FE4` stores `FindItemByValue` `801C4BEC`'s -1 unchecked (`801CA0A0`, `801CA1B4`, `801CA1C8`) when the start value
+  is missing.
+- **`select.stages`** (list, `mods/points/menu.h`). Entries are the 20 stage cells in place order (places 0-9 and 12-21,
+  from `stage.select_order` as the game reads it, through `mods::tables::Resolve`), ids `vanilla:<code>`, entry = the id;
+  RANDOM and VARIOUS are not entries and stay at places 10 / 11. After the base the adapter lays the page out
+  (`StagePage`): a removed stage leaves its own cell empty (value -1, +4 its id, **state 4**, icon flag 0x2000000), the
+  stages left fill the other cells in the list's order with their own three words (a locked one stays locked), so a
+  removal shifts nothing else and a move swaps cells. State 4 instead of 0 keeps the grid's wrap exact (the cell is
+  counted) and the pointer adapter steps over it (mouse-menus treats 0 and 4 as no target); the D-pad cursor can rest on
+  it, where A gives sound 6 as on a locked stage (value -1) and no name shows. When the block asks for a fixed stage that
+  left the page, the block's +0xE8 becomes 2 so the cursor starts on RANDOM (a hub note). Adds (extended stages) are
+  refused with a note; they come on step 9's pages. With no subscriber the adapter returns after the base (no read, no
+  write). Scripts get the list with `ids`, `contains`, `remove`, `move`; `add` returns false with "extended stages come
+  on runtime pages". Logged once per page: `[mods] select.stages: 19 of 20 stages shown (hidden: vanilla:fsm_a); cells
+  0:- 1:0x1 ...`.
+- **Checks** (2027-01-01, main checkout):
+  - translate 8.5 s (one wrap site); build incremental 20-25 s (the first after the new site 22.6 s up to a test link
+    error, fixed by the harness's site 60 and `tables_relocation.cpp` / `mod_ram.cpp` in `opga_mod_points_tests`);
+    ctest `-R '^opga_'` 44/44 (4.9 s); check-tables 466/466, 0 unlisted, runtime literals 10 (9 vanilla, 1 moved, 0
+    open) 1.0 s; check-sites 338/338 0.9 s; m1 gate FINISHED 0.9 s; `mods-check` headless 41/41 5.4 s. No translator
+    change, so no `dotnet test`.
+  - game `stage-select-entry` (headless, 37.6 s): `stage_select: result 0 -> (3, 8)`, the decide line (2 picks), the
+    anchor at 5.51 s of the script clock, the cursor on item 10 value 0x14 (RANDOM), A at +0.5 s, `stage_select: result 6,
+    stage 0x0 mode 2`, the round ran and `ko:p2@frames=300` ended it (`battle.end`); no `select.stages` line without a
+    mod.
+  - game `stage-select-list` (windowed, four runs of about 7 s, 30.0 s): the page line shows cell 0 `-1/4`, cell 4 `0x7/1`,
+    cell 6 `0x4/1`, the other cells as without the mod; per-cell mean difference of the icon band against the no-mod run:
+    cells 0 / 4 / 6 118.1 / 77.5 / 78.5, every other cell 0.0 (a first run showed 4.1 and 3.3 at cells 8 and 11, next to
+    the cursor on RANDOM, the same between two mod runs, so the thresholds are 30 / 10); the three mod runs within 2.1 of
+    each other; the pointer adapter's `CellListView` line lists cells 1-21 (not 0).
+  - routes this step touches: `hidden-select` 14.6 s (windowed; the fighter_select route), `stage-reskin` 38.4 s,
+    `fresh-save` 11.0 s (golden `ed95981b...`, two runs agree). The mouse-menus stage select cases of
+    `tools/mouse-menus-check.mjs` were not run: they walk the menus with the pointer on a copy of the developer's card
+    (menu replay, and the card is not to be touched); `stage-select-list` checks the same adapter's targets on the
+    direct entry instead.
+
 ### Step 9: runtime pages of extended stages
 
 Goal: visible extended stages are picked on runtime pages of the stage select.

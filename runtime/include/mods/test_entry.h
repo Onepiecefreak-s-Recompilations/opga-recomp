@@ -13,20 +13,26 @@
 //                       BuildBattleParam 80070BB0 build the battle and queue (1, 0, param).
 //       fighter_select  the same settings block, then the Versus character select (3, 8) (the scene a Versus battle
 //                       returns to).
+//       stage_select    the same as fighter_select; once the character select idles with its cursors on the grid
+//                       (KSCharSelect work +0x39F74 = StateIdle 801BEC38, cursor +0x108 = UpdateActiveGrid 801B8B18, for
+//                       30 frame points) the runtime writes what KSCharSelectCursor::HandleDecide 801B59AC writes when the
+//                       last pick is made, and the game's own exit (StateMoveCursorsOut 801BF16C ... StateFinishAndExit
+//                       801BEC3C) calls OnCharSelectDecided 801AE330, which opens the stage select (phase 5 step 8).
 //       main_menu       the main menu (3, 6).
 //       captain_select  the main menu; its anchor is set once the top menu takes input, so a pad press "+0.3:A" opens
 //                       the Grand Adventure captain select by the game's own input. With reset=1 the runtime then
 //                       decides on RESET once the captain list stopped (KSCapSel work +0x53C = 5, the latched A).
 //       dump            changes nothing; logs the settings block each time the router gets a Grand Battle result
 //                       (6-10), to record what the menus write.
-//     Keys of versus / fighter_select (the defaults are the mods-check battle route's: Luffy against the CPU's
+//     Keys of versus / fighter_select / stage_select (the defaults are the mods-check battle route's: Luffy against the CPU's
 //     Crocodile at CPU level 1 with support 0x12, one win, 60 s, random stage; the block equals the one the menus
 //     wrote on that route, recorded with "dump"): p1, p2 (character ids), p1cpu, p2cpu (0 human, 1-4),
 //     p1support, p2support, p1costume, p2costume, wins (1-3), time (60, 99, 0 = none, 10, 30), stage (an id, an extended one
 //     too: PickStage 80071848 hands mode 0's id on unchecked; the stage mode becomes 0, fixed), stage_mode (0 fixed, 2 random, 3 random each round), items (0-2), gauge (0-2).
 //     Each entry logs "[test-entry] <scene> ..." when it is made. The pad script anchor (hle/opga/pad_script.h,
 //     OPGA_PAD_SCRIPT "+seconds" presses) is set when the entered scene is up: for versus at the first battle.tick with
-//     the round running (parameter +0x180 bit 1), for fighter_select and main_menu at the scene.change that queues them.
+//     the round running (parameter +0x180 bit 1), for fighter_select and main_menu at the scene.change that queues them, for stage_select when the stage select
+//     takes input (its state 801C9CCC, menu.update).
 //
 //   OPGA_TEST_FORCE=<action>@<condition>[;...]
 //     ko:p1 / ko:p2   knocks the fighter out through the game's own damage call: CharaParam::ChangeHp 80092F88(cp,
