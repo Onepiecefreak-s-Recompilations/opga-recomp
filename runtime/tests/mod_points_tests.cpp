@@ -4,6 +4,7 @@
 // gfx.clear_color, adventure.credits.skip, Hold, ReplaceFrame) do what they promise, and a ported bundled mod
 // (model-outline) turned off by --disable-mod leaves its site to the game's code.
 #include "mod_points_harness.h"
+#include "mods/points/fighter_param.h"
 
 namespace {
 
@@ -766,6 +767,38 @@ void Adventure() {
 
 // ----------------------------------------------------------------------------------------------- battle, fighter
 
+// Phase 9 step 1: fighter.param_reset after CharaParam::Create 800936B4 (cp = its result, player = r4, the fighter from
+// the table 0x803F7E18) and CharaParam::Reset 8009333C (player = cp +0x132); not fired for a Create that returned 0.
+void FighterParam() {
+    std::vector<std::string> seen;
+    Boot([&](OwnerId owner) {
+        points::fighter::paramReset.Subscribe(owner, [&](points::fighter::ParamReset& r) {
+            seen.push_back(std::string(r.create ? "create " : "reset ") + Hex(r.cp) + " " + Hex(r.fighter) + " " +
+                           std::to_string(r.player));
+        });
+    });
+    Memory::Write32(0x803F7E18u + 4, 0x81100000u);  // player 2's Chara
+    uint32_t made = 0x81200000u;
+    g_bodyHooks[0x800936B4u] = [&](CpuContext* cpu) {
+        seen.push_back("create body");
+        cpu->gpr[3] = made;
+    };
+    g_bodyHooks[0x8009333Cu] = [&](CpuContext*) { seen.push_back("reset body"); };
+    CpuContext cpu = NewCpu();
+    cpu.gpr[3] = 0x81300000u;  // chara data
+    cpu.gpr[4] = 1;
+    Call(0x800936B4u, cpu);
+    Memory::Write16(made + 0x132, 1);
+    cpu.gpr[3] = made;
+    Call(0x8009333Cu, cpu);
+    made = 0;
+    cpu.gpr[3] = 0x81300000u;
+    Call(0x800936B4u, cpu);
+    Check(seen == std::vector<std::string>{"create body", "create 81200000 81100000 1", "reset body",
+                                           "reset 81200000 81100000 1", "create body"},
+          "fighter.param_reset: after Create (its result) and Reset, not for a failed Create");
+}
+
 void Battle() {
     std::vector<std::string> seen;
     Boot([&](OwnerId owner) {
@@ -1223,6 +1256,7 @@ int main() {
         StageSwitches();
         StagePool();
         Ai();
+        FighterParam();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "FAIL: exception: %s (log: %s)\n", error.what(), Joined().c_str());
         return 1;

@@ -28,6 +28,7 @@
 //                    adventure.credits.scroll_end, adventure.credits.end
 //   gfx        A.16  gfx.outline, the action gfx.clear_color
 //   heap       A.17  heap.alloc_failed (802BC2C4, 802BBEE4)
+//   fighter    A.17  fighter.param_reset (800936B4, 8009333C; phase 9 step 1, mods/points/fighter_param.h)
 
 namespace mods::points {
 
@@ -41,6 +42,7 @@ void BindStage();
 void BindAdventure();
 void BindGfx();
 void BindHeap();
+void BindFighterParam();  // phase 9 step 1 (internal)
 
 // Every group's Bind, in catalogue order (input has no site to bind).
 inline void BindAll() {
@@ -54,6 +56,7 @@ inline void BindAll() {
     BindAdventure();
     BindGfx();
     BindHeap();
+    BindFighterParam();
 }
 
 }  // namespace mods::points

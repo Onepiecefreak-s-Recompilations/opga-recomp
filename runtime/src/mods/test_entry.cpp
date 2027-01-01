@@ -56,6 +56,7 @@
 #include "mods/points/scene.h"
 #include "mods/points/stage.h"
 #include "mods/registry.h"
+#include "mods/test_forces.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -187,6 +188,8 @@ std::vector<Force> ParseForces(const char* text) {
         if (action == "ko:p1") f.player = 0;
         else if (action == "ko:p2") f.player = 1;
         else if (action == "esoteric:p1" || action == "esoteric:p2") f.esoteric = true, f.player = action.back() - '1';
+        // Phase 9 step 1 (mods/test_forces.h): status:, hit:, item_effect:, item:, pickup:, release:.
+        else if (test_forces::Parse(action, item.substr(at + 1, eq - at - 1), std::strtoll(item.substr(eq + 1).c_str(), nullptr, 0))) continue;
         else { Line("unknown action '" + action + "' in OPGA_TEST_FORCE (ignored)"); continue; }
         f.condition = item.substr(at + 1, eq - at - 1);
         f.value = std::strtoll(item.substr(eq + 1).c_str(), nullptr, 0);
@@ -546,6 +549,8 @@ void OnTick(battle::Tick& tick) {
     }
     if ((ParamWord(0x180) & 1u) != 0) ++g_fightFrames;
     const int32_t round = static_cast<int32_t>(ParamWord(0x17C));
+    // Phase 9 step 1: the forced statuses, item effects and items of this tick act before its knock-outs.
+    if (test_forces::Any()) test_forces::Tick(*tick.cpu, {g_fightFrames, {g_hits[0], g_hits[1]}, round});
     for (const Force& f : g_forces) {
         if (f.esoteric ? g_esotericDone[f.player] : g_koRound[f.player] == round) continue;
         const int64_t now = f.condition == "frames" ? g_fightFrames : g_hits[f.condition == "p1hits" ? 0 : 1];
@@ -589,7 +594,7 @@ void Arm() {
         scene::frame.Subscribe(owner, &OnStageSelectFrame);
         menu::update.Subscribe(owner, &OnStageSelectInput);
     }
-    if (g_entry.target == Target::Versus || g_entry.target == Target::Training || !g_forces.empty()) {
+    if (g_entry.target == Target::Versus || g_entry.target == Target::Training || !g_forces.empty() || test_forces::Any()) {
         battle::tick.Subscribe(owner, &OnTick);
         battle::damage.Subscribe(owner, nullptr, [](battle::Damage& d) {
             if (d.cp == 0 || !Memory::Contains(d.cp + 0x132, 2) || d.vanilla >= 0) return;

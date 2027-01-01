@@ -434,6 +434,9 @@
 // a vanilla Luffy run without a mod): the Secret Attack scene's objects, effect models and particle emitters match as
 // vanilla Luffy's (mods/chara_esoteric.h, the [chara-probe] esoteric lines); esoteric-identity: the same without a mod, no
 // row swapped, no object unmatched.
+// Phase 9 step 1 (docs/mod-system-phase9.md; no fixture): force-status, force-effect, force-item (headless,
+// versus:p1=0,p2=0,p2cpu=0,stage=0xA with the OPGA_TEST_FORCE actions status: / hit: / item_effect: / item: / pickup: /
+// release: and the status and item probes), described where they are defined.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -4205,6 +4208,140 @@ gameTest('esoteric-identity: without a mod, vanilla Luffy\'s forced Secret Attac
   const fighters = run.entries.filter((e) => /^object \d+ '([^']*)': (attacker|opponent) fighter/.test(e));
   if (!fighters.some((e) => /^object \d+ 'luf': attacker fighter P1$/.test(e))) p.push('no object \'luf\' on the attacker\'s fighter');
   return [p, run.res];
+});
+
+// ---- phase 9 step 1: forced statuses, item effects and items (mods/test_forces.h, mods/status_probe.h, mods/item_probe.h) ----
+
+// No mod; two idle Luffys on arb_a. The probes read at the start of each battle.tick, before the forces of that tick, so
+// a force at fight frame N shows "at N + 1" (docs/test-entry.md).
+const FORCE_ENTER = 'versus:p1=0,p2=0,p2cpu=0,stage=0xA';
+async function forceRun(name, force, probes) {
+  const { userData } = makeGameRoot(name, null, [], { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, []);
+  const env = { OPGA_TEST_ENTER: FORCE_ENTER, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', ...probes };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 150000, extraEnv: env });
+  fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
+  console.log(`      ${name}: ${res.seconds.toFixed(1)} s`);
+  for (const m of res.output.matchAll(/^\[test-entry\] (force: .*)$/gm)) console.log(`        ${m[1]}`);
+  return res;
+}
+// The probe lines of one kind, parsed: [{who, ..., at}].
+const probeLines = (out, re) => [...out.matchAll(re)].map((m) => ({ ...m.groups, at: Number(m.groups.at) }));
+const STATUS_SET = /^\[status-probe\] status: (?<who>P\d) set (?<id>[0-9A-F]+) dur (?<dur>-?\d+) order (?<order>\d+)[^\n]* at (?<at>\d+)$/gm;
+const STATUS_END = /^\[status-probe\] status: (?<who>P\d) end (?<id>[0-9A-F]+) dur (?<dur>-?\d+) elapsed (?<elapsed>-?\d+) at (?<at>\d+)$/gm;
+const HP_LINE = /^\[status-probe\] hp: (?<who>P\d) taken (?<from>-?\d+) -> (?<to>-?\d+) at (?<at>\d+)$/gm;
+const MIRROR_LINE = /^\[status-probe\] mirror: (?<who>P\d) \+(?<word>0x[0-9A-F]+) (?<from>0x[0-9A-F]+) -> (?<to>0x[0-9A-F]+) at (?<at>\d+)$/gm;
+const EFFECT_LINE = /^\[status-probe\] effect: (?<who>P\d) slot (?<slot>\d+) (?<what>on|off)(?: (?<left>-?\d+))?[^\n]* at (?<at>\d+)$/gm;
+const FIGHTER_LINE = /^\[status-probe\] fighter: (?<who>P\d) 0x[0-9A-F]+ cp 0x[0-9A-F]+ hp (?<taken>-?\d+)\/(?<max>\d+)/gm;
+// The frames a mirror bit turned on and off for a fighter.
+function mirrorBit(out, who, word, bit) {
+  const on = [], off = [];
+  for (const m of probeLines(out, MIRROR_LINE)) {
+    if (m.who !== who || m.word !== word) continue;
+    const a = (parseInt(m.from, 16) & bit) !== 0, b = (parseInt(m.to, 16) & bit) !== 0;
+    if (!a && b) on.push(m.at);
+    if (a && !b) off.push(m.at);
+  }
+  return { on, off };
+}
+const near = (a, b, slack = 2) => a != null && b != null && Math.abs(a - b) <= slack;
+function forceCommon(label, res, p) {
+  gameCommon(res, p);
+  if (!res.seen) p.push(`${label}: no battle.end`);
+  if (/^\[test-entry\] (unknown action|force: (?!status:nomod:none:).*(\(ignored\)|skipped)$)/m.test(res.output)) p.push(`${label}: a force was refused or skipped`);
+  if (!/^\[status-probe\] anchor: the round is running$/m.test(res.output)) p.push(`${label}: no status probe anchor`);
+}
+
+gameTest('force-status: status:0:p2 and hit:2:p1 at fight frame 60 (versus:p1=0,p2=0,p2cpu=0,stage=0xA, no mod): P2 burns 300 frames for 0.5 % of max HP every 20 frames with mirror +0x22C 0x2000000, P1 poisoned for 600 frames (ITM 5 against 5)', async () => {
+  const p = [];
+  const res = await forceRun('force-status', 'status:nomod:none:p2@frames=30;status:0:p2@frames=60;hit:2:p1@frames=60;ko:p2@frames=700', { OPGA_TEST_STATUS_PROBE: '120,300' });
+  forceCommon('force-status', res, p);
+  const out = res.output;
+  if (!/^\[test-entry\] force: status:0:p2 P2 \(frames 60, fight frame 60, round 0\): CharaStatus::Set\(cp 0x[0-9A-F]+, 0x0, 300\): statuses 0x0 dur 300 elapsed 0 order \d+$/m.test(out)) p.push('no "force: status:0:p2 ... statuses 0x0 dur 300 elapsed 0" line');
+  if (!/^\[test-entry\] force: hit:2:p1 P1 \(frames 60, fight frame 60, round 0\): ApplyStatusEffect\(0x[0-9A-F]+, 0x2\): statuses none -> 0x1 dur 600 elapsed 0 order \d+$/m.test(out)) p.push('no "force: hit:2:p1 ... statuses none -> 0x1 dur 600" line');
+  // A string id resolves through the live registries (the status kind comes with phase 9 step 2): no entry, no call.
+  if (!/^\[test-entry\] force: status:nomod:none:p2: 'nomod:none' is (a string id and the registries have no status kind yet \(phase 9 step 2\)|no entry of the status registry); skipped$/m.test(out)) p.push('no "force: status:nomod:none:p2: ... skipped" line');
+  if (/^\[test-entry\] force: status:nomod:none:p2 P2/m.test(out)) p.push('status:nomod:none:p2 acted');
+  const sets = probeLines(out, STATUS_SET), ends = probeLines(out, STATUS_END);
+  const burn = sets.find((s) => s.who === 'P2' && s.id === '0');
+  const burnEnd = ends.find((s) => s.who === 'P2' && s.id === '0');
+  const poison = sets.find((s) => s.who === 'P1' && s.id === '1');
+  if (!burn || burn.dur !== '300' || burn.at !== 61) p.push(`P2 status 0: ${burn ? `dur ${burn.dur} at ${burn.at}` : 'no set line'} (dur 300 at 61 expected)`);
+  if (!burnEnd || !near(burnEnd.at, 361, 1)) p.push(`P2 status 0 end: ${burnEnd ? `at ${burnEnd.at} elapsed ${burnEnd.elapsed}` : 'no end line'} (at 361 expected)`);
+  if (!poison || poison.dur !== '600' || poison.at !== 61) p.push(`P1 status 1: ${poison ? `dur ${poison.dur} at ${poison.at}` : 'no set line'} (dur 600 at 61 expected)`);
+  const max = Number(probeLines(out, FIGHTER_LINE).find((f) => f.who === 'P2')?.max ?? 0);
+  const tick = Math.trunc(max * 0.5 / 100);
+  const hp = probeLines(out, HP_LINE).filter((h) => h.who === 'P2' && burn && h.at > burn.at && h.at <= (burnEnd?.at ?? 700));
+  if (!max) p.push('no P2 fighter line with max HP');
+  if (hp.length < 14) p.push(`P2: ${hp.length} HP lines while burning (15 expected)`);
+  for (const h of hp) if (Number(h.to) - Number(h.from) !== tick) p.push(`P2 hp ${h.from} -> ${h.to} at ${h.at} (a ${tick} HP tick expected)`);
+  for (let i = 1; i < hp.length; i++) if (hp[i].at - hp[i - 1].at !== 20) p.push(`P2 hp ticks at ${hp[i - 1].at} and ${hp[i].at} (20 frames apart expected)`);
+  if (hp.some((h) => Number(h.to) >= max)) p.push('a burning tick took the last HP');
+  const bit = mirrorBit(out, 'P2', '0x22C', 0x2000000);
+  if (!near(bit.on[0], burn?.at) || !near(bit.off[0], burnEnd?.at)) p.push(`P2 mirror +0x22C 0x2000000 on ${bit.on.join(',') || '-'} off ${bit.off.join(',') || '-'} (with status 0 at ${burn?.at} / ${burnEnd?.at})`);
+  console.log(`      P2 burning ${burn?.at}-${burnEnd?.at}, ${hp.length} ticks of ${tick} HP (max ${max}); P1 poison dur ${poison?.dur}; mirror ${bit.on}/${bit.off}`);
+  return [p, res];
+});
+
+gameTest('force-effect: item_effect:2:p1 (900 frames by default) and item_effect:0:p2:120 at fight frame 60 (no mod): the slots count down and end, mirror +0x230 bits 4 and 1 follow them', async () => {
+  const p = [];
+  const res = await forceRun('force-effect', 'item_effect:2:p1@frames=60;item_effect:0:p2:120@frames=60;ko:p2@frames=1100', { OPGA_TEST_STATUS_PROBE: '300' });
+  forceCommon('force-effect', res, p);
+  const out = res.output;
+  const lines = probeLines(out, EFFECT_LINE);
+  const check = (who, slot, left, bit) => {
+    const on = lines.find((l) => l.who === who && l.slot === String(slot) && l.what === 'on');
+    const off = lines.find((l) => l.who === who && l.slot === String(slot) && l.what === 'off');
+    // CharaParam::Update counted the slot down once before the probe's read at 61; it ends after ${left} updates.
+    if (!on || on.left !== String(left - 1) || on.at !== 61) p.push(`${who} slot ${slot}: ${on ? `on ${on.left} at ${on.at}` : 'no on line'} (on ${left - 1} at 61 expected)`);
+    if (!off || !near(off.at, 60 + left, 1)) p.push(`${who} slot ${slot}: ${off ? `off at ${off.at}` : 'no off line'} (at ${60 + left} expected)`);
+    const m = mirrorBit(out, who, '0x230', bit);
+    if (!near(m.on[0], on?.at) || !near(m.off[0], off?.at)) p.push(`${who} mirror +0x230 ${bit} on ${m.on.join(',') || '-'} off ${m.off.join(',') || '-'} (with slot ${slot} at ${on?.at} / ${off?.at})`);
+    console.log(`      ${who} slot ${slot} ${on?.at}-${off?.at}, mirror bit ${bit} ${m.on}/${m.off}`);
+  };
+  if (!/^\[test-entry\] force: item_effect:2:p1 P1 \(frames 60, fight frame 60, round 0\): SetStatusDefaultDuration\(cp 0x[0-9A-F]+, 0x2\): effects 2 left 900$/m.test(out)) p.push('no "force: item_effect:2:p1 ... SetStatusDefaultDuration ... effects 2 left 900" line');
+  if (!/^\[test-entry\] force: item_effect:0:p2:120 P2 \(frames 60, fight frame 60, round 0\): SetStatusForDuration\(cp 0x[0-9A-F]+, 0x0, 120\): effects 0 left 120$/m.test(out)) p.push('no "force: item_effect:0:p2:120 ... SetStatusForDuration ... effects 0 left 120" line');
+  check('P1', 2, 900, 4);
+  check('P2', 0, 120, 1);
+  return [p, res];
+});
+
+gameTest('force-item: meat, sword and barrel spawned on P1 (no mod, items at the default): the meat\'s touch heals 5 % of max HP, the sword\'s sets slot 0 for 900 frames, the barrel is picked up and thrown, its hit row in the item.hit_types copy', async () => {
+  const p = [];
+  const force = 'status:0:p1@frames=1;item:0x1013:p1@frames=300;item:0x1018:p1@frames=400;item:0x1000:p1:1.5@frames=500;' +
+    'pickup:p1@frames=520;release:p1:1@frames=560;ko:p2@frames=900';
+  const res = await forceRun('force-item', force, { OPGA_TEST_STATUS_PROBE: '600', OPGA_TEST_ITEM_PROBE: '510,540,600' });
+  forceCommon('force-item', res, p);
+  const out = res.output;
+  const CREATE = /^\[item-probe\] create: type (?<type>0x[0-9A-F]+) category (?<cat>0x[0-9A-F]+) at \([^)]*\) object (?<obj>0x[0-9A-F]+) hit row (?<row>0x[0-9A-F]+)(?<copy> \(row \d+ of item\.hit_types\))?[^\n]* at (?<at>\d+)$/gm;
+  const TOUCH = /^\[item-probe\] touch: (?<who>P\d) type (?<type>0x[0-9A-F]+) object (?<obj>0x[0-9A-F]+) via (?<via>\S+) at (?<at>\d+)$/gm;
+  const HELD = /^\[item-probe\] held: (?<who>P\d) (?<what>none|object (?<obj>0x[0-9A-F]+) type (?<type>0x[0-9A-F]+)[^\n]*) at (?<at>\d+)$/gm;
+  const creates = probeLines(out, CREATE), touches = probeLines(out, TOUCH), held = probeLines(out, HELD);
+  const meat = creates.find((c) => c.type === '0x1013' && c.at === 300);
+  const sword = creates.find((c) => c.type === '0x1018' && c.at === 400);
+  const barrel = creates.find((c) => c.type === '0x1000' && c.at === 500);
+  if (!meat) p.push('no create line of the meat 0x1013 at 300');
+  if (!sword) p.push('no create line of the sword 0x1018 at 400');
+  if (!barrel || barrel.cat !== '0x2') p.push(`barrel: ${barrel ? `category ${barrel.cat}` : 'no create line of 0x1000 at 500'} (category 0x2 expected)`);
+  if (barrel && !barrel.copy) p.push(`barrel hit row ${barrel.row} is not inside the item.hit_types copy`);
+  const meatTouch = touches.find((t) => t.who === 'P1' && t.type === '0x1013');
+  const swordTouch = touches.find((t) => t.who === 'P1' && t.type === '0x1018');
+  if (!meatTouch) p.push('no "touch: P1 type 0x1013" line');
+  if (!swordTouch) p.push('no "touch: P1 type 0x1018" line');
+  const max = Number(probeLines(out, FIGHTER_LINE).find((f) => f.who === 'P1')?.max ?? 0);
+  const heal = probeLines(out, HP_LINE).find((h) => h.who === 'P1' && meatTouch && h.at > meatTouch.at && h.at <= meatTouch.at + 2 && Number(h.to) < Number(h.from));
+  if (!heal || Number(heal.from) - Number(heal.to) !== Math.min(Number(heal.from), Math.trunc(max * 0.05))) p.push(`P1 heal after the meat: ${heal ? `${heal.from} -> ${heal.to}` : 'no hp line'} (5 % of ${max} expected)`);
+  const slot0 = probeLines(out, EFFECT_LINE).find((l) => l.who === 'P1' && l.slot === '0' && l.what === 'on');
+  if (!slot0 || slot0.left !== '900' || !swordTouch || !near(slot0.at, swordTouch.at + 1, 1)) p.push(`P1 slot 0 after the sword: ${slot0 ? `on ${slot0.left} at ${slot0.at}` : 'no on line'} (900 after the touch at ${swordTouch?.at} expected)`);
+  const pick = held.find((h) => h.who === 'P1' && h.obj && barrel && h.obj === barrel.obj);
+  if (!pick || !near(pick.at, 521, 1)) p.push(`P1 held the barrel: ${pick ? `at ${pick.at}` : 'no held line'} (at 521 expected)`);
+  if (!/^\[test-entry\] force: pickup:p1 P1 \([^)]*\): PickUpItem\([^)]*\) object 0x[0-9A-F]+ type 0x1000 = 1; held 0x0 -> 0x[0-9A-F]+$/m.test(out)) p.push('no "force: pickup:p1 ... type 0x1000 = 1" line');
+  if (!/^\[test-entry\] force: release:p1:1 P1 \([^)]*\): ReleaseHeldItem\(0x[0-9A-F]+, 1\) = 1;/m.test(out)) p.push('no "force: release:p1:1 ... = 1" line');
+  const drop = held.find((h) => h.who === 'P1' && h.what === 'none' && h.at > 560);
+  if (!drop) p.push('P1 still holds the barrel after the release');
+  console.log(`      meat touch ${meatTouch?.via} at ${meatTouch?.at}, heal ${heal?.from}->${heal?.to}; sword touch ${swordTouch?.via} at ${swordTouch?.at}; ` +
+    `barrel ${barrel?.obj} row ${barrel?.row}${barrel?.copy ?? ''}, held ${pick?.at}-${drop?.at}`);
+  return [p, res];
 });
 
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----

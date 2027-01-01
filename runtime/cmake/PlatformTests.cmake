@@ -655,7 +655,7 @@ set_tests_properties(opga_stage_gimmicks_tests PROPERTIES TIMEOUT 60)
 # The hook point groups of the bundled mods (runtime/src/mods/points/*.cpp) and the bundled mod model-outline turned on
 # and off, against a fake registry and guest call on real guest memory (docs/mod-system-phase0.md step 9).
 set(MKW_MOD_POINT_SOURCES)
-foreach(group IN ITEMS scene menu card battle fighter ai stage adventure gfx input heap)
+foreach(group IN ITEMS scene menu card battle fighter ai stage adventure gfx input heap fighter_param)
     list(APPEND MKW_MOD_POINT_SOURCES "${MKW_TEST_RUNTIME_DIR}/src/mods/points/${group}.cpp")
 endforeach()
 # stage.random_pool draws through mods/stage_pool.h (phase 5 step 10)

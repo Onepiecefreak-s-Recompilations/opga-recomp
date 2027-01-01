@@ -1,0 +1,206 @@
+// Item probe (mods/item_probe.h; docs/test-entry.md, docs/mod-system-phase9.md step 1): the type table and its words at
+// the fight anchor, the held objects and coins of the fighters, and every StageObj::Create and ApplyItemEffect call.
+// Tests only: without OPGA_TEST_ITEM_PROBE Arm subscribes nothing and attaches neither site.
+//
+// Game facts (Ghidra opga, read-only, 2027-01-01; vault entities/battle-items "Item and hit-type tables in code for mod
+// items", "Carried items"):
+// - StageObj::Create 800D1F70(desc): allocates the 0x4D8-byte object and its task, runs StageObj::Setup 800D1330 (bl at
+//   800D2ACC; CreateHit 800CAF7C stores the hit block at obj +0x194 and StageObjType::FindInfo's row at obj +0x198) and
+//   returns *(task +0x14) = the object (lwz r3,0x14(r28) at 800D2B0C), or 0 when the object died in its setup. Object +0x18
+//   type (StageObj::GetType 800C9260), +0x1C category; desc +0 type, +0xA0 / +0xA4 / +0xA8 position (SetPosition
+//   8010EE34).
+// - CharaDamage::ApplyItemEffect 8003BD20(fighter, object or 0, type): its three calls are OnHitReceived 8003C3C0 (bl at
+//   8003C4D0), TryAbsorbObject 8003D5B0 (8003D9BC, object 0, type RollContentsForType(0x101A)) and OnAttackContact
+//   8003DA7C (8003E148).
+// - Fighter +0x10D4: the hit-container entry of the held object (PickUpItem 8002EEA8 stores r4 at 8002EF14), the object is
+//   entry +0x60 (HitContMan::GetObjectOwner 800587E8); +0x64B8 the coins (s32; +1 at 8003C074 for 0x101F, +5 for 0x1020).
+// - The type table r13-0x7678 and its count r13-0x7674 (LoadStageTable 80126014).
+#include "mods/item_probe.h"
+
+#include "memory.h"
+#include "mods/hook_hub.h"
+#include "mods/points/battle.h"
+#include "mods/sites.h"
+#include "mods/tables_layout.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <set>
+#include <string>
+
+OPGA_SITE(game_StageObj__Create)               // 800D1F70
+OPGA_SITE(game_CharaDamage__ApplyItemEffect)  // 8003BD20
+
+namespace mods::item_probe {
+
+namespace {
+
+namespace battle = ::mods::points::battle;
+
+constexpr uint32_t kFighterTable = 0x803F7E18;
+constexpr uint32_t kHeld = 0x10D4, kHeldObject = 0x60, kCoins = 0x64B8;
+constexpr uint32_t kTypeTable = 0x7678, kTypeCount = 0x7674;  // r13 - ...
+constexpr uint32_t kCountSite = 0x80126040, kTypeCountSite = 0x80124800, kEndSite = 0x801260A0;
+
+std::set<int64_t> g_snapshots;
+bool g_fight = false;
+int64_t g_fightFrames = 0;
+uint32_t g_held[2] = {0, 0};
+int32_t g_coins[2] = {0, 0};
+bool g_seen[2] = {false, false};
+
+void Line(const std::string& text) {
+    std::fprintf(stderr, "[item-probe] %s\n", text.c_str());
+    std::fflush(stderr);
+}
+
+std::string Hex(uint32_t v) {
+    char b[16];
+    std::snprintf(b, sizeof(b), "0x%X", v);
+    return b;
+}
+
+std::string At() { return g_fight ? " at " + std::to_string(g_fightFrames) : std::string(" at setup"); }
+
+std::string Float(uint32_t at) {
+    const uint32_t bits = Memory::Read32(at);
+    float f;
+    std::memcpy(&f, &bits, 4);
+    char b[32];
+    std::snprintf(b, sizeof(b), "%.3f", f);
+    return b;
+}
+
+uint32_t Word(uint32_t at) {
+    uint32_t v = 0;
+    return Memory::TryRead32(at, v) ? v : 0;
+}
+
+// The region word the translator gave a bound row or an end site (the vanilla immediate without a layout).
+std::string BoundWord(uint32_t at) {
+    if (const tables::Words* words = tables::LinkedWords()) {
+        for (uint32_t i = 0; i < words->boundCount; ++i) {
+            if (words->bounds[i].at == at) return Hex(Memory::Read32(words->bounds[i].word));
+        }
+        for (uint32_t i = 0; i < words->endCount; ++i) {
+            if (words->ends[i].at == at) return Hex(Memory::Read32(words->ends[i].word));
+        }
+    }
+    return "none";
+}
+
+// " (row k of item.hit_types)" when `row` lies in the relocated copy, " (vanilla row k)" in the DOL table.
+std::string HitRow(uint32_t row) {
+    if (const tables::TableCopy* copy = tables::FindCopy("item.hit_types")) {
+        if (row >= copy->copy && row < copy->copy + copy->capacity * copy->stride) {
+            return " (row " + std::to_string((row - copy->copy) / copy->stride) + " of item.hit_types)";
+        }
+        if (copy->Holds(row)) return " (vanilla row " + std::to_string((row - copy->address) / copy->stride) + ")";
+    } else if (const uint32_t table = 0x80340120u; row - table < 225u * 0x8Cu) {  // tables: vanilla (no layout linked)
+        return " (vanilla row " + std::to_string((row - table) / 0x8Cu) + ")";
+    }
+    return "";
+}
+
+std::string HeldText(uint32_t entry) {
+    if (entry == 0) return "none";
+    const uint32_t obj = Word(entry + kHeldObject);
+    return "object " + Hex(obj) + " type " + Hex(obj ? Word(obj + 0x18) : 0) + " (entry " + Hex(entry) + ")";
+}
+
+void Anchor(const CpuContext& cpu) {
+    const uint32_t r13 = cpu.gpr[13];
+    const uint32_t table = Word(r13 - kTypeTable);
+    const uint32_t count = Word(r13 - kTypeCount);
+    Line("type table " + Hex(table) + " count " + std::to_string(count) + " (stage " +
+         std::to_string(static_cast<int32_t>(count) - 0x75) + " if the built-in count is 0x75)");
+    Line("words: 80126040 " + BoundWord(kCountSite) + " 80124800 " + BoundWord(kTypeCountSite) + " 801260A0 " +
+         BoundWord(kEndSite));
+    for (const char* name : {"item.type_records", "item.hit_types"}) {
+        if (const tables::TableCopy* copy = tables::FindCopy(name)) {
+            Line(std::string("copy: ") + name + " " + Hex(copy->copy) + " rows " + std::to_string(copy->rows) + " capacity " +
+                 std::to_string(copy->capacity));
+        } else {
+            Line(std::string("copy: ") + name + " none");
+        }
+    }
+}
+
+void OnTick(battle::Tick& tick) {
+    uint32_t params = 0, flags = 0;
+    const bool running = Memory::TryRead32(battle::kBattleParamPtr, params) && params != 0 &&
+                         Memory::TryRead32(params + 0x180, flags) && (flags & 1u) != 0;
+    if (!g_fight) {
+        if (!running) return;
+        g_fight = true;
+        Anchor(*tick.cpu);
+    }
+    if (running) ++g_fightFrames;
+    std::string snapshot;
+    for (uint32_t p = 0; p < 2; ++p) {
+        const uint32_t fighter = Word(kFighterTable + 4 * p);
+        if (fighter == 0 || !Memory::Contains(fighter + kCoins, 4)) continue;
+        const uint32_t held = Memory::Read32(fighter + kHeld);
+        const int32_t coins = static_cast<int32_t>(Memory::Read32(fighter + kCoins));
+        const std::string who = "P" + std::to_string(p + 1);
+        if (!g_seen[p] || held != g_held[p]) Line("held: " + who + " " + HeldText(held) + At());
+        if (g_seen[p] && coins != g_coins[p]) {
+            Line("coins: " + who + " " + std::to_string(g_coins[p]) + " -> " + std::to_string(coins) + At());
+        }
+        g_seen[p] = true;
+        g_held[p] = held;
+        g_coins[p] = coins;
+        snapshot += (snapshot.empty() ? "" : "; ") + who + " held " + HeldText(held) + " coins " + std::to_string(coins);
+    }
+    if (running && g_snapshots.count(g_fightFrames) != 0) Line("snapshot at " + std::to_string(g_fightFrames) + ": " + snapshot);
+}
+
+void CreateEntry(CpuContext* cpu) {
+    const uint32_t desc = cpu->gpr[3];
+    const uint32_t descType = Word(desc);
+    const std::string where = "(" + Float(desc + 0xA0) + ", " + Float(desc + 0xA4) + ", " + Float(desc + 0xA8) + ")";
+    HookHub::Next(site::game_StageObj__Create)(cpu);
+    const uint32_t obj = cpu->gpr[3];
+    if (obj == 0 || !Memory::Contains(obj + 0x198, 4)) {
+        Line("create: desc type " + Hex(descType) + " failed" + At());
+        return;
+    }
+    const uint32_t row = Memory::Read32(obj + 0x198);
+    Line("create: type " + Hex(Memory::Read32(obj + 0x18)) + " category " + Hex(Memory::Read32(obj + 0x1C)) + " at " + where +
+         " object " + Hex(obj) + " hit row " + Hex(row) + HitRow(row) + " desc type " + Hex(descType) + At());
+}
+
+void TouchEntry(CpuContext* cpu) {
+    const uint32_t fighter = cpu->gpr[3], obj = cpu->gpr[4], type = cpu->gpr[5], lr = cpu->lr;
+    const char* via = lr == 0x8003C4D4u ? "OnHitReceived" : lr == 0x8003E14Cu ? "OnAttackContact"
+                    : lr == 0x8003D9C0u ? "TryAbsorbObject" : nullptr;
+    const uint32_t player = Word(fighter + 8);
+    Line("touch: P" + std::to_string(player + 1) + " type " + Hex(type) + " object " + Hex(obj) + " via " +
+         (via ? std::string(via) : Hex(lr)) + At());
+    HookHub::Next(site::game_CharaDamage__ApplyItemEffect)(cpu);
+}
+
+}  // namespace
+
+void Arm() {
+    const char* probe = std::getenv("OPGA_TEST_ITEM_PROBE");
+    if (probe == nullptr || *probe == '\0') return;
+    const std::string text = probe;
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        size_t end = text.find(',', pos);
+        if (end == std::string::npos) end = text.size();
+        const std::string item = text.substr(pos, end - pos);
+        if (!item.empty()) g_snapshots.insert(std::strtoll(item.c_str(), nullptr, 0));
+        pos = end + 1;
+    }
+    const OwnerId owner = HookHub::RegisterOwner("runtime:item-probe", Tier::Runtime);
+    battle::tick.Subscribe(owner, &OnTick);
+    HookHub::AttachRuntime(site::game_StageObj__Create, &CreateEntry, "runtime:item-probe create");
+    HookHub::AttachRuntime(site::game_CharaDamage__ApplyItemEffect, &TouchEntry, "runtime:item-probe touch");
+    Line("armed: OPGA_TEST_ITEM_PROBE=" + text);
+}
+
+}  // namespace mods::item_probe
