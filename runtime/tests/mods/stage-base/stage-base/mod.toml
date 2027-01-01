@@ -1,0 +1,6 @@
+[mod]
+id = "stage-base"
+name = "Stage base"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 1): two hidden stages, one based on Alabasta A and one on Drum A, that play as their bases (hook record, files and quirk flags from the base)."

@@ -29,6 +29,7 @@
 #include "mods/text_service.h"
 #include "mods/tables.h"
 #include "mods/tables_layout.h"
+#include "mods/stage_probe.h"
 #include "mods/test_entry.h"
 #include "mods/thunks.h"
 #include "fiber_manager.h"
@@ -407,6 +408,7 @@ void Boot(const BootOptions& options) {
     content::SubscribeMenuProbe();
     points::battle::SubscribeBattleProbe();
     test_entry::Arm();  // OPGA_TEST_ENTER / OPGA_TEST_FORCE (tests only, mods/test_entry.h)
+    stage_probe::Arm();  // OPGA_TEST_STAGE_PROBE (tests only, mods/stage_probe.h)
     // Phase 3 step 7: a menu list whose subscribers (scripts) leave no entry to show is a report warning.
     points::menu::SetWarningSink([](const std::string& text) { RecordRuntimeLine({ReportLine::Level::Warning, "", text}); });
     thunks::test::Arm();

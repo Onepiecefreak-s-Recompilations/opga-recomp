@@ -5,7 +5,9 @@ namespace Translator.Tests;
 public sealed class TablesManifestTests
 {
     // One row of every kind, every field used at least once.
-    private const string Manifest = """
+    // Raw string literals take the line endings of the checkout (CRLF with autocrlf = true); the tests edit them with
+    // "...\n" patterns, so they are normalised to LF (the parser itself accepts both).
+    private static readonly string Manifest = """
         # test manifest
         [format]
         version = 1
@@ -188,7 +190,7 @@ public sealed class TablesManifestTests
         count = 8
         width = 1
         empty = 0x19
-        """;
+        """.ReplaceLineEndings("\n");
 
     [Fact]
     public void ParsesEveryRowKindAndField()
@@ -270,7 +272,7 @@ public sealed class TablesManifestTests
     {
         var path = Path.Combine(ProjectPathsForTests.FindRepositoryRoot(), "projects", "opga", "tables.toml");
         var manifest = TablesManifest.Load(path);
-        Assert.Equal(80, manifest.Tables.Count);
+        Assert.Equal(81, manifest.Tables.Count);   // phase 5 step 1: stage.side_cases
         Assert.Equal(13, manifest.Tables.Count(static table => !table.Relocate));
         Assert.True(manifest.Bounds.Count >= 65);
         Assert.True(manifest.Quirks.Count >= 138);
@@ -287,7 +289,7 @@ public sealed class TablesManifestTests
 
     private const string Format = "[format]\nversion = 1\n";
 
-    private const string Table = """
+    private static readonly string Table = """
         [[table]]
         name = "t"
         key = "character"
@@ -299,7 +301,7 @@ public sealed class TablesManifestTests
         sites = []
         end_sites = []
         data_refs = []
-        """;
+        """.ReplaceLineEndings("\n");
 
     [Theory]
     [InlineData("[[table]]\nname = \"t\"\n", "missing [format]")]

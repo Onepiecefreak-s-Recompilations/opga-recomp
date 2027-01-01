@@ -77,6 +77,7 @@ const uint32_t kMountNami[] = {2};
 const uint32_t kMountAce[] = {0x11};
 const uint32_t kHidden[] = {16, 18, 22, 23};
 const uint32_t kAsArb[] = {0xA};
+const uint32_t kFaceHit[] = {8, 9, 0xA, 0xC, 0xD, 0x10, 0x11};   // Stage::Update 80062BF8 (phase 5 step 1)
 const uint32_t kActor[] = {0x2000};
 const tables::FlagSet kSets[] = {
     {"character", "default_hidden", 1, true, kHidden, 4},
@@ -85,12 +86,13 @@ const tables::FlagSet kSets[] = {
     {"character", "third_super", 1, false, kThirdSuper, 7},
     {"object_type", "support_actor", 1, false, kActor, 1},
     {"stage", "as:0xA", 1, false, kAsArb, 1},
+    {"stage", "face_hit", 1, false, kFaceHit, 7},
 };
 const tables::MaskRow kMasks[] = {
     {0x8007665Cu, "character", "default_hidden", 0xC50000u},
     {0x8007665Cu, "character", "default_locked", 0x245C0u},
 };
-const tables::Flags kFlags{kSets, 6, kMasks, 2};
+const tables::Flags kFlags{kSets, 7, kMasks, 2};
 
 Declaration Add(Kind kind, const std::string& mod, const std::string& name, const std::string& base = "") {
     Declaration declaration;
@@ -604,10 +606,12 @@ void TestWords() {
     };
     const tables::EndWord ends[] = {{0x80001020u, "item.hit_types", "hit_type", 225, kWords + 0x20}};
     const tables::FlagTable flagTables[] = {{"character", "third_super", kWords + 0x100},
-                                            {"character", "duck_race_mount", kWords + 0x200}};
+                                            {"character", "duck_race_mount", kWords + 0x200},
+                                            {"stage", "face_hit", kWords + 0x800},
+                                            {"stage", "as:0xA", kWords + 0x900}};
     const tables::SplitTable splits[] = {{0x80001024u, "character", 0x18, splitRanges, 1, true, 0x1C, kWords + 0x300}};
     const tables::MaskTable masks[] = {{0x8007665Cu, "character", kWords + 0x400}};
-    const tables::Words words{1u, kWords, kWords + 0x800, bounds, 9, ends, 1, flagTables, 2, splits, 1, masks, 1, 10, 5, 1};
+    const tables::Words words{1u, kWords, kWords + 0xA00, bounds, 9, ends, 1, flagTables, 4, splits, 1, masks, 1, 10, 5, 1};
     auto byteAt = [](tables::BufferMemory& memory, uint32_t address) {
         uint8_t b = 0;
         memory.Read(address, &b, 1);
@@ -634,6 +638,9 @@ void TestWords() {
     std::string third;
     for (uint32_t id = 0; id < 0x20; ++id) third += byteAt(plain, kWords + 0x100 + id) ? '1' : '0';
     Check(third == "11111100001000000000000000000000", "flags: third_super holds the vanilla ids 0-5 and 10: " + third);
+    std::string face;
+    for (uint32_t id = 0; id < 0x42; ++id) face += byteAt(plain, kWords + 0x800 + id) ? '1' : '0';
+    Check(face == "000000001110110011" + std::string(0x42 - 18, '0'), "flags: face_hit holds the vanilla stages 8-0xA, 0xC, 0xD, 0x10, 0x11: " + face);
     Check(byteAt(plain, kWords + 0x200 + 2) == 4 && byteAt(plain, kWords + 0x200 + 0x11) == 0x23 && byteAt(plain, kWords + 0x200 + 3) == 0,
           "flags: a value field holds its values");
     Check(byteAt(plain, kWords + 0x300 + 0x17) == 0 && byteAt(plain, kWords + 0x300 + 0x18) == 0 && byteAt(plain, kWords + 0x300 + 0x1B) == 0 &&
@@ -661,6 +668,21 @@ void TestWords() {
           "split: the extended range [0x20, Size) is forced (and the range's ids from hi)");
     Check(wordAt(memory, kWords + 0x24) == 0x21, "words: an ids row over fewer ids than its registry stays vanilla");
     Check(widened.widened.size() == 4, "words: ids / read twice, the searched count and texman differ from vanilla");
+
+    // Phase 5 step 1: an extended stage plays as its base: 0x40 (arb_a) and 0x41 (drm_a) have face_hit, 0x42 (fsm_a) not;
+    // only 0x40 has as:0xA.
+    const BuildResult stages = Run({Add(Kind::Stage, "a", "arena", "vanilla:arb_a"), Add(Kind::Stage, "a", "drum", "vanilla:drm_a"),
+                                    Add(Kind::Stage, "a", "docks", "vanilla:fsm_a")});
+    tables::BufferMemory stageMemory(kGuestBase, 0x40000);
+    Check(WriteWords(words, stages.set, &kFlags, stageMemory).problems.empty(), "words with three hidden stages: no problem");
+    Check(byteAt(stageMemory, kWords + 0x800 + 0x40) == 1 && byteAt(stageMemory, kWords + 0x800 + 0x41) == 1 && byteAt(stageMemory, kWords + 0x800 + 0x42) == 0 &&
+              byteAt(stageMemory, kWords + 0x800 + 0xA) == 1 && byteAt(stageMemory, kWords + 0x800 + 0xB) == 0,
+          "flags: face_hit copied from the base (arb_a, drm_a set; fsm_a clear)");
+    Check(byteAt(stageMemory, kWords + 0x900 + 0x40) == 1 && byteAt(stageMemory, kWords + 0x900 + 0x41) == 0 && byteAt(stageMemory, kWords + 0x900 + 0xA) == 1,
+          "flags: as:0xA only for arb_a and the stage based on it");
+    const Entry* drum = Find(stages, Kind::Stage, "a:drum");
+    Check(drum != nullptr && drum->id == 0x41 && drum->Flag("face_hit") == 1 && drum->Flag("as:0xA") == 0,
+          "entries: the stage based on drm_a carries face_hit from its base");
 }
 
 // ---- phase 4 step 7: table patches on registry ids ----
