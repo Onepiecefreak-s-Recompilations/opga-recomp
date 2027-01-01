@@ -20,7 +20,8 @@
 //   battle     A.8   battle.tick, battle.damage, battle.hit_result, battle.clock, battle.start, battle.round_start,
 //                    battle.ko, battle.end (phase 3 step 8)
 //   fighter    A.9   fighter.hit_reaction
-//   ai         A.12  ai.level (8005A3F4; phase 3 step 8)
+//   ai         A.12  ai.level (8005A3F4; phase 3 step 8), ai.tick, ai.select_mode, ai.choose_command, ai.choose_target
+//                    (80020564, 800177A0, 80010390 / 80010F4C, 8001E4C4 / 8001EC98; phase 6 step 10)
 //   stage      A.13  stage.music (8004E428, 800A7364; phase 3 step 8), stage.light_color, stage.damage_ignore (phase 5
 //                    step 2), stage.random_pool (80071848), training.stage (801ADA80; phase 5 step 10)
 //   adventure  A.14  adventure.map.idle, adventure.map.area_entered, adventure.map.exit, adventure.credits.scroll,

@@ -1,0 +1,12 @@
+[mod]
+id = "ai-script"
+name = "Script: AI providers"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 10): the CPU vanilla:luf always attacks with AI attack 1 (step 0xB), runs another mode for 120 updates, skips its fighter-specific plan 100 times, and its AI ticks are counted."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

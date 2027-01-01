@@ -662,7 +662,71 @@ Goal: a script can pick a CPU fighter's attacks and mode and watch its AI, keyed
     (the swap logged) for 600 frames without a fault.
 - Fast tier with translate (wraps); game cases the three above, `battle`.
 
-As built: (to be filled when committed)
+As built (`runtime/src/mods/points/ai.{h,cpp}`; six wrap rows in `projects/opga/sites.toml`; the router in
+`mods/boot.cpp`; the AI lines of `mods/chara_probe.{h,cpp}`; record results in `mods/script_api.cpp`; fixture
+`runtime/tests/mods/ai-script` (mods `ai-script`, `ai-vanilla`); unit `opga_mod_points_tests` `Ai` with six harness sites;
+game cases `ai-script`, `ai-identity`, `ai-extended` of `tools/mods-check.mjs`; `docs/test-entry.md`):
+
+- **RQ6** (main.dol, R5j decoder, 2027-01-01; Ghidra was not needed). AI_MAN is the pointer at fighter +0x1D8, not the
+  field: `UpdateAiMan` 80020564 loads it (`lwz r31,0x1d8(r3)` 8002057C). The mode lives per AI_MAN at **+0x190**
+  (requested) and **+0x192** (current, halfwords). `SetAiMode` 8002000C writes the global 0x803F7DF0, the per-slot
+  pending words 0x803F7DF4 / 0x803F7DF8 = mode for both slots and the flags 0x803F7DFC / 0x803F7E00 = 1. `UpdateAiMan`
+  runs `AiStatus::Update` 800073B4, then only while `BattleParam::IsRoundInPlay` 8005977C, AI_MAN != 0 and AI_MAN +0x18
+  (halfword, "is a CPU") != 0: for its slot's set flag `CpuAI::SetPendingMode` 80019998 (`sth r4,0x190(r3)`, the
+  pending word; call 800205C8) and the flag cleared (800205DC), `CpuAI::Update` 800177A0 (800205E4),
+  `AiStatus::ApplyMashEscape` 80006B1C. `CpuAI::Update` copies +0x190 into +0x192 at 80017C48-80017C58 before its switch
+  on +0x30 (0-0x1C, table 0x8032627C); every mode test reads +0x192 (30 `lha 0x192` in 80008BFC-800195D8, none elsewhere in 80006000-802C0000).
+  `InitAiMan` 8001FB68 sets both to 2 (AI work +0x44 = 0) or 0 with `CpuAI::SetMode` 800199A0 and clears the slot's
+  flag; `SetupFighter` then asks `SetAiMode` for 1, 3-10 by `BattleParam::GetAiMode` 8005A3D0 (switch 80036318, table
+  0x80326CB4). Versus runs mode 0 (seen in the runs); mode 4 makes the Versus CPU make no pick and no ChooseTarget call
+  (seen: 788 updates, 0 picks). Other AI_MAN fields InitAiMan writes: +4 slot, +8 id, +0x18 CPU flag, +0x1A the level
+  word (`sth` 8001FC50), +0x9C fighter, +0xA0 AI work, +0x152 id halfword, +0x180 / +0x184 / +0x186 / +0x1A8 = -1,
+  +0x19E the sub-game (battle types 0xF-0x12 -> 1-4).
+- **The reader of +0x20** (RQ6): `UpdateActionStep` 80008BB0 switches on +0x34 (0-0x1A, table 0x8032610C). Step 0xB
+  (8000A214) turns attack 0-8 into the AI pad word +0xC once +0x14 bit 0 is set (8000A234, table 0x803260E8: 0x8000,
+  0x8000, 0x20000, 0x28000, 0x20000, 0x28000, 0x20020, 0x8020, 0x28020), step 0xE (8000A2E8) attacks 0-4, step 0x12
+  (8000A518) its own cases; another attack id gives up (step 0x16). The pickers' pairs (action, attack id, step) are 21,
+  unique per (attack id, step): `kPairs` in ai.cpp (immediates 0x11/2, 0x12/5, 0x10/1 and the byte lists r13-0x7FFC ..
+  -0x7FC0). `HasActionEntry` 800941A0 is `CharaParam` (fighter +0x1DC) `80027300`. Every pick of the no-mod runs was one
+  of the pairs (ai-identity).
+- **Points.** `ai.tick` (event, fired after `UpdateAiMan` when its `CpuAI::Update` ran), `ai.select_mode` (provider at
+  the entry of `CpuAI::Update`: the pending mode is applied by then and +0x192 is not yet copied; vanilla() is the
+  game's requested mode, kept per slot so a written answer is not taken for the game's; answer 0-10 to +0x190),
+  `ai.choose_command` (provider on both pickers; answer `{ attack, step }` or `{ attack = -1 }`; vanilla() runs the
+  picker; an answer that is no pair or whose action `HasActionEntry` denies is the script's error through the binding's
+  check, a C++ provider's is a hub note, and the game's pick runs), `ai.choose_target` (provider on `ChooseTarget` /
+  `ChooseTargetAndAttack`, runtime-tier "runtime:chara-base", always attached; answer 0 / 1). Keys are string ids; an
+  extended fighter takes its own provider, else its base's (as the stage switches, H6). No wrap on `SetAiMode` (it writes
+  globals for both slots).
+- **I11 swap.** `ChooseTarget` and `ChooseTargetAndAttack` run for an extended fighter with a base with AI_MAN +8 = the
+  base's id and restore it. Neither stores to +8 (no `stw` to 0x8(r31) in 8001E4C4-8001F52C); its callees are the
+  AiPlan target setters, AiStatus queries, `CharaParam::IsChara9PartBit2Visible` / `CanUse*ChargeSkill`, `AiItem`
+  searches, `IsLoading` and `rand` (named from MAP.txt, not read through). The quirk rows inside these functions
+  (`ai_low_hp_target_mode_2`, `ai_item_8000_seeker` at 8001EAFC / 8001F064) read the base's flag byte during the swap:
+  a mod that changes those flags for its fighter does not reach them there (the base's value holds, the default copy).
+- **Script records.** `ApiReadValue` read no record, so no script could return one (`stage.light_color`'s `{ r, g, b,
+  a }` included). It now reads a table of named integers (booleans 0 / 1), sorted by name.
+- **Changed from the plan.** `ai-identity` does not compare two runs pick by pick: two headless direct-entry runs are not
+  frame-alike (the first pick came at AI update 196 in one run and 215 in another, also with rand's state 0x803F8488
+  set at the first AI update), so the case checks that the no-mod picks are pairs of the table with more than one
+  attack id, no mode change, and that with `ai-vanilla` (every provider returns vanilla()) the adapters replace no pick
+  and no mode while select_mode and the tick run once per update and choose_target once per call. The `ai-script`
+  answers of `select_mode` (mode 4, 120 updates) and `choose_target` (0, 100 calls) are windows: held for the whole
+  round, mode 4 or a skipped plan leaves the CPU without a pick. The probe's AI pick lines are the chara probe's
+  (runtime-tier handlers on the pickers and `CpuAI::Update`), printed with the counts at `battle.ko`.
+- **Checks** (2027-01-01, main checkout): translate 11 s (sites changed; `dotnet test` not run, the translator is
+  unchanged); check-tables 482/482, 0 unlisted, runtime literals 0 open (1.1 s); check-sites 351/351 (0.8 s); build
+  27 s (incremental, 19-24 s after later edits); ctest `^opga_` 46/46 (4.7 s; `opga_mod_points_tests` `Ai`: the swap and
+  its restore, the answers, no-pair and no-entry refusals, the pending mode as vanilla(), no tick for a human); m1 gate
+  FINISHED (0.9 s); `mods-check` headless 44/44 (5.7 s).
+  - game `ai-script` (37.2 s): P2 788 updates = 788 ticks, P1 0; 13 picks, all attack 1 / step 0xB, 13 answers; mode
+    0x0 -> 0x4 at update 1, 0x4 -> 0x0 at update 121 (120 answers); 110 ChooseTarget calls, 10 returned 1 (the script
+    saw 10 ones after its 100 zeros); `ko:p2`.
+  - game `ai-identity` (72.6 s, two runs of 36 s): no mod 26 picks (0x7/0xB, 0x2/0xB, 0x1/0x12), `ai-vanilla` 22 picks
+    (0x7/0xB, 0x0/0x12, 0x5/0x12, 0x8/0xB, 0x4/0xB), all pairs of the table, 0 command and 0 mode answers.
+  - game `ai-extended` (34.8 s): `chara-base:uso` 0x21 as the CPU, 134 target calls all swapped to 3, picks name 0x21,
+    746 updates, no fault.
+  - routes: `battle` 75.2 s, `chara-base-cpu` 36.1 s.
 
 ### Step 11: special slots and the base-keyed character switches
 

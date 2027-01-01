@@ -16,6 +16,7 @@
 #include "mods/integrated.h"
 #include "mods/mod_ram.h"
 #include "mods/options.h"
+#include "mods/points/ai.h"
 #include "mods/points/battle.h"
 #include "mods/points/menu.h"
 #include "mods/points/points.h"
@@ -523,6 +524,22 @@ void Boot(const BootOptions& options) {
     PlanRegistries(result, options);
     // Phase 5 step 2: the stage keys of the added stages (their music is a table patch row).
     PlanStages(result);
+    // Phase 6 step 10 (I8, I11): the AI points route a fighter by the live character registry: its own provider key,
+    // else its base's, and the base's id for the base-keyed ChooseTarget switches.
+    points::ai::SetRouter([](uint32_t id, const std::function<bool(const std::string&)>& provided) {
+        points::ai::Route route;
+        const registry::Registry& characters = registry::Live().Of(registry::Kind::Character);
+        const registry::Entry* entry = characters.FindId(id);
+        if (entry == nullptr) return route;
+        route.stringId = entry->stringId;
+        if (provided(entry->stringId)) route.key = entry->stringId;
+        if (!entry->Vanilla() && entry->base >= 0) {
+            route.baseId = static_cast<int32_t>(entry->base);
+            const registry::Entry* base = characters.FindId(static_cast<uint32_t>(entry->base));
+            if (route.key.empty() && base != nullptr && provided(base->stringId)) route.key = base->stringId;
+        }
+        return route;
+    });
     PlanStageSlots(result);
     PlanGimmicks(result);
     PlanTablePatches(result);

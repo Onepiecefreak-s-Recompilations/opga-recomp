@@ -19,14 +19,20 @@
 #include "hle/opga/guest_call.h"
 #include "memory.h"
 #include "mods/hook_hub.h"
+#include "mods/points/ai.h"
 #include "mods/points/battle.h"
 #include "mods/points/scene.h"
+#include "mods/sites.h"
 #include "mods/tables_layout.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+
+OPGA_SITE(game_CpuAI__Update)             // 800177A0
+OPGA_SITE(game_CpuAI__SelectAttack)       // 80010390
+OPGA_SITE(game_CpuAI__SelectChaseAttack)  // 80010F4C
 
 namespace mods::chara_probe {
 
@@ -181,6 +187,65 @@ void ReportFighter(battle::Tick& tick, uint32_t player) {
     Line(who + " flags " + Hex(id) + " (" + std::to_string(tablesOfKey) + " character flag tables): " + (flags.empty() ? "none" : flags));
 }
 
+// ---- phase 6 step 10: the AI (mods/points/ai.h) ----
+// Runtime-tier handlers on CpuAI::Update 800177A0 (counted per player) and the two pickers CpuAI::SelectAttack 80010390
+// / SelectChaseAttack 80010F4C (each pick logged as it returns 1: AI_MAN +8 fighter, +0x20 attack id, +0x34 step), over
+// the ai.choose_command adapter when one is linked, and each change of the mode AI_MAN +0x192 across an update. At
+// battle.ko the counts per player with the AI point's counters (mods::points::ai::CountersOf) and the mode. (A seed of
+// rand, r13-0x7918 = 0x803F8488, set at the first AI update does not make two runs pick alike: the first pick of two
+// such runs came at AI update 215 and 196, so the probe sets none.)
+
+uint32_t g_aiUpdates[2] = {};
+uint32_t g_aiPicks[2] = {};
+uint32_t g_lastAi[2] = {};
+int32_t g_lastMode[2] = {-1, -1};
+
+uint32_t AiSlot(uint32_t ai) { return ai != 0 && Memory::Contains(ai, 0x1B0) ? (Word(ai + 4) & 1u) : 2u; }
+
+void ProbeCpuUpdate(CpuContext* cpu) {
+    const uint32_t ai = cpu->gpr[3];
+    const uint32_t slot = AiSlot(ai);
+    if (slot < 2) {
+        ++g_aiUpdates[slot];
+        g_lastAi[slot] = ai;
+        if (g_lastMode[slot] < 0) g_lastMode[slot] = Memory::Read16(ai + 0x192);
+    }
+    HookHub::Next(site::game_CpuAI__Update)(cpu);
+    if (slot < 2 && Memory::Contains(ai + 0x192, 2)) {
+        const int32_t mode = Memory::Read16(ai + 0x192);
+        if (mode != g_lastMode[slot]) {
+            Line("ai mode: P" + std::to_string(slot + 1) + " " + Hex(static_cast<uint32_t>(g_lastMode[slot])) + " -> " +
+                 Hex(static_cast<uint32_t>(mode)) + " at update " + std::to_string(g_aiUpdates[slot]));
+            g_lastMode[slot] = mode;
+        }
+    }
+}
+
+void ProbePick(CpuContext* cpu, const Site& site, const char* what) {
+    const uint32_t ai = cpu->gpr[3];
+    HookHub::Next(site)(cpu);
+    const uint32_t slot = AiSlot(ai);
+    if (slot >= 2 || cpu->gpr[3] == 0) return;
+    ++g_aiPicks[slot];
+    Line("ai pick: P" + std::to_string(slot + 1) + " " + what + " fighter " + Hex(Word(ai + 8)) + " attack " +
+         Hex(Memory::Read16(ai + 0x20)) + " step " + Hex(Word(ai + 0x34)) + " at update " + std::to_string(g_aiUpdates[slot]));
+}
+void ProbeSelectAttack(CpuContext* cpu) { ProbePick(cpu, site::game_CpuAI__SelectAttack, "select_attack"); }
+void ProbeSelectChaseAttack(CpuContext* cpu) { ProbePick(cpu, site::game_CpuAI__SelectChaseAttack, "select_chase_attack"); }
+
+void OnKo(battle::Ko&) {
+    for (uint32_t player = 0; player < 2; ++player) {
+        const ::mods::points::ai::Counters& c = ::mods::points::ai::CountersOf(player);
+        const uint32_t ai = g_lastAi[player];
+        const std::string mode = ai != 0 && Memory::Contains(ai + 0x190, 4) ? Hex(Memory::Read16(ai + 0x192)) : "-";
+        Line("ai P" + std::to_string(player + 1) + ": updates " + std::to_string(g_aiUpdates[player]) + " picks " +
+             std::to_string(g_aiPicks[player]) + " command answers " + std::to_string(c.commandAnswers) + " target calls " +
+             std::to_string(c.targetCalls) + " target swaps " + std::to_string(c.targetSwaps) + " target handled " +
+             std::to_string(c.targetHandled) + " mode answers " +
+             std::to_string(c.modeAnswers) + " mode " + mode);
+    }
+}
+
 // battle.tick: the fight anchor (as the test entry's), then the report at anchor + N.
 void OnTick(battle::Tick& tick) {
     if (g_done) return;
@@ -207,6 +272,12 @@ void Arm() {
     const OwnerId owner = HookHub::RegisterOwner("runtime:chara-probe", Tier::Runtime);
     scene::frame.Subscribe(owner, &OnFrame);
     battle::tick.Subscribe(owner, &OnTick);
+    // Phase 6 step 10: the AI updates, picks and mode changes, the counts at battle.ko.
+    battle::ko.Subscribe(owner, &OnKo);
+    HookHub::AttachRuntime(site::game_CpuAI__Update, &ProbeCpuUpdate, "runtime:chara-probe cpu_update");
+    HookHub::AttachRuntime(site::game_CpuAI__SelectAttack, &ProbeSelectAttack, "runtime:chara-probe select_attack");
+    HookHub::AttachRuntime(site::game_CpuAI__SelectChaseAttack, &ProbeSelectChaseAttack,
+                           "runtime:chara-probe select_chase_attack");
     Line("armed: report at fight frame " + std::to_string(g_frames));
 }
 

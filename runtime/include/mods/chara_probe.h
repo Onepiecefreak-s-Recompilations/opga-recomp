@@ -15,6 +15,13 @@
 //
 // The voice lines (PlayVoice / PlayVoiceStream) and the AI picks (SelectAttack) come with the steps that wrap them
 // (phase 6 steps 9 and 10). Each line starts with "[chara-probe] ". Without the switch nothing subscribes.
+//
+// Phase 6 step 10 (the AI): "ai pick: P<n> select_attack|select_chase_attack fighter <id> attack <AI_MAN +0x20> step
+// <+0x34> at update <n>" for each pick of CpuAI::SelectAttack 80010390 / SelectChaseAttack 80010F4C that returns 1 (runtime-tier
+// handlers over the ai.choose_command adapter), and at battle.ko per player "ai P<n>: updates <CpuAI::Update 800177A0
+// calls> picks <n> command answers <n> target calls <n> target swaps <n> target handled <n> mode answers <n> mode <AI_MAN +0x192>" (the
+// counters of mods/points/ai.h); "ai mode: P<n> <old> -> <new> at update <n>" for each change of AI_MAN +0x192 across an
+// update.
 
 namespace mods::chara_probe {
 

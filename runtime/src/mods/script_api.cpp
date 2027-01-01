@@ -134,6 +134,39 @@ bool ApiReadValue(lua_State* L, int index, b::ValueType type, b::Value& out, std
         out = std::string(text, length);
         return true;
     }
+    case b::ValueType::Record: {
+        // A table of named integers (booleans count as 0 / 1), in name order (phase 6 step 10: ai.choose_command's
+        // { attack, step }; also stage.light_color's { r, g, b, a }).
+        if (t != LUA_TTABLE) break;
+        const int absolute = index < 0 ? lua_gettop(L) + index + 1 : index;
+        b::Record record;
+        lua_pushnil(L);
+        while (lua_next(L, absolute) != 0) {
+            if (lua_type(L, -2) != LUA_TSTRING) {
+                lua_pop(L, 2);
+                why = "a record has string keys only";
+                return false;
+            }
+            const std::string name = lua_tostring(L, -2);
+            int64_t field = 0;
+            if (lua_type(L, -1) == LUA_TBOOLEAN) {
+                field = lua_toboolean(L, -1) != 0 ? 1 : 0;
+            } else {
+                const double d = lua_type(L, -1) == LUA_TNUMBER ? lua_tonumber(L, -1) : 0.5;
+                if (d != std::floor(d) || std::fabs(d) > 9007199254740992.0) {
+                    why = "the record field '" + name + "' is a " + ApiLuaTypeName(L, -1) + " (a record holds integers)";
+                    lua_pop(L, 2);
+                    return false;
+                }
+                field = static_cast<int64_t>(d);
+            }
+            record.fields.emplace_back(name, field);
+            lua_pop(L, 1);
+        }
+        std::sort(record.fields.begin(), record.fields.end());
+        out = std::move(record);
+        return true;
+    }
     default:
         why = ApiArticle(type) + " cannot be given by a script";
         return false;

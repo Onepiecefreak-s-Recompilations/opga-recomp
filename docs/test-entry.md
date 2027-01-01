@@ -73,6 +73,13 @@ and once, at the fight anchor + `<frames>` battle ticks (the `versus` anchor), p
 vanilla ids whose DOL row equals the id's row (`rows equal vanilla: code=0x0 ...`), and the character quirk flags set for
 the id. The voice lines and the AI picks come with the steps that wrap them (phase 6 steps 9 and 10).
 
+The AI lines (phase 6 step 10, `mods/points/ai.h`): `ai pick: P<n> select_attack|select_chase_attack fighter <AI_MAN +8>
+attack <+0x20> step <+0x34> at update <n>` for each pick of `CpuAI::SelectAttack` 80010390 / `SelectChaseAttack` 80010F4C
+that returns 1, `ai mode: P<n> <old> -> <new> at update <n>` for each change of AI_MAN +0x192 across a `CpuAI::Update`
+800177A0, and at `battle.ko` per player `ai P<n>: updates <CpuAI::Update calls> picks <n> command answers <n> target
+calls <n> target swaps <n> target handled <n> mode answers <n> mode <+0x192>` (the runtime-tier handlers of the probe on
+the three sites and the counters of the AI points).
+
 `OPGA_TEST_GIMMICK_PROBE=<type>[,<type>...]` (`mods/stage_gimmicks.h`, phase 5 step 5) logs, at fight frame 60 (the
 `versus` anchor), one `[gimmick-probe] stage <id> type <t>: row <address> (list <n>) init .. exit .. update .. draw ..`
 line per type: the row `StageObjType::SetCallbacks` 801252F4 would write (the first row with the id in its three lists)
@@ -95,6 +102,7 @@ subscribes only its own part.
 | stage-pages, stage-pages-pick, stage-pages-locked | `stage_select:stage=0` (the cursor on cell 0) with the fixture `stage-pages`: `+0.5:R:0.1` opens the runtime page, `+2:L:0.1` the vanilla page again, captures at 1.5 / 3 s, windowed; one pointer run with `OPGA_PAD_ISOLATE=0` and `OPGA_INPUT_SCRIPT=+1:MOVE_1216_874;+1.4:MOUSE_LEFT:0.15` (the indicator's "> R"); headless `+1.5:A:0.2` on cell 0 (`ko:p2@frames=300`, `OPGA_TEST_STAGE_PROBE`) and `+1:DOWN:0.1;+1.8:A:0.2` on the locked cell 1 | (new in phase 5 step 9) | about 9 s a windowed run, 38 s / 13 s headless |
 | stage-base, stage-base-drm | `versus:stage=0x40` / `0xA` / `0x41`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s a run |
 | chara-base, chara-base-cpu | `versus:p1=chara-base:luf,p2=0` (and `,p1costume=1`), `versus:p1=0,p2=chara-base:uso,p2cpu=1`, `ko:p2@frames=600`, `OPGA_TEST_CHARA_PROBE=180`, headless | (new in phase 6 step 1) | about 36 s a run |
+| ai-script, ai-identity, ai-extended | `versus:p1=0,p2=0,p2cpu=4` with the fixture `ai-script` (mod `ai-script`; no mod and mod `ai-vanilla` for ai-identity), `versus:p1=0,p2=chara-base:uso,p2cpu=4` with `chara-base`; `ko:p2@frames=600`, `OPGA_TEST_CHARA_PROBE=600`, `OPGA_TRACE_AI=1`, headless | (new in phase 6 step 10) | about 36 s a run |
 | chara-select-list, chara-select-pick | `fighter_select:p1=20` with the fixture `chara-select-list` (three runs, one without), a capture 4 s after the scene change, windowed; headless `fighter_select` with `+4.5:LEFT:0.1`, A at +5.5 / 6.5 / 7.5 (Zolo, costume, support), +8.7 / 9.7 / 10.7 (the CPU's Crocodile), +14 (RANDOM on the stage select), `ko:p2@frames=300`, `OPGA_TEST_CHARA_PROBE=60` | (new in phase 6 step 6) | about 7 s a windowed run, 46 s headless |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, a capture 3 s after the round runs, windowed | (new in phase 5) | about 17 s a run |

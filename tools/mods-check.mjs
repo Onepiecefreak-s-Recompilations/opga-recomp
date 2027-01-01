@@ -3591,6 +3591,124 @@ gameTest('chara-base-cpu: versus:p2=chara-base:uso (0x21, base uso) as the CPU r
   return [p, run.res];
 });
 
+// ---- phase 6 step 10: AI providers (fixture ai-script: ai-script and ai-vanilla; fixture chara-base) ----
+// docs/mod-system-phase6.md I8, I11, step 10. Direct entry versus with the CPU as P2 (level 4) and P1 human and idle,
+// OPGA_TEST_CHARA_PROBE (its AI lines: each pick of SelectAttack / SelectChaseAttack as it returns 1, the counts at
+// battle.ko, each change of the mode), OPGA_TRACE_AI, ko:p2@frames=600, headless.
+//   - ai-script: ai.choose_command answers attack 1 / step 0xB for vanilla:luf: every pick of P2 is attack 1 step 0xB and
+//     the answers count equals the picks; ai.tick counts P2's CpuAI::Update calls exactly and none for P1; ai.select_mode
+//     answers mode 4 for the first 120 updates (AI_MAN +0x192 0 -> 4 at update 1, 4 -> 0 at update 121, the game's
+//     Versus mode 0 after); ai.choose_target answers 0 for P2's first 100 ChooseTarget calls (the plan does not run), then
+//     the game's answer: the calls equal the probe's, the 1s the script saw equal the calls that returned 1;
+//   - ai-identity: without a mod the CPU's picks are the game's own (more than one attack id, every one a pair of the
+//     table of mods/points/ai.cpp, no mode change); with ai-vanilla (every provider returns vanilla()) the adapters
+//     replace no pick and no mode (0 answers) while every provider runs (select_mode and the tick once per update,
+//     choose_target once per call), and the picks again are pairs of the table with more than one attack id. Two runs
+//     do not pick alike (the first pick came at AI update 215 in one run and 196 in another, with rand's state set at
+//     the first update), so the runs are not compared pick by pick;
+//   - ai-extended: P2 chara-base:uso (0x21, base uso) as the CPU: ChooseTarget / ChooseTargetAndAttack run with Usopp's
+//     id (target swaps = target calls), 600 fight frames without a fault.
+// The pairs (attack id/step) of CpuAI::SelectAttack and SelectChaseAttack (kPairs of mods/points/ai.cpp).
+const AI_PAIRS = new Set(['0x2/0xB', '0x5/0xB', '0x1/0xB', '0x4/0xB', '0x6/0xB', '0x7/0xB', '0x0/0xB', '0x3/0xB', '0x8/0xB',
+  '0x0/0x12', '0x1/0x12', '0x2/0x12', '0x7/0x12', '0x4/0x12', '0x5/0x12', '0x3/0xE', '0x4/0xE', '0x0/0xE', '0x1/0xE', '0x2/0xE', '0x7/0xE']);
+function aiProbe(out) {
+  const picks = (n) => [...out.matchAll(new RegExp(`^\\[chara-probe\\] ai pick: P${n} (select_attack|select_chase_attack) fighter (0x[0-9A-F]+) attack (0x[0-9A-F]+) step (0x[0-9A-F]+) at update (\\d+)$`, 'gm'))]
+    .map((m) => ({ kind: m[1], fighter: m[2], attack: m[3], step: m[4], update: Number(m[5]) }));
+  const counts = (n) => {
+    const m = out.match(new RegExp(`^\\[chara-probe\\] ai P${n}: updates (\\d+) picks (\\d+) command answers (\\d+) target calls (\\d+) target swaps (\\d+) target handled (\\d+) mode answers (\\d+) mode (0x[0-9A-F]+|-)$`, 'm'));
+    return m ? { updates: Number(m[1]), picks: Number(m[2]), answers: Number(m[3]), targets: Number(m[4]), swaps: Number(m[5]),
+      handled: Number(m[6]), modeAnswers: Number(m[7]), mode: m[8] } : null;
+  };
+  const modes = (n) => [...out.matchAll(new RegExp(`^\\[chara-probe\\] ai mode: P${n} (0x[0-9A-F]+ -> 0x[0-9A-F]+ at update \\d+)$`, 'gm'))].map((m) => m[1]);
+  return { p1: picks(1), p2: picks(2), c1: counts(1), c2: counts(2), m2: modes(2) };
+}
+async function aiRun(name, fixture, enabled, enter) {
+  const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, enabled);
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: 'ko:p2@frames=600', OPGA_TEST_CHARA_PROBE: '600',
+    OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_AI: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 120000, extraEnv: env });
+  const ai = aiProbe(res.output);
+  const ids = [...new Set(ai.p2.map((k) => `${k.attack}/${k.step}`))];
+  const show = (c) => (c ? `updates ${c.updates} picks ${c.picks} answers ${c.answers} targets ${c.targets} (${c.handled} handled) swaps ${c.swaps} mode ${c.mode} (${c.modeAnswers} answers)` : '-');
+  console.log(`      ${name}: P1 ${show(ai.c1)}; P2 ${show(ai.c2)}; P2 picks (attack/step) ${ids.join(' ') || '-'}; ${res.seconds.toFixed(1)} s`);
+  return { res, ai };
+}
+function aiCommon(label, { res, ai }, p) {
+  gameCommon(res, p);
+  if (!res.seen) p.push(`${label}: no battle.end (ko:p2@frames=600)`);
+  if (!/ko P2 \(frames 600/.test(res.output)) p.push(`${label}: no "[test-entry] force: ko P2 (frames 600" line`);
+  if (!ai.c1 || !ai.c2) p.push(`${label}: no "ai P1:" / "ai P2:" count lines at battle.ko`);
+  if (ai.c1 && (ai.c1.updates !== 0 || ai.p1.length)) p.push(`${label}: the human P1 had ${ai.c1.updates} AI updates and ${ai.p1.length} picks`);
+  if (ai.c2 && ai.c2.updates < 500) p.push(`${label}: P2 (CPU) had ${ai.c2.updates} AI updates in 600 fight frames`);
+  if (/^\[scripts\] .*scripts stopped/m.test(res.output)) p.push(`${label}: a VM stopped`);
+}
+const AI_VERSUS = 'versus:p1=0,p2=0,p2cpu=4';
+
+gameTest('ai-script: script providers make the CPU vanilla:luf pick attack 1 / step 0xB every time, change its mode and skip its own plan; ai.tick counts its updates, none for the human P1', async () => {
+  const p = [];
+  const run = await aiRun('ai-script', 'ai-script', ['ai-script'], AI_VERSUS);
+  aiCommon('ai-script', run, p);
+  const { ai, res } = run;
+  if (!/^\[mod:ai-script\] loaded: ai\.tick true, ai\.choose_command true, ai\.select_mode true, ai\.choose_target true$/m.test(res.output)) p.push('no load line of ai-script');
+  const line = res.output.match(/^\[mod:ai-script\] ai-script: ticks P1 (\d+) P2 (\d+); choose_command (\d+) select_mode (\d+) \(mode (-?\d+)\) choose_target (\d+) \(1 answered (\d+)\)$/m);
+  if (!line) p.push('no count line of ai-script at battle.ko');
+  if (!ai.p2.length) p.push('P2 made no pick');
+  const off = ai.p2.filter((k) => k.attack !== '0x1' || k.step !== '0xB');
+  if (off.length) p.push(`P2 picks not attack 0x1 step 0xB: ${off.slice(0, 5).map((k) => `${k.kind} ${k.attack}/${k.step}`).join(', ')} (${off.length} of ${ai.p2.length})`);
+  if (line && ai.c2) {
+    const [ticks1, ticks2, commands, modes, mode, targets, ones] = line.slice(1).map(Number);
+    if (ticks1 !== 0) p.push(`ai.tick fired ${ticks1} times for the human P1`);
+    if (ticks2 !== ai.c2.updates) p.push(`ai.tick fired ${ticks2} times for P2, CpuAI::Update ran ${ai.c2.updates} times`);
+    if (commands !== ai.c2.picks || ai.c2.answers !== ai.c2.picks) p.push(`choose_command ${commands} calls / ${ai.c2.answers} answers for ${ai.c2.picks} picks (at battle.ko)`);
+    if (modes !== ai.c2.updates) p.push(`select_mode ${modes} calls for ${ai.c2.updates} updates`);
+    const wantModes = [`0x0 -> 0x${mode.toString(16).toUpperCase()} at update 1`, `0x${mode.toString(16).toUpperCase()} -> 0x0 at update 121`];
+    if (mode !== 4 || modes < 121 || ai.c2.modeAnswers !== 120 || ai.c2.mode !== '0x0' || ai.m2.join(', ') !== wantModes.join(', ')) {
+      p.push(`P2 mode changes ${ai.m2.join(', ') || 'none'} (${wantModes.join(', ')} expected), ${ai.c2.modeAnswers} mode answers, mode ${ai.c2.mode} at the KO; the script answered ${mode} in ${modes} calls`);
+    }
+    if (targets <= 100 || targets !== ai.c2.targets) p.push(`choose_target ${targets} calls, the probe counted ${ai.c2.targets} ChooseTarget calls of P2`);
+    if (ones !== ai.c2.handled) p.push(`choose_target: the script answered 1 ${ones} times, ${ai.c2.handled} calls returned 1`);
+  }
+  return [p, res];
+});
+
+gameTest('ai-identity: without a mod the CPU vanilla:luf makes the game\'s own picks (pairs of the table, more than one attack id); with providers that return vanilla() no pick or mode is replaced', async () => {
+  const p = [];
+  const bare = await aiRun('ai-identity', null, [], AI_VERSUS);
+  aiCommon('no mod', bare, p);
+  const pass = await aiRun('ai-identity-vanilla', 'ai-script', ['ai-vanilla'], AI_VERSUS);
+  aiCommon('ai-vanilla', pass, p);
+  for (const [label, r] of [['no mod', bare], ['ai-vanilla', pass]]) {
+    const ids = new Set(r.ai.p2.map((k) => k.attack));
+    if (r.ai.p2.length < 5 || ids.size < 2) p.push(`${label}: ${r.ai.p2.length} picks of P2 with ${ids.size} attack id(s) (${[...ids].join(' ')})`);
+    const off = r.ai.p2.filter((k) => !AI_PAIRS.has(`${k.attack}/${k.step}`) || k.fighter !== '0x0');
+    if (off.length) p.push(`${label}: picks that are no pair of the table: ${off.slice(0, 5).map((k) => `${k.fighter} ${k.attack}/${k.step}`).join(', ')}`);
+  }
+  if (bare.ai.m2.length || pass.ai.m2.length) p.push(`mode changes: ${bare.ai.m2.join(', ') || '-'} / ${pass.ai.m2.join(', ') || '-'}`);
+  if (pass.ai.c2 && (pass.ai.c2.answers !== 0 || pass.ai.c2.modeAnswers !== 0)) p.push(`ai-vanilla: ${pass.ai.c2.answers} command answers, ${pass.ai.c2.modeAnswers} mode answers (none expected)`);
+  const calls = pass.res.output.match(/^\[mod:ai-vanilla\] ai-vanilla: choose_command (\d+) select_mode (\d+) choose_target (\d+) tick (\d+)$/m);
+  if (!calls) p.push('no count line of ai-vanilla at battle.ko');
+  else if (pass.ai.c2 && (Number(calls[2]) !== pass.ai.c2.updates || Number(calls[4]) !== pass.ai.c2.updates || Number(calls[3]) !== pass.ai.c2.targets)) {
+    p.push(`ai-vanilla calls ${calls.slice(1).join(' / ')} for ${pass.ai.c2.updates} updates and ${pass.ai.c2.targets} target calls`);
+  }
+  const seq = (r) => r.ai.p2.map((k) => `${k.attack}/${k.step}@${k.update}`).join(' ');
+  console.log(`      ai-identity: no mod ${seq(bare)}`);
+  console.log(`      ai-identity: ai-vanilla ${seq(pass)}`);
+  return [p, { ...bare.res, seconds: bare.res.seconds + pass.res.seconds }];
+});
+
+gameTest('ai-extended: the CPU chara-base:uso (0x21, base uso) runs Usopp\'s ChooseTarget case (AI_MAN +8 swapped to 3) for 600 fight frames without a fault', async () => {
+  const p = [];
+  const run = await aiRun('ai-extended', 'chara-base', ['chara-base'], 'versus:p1=0,p2=chara-base:uso,p2cpu=4');
+  aiCommon('ai-extended', run, p);
+  const c = run.ai.c2;
+  if (!/^\[test-entry\] p2 chara-base:uso = 0x21$/m.test(run.res.output)) p.push('no "[test-entry] p2 chara-base:uso = 0x21" line');
+  if (c && (c.targets < 1 || c.swaps !== c.targets)) p.push(`P2: ${c.swaps} swaps for ${c.targets} target calls (every call swapped expected)`);
+  if (run.ai.p2.some((k) => k.fighter !== '0x21')) p.push('a pick of P2 names another fighter than 0x21 (the swap leaked out of ChooseTarget)');
+  if (!run.ai.p2.length) p.push('P2 made no pick');
+  return [p, run.res];
+});
+
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----
 
 // The page line of the adapter (mods/points/menu.cpp) and the cells it lists ("2:0x1", "7:-").

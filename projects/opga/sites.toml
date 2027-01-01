@@ -16,6 +16,80 @@ schema = 1
 base      = 0x81FFC000
 count     = 4096
 
+# Phase 6 step 10 (docs/mod-system-phase6.md I8): the AI providers ai.choose_command, ai.select_mode, ai.choose_target
+# and the event ai.tick (mods/points/ai.h).
+[[site]]
+address   = 0x80010390
+name      = "game.CpuAI::SelectAttack"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/ai.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts", "runtime:chara-probe"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x80010F4C
+name      = "game.CpuAI::SelectChaseAttack"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/ai.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts", "runtime:chara-probe"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x800177A0
+name      = "game.CpuAI::Update"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/ai.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts", "runtime:chara-probe"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x8001E4C4
+name      = "game.AiPlan::ChooseTarget"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/ai.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:chara-base", "runtime:scripts"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x8001EC98
+name      = "game.AiPlan::ChooseTargetAndAttack"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/ai.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:chara-base", "runtime:scripts"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x80020564
+name      = "game.AISystem::UpdateAiMan"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/ai.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "references/character-ids"
+
 [[site]]
 address   = 0x8003EA30
 name      = "game.CharaDamage::DamageMain"

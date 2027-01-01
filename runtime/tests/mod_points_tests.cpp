@@ -1047,6 +1047,165 @@ void StagePool() {
 
 }  // namespace
 
+// Phase 6 step 10 (docs/mod-system-phase6.md I8, I11): ai.tick after UpdateAiMan 80020564, ai.select_mode at CpuAI::Update
+// 800177A0, ai.choose_command on SelectAttack 80010390 / SelectChaseAttack 80010F4C, ai.choose_target on ChooseTarget
+// 8001E4C4 (the base-id swap of an extended fighter).
+void Ai() {
+    namespace ai = points::ai;
+    constexpr uint32_t kFighter = 0x80300000u, kAi = 0x80310000u, kOpponent = 0x80320000u;
+    const ai::Router router = [](uint32_t id, const std::function<bool(const std::string&)>& provided) {
+        ai::Route route;
+        const char* ids[] = {"vanilla:luf", "", "", "vanilla:uso"};
+        if (id < 4 && ids[id][0] != '\0') route.stringId = ids[id];
+        if (id == 0x21) {
+            route.stringId = "t:uso";
+            route.baseId = 3;
+        }
+        if (route.stringId.empty()) return route;
+        if (provided(route.stringId)) route.key = route.stringId;
+        else if (id == 0x21 && provided("vanilla:uso")) route.key = "vanilla:uso";
+        return route;
+    };
+    int32_t seenId = -1;
+    const auto setup = [&](uint32_t id, uint16_t isCpu) {
+        Memory::Write32(kFighter + 0x1D8, kAi);
+        Memory::Write32(kAi + 0x4, 1);
+        Memory::Write32(kAi + 0x8, id);
+        Memory::Write16(kAi + 0x18, isCpu);
+        Memory::Write16(kAi + 0x1A, 2);
+        Memory::Write16(kAi + 0x20, 0x33);
+        Memory::Write32(kAi + 0x34, 0x7);
+        Memory::Write32(kAi + 0x14, 0x5);
+        Memory::Write32(kAi + 0x9C, kFighter);
+        Memory::Write16(kOpponent + 0xAA, 0xD);
+        // UpdateAiMan: a pending mode, then CpuAI::Update for a CPU; CpuAI::Update copies +0x190 to +0x192.
+        g_bodyHooks[0x80020564u] = [](CpuContext* cpu) {
+            const uint32_t a = Memory::Read32(cpu->gpr[3] + 0x1D8);
+            if (Memory::Read16(a + 0x18) == 0) return;
+            if (Memory::Read32(0x803F7E00u) != 0) {
+                Memory::Write16(a + 0x190, static_cast<uint16_t>(Memory::Read32(0x803F7DF8u)));
+                Memory::Write32(0x803F7E00u, 0);
+            }
+            CpuContext inner = *cpu;
+            inner.gpr[3] = a;
+            Call(0x800177A0u, inner);
+        };
+        g_bodyHooks[0x800177A0u] = [](CpuContext* cpu) { Memory::Write16(cpu->gpr[3] + 0x192, Memory::Read16(cpu->gpr[3] + 0x190)); };
+        g_bodyHooks[0x80010390u] = [](CpuContext* cpu) {
+            Memory::Write16(cpu->gpr[3] + 0x20, 5);
+            Memory::Write32(cpu->gpr[3] + 0x34, 0xB);
+            Memory::Write32(cpu->gpr[3] + 0x14, 0);
+            cpu->gpr[3] = 1;
+        };
+        g_bodyHooks[0x80010F4Cu] = [](CpuContext* cpu) { cpu->gpr[3] = 0; };
+        g_bodyHooks[0x8001E4C4u] = [&seenId](CpuContext* cpu) {
+            seenId = static_cast<int32_t>(Memory::Read32(cpu->gpr[3] + 0x8));
+            cpu->gpr[3] = seenId == 3 ? 1 : 0;
+        };
+        g_guestResults[0x800941A0u] = 1;
+    };
+    const auto update = [&] {
+        CpuContext cpu = NewCpu();
+        cpu.gpr[3] = kFighter;
+        Call(0x80020564u, cpu);
+    };
+    const auto select = [&](uint32_t address) {
+        CpuContext cpu = NewCpu();
+        cpu.gpr[3] = kAi;
+        cpu.gpr[4] = kOpponent;
+        cpu.gpr[5] = 3;
+        Call(address, cpu);
+        return cpu.gpr[3];
+    };
+    const auto target = [&] {
+        CpuContext cpu = NewCpu();
+        cpu.gpr[3] = kAi;
+        Call(0x8001E4C4u, cpu);
+        return cpu.gpr[3];
+    };
+
+    // No subscriber: the game's pick; an extended fighter's ChooseTarget runs with its base's id, restored after.
+    ai::detail::ResetAiForTesting();
+    Boot(nullptr);
+    ai::SetRouter(router);
+    setup(0, 1);
+    Check(select(0x80010390u) == 1 && Memory::Read16(kAi + 0x20) == 5 && Logged("body 80010390"),
+          "ai: without a provider SelectAttack is the game's");
+    setup(0x21, 1);
+    Check(target() == 1 && seenId == 3 && Memory::Read32(kAi + 0x8) == 0x21 && ai::CountersOf(1).targetSwaps == 1,
+          "ai: an extended fighter's ChooseTarget runs its base's case (AI_MAN +8 = 3, restored)");
+    setup(0, 1);
+    Check(target() == 0 && seenId == 0 && ai::CountersOf(1).targetCalls == 2, "ai: a vanilla fighter's ChooseTarget as it is");
+    ai::SetRouter({});
+    setup(0x21, 1);
+    Check(target() == 0 && seenId == 0x21, "ai: without a router ChooseTarget sees the id as it is");
+
+    // C++ providers: attack 1 / step 0xB for vanilla:luf, mode 4, Usopp's plan answered 0 (reaches t:uso, its base's key).
+    int ticks = 0;
+    std::string tickLine;
+    ai::detail::ResetAiForTesting();
+    Boot([&](OwnerId owner) {
+        ai::tick.Subscribe(owner, [&](ai::Tick& t) {
+            ++ticks;
+            tickLine = t.fighterId + " P" + std::to_string(t.player) + " level " + std::to_string(t.level) + " mode " +
+                       std::to_string(t.mode);
+        });
+        ai::choose_command.Provide(owner, "vanilla:luf", [](ai::ChooseCommand& c, const auto&) {
+            return c.opponent == 0xD && c.arg == 3 && !c.chase ? ai::Command{1, 0xB} : ai::Command{-1, 0};
+        });
+        ai::select_mode.Provide(owner, "vanilla:luf", [](ai::SelectMode& c, const auto& vanilla) {
+            return vanilla(c) == 7 ? 7 : 4;
+        });
+        ai::choose_target.Provide(owner, "vanilla:uso", [](ai::ChooseTarget&, const auto&) { return 0; });
+    });
+    ai::SetRouter(router);
+    setup(0, 1);
+    Check(select(0x80010390u) == 1 && Memory::Read16(kAi + 0x20) == 1 && Memory::Read32(kAi + 0x34) == 0xB &&
+              Memory::Read32(kAi + 0x14) == 0 && !Logged("body 80010390"),
+          "ai.choose_command: the answer { 1, 0xB } replaces the pick (the picker does not run)");
+    setup(0, 1);
+    Check(select(0x80010F4Cu) == 0 && Memory::Read16(kAi + 0x20) == 0x33 && Memory::Read32(kAi + 0x34) == 0x7 &&
+              Memory::Read32(kAi + 0x14) == 0x5,
+          "ai.choose_command: { attack = -1 } on a chase is no attack, the fields untouched");
+    setup(0, 1);
+    update();
+    Check(ticks == 1 && Memory::Read16(kAi + 0x192) == 4 && Memory::Read16(kAi + 0x190) == 4 &&
+              tickLine == "vanilla:luf P1 level 1 mode 4",
+          ("ai.select_mode / ai.tick: mode 4, one tick after UpdateAiMan (" + tickLine + ")").c_str());
+    // A pending mode 7 of SetAiMode is the game's request: vanilla() sees it.
+    Memory::Write32(0x803F7DF8u, 7);
+    Memory::Write32(0x803F7E00u, 1);
+    update();
+    Check(ticks == 2 && Memory::Read16(kAi + 0x192) == 7, "ai.select_mode: vanilla() is the pending mode the game applied");
+    setup(0, 0);
+    update();
+    Check(ticks == 2, "ai.tick: a human fighter (AI_MAN +0x18 = 0) gets none");
+    setup(0x21, 1);
+    Check(target() == 0 && seenId == 0x21 && !Logged("body 8001E4C4"),
+          "ai.choose_target: the base's provider answers for the extended fighter (the plan does not run)");
+
+    // A C++ answer that is no pair, then one whose action the fighter has no entry for: the game's pick runs.
+    ai::detail::ResetAiForTesting();
+    Boot([&](OwnerId owner) {
+        ai::choose_command.Provide(owner, "vanilla:luf", [](ai::ChooseCommand& c, const auto&) {
+            return c.arg == 3 ? ai::Command{9, 0xB} : ai::Command{1, 0xB};
+        });
+    });
+    ai::SetRouter(router);
+    setup(0, 1);
+    Check(select(0x80010390u) == 1 && Memory::Read16(kAi + 0x20) == 5 && Logged("body 80010390"),
+          "ai.choose_command: an answer that is no pair runs the game's pick");
+    setup(0, 1);
+    g_guestResults[0x800941A0u] = 0;
+    Check(select(0x80010F4Cu) == 0 && Logged("guest 800941A0(80300000,00000010)") && Logged("body 80010F4C"),
+          "ai.choose_command: an action without an entry (HasActionEntry 0) runs the game's pick");
+    Check(ai::FindPair(1, 0xB) != nullptr && ai::FindPair(1, 0xB)->action == 0x10 && ai::FindPair(7, 0xE)->action == 0xD &&
+              ai::FindPair(8, 0xE) == nullptr,
+          "ai: the pairs table");
+    ai::SetRouter({});
+    ai::detail::ResetAiForTesting();
+}
+
 int main() {
     try {
         InitMemory();
@@ -1063,6 +1222,7 @@ int main() {
         ModelOutlineMod();
         StageSwitches();
         StagePool();
+        Ai();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "FAIL: exception: %s (log: %s)\n", error.what(), Joined().c_str());
         return 1;

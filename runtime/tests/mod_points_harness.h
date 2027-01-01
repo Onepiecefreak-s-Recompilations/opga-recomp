@@ -114,9 +114,16 @@ extern "C" void OpgaNativeHit(uint32_t, uint32_t) {}
     X(63, 0x801ADA80u, "game.KSBattleMenu::ApplyExitSettings", game_KSBattleMenu__ApplyExitSettings) \
     X(64, 0x801BD518u, "game.KSCharSelect::BuildCellList", game_KSCharSelect__BuildCellList) \
     X(65, 0x801BF874u, "game.KSCharSelect::StatePlaceCells", game_KSCharSelect__StatePlaceCells) \
-    X(66, 0x801B7850u, "game.KSCharSelectCursor::UpdateRandomPick", game_KSCharSelectCursor__UpdateRandomPick)
+    X(66, 0x801B7850u, "game.KSCharSelectCursor::UpdateRandomPick", game_KSCharSelectCursor__UpdateRandomPick) \
+    /* phase 6 step 10: the AI points */ \
+    X(67, 0x80010390u, "game.CpuAI::SelectAttack", game_CpuAI__SelectAttack) \
+    X(68, 0x80010F4Cu, "game.CpuAI::SelectChaseAttack", game_CpuAI__SelectChaseAttack) \
+    X(69, 0x800177A0u, "game.CpuAI::Update", game_CpuAI__Update) \
+    X(70, 0x8001E4C4u, "game.AiPlan::ChooseTarget", game_AiPlan__ChooseTarget) \
+    X(71, 0x8001EC98u, "game.AiPlan::ChooseTargetAndAttack", game_AiPlan__ChooseTargetAndAttack) \
+    X(72, 0x80020564u, "game.AISystem::UpdateAiMan", game_AISystem__UpdateAiMan)
 
-constexpr size_t kSiteCount = 67;
+constexpr size_t kSiteCount = 73;
 
 namespace mods::detail {
 SiteEntry opga_site_slots[kSiteCount] = {};

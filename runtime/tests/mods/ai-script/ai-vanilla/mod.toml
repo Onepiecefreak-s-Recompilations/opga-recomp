@@ -1,0 +1,12 @@
+[mod]
+id = "ai-vanilla"
+name = "Script: AI providers that pass through"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 10): the AI providers of vanilla:luf each return vanilla(), so the CPU decides as the game does."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true
