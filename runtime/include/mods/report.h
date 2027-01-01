@@ -20,8 +20,8 @@
 // the user mods with state, version and reason, the load order, the file overrides, the archive entries and pack edits
 // (phase 2) and the texture layers (a game run fills them; --mods-check starts neither the DVD layer nor aurora), the
 // table patches (phase 2 step 5: planned by every start, with the game's values once they apply), the hidden content
-// (phase 2 step 6), the options of the user mods that are on with their values at the start (phase 3 step 6), the
-// script VMs with their modules, memory, subscriptions, errors and calls (phase 3 step 4, mods/script_host.h), the mod
+// (phase 2 step 6), the sound cues with their archive entries (phase 3 step 10), the options of the user mods that are
+// on with their values at the start (phase 3 step 6), the script VMs with their modules, memory, subscriptions, errors and calls (phase 3 step 4, mods/script_host.h), the mod
 // RAM arena's blocks and their use per owner (phase 3 step 1) with the thunks taken and their count per owner (phase 3
 // step 2), the errors and warnings, and the notes. It holds no time stamp, so the same mods and Config.toml give the
 // same file, except for the call times of the Scripts section.
@@ -130,6 +130,17 @@ struct OptionRow {
     std::string source;  // "config" (Config.toml [mods.<id>]) or "default"
 };
 
+// A sound cue of a user mod that is on (phase 3 step 10, mods/sound_service.h), with its archive entry once the DVD layer
+// composed the archive.
+struct SoundRow {
+    std::string cue;      // "<mod>:<id>"
+    std::string kind;     // "music", "effect", "voice"
+    std::string source;   // "content/sounds/menu.toml: chime.wav (1.00 s, 37,910 bytes of ADX, encoded)", "...: stream 0x80BF"
+    std::string archive;  // "eventeng.afs"; "" for a game sound
+    int64_t index = -1;   // the archive entry; -1: none (yet)
+    uint32_t id = 0;      // the stream id or the game sound id; 0: none (yet)
+};
+
 struct BundledModState {
     std::string id;
     std::string name;
@@ -154,6 +165,7 @@ struct BootResult {
     std::vector<ThunkRow> thunks;                // phase 3 step 2: the thunks taken (boot, then RecordModRam)
     std::vector<OptionRow> options;              // phase 3 step 6: the options of the user mods that are on (Boot)
     std::vector<ScriptRow> scripts;              // phase 3 step 4: the script VMs (Boot, then RecordScripts)
+    std::vector<SoundRow> sounds;                // phase 3 step 10: the cues (Boot, then the AFS composition)
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }

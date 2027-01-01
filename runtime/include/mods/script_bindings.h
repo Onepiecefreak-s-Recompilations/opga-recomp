@@ -243,6 +243,10 @@ struct Binding {
     bool listAdds = false;             // list: whether scripts may add entries
     std::string addRefusal;            // list: why an add is refused when listAdds is false
     ValueCheck check;                  // filter / phased filter / provider: a script's value must pass it (or none)
+    // A string a script returns in place of an integer value (phase 3 step 10: stage.music takes a sound cue id): the
+    // value it stands for, or false with `why` (the script's error). `mod` is the script's mod (a cue without "<mod>:" is
+    // its own). Unset: a string is the wrong type.
+    std::function<bool(const std::string& mod, const std::string& text, Value& out, std::string* why)> fromString;
     std::string since = "1." + std::to_string(kApiMinor);  // the API version that added it (design 15)
     // Subscribes on the typed point. False (and `why`) when the request does not fit (a key of the wrong type); a
     // HookError of the hub (after the freeze, a second provider of a key) passes through.

@@ -328,6 +328,22 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    out << "\n## Sounds\n\n";
+    if (result.sounds.empty()) {
+        out << "None.\n";
+    } else {
+        // Phase 3 step 10 (mods/sound_service.h): the cues of the mods that are on. A file cue's index and stream id come
+        // from the composition of its archive (a game run's DVD layer); --mods-check composes nothing.
+        out << "| Cue | Kind | Source | Archive | Index | Id |\n| --- | --- | --- | --- | --- | --- |\n";
+        for (const SoundRow& row : result.sounds) {
+            char id[16] = "";
+            if (row.id != 0) std::snprintf(id, sizeof id, "0x%04X", row.id);
+            out << "| " << ReportCode(row.cue) << " | " << row.kind << " | " << ReportCell(row.source) << " | "
+                << (row.archive.empty() ? "" : ReportCode(row.archive)) << " | "
+                << (row.index >= 0 ? std::to_string(row.index) : row.archive.empty() ? std::string() : std::string("not composed")) << " | " << id << " |\n";
+        }
+    }
+
     out << "\n## Table patches\n\n";
     if (result.tablePatches.empty()) {
         out << "None.\n";

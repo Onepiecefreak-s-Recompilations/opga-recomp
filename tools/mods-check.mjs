@@ -140,6 +140,21 @@
 //     (the highlight colour on a drawn label) and in the first row. Off: no script line, no scripted item, the cheats
 //     menu's labels made. In both runs opga_text_service_tests <dump> must find the 11 cheats-menu labels (and Mod item)
 //     byte-identical to the cheats-menu builder of fa636e8. Screenshots: build/logs/mods-check/pause_{on,off}_*.png.
+//   - sound-menu (phase 3 step 10): runtime/tests/mods/sound-script (sound-script) with its two WAV files written by
+//     this script (writeSoundWavs: a 1 s mono chime at 22,050 Hz, a 4 s stereo theme at 44,100 Hz), headless, logos and
+//     movie skipped. Three seconds after the title scene the script plays its chime cue (opga.sound.play, queued to the
+//     frame point). With the mod on: eventeng.afs and oga_bgm.afs each composed with 1 appended entry (1410 / 879),
+//     the play line (stream 0xA581, queued), "[mods] sound sound-script:chime (stream 0xA581) from sound-script:
+//     playing, slot n", the handle's "(playing, slot n)", the read line "[mods] eventeng.afs:#1409 chime.adx (stream
+//     0xA581) from sound-script", an AX voice of that slot playing file 0xA581 in the effects category, the report's
+//     Sounds rows with 1409 / 0xA581 and 878 / 0x836E. Off: no script line, nothing composed, no 0xA581, the title
+//     music 0x80BD on slot 0.
+//   - sound-battle (phase 3 step 10): sound-script on the battle route (quick-start off, windowed,
+//     OPGA_TEST_BATTLE_PROBE=1, OPGA_TRACE_BATTLE=1, OPGA_TRACE_SOUND_GROUPS=1; the run ends 8 s after battle.end):
+//     the script's stage.music returns its theme cue: the line "... -> theme (0x836E)", an AX voice of slot 0 playing
+//     file 0x836E (oga_bgm.afs entry 878), the read line "[mods] oga_bgm.afs:#878 theme.adx (stream 0x836E) from
+//     sound-script"; every PopGroup drain ("[sound] pop ...") cleared what it drained. The run with the mod off is the
+//     battle case's.
 //
 // The headless script cases (phase 3 step 4) run the fixtures runtime/tests/mods/scripts-*: script-good loads (exit 0,
 // a Scripts row "running"); script-syntax, script-error, script-loop (the 2 s load limit), script-capability (opga.mem
@@ -156,6 +171,10 @@
 // Phase 3 step 8 adds the headless battle-script case: the fixture loads with its seven subscriptions and its load line.
 // Phase 3 step 9 adds the headless pause-item case: the fixture loads with its two subscriptions, its load line (its
 // picture after the cheats menu's eleven) and the report note of its lang/en.toml.
+// Phase 3 step 10 adds the headless sound-script case: the fixture (its WAV files written by this script) loads with its
+// three subscriptions and its load line, the report's Sounds section lists its three cues (chime and theme encoded and
+// not composed, tours stream 0x80BF entry 191), the set cache holds chime.adx (mono) and theme.adx (stereo) with their
+// stamps, and a second start reuses both.
 //
 // `page` (in `all` too) runs the Mods page case (step 4) the way of a game case: a root under build/mods-check-tmp with
 // runtime/tests/mods/page (page-first enabled, page-second new) and bad-manifest (broken-mod, in error), and a
@@ -699,6 +718,75 @@ test('pause-item: exit 0, the pause item fixture loads with its two subscription
   }
   if (!PAUSE_ITEM_LOADED.test(res.output)) p.push(`no load line of pause-item (${res.output.match(/^\[mod:pause-item\].*$/m)?.[0] ?? 'none'})`);
   if (!res.report.includes('lang/en.toml: 1 strings')) p.push('the report has no note "lang/en.toml: 1 strings"');
+  return [p, res];
+});
+
+// Phase 3 step 10: the sound service's fixture. Its two WAV files are written here, not kept in the repository: a 1 s
+// mono chime at 22,050 Hz (resampled to 48,000 Hz by the loader) and a 4 s stereo theme at 44,100 Hz.
+function soundWav(rate, channels, seconds, sample) {
+  const frames = Math.round(rate * seconds);
+  const data = Buffer.alloc(frames * channels * 2);
+  for (let f = 0; f < frames; f++) {
+    for (let c = 0; c < channels; c++) {
+      const v = Math.max(-1, Math.min(1, sample(f / rate, c)));
+      data.writeInt16LE(Math.round(v * 32767), 2 * (f * channels + c));
+    }
+  }
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0, 'ascii'); head.writeUInt32LE(36 + data.length, 4); head.write('WAVEfmt ', 8, 'ascii');
+  head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(channels, 22); head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * channels * 2, 28); head.writeUInt16LE(channels * 2, 32); head.writeUInt16LE(16, 34);
+  head.write('data', 36, 'ascii'); head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+function writeSoundWavs(mods) {
+  const dir = path.join(mods, 'sound-script', 'content', 'sounds');
+  const tau = 2 * Math.PI;
+  fs.writeFileSync(path.join(dir, 'chime.wav'), soundWav(22050, 1, 1.0, (t) =>
+    Math.exp(-3 * t) * (0.5 * Math.sin(tau * 880 * t) + 0.3 * Math.sin(tau * 1320 * t))));
+  const notes = [261.63, 329.63, 392.0, 523.25];
+  fs.writeFileSync(path.join(dir, 'theme.wav'), soundWav(44100, 2, 4.0, (t, c) => {
+    const n = notes[Math.min(3, Math.floor(t))], local = t - Math.floor(t);
+    return 0.35 * Math.exp(-1.5 * local) * Math.sin(tau * n * t + c * 0.5) + 0.1 * Math.sin(tau * (n / 2) * t);
+  }));
+}
+const SOUND_SCRIPT_SUBSCRIPTIONS = '3 (`scene.change (event)`, `frame (event)`, `stage.music (filter)`)';
+const SOUND_SCRIPT_LOADED = /^\[mod:sound-script\] loaded: opga\.sound true, chime sound-script:chime effect file, theme sound-script:theme music file, tours sound-script:tours music stream$/m;
+const soundRows = (report) => (report.split('\n## Sounds\n')[1]?.split('\n## ')[0] ?? '').split('\n')
+  .filter((l) => l.startsWith('| `')).map((l) => l.split(' | ').map((c) => c.replace(/^\| /, '').replace(/ \|$/, '')));
+test('sound-script: exit 0, the sound fixture loads, its cues are encoded to the set cache (then reused) and listed', () => {
+  const p = [];
+  const { userData, mods } = makeRoot('sound-script', ['sound-script'], ['sound-script']);
+  writeSoundWavs(mods);
+  const res = run(userData);
+  common(res, 0, p);
+  expectRow(res.report, 'sound-script', 'on', p);
+  const row = scriptRow(res.report, 'sound-script');
+  if (!row) p.push('no Scripts row for sound-script');
+  else {
+    if (row[5] !== 'running') p.push(`sound-script: state ${row[5]}`);
+    if (row[4] !== SOUND_SCRIPT_SUBSCRIPTIONS) p.push(`sound-script: subscriptions ${row[4]}`);
+  }
+  if (!SOUND_SCRIPT_LOADED.test(res.output)) p.push(`no load line of sound-script (${res.output.match(/^\[mod:sound-script\].*$/m)?.[0] ?? 'none'})`);
+  const rows = soundRows(res.report);
+  const byCue = Object.fromEntries(rows.map((r) => [r[0], r]));
+  const chime = byCue['`sound-script:chime`'], theme = byCue['`sound-script:theme`'], tours = byCue['`sound-script:tours`'];
+  if (rows.length !== 3) p.push(`the Sounds section has ${rows.length} rows`);
+  if (!chime || chime[1] !== 'effect' || !/^content\/sounds\/sounds\.toml: chime\.wav \(1\.00 s, \d+ bytes of ADX, encoded\)$/.test(chime[2]) || chime[3] !== '`eventeng.afs`' || chime[4] !== 'not composed') p.push(`Sounds row chime: ${chime?.join(' | ')}`);
+  if (!theme || theme[1] !== 'music' || !/^content\/sounds\/sounds\.toml: theme\.wav \(4\.00 s, \d+ bytes of ADX, encoded, loops\)$/.test(theme[2]) || theme[3] !== '`oga_bgm.afs`') p.push(`Sounds row theme: ${theme?.join(' | ')}`);
+  if (!tours || tours[2] !== 'content/sounds/sounds.toml: stream 0x80BF' || tours[4] !== '191' || tours[5] !== '0x80BF') p.push(`Sounds row tours: ${tours?.join(' | ')}`);
+  const hash = setHashOf(res.report);
+  const dir = hash ? path.join(userData, 'Cache', 'mods', hash, 'sounds', 'sound-script') : null;
+  for (const [name, channels] of [['chime', 1], ['theme', 2]]) {
+    const file = dir && path.join(dir, `${name}.adx`);
+    if (!file || !fs.existsSync(file) || !fs.existsSync(path.join(dir, `${name}.stamp`))) { p.push(`no ${name}.adx and .stamp in the set cache`); continue; }
+    const adx = fs.readFileSync(file);
+    if (adx.readUInt16BE(0) !== 0x8000 || adx[4] !== 3 || adx[7] !== channels || adx.readUInt32BE(8) !== 48000 || adx[0x12] !== 4) p.push(`${name}.adx: header ${adx.subarray(0, 0x14).toString('hex')}`);
+  }
+  const again = run(userData);
+  common(again, 0, p);
+  const cached = soundRows(again.report).filter((r) => r[2].includes(', cached'));
+  if (cached.length !== 2) p.push(`second start: ${cached.length} cues reused from the cache, not 2`);
   return [p, res];
 });
 
@@ -2148,6 +2236,90 @@ gameTest('pause-item: the scripted pause item shows under the game\'s items and 
   }
   compareDump('mod off', dumpOff);
   return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+
+// ---- phase 3 step 10: the sound service ----
+
+// The first appended entries: eventeng.afs 1,409 (stream 0xA581) for the chime, oga_bgm.afs 878 (0x836E) for the theme.
+const CHIME_STREAM = '0xA581', THEME_STREAM = '0x836E';
+const voiceOf = (out, file) => [...out.matchAll(/^\[audio\] AX\(GC\): voice pb 0x[0-9A-F]+ -> (\w+) \(stream: slot (\d+) file (0x[0-9A-F]+)\)$/gm)]
+  .filter((m) => m[3] === file).map((m) => ({ category: m[1], slot: Number(m[2]) }));
+const soundComposed = (out, name, before) => new RegExp(`^\\[dvd\\] ${name.replace('.', '\\.')} composed from the files/${name.replace('.', '\\.')}/ of 1 mod\\(s\\): 0 replaced, 1 appended, ${before + 1} entries \\(${before} before\\), `, 'm').test(out);
+
+gameTest('sound-menu: sound-script\'s chime cue (eventeng.afs entry 1409) plays at the title through opga.sound.play; off: vanilla', async () => {
+  const p = [];
+  const { userData, mods } = makeGameRoot('sound-menu', 'sound-script', ['sound-script'], { skipLogos: true, skipMovie: true });
+  writeSoundWavs(mods);
+  const reported = /^\[mod:sound-script\] chime: /m;
+  const on = await runGameTwice(userData, { headless: true, until: reported, afterMs: 2500, killMs: 75000 });
+  gameCommon(on, p);
+  if (!on.seen) p.push('mod on: no "[mod:sound-script] chime: " line');
+  if (!SOUND_SCRIPT_LOADED.test(on.output)) p.push('mod on: no load line of sound-script');
+  if (!soundComposed(on.output, 'eventeng.afs', 1409)) p.push(`mod on: ${on.output.match(/^\[dvd\] eventeng\.afs .*$/m)?.[0] ?? 'no eventeng.afs composed line'}`);
+  if (!soundComposed(on.output, 'oga_bgm.afs', 878)) p.push(`mod on: ${on.output.match(/^\[dvd\] oga_bgm\.afs .*$/m)?.[0] ?? 'no oga_bgm.afs composed line'}`);
+  const queued = on.output.match(/^\[mod:sound-script\] play chime \(stream 0xA581\) at frame (\d+): sound sound-script:chime \(queued\)$/m);
+  if (!queued) p.push(`mod on: no play line (${on.output.match(/^\[mod:sound-script\] play .*$/m)?.[0] ?? 'none'})`);
+  const playing = on.output.match(/^\[mods\] sound sound-script:chime \(stream 0xA581\) from sound-script: playing, slot (\d+)$/m);
+  if (!playing) p.push(`mod on: no "[mods] sound sound-script:chime ... playing" line (${on.output.match(/^\[mods\] sound .*$/m)?.[0] ?? 'none'})`);
+  const handle = on.output.match(/^\[mod:sound-script\] chime: sound sound-script:chime \((\w+)(?:, slot (\d+))?\)/m);
+  if (!handle || handle[1] !== 'playing') p.push(`mod on: the handle says ${handle?.[0] ?? 'nothing'}`);
+  if (!/^\[mods\] eventeng\.afs:#1409 chime\.adx \(stream 0xA581\) from sound-script$/m.test(on.output)) p.push('mod on: no "[mods] eventeng.afs:#1409 chime.adx (stream 0xA581) from sound-script" line');
+  const voices = voiceOf(on.output, CHIME_STREAM);
+  if (!voices.length) p.push('mod on: no AX voice playing file 0xA581');
+  else {
+    if (playing && !voices.some((v) => v.slot === Number(playing[1]))) p.push(`mod on: the AX voice of 0xA581 is on slot ${voices[0].slot}, not ${playing[1]}`);
+    if (!voices.every((v) => v.category === 'effects')) p.push(`mod on: the chime's AX category is ${voices[0].category}, not effects`);
+  }
+  const rows = Object.fromEntries(soundRows(on.report).map((r) => [r[0], r]));
+  if (rows['`sound-script:chime`']?.[4] !== '1409' || rows['`sound-script:chime`']?.[5] !== CHIME_STREAM) p.push(`mod on: Sounds row chime ${rows['`sound-script:chime`']?.join(' | ')}`);
+  if (rows['`sound-script:theme`']?.[4] !== '878' || rows['`sound-script:theme`']?.[5] !== THEME_STREAM) p.push(`mod on: Sounds row theme ${rows['`sound-script:theme`']?.join(' | ')}`);
+  console.log(`      mod on: ${[queued?.[0], playing?.[0], handle?.[0], voices.map((v) => `AX ${v.category} slot ${v.slot}`).join(', ')].filter(Boolean).join(' | ')}`);
+
+  writeGameConfig(userData, [], { skipLogos: true, skipMovie: true });
+  const title = titleReached(false);
+  const off = await runGameTwice(userData, { headless: true, until: title, afterMs: 6000, killMs: 60000 });
+  gameCommon(off, p);
+  if (!off.seen) p.push('mod off: the title was not reached');
+  if (/^\[mod:sound-script\]|^\[mods\] sound /m.test(off.output)) p.push('mod off: sound-script ran');
+  if (/^\[dvd\] (eventeng|oga_bgm)\.afs composed/m.test(off.output)) p.push('mod off: an AFS was composed');
+  if (voiceOf(off.output, CHIME_STREAM).length) p.push('mod off: file 0xA581 played');
+  if (!voiceOf(off.output, '0x80BD').some((v) => v.slot === 0)) p.push('mod off: the title music 0x80BD did not play on slot 0');
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
+});
+
+gameTest('sound-battle: stage.music returns sound-script\'s theme cue and oga_bgm.afs entry 878 plays on slot 0; PopGroup traced', async () => {
+  const p = [];
+  const { userData, mods } = makeGameRoot('sound-battle', 'sound-script', ['sound-script'], { skipLogos: false, skipMovie: false });
+  writeSoundWavs(mods);
+  writeBattleConfig(userData, ['sound-script']);
+  const env = { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_BATTLE: '1', OPGA_TRACE_SOUND_GROUPS: '1' };
+  const res = await runGameTwice(userData, { headless: false, until: BATTLE_OVER, afterMs: 8000, pad: BATTLE_ROUTE, killMs: 270000, extraEnv: env });
+  gameCommon(res, p);
+  if (!res.seen) p.push('the battle did not end (no battle.end)');
+  const music = res.output.match(/^\[mod:sound-script\] stage\.music: type \d+ stage \d+ track (0x[0-9A-F]+) -> theme \(0x836E\)$/m);
+  if (!music) p.push(`no stage.music line of sound-script (${res.output.match(/^\[mod:sound-script\] stage\.music.*$/m)?.[0] ?? 'none'})`);
+  const game = res.output.match(/^\[mods\] battle probe stage\.music track (0x[0-9A-F]+)/m)?.[1];
+  if (music && game && music[1] !== game) p.push(`the script saw track ${music[1]}, the probe ${game}`);
+  const slots = streamSlots(res.output);
+  if (!slots.some((s) => s.slot === 0 && s.file === THEME_STREAM)) p.push(`no AX voice of slot 0 playing file ${THEME_STREAM} (${slots.map((s) => `${s.slot}:${s.file}`).join(', ')})`);
+  if (game && slots.some((s) => s.slot === 0 && s.file === game)) p.push(`the game's own track ${game} played on slot 0`);
+  if (!/^\[mods\] oga_bgm\.afs:#878 theme\.adx \(stream 0x836E\) from sound-script$/m.test(res.output)) p.push('no "[mods] oga_bgm.afs:#878 theme.adx (stream 0x836E) from sound-script" line');
+  const pops = [...res.output.matchAll(/^\[sound\] pop (0x[0-9A-F]{8}): (popped|deferred), .* drained \[([^\]]*)\] cleared \[([^\]]*)\]/gm)];
+  const deferred = pops.filter((m) => m[2] === 'deferred'), drained = pops.filter((m) => m[3] !== '');
+  const unfixed = drained.filter((m) => m[3] !== m[4]);
+  if (unfixed.length) p.push(`a drain left an FX base: ${unfixed[0][0]}`);
+  console.log(`      stage.music ${music?.[0] ?? '-'}; game track ${game ?? '-'}; music ${slots.map((s) => `slot ${s.slot} ${s.file}`).join(', ') || '-'}; ` +
+    `PopGroup: ${pops.length} calls, ${deferred.length} deferred, ${drained.length} drains; ${res.seconds.toFixed(1)} s`);
+  for (const m of res.output.match(/^\[sound\] pop .*$/gm) ?? []) console.log(`      ${m}`);
+  // The theme loops (4 s): its entry starts where the disc's name table was (0x15425000); the stream reads it again and
+  // again from the loop start's sector while the fight lasts.
+  const themeReads = [...res.output.matchAll(/^\[opga\] dvd read #\d+ \/oga_bgm\.afs off=(0x[0-9A-F]+) len=(0x[0-9A-F]+)$/gm)]
+    .filter((m) => parseInt(m[1], 16) >= 0x15425000).map((m) => `${m[1]}+${m[2]}`);
+  const distinct = new Set(themeReads);
+  console.log(`      theme entry reads: ${themeReads.length}, ${distinct.size} distinct (${[...distinct].slice(0, 6).join(', ')}); ` +
+    `${themeReads.length > distinct.size ? 'read again: it loops' : 'never read again'}`);
+  if (!themeReads.length) p.push('the theme entry was never read');
+  return [p, res];
 });
 
 let failed = 0;

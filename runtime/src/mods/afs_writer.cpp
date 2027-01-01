@@ -237,6 +237,7 @@ struct AfsModFile {
     std::string name;  // the file name, UTF-8
     fs::path host;
     uint64_t size = 0;
+    bool appendOnly = false;  // an AfsExtraFile: appended whatever its name
 };
 
 // The entry a file name replaces: "0189.adx" / "189" by index, "@bgm_title.adx" by name; nullopt: appended.
@@ -312,11 +313,24 @@ AfsComposeResult ComposeAfs(const AfsComposeInput& input) {
 
     // 1. The mod files, one folder level, in load order, each folder sorted by name.
     std::vector<std::vector<AfsModFile>> modFiles(input.sources.size());
+    std::vector<std::vector<AfsModFile>> extraFiles(input.sources.size());  // after each folder's own files
     bool any = false;
     for (size_t layer = 0; layer < input.sources.size(); ++layer) {
         const AfsSource& source = input.sources[layer];
         std::error_code ec;
-        if (!fs::is_directory(source.directory, ec)) continue;
+        for (const AfsExtraFile& extra : source.extra) {
+            std::error_code sizeEc;
+            const std::uintmax_t size = fs::file_size(extra.path, sizeEc);
+            if (sizeEc) {
+                result.report.push_back({ReportLine::Level::Warning, source.id,
+                                         extra.shown + ": cannot read the size of " + AfsUtf8(extra.path) + ": " +
+                                             sizeEc.message() + " (skipped)"});
+                continue;
+            }
+            extraFiles[layer].push_back({extra.name, extra.path, size, true});
+            any = true;
+        }
+        if (source.directory.empty() || !fs::is_directory(source.directory, ec)) continue;
         std::vector<fs::directory_entry> listed;
         for (fs::directory_iterator it(source.directory, fs::directory_options::skip_permission_denied, ec), end;
              !ec && it != end; it.increment(ec)) {
@@ -344,6 +358,9 @@ AfsComposeResult ComposeAfs(const AfsComposeInput& input) {
             modFiles[layer].push_back({file, entry.path(), size});
             any = true;
         }
+    }
+    for (size_t layer = 0; layer < extraFiles.size(); ++layer) {
+        for (AfsModFile& file : extraFiles[layer]) modFiles[layer].push_back(std::move(file));
     }
     if (!any) return result;
 
@@ -401,7 +418,7 @@ AfsComposeResult ComposeAfs(const AfsComposeInput& input) {
                                            ? std::string("128 MiB or more (ADXF keeps 0xFFFF sectors at most)")
                                            : "more than " + std::to_string(input.limits.maxEntrySize)));
             }
-            const AfsTarget target = AfsTargetOf(file.name);
+            const AfsTarget target = file.appendOnly ? AfsTarget{} : AfsTargetOf(file.name);
             size_t index = 0;
             if (target.kind == AfsTarget::Kind::Append) {
                 appends.push_back(&file);

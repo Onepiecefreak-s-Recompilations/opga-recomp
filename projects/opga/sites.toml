@@ -3882,6 +3882,18 @@ users     = ["runtime:sound-mode"]
 vault     = "entities/options-menu"
 
 [[site]]
+address   = 0x80231520
+name      = "game.SoundBank::PopGroup"
+kind      = "wrap"
+provider  = "hub"
+source    = "hle/opga/sound_pop.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:sound-pop"]
+vault     = "references/musyx-banks"
+
+[[site]]
 address   = 0x80233C6C
 name      = "game.LsStream::Update"
 kind      = "wrap"

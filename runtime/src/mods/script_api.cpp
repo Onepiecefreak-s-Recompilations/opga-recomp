@@ -644,7 +644,14 @@ private:
         if (lua_isnil(L, -1)) return;
         b::Value value;
         std::string why;
-        if (!ApiReadValue(L, -1, binding_.value, value, why)) luaL_error(L, "%s returned: %s", name_.c_str(), why.c_str());
+        if (binding_.fromString && lua_type(L, -1) == LUA_TSTRING && binding_.value != b::ValueType::String) {
+            // A name in place of the value (stage.music: a sound cue id; phase 3 step 10).
+            if (!binding_.fromString(vm_.Mod(), lua_tostring(L, -1), value, &why)) {
+                luaL_error(L, "%s returned \"%s\": %s", name_.c_str(), lua_tostring(L, -1), why.c_str());
+            }
+        } else if (!ApiReadValue(L, -1, binding_.value, value, why)) {
+            luaL_error(L, "%s returned: %s", name_.c_str(), why.c_str());
+        }
         if (binding_.check && !binding_.check(value, &why)) luaL_error(L, "%s returned %s", name_.c_str(), why.c_str());
         out = std::move(value);
     }
@@ -854,7 +861,7 @@ int ApiLog(lua_State* L) {
 // -------------------------------------------------------------------------------------------------------- opga.api
 
 const char* const kApiServices[] = {"log", "api", "hook", "options", "actions", "actions.ping", "text", "text.get",
-                                    "text.label"};
+                                    "text.label", "sound", "sound.play", "sound.cue"};
 
 int ApiHas(lua_State* L) {
     Vm& vm = Vm::Of(L);
@@ -1054,6 +1061,7 @@ void Install() {
     Host::RegisterApi("mem", ApiInstallMem);
     Host::RegisterApi("actions", ApiInstallActions);
     Host::RegisterApi("text", ApiInstallText);
+    InstallSoundApi();
     b::SetCallbackRunner(&ApiRunCallback);
 }
 

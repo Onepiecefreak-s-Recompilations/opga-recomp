@@ -10,7 +10,9 @@
 // (phase 3 step 8: fields, the writable damage amount and clock, the ranges, the scope of stage.music, the once-per-event
 // guards); opga.text and menu.pause's scripted items (phase 3 step 9: the label handle, lang keys, the refusal of a
 // letter the font lacks, the table entry, the slots and the draw's table entry 9, the per-row label of the draw, A on an
-// item running its on_select on the game fiber with the game's input hidden, removing and moving the game's items).
+// item running its on_select on the game fiber with the game's input hidden, removing and moving the game's items);
+// opga.sound and stage.music's cue ids (phase 3 step 10: opga.sound.cue, play queued to the frame point through a fake
+// player, the handles' states, the load-time refusal, an effect cue refused as stage music).
 #include "mod_points_harness.h"
 
 #include "mods/content_remove.h"
@@ -18,6 +20,7 @@
 #include "mods/script_api.h"
 #include "mods/script_bindings.h"
 #include "mods/script_host.h"
+#include "mods/sound_service.h"
 #include "mods/text_service.h"
 
 #include "lua.h"
@@ -1066,6 +1069,121 @@ void BattleBindings() {
           "ai.level is an integer filter");
 }
 
+// --- phase 3 step 10: opga.sound and stage.music's cue ids ------------------------------------------------------
+
+// The registry with three cues of mod "snd" (a resolved music file cue, an effect stream, a game sound) and a fake
+// player; stage.music's cue ids through the registry, as mods::Boot sets them.
+std::vector<std::string> g_plays;
+void SetupSounds() {
+    namespace s = mods::sound;
+    s::Registry& registry = s::Live();
+    registry.Clear();
+    s::Cue theme;
+    theme.mod = "snd";
+    theme.name = "theme";
+    theme.kind = s::Kind::Music;
+    theme.source = s::Source::File;
+    theme.stream = 0x836E;  // as Resolve leaves it for oga_bgm.afs entry 878
+    theme.archive = "oga_bgm.afs";
+    theme.index = 878;
+    s::Cue chime = theme;
+    chime.name = "chime";
+    chime.kind = s::Kind::Effect;
+    chime.source = s::Source::Stream;
+    chime.stream = 0xA581;
+    s::Cue hit = theme;
+    hit.name = "hit";
+    hit.kind = s::Kind::Effect;
+    hit.source = s::Source::GameSound;
+    hit.stream = 0;
+    hit.gameSound = 0x3D;
+    std::vector<mods::ReportLine> lines;
+    registry.Load({theme, chime, hit}, lines);
+    registry.SetVanillaNames([](std::string_view name) -> std::optional<uint32_t> {
+        if (name == "bgm_tours") return 0x80BF;
+        return std::nullopt;
+    });
+    s::Player player;
+    player.lsStreamPlay = [](uint32_t id, uint32_t channels, int32_t rate) {
+        g_plays.push_back("ls " + Hex(id) + " " + std::to_string(channels) + " " + std::to_string(rate));
+        return 0x81230000u;
+    };
+    player.soundPlay = [](uint32_t id, uint32_t handle[3]) -> uint32_t {
+        g_plays.push_back("sound " + Hex(id));
+        handle[0] = id;
+        handle[1] = id >= 0x4000 ? 0x81231000u : 0;
+        handle[2] = 5;
+        return id == 0x3D ? 0 : 1;  // the game sound's group is not loaded
+    };
+    player.slotIndex = [](uint32_t slot) { return slot == 0x81230000u ? 0 : slot == 0x81231000u ? 2 : -1; };
+    registry.SetPlayer(player);
+    mods::points::stage::SetCueResolver([](const std::string& mod, std::string_view text, std::string* why) {
+        return mods::sound::Live().MusicStream(mod, text, why);
+    });
+    g_plays.clear();
+}
+
+void Sounds() {
+    SetupSounds();  // before the boot: snd reads its cues at top level
+    BootScripts({Mod("snd", R"(
+        local theme, other = opga.sound.cue("theme"), opga.sound.cue("snd:chime")
+        opga.test.note("cues", theme.id, theme.kind, theme.source, string.format("0x%X", theme.stream), theme.archive,
+            theme.index, other.kind, tostring(opga.sound.cue("nothing")), opga.api.has("opga.sound.play"))
+        opga.hook.filter("stage.music", function(ctx, track) return "theme" end)
+        local handles = {}
+        opga.hook.event("frame", function(ctx)
+            if ctx.number == 1 then
+                handles = { opga.sound.play("theme"), opga.sound.play("chime"), opga.sound.play("hit"),
+                            opga.sound.play("vanilla:bgm_tours") }
+                opga.test.note("queued", tostring(handles[1]), handles[1].state, tostring(handles[1].playing))
+            elseif ctx.number == 2 then
+                for _, h in ipairs(handles) do opga.test.note("then", tostring(h), tostring(h.slot), tostring(h.why)) end
+            end
+        end)
+    )"),
+                 Mod("early", R"(opga.sound.play("theme"))"),
+                 Mod("not-music", R"(opga.hook.filter("stage.music", function(ctx, track) return "snd:chime" end))"),
+                 Mod("no-cue", R"(opga.hook.event("frame", function() opga.sound.play("nothing") end))")});
+    SetupBattleMemory();
+    CheckS(Has(Notes(), "snd: cues snd:theme music file 0x836E oga_bgm.afs 878 effect nil true"), "opga.sound.cue: " + Notes());
+    CheckS(Has(StopOf("early"), "opga.sound.play is not available while loading"), "early: " + StopOf("early"));
+    g_notes.clear();
+
+    // stage.music: "theme" is the cue's stream; "snd:chime" (an effect) stops not-music, which runs after snd.
+    std::vector<uint32_t> played;
+    g_bodyHooks[0x800A7364u] = [&](CpuContext* cpu) { played.push_back(cpu->gpr[4]); };
+    g_bodyHooks[0x8004E428u] = [](CpuContext* cpu) {
+        CpuContext call = *cpu;
+        call.gpr[3] = kBattleWork + 0x41C;
+        call.gpr[4] = 0x80B5;
+        Call(0x800A7364u, call);
+    };
+    CallSite(0x8004E428u, 0);
+    CheckS(played.size() == 1 && played[0] == 0x836E, "stage.music: the cue 'theme' plays stream 0x836E");
+    CheckS(Has(StopOf("not-music"), "stage.music returned \"snd:chime\": cue 'snd:chime' is not music (effect)"),
+           "not-music: " + StopOf("not-music"));
+
+    // opga.sound.play: queued at frame 1, played at frame 2's point, before the frame-2 handlers.
+    FireFrame();
+    CheckS(Has(Notes(), "snd: queued sound snd:theme (queued) queued false") && g_plays.empty(), "play is queued: " + Notes());
+    CheckS(Has(StopOf("no-cue"), "opga.sound.play: mod 'no-cue' has no cue 'nothing'"), "no-cue: " + StopOf("no-cue"));
+    FireFrame();
+    const std::string plays = [] {
+        std::string text;
+        for (const std::string& p : g_plays) text += (text.empty() ? "" : " | ") + p;
+        return text;
+    }();
+    CheckS(plays == "ls 0000836E 2 -1 | sound 0000A581 | sound 0000003D | ls 000080BF 2 -1", "the guest calls: " + plays);
+    CheckS(Has(Notes(), "snd: then sound snd:theme (playing, slot 0) 0 nil") &&
+               Has(Notes(), "snd: then sound snd:chime (playing, slot 2) 2 nil") &&
+               Has(Notes(), "snd: then sound snd:hit (busy) nil Sound::Play 80231A20 returned 0") &&
+               Has(Notes(), "snd: then sound vanilla:bgm_tours (playing, slot 0) 0 nil"),
+           "the handles after the frame point: " + Notes());
+    CheckS(!VmOf("snd").Stopped(), "snd runs: " + StopOf("snd"));
+    mods::sound::Live().Clear();
+    mods::points::stage::SetCueResolver({});
+}
+
 }  // namespace
 
 int main() {
@@ -1077,6 +1195,7 @@ int main() {
         MenuLists();
         BattleBindings();
         PauseItems();
+        Sounds();
         ApiHasAndVersion();
         FrameBudget();
         Mem();

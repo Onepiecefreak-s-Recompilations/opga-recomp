@@ -11,6 +11,7 @@ void AttachMenuPictures();  // hle/opga/menu_pictures.cpp: Battle menu pictures 
 void AttachStreamStop();    // hle/opga/stream_stop.cpp: CRI stream stop (OPGA_HLE_STREAM_STOP)
 void AttachSoundMode();     // hle/opga/sound_mode.cpp: sound mode on load (OPGA_HLE_SOUND_MODE), wrap sites (B1)
 void AttachHeapWatch();     // hle/opga/heap_watch.cpp: heap failure report (OPGA_HLE_HEAP_WATCH)
+void AttachSoundPop();    // hle/opga/sound_pop.cpp: MusyX deferred group pop (OPGA_HLE_SOUND_POP), phase 3 step 10
 void AttachAiLog();         // hle/opga/ai_log.cpp: the AI log DebugStub::CpuAILog, printed with OPGA_TRACE_AI=1 (tests)
 
 }  // namespace mods::integrated

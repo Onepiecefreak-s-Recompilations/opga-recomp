@@ -11,6 +11,7 @@
 
 #include "ax_internal.h"
 #include "runtime_log.h"
+#include "mods/sound_service.h"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 
 extern "C" uint8_t* OPGA_AramHost(uint32_t* size);
@@ -605,6 +607,12 @@ struct VoiceClass {
 
 AudioCategories::Category ClassifyStreamFile(uint16_t id) {
     using AudioCategories::Category;
+    // A mod's sound cue appended to the archive (phase 3 step 10, mods/sound_service.h): its kind.
+    if (const std::optional<mods::sound::Kind> kind = mods::sound::StreamKind(id)) {
+        return *kind == mods::sound::Kind::Music ? Category::Music
+               : *kind == mods::sound::Kind::Effect ? Category::Effects
+                                                    : Category::Voices;
+    }
     if (id >= 0x8000 && id < 0xA000) {
         const uint32_t n = id - 0x8000u;
         return (n >= 140 && n <= 192) || (n >= 409 && n <= 447) ? Category::Music : Category::Voices;

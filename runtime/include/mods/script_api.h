@@ -10,7 +10,8 @@
 //   opga.api.has(name)                          true for a point bound for scripts (mods/script_bindings.h) and for the
 //                                               services "opga.log", "opga.api", "opga.hook", "opga.options",
 //                                               "opga.actions", "opga.actions.ping", "opga.text", "opga.text.get",
-//                                               "opga.text.label" ("opga." may be left out);
+//                                               "opga.text.label", "opga.sound", "opga.sound.play", "opga.sound.cue"
+//                                               ("opga." may be left out);
 //                                               "opga.mem" only with capabilities.memory_raw; false otherwise (save,
 //                                               input_host, settings_write, card_errors come later: F8)
 //   opga.api.version, .major, .minor            "1.0", 1, 0
@@ -42,6 +43,22 @@
 //   opga.actions.ping(tag)                      the action queue's probe (design 10.4): queued, it runs at the next
 //                                               frame point and logs "[mod:<id>] action ping '<tag>' queued in frame
 //                                               M, ran in frame N"; returns true
+//   opga.sound.play(cue)                        (phase 3 step 10, script_sound.cpp; mods/sound_service.h) plays a cue
+//                                               ("<id>" the mod's own, "<mod>:<id>", "vanilla:<bgm name>"): queued
+//                                               to the next frame point, where music goes to LsStream::Play(id, 2, -1)
+//                                               80232FC0 and clips and game sounds to Sound::Play 80231A20. Returns a
+//                                               handle (userdata: .cue, .state "queued" until the frame point, then
+//                                               "playing", "busy" (no free slot: logged "[mods] sound <cue> ...: busy:
+//                                               ...") or "failed" (no stream: the archive was not composed), .playing,
+//                                               .slot (the LsStream slot 0-5, nil for a MusyX sound), .why; tostring
+//                                               "sound <cue> (playing, slot 2)"). An unknown cue is the caller's error;
+//                                               not while loading (F7). A play logs "[mods] sound <cue> (stream 0x...)
+//                                               from <mod>: playing, slot n"
+//   opga.sound.cue(cue)                         { id, kind, source, stream (once composed) | game_sound, archive,
+//                                               index } or nil; also at top level (no stream yet: the DVD layer
+//                                               composes the archives when the game starts)
+//   stage.music and the other integer results that take a cue (Binding::fromString): a filter may return a cue id
+//                                               string; stage.music takes a music cue with an oga_bgm.afs stream
 //
 // Calls into a VM (bindings, F5, design 9.7):
 //   - the context is a proxy: a field of the binding reads its value; a write to a writable field is checked against
@@ -78,6 +95,8 @@ inline constexpr size_t kStackReserve = 256 * 1024;
 // Registers the API modules with Host::RegisterApi (replacing the step-4 stub of opga.mem). Before Host::Load; again
 // is harmless.
 void Install();
+// opga.sound (script_sound.cpp), registered by Install.
+void InstallSoundApi();
 
 // After Host::Load, before HookHub::Freeze: subscribes "runtime:scripts" to `frame` when a VM of `host` runs.
 void Arm(Host& host);

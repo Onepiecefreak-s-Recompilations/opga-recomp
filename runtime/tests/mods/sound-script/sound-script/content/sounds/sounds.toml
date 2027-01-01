@@ -1,0 +1,19 @@
+# The cues of sound-script (runtime/include/mods/sound_service.h). The WAV files are not in the repository:
+# tools/mods-check.mjs writes chime.wav (1 s, mono, 22,050 Hz) and theme.wav (4 s, stereo, 44,100 Hz) here.
+
+[[cue]]
+id = "chime"
+kind = "effect"
+file = "chime.wav"
+volume = 0.9
+
+[[cue]]
+id = "theme"
+kind = "music"
+file = "theme.wav"
+loop = true
+
+[[cue]]
+id = "tours"
+kind = "music"
+stream = "vanilla:bgm_tours"

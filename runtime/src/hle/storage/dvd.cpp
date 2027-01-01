@@ -13,6 +13,7 @@
 #include "mods/file_layers.h"
 #include "mods/mod_ram.h"
 #include "mods/pack_edit.h"
+#include "mods/sound_service.h"
 
 // Defined in hle/gx/gx_objects.cpp. DVD reads are DMA-class writes to guest
 // RAM: the game brackets them with DCInvalidateRange (not a flush), so the GX
@@ -23,6 +24,7 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
 #include "runtime_log.h"
 
 #include <atomic>
+#include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
@@ -573,7 +575,9 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
             }
         }
     }
-    if (folders.empty() && packFolders.empty()) {
+    // Phase 3 step 10 (mods/sound_service.h): the archives the encoded sound cues are appended to.
+    const std::vector<std::string> soundArchives = mods::sound::Live().Archives();
+    if (folders.empty() && packFolders.empty() && soundArchives.empty()) {
         if (!lines.empty()) {
             mods::RecordArchiveEntries({}, std::move(lines));
         }
@@ -585,6 +589,7 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
     if (!packFolders.empty()) {
         byArchive[apfKey];
     }
+    for (const std::string& archive : soundArchives) byArchive[NormalizePath("/" + archive)];
     std::vector<mods::ArchiveEntry> entries;
     std::vector<mods::PackEdit> packEdits;
     for (const auto& [key, list] : byArchive) {
@@ -611,11 +616,19 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
                 byLayer[layer].packsDirectory = directory;
             }
         }
+        std::string archiveKey = input.name;  // the sound service's archive names: "oga_bgm.afs", "eventeng.afs"
+        std::transform(archiveKey.begin(), archiveKey.end(), archiveKey.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        for (size_t layer = 0; layer < sources.size(); ++layer) {
+            if (!mods::sound::Live().AfsFiles(archiveKey, sources[layer].id).empty()) byLayer[layer].id = sources[layer].id;
+        }
         for (const auto& [layer, source] : byLayer) {
             if (static_cast<int32_t>(layer) < entry.modLayer) {
+                const std::string what = !source.directory.empty()       ? "files/" + input.name + "/ is"
+                                         : !source.packsDirectory.empty() ? "packs/" + input.name + "/ is"
+                                                                          : "the sound cues of " + std::string(mods::sound::kSoundsFolder) + "/ are";
                 lines.push_back({mods::ReportLine::Level::Warning, source.id,
-                                 std::string(source.directory.empty() ? "packs/" : "files/") + input.name +
-                                     "/ is not applied: mod '" + input.baseOwner +
+                                 what + " not applied: mod '" + input.baseOwner +
                                      "', later in the load order, replaces the whole " + input.name});
                 continue;
             }
@@ -635,8 +648,11 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
             afsInput.base = input.base;
             afsInput.baseOwner = input.baseOwner;
             afsInput.cacheDirectory = input.cacheDirectory;
-            for (const mods::ApfSource& source : input.sources) afsInput.sources.push_back({source.id, source.directory});
+            for (const mods::ApfSource& source : input.sources) {
+                afsInput.sources.push_back({source.id, source.directory, mods::sound::Live().AfsFiles(archiveKey, source.id)});
+            }
             mods::AfsComposeResult result = mods::ComposeAfs(afsInput);
+            mods::sound::Live().Resolve(result.entries);
             for (mods::ReportLine& line : result.report) lines.push_back(std::move(line));
             for (mods::ArchiveEntry& archiveEntry : result.entries) entries.push_back(std::move(archiveEntry));
             file = result.file;
@@ -691,6 +707,7 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
         RT_LOG(RT_TAG_DVD) << input.name << " composed from the files/" << input.name << "/ of " << input.sources.size()
                            << " mod(s): " << summary.str() << std::endl;
     }
+    mods::RecordSounds(mods::sound::Live().Rows());
     mods::RecordArchiveEntries(std::move(entries), std::move(lines), std::move(packEdits));
 }
 

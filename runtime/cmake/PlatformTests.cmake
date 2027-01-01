@@ -320,6 +320,30 @@ endif()
 add_test(NAME opga_text_service_tests COMMAND opga_text_service_tests)
 set_tests_properties(opga_text_service_tests PROPERTIES TIMEOUT 60)
 
+# The sound service and the MusyX deferred pop fix (runtime/src/mods/adx_encoder.cpp, sound_service.cpp,
+# src/hle/opga/sound_pop.h; docs/mod-system-phase3.md step 10): WAV parse, the resampler, the ADX coefficients, header and
+# frames decoded with the test's own decoder (the SNR threshold from the disc's oga_bgm.afs entry 0 encoded again, when
+# the extracted disc is there), the cues and the registry, the encode cache, the AFS append, Play on a fake player, and
+# the pop fix on a fake guest (out-of-order releases). Built with the runtime library's floating-point flags, like the
+# text service's tests, so the encoder's coefficients are the game build's.
+add_executable(opga_sound_service_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/sound_service_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/adx_encoder.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/sound_service.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/afs_writer.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/cache_file.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/composed_file.cpp")
+target_include_directories(opga_sound_service_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_sound_service_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_definitions(opga_sound_service_tests PRIVATE "OPGA_TEST_DISC_FILES=\"${MKW_TEST_DISC_FILES}\"")
+target_compile_features(opga_sound_service_tests PRIVATE cxx_std_20)
+target_compile_options(opga_sound_service_tests PRIVATE -O3 -ffast-math -w)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$")
+    target_compile_options(opga_sound_service_tests PRIVATE -march=x86-64-${MKW_X86_CPU_PROFILE})
+endif()
+add_test(NAME opga_sound_service_tests COMMAND opga_sound_service_tests)
+set_tests_properties(opga_sound_service_tests PROPERTIES TIMEOUT 120)
+
 # The callback thunk pool (runtime/src/mods/thunks.cpp, docs/mod-system-phase3.md step 2) against a fake function
 # registry: index and address mapping, the 4,096 entries, allocation, release, exhaustion, a guest indirect call into
 # typed and raw handlers, and the fatal report of a thunk nobody holds.
@@ -380,6 +404,12 @@ add_executable(opga_script_api_tests
     "${MKW_TEST_RUNTIME_DIR}/src/mods/options.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/text_service.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/text_points.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/script_sound.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/sound_service.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/adx_encoder.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/afs_writer.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/cache_file.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/composed_file.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/loader.cpp"

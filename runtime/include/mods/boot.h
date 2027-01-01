@@ -41,7 +41,7 @@ struct BootOptions {
 void Boot(const BootOptions& options);
 
 // The result of Boot (an empty result before it). Changed only by RecordFileOverrides, RecordArchiveEntries,
-// RecordTextureLayers, RecordModRam and RecordScripts.
+// RecordTextureLayers, RecordModRam, RecordScripts and RecordSounds.
 const BootResult& BootReport();
 
 // Phase 1 step 3, called once each by a game run: the files the mods' files/ folders serve (hle/storage/dvd.cpp
@@ -62,6 +62,9 @@ void RecordModRam();
 // Phase 3 step 4: reads the script VMs' rows again (mods/script_host.h: memory, subscriptions, calls, stops) and
 // rewrites Logs/mods-report.md. A VM that stops after the boot calls it with an error line of its own.
 void RecordScripts();
+// Phase 3 step 10: the sound cues' rows (mods/sound_service.h) once the DVD layer composed their archives (stream ids);
+// rewrites Logs/mods-report.md with the next RecordArchiveEntries, or now when `write`.
+void RecordSounds(std::vector<SoundRow> rows, bool write = false);
 // Phase 3 step 7: a report line found while the game runs (a menu list whose subscribers left no entry to show:
 // mods/points/menu.h SetWarningSink, which Boot points here). Added once (the same level, mod and text again is
 // dropped), printed to stderr like the boot summary, and Logs/mods-report.md rewritten.

@@ -1,0 +1,12 @@
+[mod]
+id = "sound-script"
+name = "Script: sounds"
+version = "1.0.0"
+api = "1"
+description = "The sound service (phase 3 step 10): plays its chime cue at the title through opga.sound.play and makes its theme cue the stage music. tools/mods-check.mjs writes the two WAV files."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

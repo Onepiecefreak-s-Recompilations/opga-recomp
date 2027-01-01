@@ -1170,6 +1170,101 @@ As built (`runtime/include/mods/text_service.h`, `src/mods/text_service.cpp`, `s
     no vanilla route defers ^[inferred: stage and fighter releases follow the push order], the run shows the handler
     changed nothing, and the out-of-order release stays the 18.2 check for phase 6 (mod fighter banks).
 
+As built (`runtime/include/mods/adx_encoder.h`, `src/mods/adx_encoder.cpp`, `include/mods/sound_service.h`,
+`src/mods/sound_service.cpp`, `src/mods/sound_play.cpp`, `src/mods/script_sound.cpp`, `src/hle/opga/sound_pop.{h,cpp}`;
+changed `include/mods/afs_writer.h` / `src/mods/afs_writer.cpp` (AfsExtraFile), `src/hle/storage/dvd.cpp`,
+`src/hle/audio/ax_gc.cpp`, `src/mods/boot.cpp`, `include/mods/boot.h`, `include/mods/report.h`, `src/mods/report.cpp`,
+`include/mods/script_api.h`, `src/mods/script_api.cpp`, `include/mods/script_bindings.h`, `src/mods/points/stage.{h,cpp}`,
+`src/mods/integrated.h`; one wrap row in `projects/opga/sites.toml`; tests `runtime/tests/sound_service_tests.cpp`
+(`opga_sound_service_tests`), `script_api_tests.cpp` `Sounds`; fixture `runtime/tests/mods/sound-script`; checks
+`tools/mods-check.mjs`):
+
+- **RQ answers** (Ghidra `opga`, read-only, 2027-01-01; filed for the vault by the orchestrator):
+  - The decoder (`ADX_DecodeMono4` `802A8528`, `ADX_DecodeSte4AsSte` `802A7FD8`): scale = ((word ^ key) & 0x1FFF) + 1,
+    the key 0 without encryption; high nibble first, both signed; sample = nibble * scale + ((c1 * h1 + c2 * h2) >> 12)
+    (one shift of the 32-bit sum), clamped to s16, the clamped value is the history; 18-byte frames hard-coded
+    (stereo: L then R); a frame whose word has bit 0x8000 ends the decode. The stream ends at the header's sample count
+    (`adxsjd_decexec_start` `8029C164`, `ADXSJD_ExecHndl` `8029BC94`) or on a 0x8001 chunk; no end frame is needed.
+  - `ADX_GetCoefficient` `802A1CB8`: single precision (2*pi as a float, cos in double), `fctiwz` truncation: 500 Hz at
+    48,000 Hz gives 7400 / -3342 (44,100: 7334 / -3283; 32,000: 7034 / -3020; 24,000: 6687 / -2729).
+  - The disc's ADX: version 4, flags 0, cutoff 500; a clip that does not loop has copyright offset 0x24, "(c)CRI" at
+    +0x22, history words at +0x18 (entry 0: 0x0027 0x0027) and ends with the frame 0x8001 0x000E + 14 zero bytes; a
+    looping track has the v4 loop block at +0x20 (bgm_title: +0x20 s16 0x000C, count 1, type 1, start sample 0x186940,
+    byte 0x1B7800), its data offset chosen so the loop start's frame lies on a sector (bgm_title data at 0x198, bgm_tours
+    at 0x7CC: loop start byte 0x223000), zero padding to a sector, no end frame.
+  - `SoundBank::PopGroup` `80231520`: 0x803F84D0 is the index of the top word (-1 empty) and 0x803F84D4 the last index of
+    the deferred lists (-1 empty; append pre-increments, 802315A0-802315BC); the drain (802315C0-80231718) runs after
+    both paths, pops a deferred word equal to stack[top] (full 32-bit compare), shifts the later entries down, and
+    restarts from the new last entry until a pass finds nothing; its ClearFxBase at 80231604 gets r28, the caller's
+    word. `sndPopGroup` `8024601C` takes no argument (MusyX pops its own stack). `ClearFxBase` writes u16
+    0x80369900 + 2 * ((word >> 23) & 0x1FF) = 0xFFFF.
+  - Sound::Play / LsStream::Play arguments and the frame point: phase3-rq Q6, as the plan had them.
+- **The encoder** (`mods/adx_encoder.h`): WAV (RIFF, 16-bit PCM, format 1 or extensible PCM, mono or stereo, any rate
+  1,000-384,000 Hz; anything else is refused naming the reason), a windowed-sinc resampler to 48,000 Hz (Blackman, 32
+  taps a side, cutoff 0.95 of the lower Nyquist), remix (mono to stereo copies, stereo to mono the mean), gain, and the
+  ADX in the disc's shape (above). Each frame's scale is the best of nine candidates around the open-loop peak, the
+  nibbles quantized in a closed loop against the decoder's own arithmetic. Loops: start rounded down to a frame, data
+  offset from 0x40 padded so the loop start byte is on a sector, as on the disc.
+- **Cues** (`content/sounds/*.toml`, `[[cue]]` rows: `id`, `kind` music / effect / voice, one of `file` (a WAV next to
+  the .toml), `stream` (0x8000-0xBFFF or "vanilla:<bgm name>") and `game_sound` (below 0x4000); `volume` 0-4 and `loop`,
+  `loop_start`, `loop_end` (seconds) for file cues; bad rows are report errors and dropped). Music is encoded stereo and
+  appended to `oga_bgm.afs`, effects and voices mono to `eventeng.afs` (F12). Cache
+  `Cache/mods/<set-hash>/sounds/<mod>/<id>.adx` with `<id>.stamp` (encoder version, WAV size and time, the cue's fields,
+  ADX size and FNV-1a 64): a matching stamp skips the encode. Boot loads the cues before the scripts (so
+  `opga.sound.cue` works at top level) and encodes them once the set folder exists.
+- **The archives**: `AfsSource::extra` (`AfsExtraFile`) gives the composer files that are always appended (never a
+  replacement, whatever the name), after the mod's own `files/<archive>/` files; the DVD layer composes `oga_bgm.afs` /
+  `eventeng.afs` when a cue needs it even without a `files/` folder, and `Registry::Resolve` takes each cue's index and
+  stream id from the composer's rows. The entry name is `<id>.adx` (a hash when it would not fit 31 printable
+  characters). The report gains a "Sounds" section (cue, kind, source with length and cache state, archive, index, id).
+  The mixer's audio categories (`ax_gc.cpp` `ClassifyStreamFile`) ask `sound::StreamKind` first, so a mod's music goes to
+  the Music slider and its effects to Effects instead of the Voices default of the appended indexes.
+- **Scripts**: `opga.sound.play(cue)` (not at top level) queues an action to the frame point and returns a handle whose
+  `state` is "queued" until then, then "playing" (with `slot`, the LsStream slot 0-5 from the manager's +0xC0 table),
+  "busy" (no free slot, logged "[mods] sound <cue> ...: busy: ...") or "failed" (no stream). Deviation: the handle does
+  not tell busy at the call itself, because the play runs at the next frame point (the plan's queued action); there is
+  no stop in phase 3. `opga.sound.cue(cue)` returns the cue's id, kind, source, stream / game_sound, archive and index,
+  or nil. "<id>" names the mod's own cue, "<mod>:<id>" another mod's, "vanilla:<name>" a disc stream of the bgm id
+  namespace. Music plays with `LsStream::Play(id, 2, -1)`; effects, voices and game sounds with `Sound::Play(handle, id)`.
+  `Binding::fromString` lets a script return a name where an integer is expected: `stage.music` takes a cue id (a music
+  cue with an `oga_bgm.afs` stream; an effect is the script's error "stage.music returned \"x\": cue 'x' is not music").
+- **The pop fix** (`hle/opga/sound_pop.{h,cpp}`, runtime tier on the new wrap row `80231520`, owner `runtime:sound-pop`,
+  `OPGA_HLE_SOUND_POP=0` off, `OPGA_TRACE_SOUND_GROUPS=1` logs every call): snapshot the deferred words and the caller's
+  FX base, run the game's function, clear the FX base of every drained word (one of the snapshot no longer listed)
+  unless another pushed or deferred word has the same group, and give the caller's base back when the caller was
+  deferred (the append-path drain clears it while its group stays pushed). **A vanilla route defers**: on the battle
+  route (`sound-battle`) PopGroup ran 5 times when the battle ended, 3 of them deferred: 0x05000373, 0x080004D8
+  (group 0x10, oga2_lufe) and 0x0C8006FC waited while 0x07000488 (arb_a, the stage) was popped on top, then the pop of
+  0x170007D4 drained all three in one call, and the fix cleared their FX bases (the game's drain would have cleared
+  0x170007D4's three times and left the three set). The same five calls in both runs (`sound-battle` alone and in `all`).
+  So the out-of-order release happens in vanilla, not only with mod banks.
+- **Generated code.** The translate stage was rerun for the new wrap row. check-sites 297/297 (71 wrap rows).
+- **Tests**: `opga_sound_service_tests` (WAV parse and refusals, resampler level and alias rejection, remix, gain, the
+  coefficients at four rates, the disc's `oga_bgm.afs` entry 0 and the first 0x40000 bytes of entry 189 decoded by the
+  test's own decoder and encoded again (43.1 dB and 38.6 dB), the threshold 37.1 dB (entry 0 less 6 dB) for a mono tone
+  (45.5 dB) and a looping stereo tone (53.4 dB), header fields, the end frame, the loop block and its sector, a
+  full-scale square, silence; cue rows and refusals, the registry, the encode cache and its reuse, the composer's extra
+  files and stream ids, Play on a fake player, the rows; the pop fix on a fake guest of PushGroup / PopGroup with the
+  drain bug: push A, push B, pop A, pop B leaves A's base without the fix and 0xFFFF with it, a double drain, pops in
+  order, the append-path restore, a shared group id). `opga_script_api_tests` `Sounds`: `opga.sound.cue`, the load-time
+  refusal, four plays queued at frame 1 and their guest calls and handles at frame 2, `stage.music` returning "theme"
+  (0x836E) and an effect cue stopping its script. Built with the runtime's float flags.
+- **Fixture** `sound-script`: cues `chime` (effect, 0.9), `theme` (looping music) and `tours` (`vanilla:bgm_tours`); the
+  WAV files are written by `tools/mods-check.mjs` (1 s mono 22,050 Hz, 4 s stereo 44,100 Hz). The script plays `chime`
+  180 frames after the title scene (3, 5, 0) and returns "theme" from `stage.music`.
+- **Checks**: headless `sound-script` (three subscriptions, the load line, the Sounds rows, both ADX in the set cache,
+  reused on a second start); game `sound-menu` (with the mod: eventeng.afs 1410 and oga_bgm.afs 879 entries, the chime
+  queued at frame 858 and "playing, slot 2", the read of `eventeng.afs:#1409 chime.adx (stream 0xA581)`, an AX voice of
+  slot 2 playing 0xA581 in the effects category, the Sounds rows 1409 / 0xA581 and 878 / 0x836E; without it: nothing
+  composed, no script line, the title's 0x80BD on slot 0) and `sound-battle` (the battle route, random stage: "stage.music:
+  type 1 stage 0 track 0x80A1 -> theme (0x836E)", in `all` stage 11 track 0x8090; AX slot 0 playing 0x836E, the read of
+  `oga_bgm.afs:#878 theme.adx (stream 0x836E)`). The mod-off battle is the `battle` case's. Not observed: whether CRI
+  loops an encoded cue (the DVD log shows a single 0xA000 read of the theme entry; the 4 s theme is 0x35000 bytes).
+- Regressions: build ok; ctest through `build/all.ps1` 312 passed plus the 14 aurora `NOT_BUILT`; check-sites 297/297;
+  m1-gate FINISHED; mods-check all 53/53 (31 headless with `sound-script`, 21 game and page cases with `sound-menu` and
+  `sound-battle`, the dev UserData untouched); credits-check 25/25; cli-check 9/9; controls-check 3837/3885 (the 48
+  failures are all prompt lines); m3-gate and m10-gate FINISHED.
+
 ### Step 11: docs
 
 - `docs/mod-system-design.md`:

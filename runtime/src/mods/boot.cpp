@@ -18,10 +18,12 @@
 #include "mods/points/battle.h"
 #include "mods/points/menu.h"
 #include "mods/points/points.h"
+#include "mods/points/stage.h"
 #include "mods/script_api.h"
 #include "mods/script_host.h"
 #include "mods/sites.h"
 #include "mods/sites_backend.h"
+#include "mods/sound_service.h"
 #include "mods/text_service.h"
 #include "mods/tables.h"
 #include "mods/thunks.h"
@@ -127,6 +129,37 @@ void LoadOptions(BootResult& result, const std::filesystem::path& configFile) {
     }
 }
 
+// Phase 3 step 10 (mods/sound_service.h): the cues of every folder mod that is on, the vanilla names (the bgm id
+// namespace of the table schemas), the guest player and stage.music's cue ids. Before the scripts, so opga.sound.cue
+// works at top level; the encoding waits for the set folder (PrepareSounds).
+void LoadSounds(BootResult& result) {
+    sound::Registry& registry = sound::Live();
+    registry.Clear();
+    registry.SetVanillaNames([](std::string_view name) -> std::optional<uint32_t> {
+        const tables::Namespace* bgm = tables::EmbeddedCatalog().FindNamespace("bgm");
+        if (bgm == nullptr) return std::nullopt;
+        const auto found = bgm->names.find(std::string(name));
+        if (found == bgm->names.end() || found->second < 0x8000 || found->second > 0xBFFF) return std::nullopt;
+        return static_cast<uint32_t>(found->second);
+    });
+    std::vector<sound::Cue> cues;
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind != FoundMod::Kind::Folder) continue;
+        for (sound::Cue& cue : sound::CollectCues(mod->path, mod->id, result.plan.report)) cues.push_back(std::move(cue));
+    }
+    registry.Load(std::move(cues), result.plan.report);
+    sound::InstallGuestPlayer();
+    points::stage::SetCueResolver([](const std::string& mod, std::string_view text, std::string* why) {
+        return sound::Live().MusicStream(mod, text, why);
+    });
+}
+
+// The file cues encoded into the set folder (none without one), and the report's rows.
+void PrepareSounds(BootResult& result) {
+    sound::Live().Prepare(result.setDirectory, result.plan.report);
+    result.sounds = sound::Live().Rows();
+}
+
 void RecordScriptStop(scripts::Vm& vm);
 
 // Phase 3 step 4 (mods/script_host.h): a VM for each user mod that is on and has [scripts] entry, in load order; each
@@ -188,6 +221,7 @@ void Boot(const BootOptions& options) {
     integrated::AttachStreamStop();
     integrated::AttachSoundMode();
     integrated::AttachHeapWatch();
+    integrated::AttachSoundPop();
     integrated::AttachAiLog();
     points::BindAll();
 
@@ -214,6 +248,7 @@ void Boot(const BootOptions& options) {
     for (const PlannedMod* mod : result.Ordered()) {
         if (mod->kind == FoundMod::Kind::Folder) text::LoadLanguages(mod->id, mod->path, result.plan.report);
     }
+    LoadSounds(result);
     LoadScripts(result);
     bool scriptsRunning = false;
     for (scripts::Vm* vm : scripts::Live().All()) scriptsRunning = scriptsRunning || !vm->Stopped();
@@ -253,8 +288,11 @@ void Boot(const BootOptions& options) {
                                           "set cache: deleted " + std::to_string(cache.removed.size()) +
                                               " older set folder(s)"});
         }
+        PrepareSounds(result);
         BootLogsDirectory() = options.userDataDirectory / "Logs";
         WriteReport(result, BootLogsDirectory());
+    } else {
+        PrepareSounds(result);
     }
     for (const std::string& line : SummaryLines(result)) std::fprintf(stderr, "%s\n", line.c_str());
     BootState() = std::move(result);
@@ -303,6 +341,12 @@ void RecordModRam() {
     BootResult& result = BootState();
     ReadModRam(result);
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
+void RecordSounds(std::vector<SoundRow> rows, bool write) {
+    BootResult& result = BootState();
+    result.sounds = std::move(rows);
+    if (write && !BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
 
 void RecordScripts() {

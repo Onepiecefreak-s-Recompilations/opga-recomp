@@ -126,9 +126,19 @@ struct AfsLimits {
     size_t maxNameLength = afs::kNameBytes - 1;
 };
 
+// A file the runtime appends for a mod (phase 3 step 10: the sound service's encoded cues,
+// Cache/mods/<set-hash>/sounds/<mod>/<cue>.adx). Always appended, never a replacement whatever its name, after the mod's
+// own appended files, in the order given; `shown` names it in the report ("content/sounds/menu.toml cue 'chime'").
+struct AfsExtraFile {
+    std::string name;            // the entry's name in the name table (printable ASCII, at most 31 characters)
+    std::filesystem::path path;  // the host file
+    std::string shown;
+};
+
 struct AfsSource {
     std::string id;                   // the mod's id
-    std::filesystem::path directory;  // <mod>/files/<name>.afs
+    std::filesystem::path directory;  // <mod>/files/<name>.afs (empty or missing when only `extra` has files)
+    std::vector<AfsExtraFile> extra;  // appended after the folder's files
 };
 
 struct AfsComposeInput {
