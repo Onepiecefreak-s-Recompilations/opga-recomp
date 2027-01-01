@@ -3589,7 +3589,7 @@ entries. The pickers, file roles and side blocks that make them playable are the
     table[id] : 0`): an `eq` or `arith` row uses the id itself wherever the flag agrees with vanilla, else `vanilla_id`
     or `vanilla_id ^ 1`, so every register, CR bit and carry is the vanilla one; a `tree` compares the representative of
     the exit its flag names in every compare of the span; a `split` / `range` compare reads a forced value from its
-    split table; a `mask` `slw` is `id < 0x100 ? word[id] : slw`. 208 instructions in 319 functions. The translation
+    split table; a `mask` `slw` is `id < 0x100 ? word[id] : slw`. 208 instructions (319 functions hold some rewritten site, the step 2 relocations included). The translation
     runs the check-tables proof of every rewritten quirk and its own (`TableCodePlan`: a tree span only compares and
     branches, each flag's ids take one exit, and no CR field the span writes is read after an exit); a refusal fails the
     translation. A `range` rewrite sends every id from `hi` to the `<` exit (no such cell exists in phase 4).
