@@ -743,7 +743,7 @@ As built (`runtime/include/mods/extended_record.h`, `runtime/src/mods/extended_r
   routed accessor loads `-0x77B0(r13)`, then reads or writes one array at pointer + offset + stride x id; none reloads
   the pointer between its accesses in a way that matters, and the only calls are `OnUnlock` (`SetCharaState` kind 0,
   `SetCostumeOwned` 1, `SetSupportOwnerState` 2, `CountSupportBattle` 3, `SetStageState` 4, `UnlockTreasurePage` 0xF /
-  0x10 / 0x12 / 0x14, `UpdateBestTime` 6 and `SetAllTechniquesUsed` 5 with id 0) and `UnlockTreasurePage`
+  0x10 / 0x12 / 0x14, `UpdateBestTime` 6 and `SetAllTechniquesUsed` 5 with the character id, which `OnUnlock` ignores) and `UnlockTreasurePage`
   (`SetBelonging`). So 27 accessors rebase (G13). The three handlers: `CountCharasWithTime` (the unrolled 24-row
   count, plus the added characters whose results +0x35 is set), `CopyCharaTreasureData` (two arrays: its base body runs
   on a shadow record in mod RAM holding the id's results and progress rows at their record offsets, ids below 0x80),
