@@ -73,7 +73,7 @@ two Xbox pads; window sizes between 854x480 and 1920x1017, and from run 3804 on 
 | I5 | From the logs, not reported: long stretches at 14-49 FPS | software part fixed in 1.0.4; a new player log is needed | Run 3804: 300 seconds below 50 FPS, all but a few before t=673. It is the only log that starts with `frame_interpolation_fps=120` (at `resolution_multiplier=4`). Likely cause (inferred, the log does not name it): the GPU was asked for more than it can do, and the recompilation did not back off; see "Slow stretches with frame interpolation" below. 4x alone is not too much for this PC: the five runs at 4x without interpolation, all but two in a larger window, hold 60 | a player log of a build with the `[opga] slow` line shows 60 FPS with interpolation on, or names what the slow seconds wait for |
 | I6 | Request 1: keyboard, mouse and controller mapping, port choice | done, released in 1.2.0 | F10 > Controls maps every control for the keyboard, mouse and gamepads and moves devices between ports; the game's prompts show the mapped buttons. Found on the way: in 1.1.0 a gamepad on port 1 did nothing. See "Controls" below | the player confirms on 1.2.0 |
 | I7 | Request 3: skippable credits | done in 1.0.3 | A click of the left mouse button ends them; see "Skipping the credits" below. Since 2026-12-23 also the pad button mapped to the same control as the left mouse button (A by default) | the player confirms on 1.2.0 |
-| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`; since phase 1, 2026-12-31, folder mods in `mods/` with `[mods] enabled` and F10 > Mods; since phase 2, the same day, archive entries, pack edits, table patches and hidden menu entries), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
+| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`; since phase 1, 2026-12-31, folder mods in `mods/` with `[mods] enabled` and F10 > Mods; since phase 2, the same day, archive entries, pack edits, table patches and hidden menu entries; since phase 3, 2027-01-01, Luau scripts, options, text and sound services; since phase 4, the same day, hidden fighters, stages and supports with extended ids, the id map and the mod save store beside a card that stays vanilla), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
 
 **Freezes while shaders are built (I2, 2026-12-22).** A copy of the screen into a texture waits until every shader its
 pass uses is built (`requireReadyPipelines`: a skipped draw would stay missing in the copy). At the start of a battle the
@@ -806,7 +806,47 @@ was dropped: no memory fitting on PC (user decision 2026-12-31, plan F15). What 
   check-sites 297/297, m1-gate FINISHED, mods-check all 53/53, credits 25/25, cli-check 9/9, controls 3837/3885 (the
   48 stale prompt lines of the baseline), m3 / m10 FINISHED.
 
-Next: phase 4 of the design (18.1), saves and ids: `docs/mod-system-phase4.md` (plan committed `0354c9f`).
+### Mod system, phase 4: saves and ids (2027-01-01, branch `feature/mod-system`)
+
+Plan and as-built notes per step: `docs/mod-system-phase4.md`; design `docs/mod-system-design.md` (17.8 lists where
+the build differs). Commits `0354c9f` (plan), `a2a34ef` (`tables.toml` as translator input, check-tables),
+`70e1763` (table relocation), `7cbac3f` + `510145a` (registries and the id map), `e03fd3a` + `4bf0ebe` (widened
+bounds and quirk flags), `d3a60b9` + `04ea610` (the extended record and the mod save store), `449f512` (sanitising,
+load repair, gci-check), `0a8bd31` (table patches on registry ids), `0673fa2` merged in `04182fc` (direct test
+entry), `71b7448` (per-run temp folders for the unit tests), then the step 8 docs commit. Nothing new is playable yet:
+added entries stay hidden until phases 5-9. What exists now:
+
+- **The relocation map** `projects/opga/tables.toml` (format 1) is a translator input (`recomp.yml` `runtime.tables`):
+  80 tables (67 relocated to copies in mod RAM at `0x81800000` +0xF27A0, 13 in place), 65 bounds, 140 quirks, 118
+  unmapped, 17 limits, 5 record fields. `node tools/check-tables.mjs` checks every row against `main.dol` (425/425,
+  0 unlisted constants). The translator rewrites 267 site instructions, 50 bound words and 119 quirks (208
+  instructions) where it collects the lifted code, so inlined copies are rewritten too; `--no-tables` is byte-identical
+  to the tree without the map. `tools/build.ps1 -TableGuard` builds the developer guard variant (`build/guard`).
+- **Registries** (`runtime/src/mods/registry.cpp`): character 24, stage 42, support 54, special game 8, belonging 124,
+  enemy group 99. Mods add hidden characters, stages and supports (`content/<kind>s/<name>/<kind>.toml`) and edit
+  flags (`edit = "vanilla:<code>"`); extended ids (characters 0x20-0x3F then 0x60-0x7F, stages and supports 0x40-0x7F)
+  are kept installation-wide in `USA/ModSaves/ids.toml` and never reused.
+- **The extended record** (`runtime/src/mods/extended_record.cpp`, 38 runtime-tier sites, check-sites 297 -> 335):
+  record accessors route extended ids to blocks in mod RAM, only while a registry has an added entry.
+- **The mod save store** (`runtime/src/mods/save_store.cpp`): `USA/ModSaves/Card A/<gci stem>/` (`store.toml`,
+  `ids.toml`, one `<mod>.toml` per mod), committed after a successful slot-A write; `opga.save` for scripts.
+- **Sanitising and load repair** (`runtime/src/mods/sanitiser.cpp`): the card copy gets vanilla values in the five id
+  fields, the real values go to the store and come back on load; a foreign value is repaired. `node tools/gci-check.mjs`
+  checks a GCI against the vanilla rules (17 checks).
+- **Table patches** name registry entries (`"<mod>:<name>"` keys and values; `schemas/ids.toml` is gone) and music
+  cues in `bgm` cells.
+- **Checks.** New ctest programs `opga_tables_relocation_tests`, `opga_registry_tests`, `opga_extended_record_tests`,
+  `opga_sanitiser_tests` (ctest 316 passed plus the 14 aurora `NOT_BUILT`); `dotnet test` 921; `tools/mods-check.mjs`
+  adds the registry, `gci-check` and `tables-registry` headless cases, the game cases `fresh-save` (the golden fresh
+  save `ed95981b...`), `table-relocated`, `table-relocated-battle`, `registry-probe`, `quirk-edit`, `quirk-chart`,
+  `hidden-select`, `record-store`, `record-fail`, `record-crew`, `card-dropin`, `table-registry`, and the `guard` mode.
+  Game cases enter the tested scene directly (`OPGA_TEST_ENTER`, `OPGA_TEST_FORCE`, `docs/test-entry.md`). From step 5
+  on, each step ran the fast tier; the full tier ran once at step 8 (ledger P154): `dotnet test` 921/921, check-tables
+  425/425 + region, check-sites 335/335, m1 / m3 / m10 gates FINISHED, build, ctest 316/330 (the 14 aurora `NOT_BUILT`),
+  `mods-check all` 73/73 (17.6 min), `mods-check guard` 4/4, credits 25/25, cli-check 9/9, controls 3837/3885 (the 48
+  prompt lines of the baseline); the dev memory card unchanged.
+
+Next: phase 5 of the design (18.1), stages.
 
 ## Current blocker
 

@@ -150,8 +150,8 @@ one run. A `Config.toml` of an earlier version keeps its choices: the runtime mo
 `cheats_menu`, `mouse_menus`, `auto_load_save`, `skip_logos`, `skip_opening_movie`, `adventure_auto_save`, `[video]`
 `model_outline`) to `[mods]` / `[mods.<id>]` the first time it reads the file.
 
-**Your own mods** (phases 1 to 3 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5 to
-17.7). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
+**Your own mods** (phases 1 to 4 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5 to
+17.8). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
 `[paths] mods_root` in `Config.toml` moves the folder (relative to `Config.toml`). `enabled = ["id", ...]` under
 `[mods]` lists the mods that are on, in load order (a later mod wins); a mod it does not list is new and off. So far a
 mod can replace or add whole disc files (`files/`, by disc path), entries of `oga2.apf` (`files/oga2.apf/<path>`),
@@ -170,18 +170,33 @@ fails or runs too long stops that mod's scripts only, and the log, the report an
 `frame`, `scene.change` / `scene.result`, the main menu and Grand Battle lists (remove and move entries), the pause menu
 (add an item with a label and a callback), `battle.start` / `round_start` / `ko` / `end`, `battle.damage` /
 `battle.clock` / `battle.tick`, `ai.level` and `stage.music` through `opga.hook`, and use `opga.log`, `opga.options`,
-`opga.text` (strings from `lang/<code>.toml` and labels drawn in the game's own menu font), `opga.sound` (play a cue)
-and, with `capabilities.memory_raw`, `opga.mem`. A mod declares its settings in `options.toml` (bool, int range, choice,
-string); F10 > Mods draws them, they are stored under `[mods.<id>]` in `Config.toml` and apply at once. Sounds are cues
-in `content/sounds/*.toml`: a 16-bit PCM WAV of the mod (encoded once to ADX and appended to `oga_bgm.afs` for music or
-`eventeng.afs` for effects and voices), a disc track or a game sound id. Examples: the fixtures in `runtime/tests/mods/`
-(`scripts-api`, `scripts-menu`, `battle-script`, `pause-item`, `sound-script`).
+`opga.text` (strings from `lang/<code>.toml` and labels drawn in the game's own menu font), `opga.sound` (play a cue),
+`opga.save` (the mod's own values, kept with the save; `capabilities.save`) and, with `capabilities.memory_raw`,
+`opga.mem`. A mod declares its settings in `options.toml` (bool, int range, choice, string); F10 > Mods draws them, they
+are stored under `[mods.<id>]` in `Config.toml` and apply at once. Sounds are cues in `content/sounds/*.toml`: a 16-bit
+PCM WAV of the mod (encoded once to ADX and appended to `oga_bgm.afs` for music or `eventeng.afs` for effects and
+voices), a disc track or a game sound id. Examples: the fixtures in `runtime/tests/mods/` (`scripts-api`,
+`scripts-menu`, `battle-script`, `pause-item`, `sound-script`).
+
+**Content ids and mod saves** (phase 4; design 17.8). A mod can add fighters, stages and supports
+(`content/characters/<name>/character.toml` with `[character] base = "vanilla:luf"`, the same under `stages/` and
+`supports/`) and edit the flags of any entry (`content/characters/zor.toml` with `edit = "vanilla:zor"`). Added entries
+are hidden for now: they get their own ids and rows in the game's tables, but no menu shows them until the later phases
+of the design. Their ids (characters 0x20-0x3F, then 0x60-0x7F; stages and supports 0x40-0x7F) are kept by name in
+`USA/ModSaves/ids.toml`, so they stay the same across starts; a removed mod's ids stay reserved for it, and deleting a
+line of that file frees one. Table patches can name them (`"<mod>:<name>"` as a row key). The memory card stays a
+vanilla card: before every save the runtime writes a vanilla value into each save field that holds a mod id and keeps
+the real value, with the mods' own progress and `opga.save` values, in `USA/ModSaves/Card A/<save>/`; a load puts it
+back, and a value no vanilla game writes (a hand-edited or foreign card) is repaired to a vanilla value. **Moving
+saves:** the GCI in `USA/Card A/` alone is a complete vanilla save (Dolphin and a real console read it); copy
+`USA/ModSaves/` with it to keep the mods' progress.
 
 **F10 > Mods** turns bundled and installed mods on and off, sets the bundled mods' options, your mods' options and the
 load order, and opens the mods folder; changes apply at the next start, options at once. Every start writes
 `Logs/mods-report.md` (load order, states and reasons, file overrides, texture layers, archive entries, pack edits,
-table patches, hidden content, mod RAM, options, scripts, sounds); `--mods-check` on the command line writes it without
-starting the game and exits 1 when an enabled mod did not load or its scripts stopped.
+table patches, hidden content, mod RAM, options, scripts, sounds, the relocated tables, registries and ids, and what the
+save sanitiser did); `--mods-check` on the command line writes it without starting the game and exits 1 when an enabled
+mod did not load or its scripts stopped.
 
 **An in-game settings bar.** Press **F10** in the game window for the runtime settings bar: resolution, graphics
 (display mode, aspect ratio, VSync, FPS counter, the outline around models, edge smoothing (4x multisample
@@ -282,12 +297,28 @@ The mod loader has its own check, `node tools/mods-check.mjs [all | game | page]
 on the fixtures of `runtime/tests/mods/` (the script fixtures included); `game` starts the game with each kind of mod (a
 whole file, textures, `oga2.apf` entries, an AFS entry, a pack edit, a bank slot, a table patch, hidden menu entries,
 mod RAM and the thunk pool, scripts at the title and in the menus, a Versus battle with a battle script, a scripted
-pause item, mod sounds at the title and in a battle) and checks the log, the report and captures of the window
-(`OPGA_MODS_CHECK_ONLY=<case>` runs one of them); `page` drives F10 > Mods (with the options of a user mod) and checks
-the `Config.toml` it writes; `all` runs every case. The test switches the game cases use (`OPGA_TEST_MODRAM`,
-`OPGA_TEST_THUNKS`, `OPGA_TEST_BATTLE_PROBE`, `OPGA_TEST_TEXT_DUMP`, `OPGA_TRACE_AI`, `OPGA_TRACE_SOUND_GROUPS`) are
-listed in design 17.7 item 24. Each run uses a user data folder of its own through
-`OPGA_TEST_USER_DATA_DIR` (test runs only), so `build/native/UserData` and its memory card are never touched.
+pause item, mod sounds at the title and in a battle, the relocated tables and quirk flags, hidden registry entries, the
+extended record and the mod save store, a card written with mod entries that must stay vanilla) and checks the log, the
+report and captures of the window (`OPGA_MODS_CHECK_ONLY=<case>` runs one of them); `page` drives F10 > Mods (with the
+options of a user mod) and checks the `Config.toml` it writes; `all` runs every case. The test switches the game cases
+use (`OPGA_TEST_MODRAM`, `OPGA_TEST_THUNKS`, `OPGA_TEST_BATTLE_PROBE`, `OPGA_TEST_TEXT_DUMP`, `OPGA_TRACE_AI`,
+`OPGA_TRACE_SOUND_GROUPS`) are listed in design 17.7 item 24, those of phase 4 (`OPGA_TEST_TABLE_PROBE`,
+`OPGA_TEST_QUIRK_PROBE`, `OPGA_TEST_RECORD_PROBE`, `OPGA_TEST_RECORD_INJECT`, `OPGA_TEST_RECORD_DUMP`,
+`OPGA_TEST_CARD_WRITE_FAIL`, `OPGA_TRACE_RECORD`) in 17.8 item 22. A game case starts at the scene it tests instead of
+walking the menus: `OPGA_TEST_ENTER=versus` (or `fighter_select`, `main_menu`, `captain_select`) enters it through the
+game's own scene router and `OPGA_TEST_FORCE=ko:p2@p1hits=5` ends the round (`docs/test-entry.md`). Each run uses a user
+data folder of its own through `OPGA_TEST_USER_DATA_DIR` (test runs only), so `build/native/UserData` and its memory
+card are never touched.
+
+The relocation map `projects/opga/tables.toml` (the per-id tables, bounds and id tests the translator rewrites for
+extended ids) has `node tools/check-tables.mjs`, which checks every row against `main.dol` in about a second.
+`node tools/gci-check.mjs <file>` checks a memory-card save against the vanilla rules (size, header, checksum, every id
+field and state in its vanilla range) and writes nothing. `tools/build.ps1 -TableGuard` builds a developer variant into
+`build/guard` that tests every load and store the map could have missed; `node tools/mods-check.mjs guard` runs it.
+Checks come in two tiers: a change runs the **fast tier** (build, ctest, `dotnet test` when the translator changed,
+check-tables, check-sites, the m1 gate, the headless `mods-check` cases and the game cases it touches); a finished
+phase of the mod system, and a release, runs the **full tier** (also `mods-check all` and `guard`, the credits, cli
+and controls checks and the m3 / m10 gates).
 
 ### Layout
 

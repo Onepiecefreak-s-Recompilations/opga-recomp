@@ -1,7 +1,13 @@
 # Mod system phase 4: saves and ids
 
-Status: in progress (started 2027-01-01, after phase 3 completed: design 17.7). The open questions at the end are
-settled with their recommendations (the user asked that the phases run back to back); see "Decisions taken".
+Status: complete (2027-01-01). Commits: `0354c9f` (plan), `a2a34ef` (step 1, `tables.toml` as translator input and
+check-tables), `70e1763` (step 2, table relocation), `7cbac3f` + `510145a` (step 3, registries and the id map; G11
+as built), `e03fd3a` + `4bf0ebe` (step 4, widened bounds and quirk flags), `d3a60b9` + `04ea610` (step 5, the
+extended record and the mod save store), `449f512` (step 6, sanitising, load repair and gci-check), `0a8bd31` (step
+7, table patches on registry ids), `0673fa2` merged in `04182fc` (the direct test entry, P157), `71b7448` (per-run
+temp folders for the unit tests, P158), then the step 8 docs commit. As built: design `docs/mod-system-design.md`
+17.8; each step's "As built" note below. Started after phase 3 completed (design 17.7). The open questions at the end
+are settled with their recommendations (the user asked that the phases run back to back); see "Decisions taken".
 
 Phase 4 of `docs/mod-system-design.md` 18.1 adds the following on branch `feature/mod-system`, one commit per verified
 step, on top of phase 3:
@@ -1083,6 +1089,42 @@ As built (`runtime/include/mods/tables.h` "Ids", `IdAnswer` / `IdResolver`, `Sch
     simulation) and its guard variant as translator patterns on their pages;
   - then `obsidian-wiki memory sync --vault @recomp`.
 - OPGA vault: RQ1-RQ5 filed by their steps; this step checks that `index.md`, `log.md` and `hot.md` were synced.
+
+As built (`docs/mod-system-design.md` 17.8, the status line and the 8.1, 8.2, 8.3, 12.2.8 "Saves" and 13 pointers, the
+18.1 row; `README.md`, `STATUS.md`, `CONTRIBUTING.md`; `runtime/tests/test_temp_dir.h`):
+
+- **Design.** 17.8 lists the build in 24 items (G1-G17 and what changed while building: G11's "ids never reused", the
+  rewrite at IR collection instead of the emitter, the words and flag tables instead of a `flag(id)` call, the 21
+  quirks kept as code, the accessors left unwrapped, TOML instead of JSON for the store, the test entry and the check
+  tiers, the "Not built" list). 8.3's `tables.toml` example is now a reference to the frozen header of
+  `projects/opga/tables.toml`; 13's store file names and Appendix B's example are `.toml`.
+- **README, STATUS, CONTRIBUTING.** Content registries, `USA/ModSaves` and what to copy when moving saves, `opga.save`,
+  check-tables, gci-check, `-TableGuard` and `mods-check guard`, the phase-4 test switches and the direct entry, the two
+  check tiers. `docs/modding-scripts.md` does not exist; `opga.save` is described in the README and 17.8 item 17.
+- **P158** (`71b7448`): the 15 unit tests that used a fixed folder under the temp directory (or an unseeded
+  `std::rand()` suffix, `opga_mod_options_tests`) take `test::RunTempDir(stem)`: `<stem>-<pid>-<clock>`, the same for
+  every call in one process, removed at exit, so two checkouts can run ctest at the same time.
+- **Vaults.** Filed by the orchestrating session (the `@recomp` `projects/opga.md` phase 4 entry); not by this step.
+- **The full tier** (once, main checkout, on `71b7448`; the docs commit changes only Markdown): every check passed first time, no rerun:
+
+  | Check | Result | Time |
+  |---|---|---|
+  | `dotnet test translator/Translator.sln` | 921/921 | 21 s |
+  | `node tools/check-tables.mjs` | 425/425, 0 unlisted, region ok, 69 warnings (as before) | 1 s |
+  | `node tools/check-sites.mjs` | 335/335 | 1 s |
+  | `node tools/m1-gate.mjs` | FINISHED | 1 s |
+  | `build/all.ps1 build` | ok (nothing to do after the P158 build, 9 s) | 0 s |
+  | ctest through `build/all.ps1` | 316/330 (the 14 aurora `NOT_BUILT` placeholders) | 5 s |
+  | `node tools/mods-check.mjs all` | 73/73 (the game cases on the direct entry) | 1,055 s |
+  | `tools/build.ps1 -TableGuard` (translate, compile) | ok | 9 s + 55 s |
+  | `node tools/mods-check.mjs guard` | 4/4, 0 guard misses | 445 s |
+  | `node tools/credits-check.mjs` | 25/25 | 111 s |
+  | `node tools/cli-check.mjs` | 9/9 | 1 s |
+  | `node tools/controls-check.mjs` | 3837/3885 (the 48 prompt lines of the baseline: 16 default, 32 remapped) | 229 s |
+  | `node tools/m3-gate.mjs`, `node tools/m10-gate.mjs` | FINISHED, FINISHED | 1 s each |
+
+  About 33 minutes in all, 18 of them `mods-check all`. `build/native/UserData/USA` was not touched (the GCI still 24,640
+  bytes, sha256 `ffdfb4d8...f2f20`).
 
 ## Uncertainties
 

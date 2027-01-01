@@ -36,6 +36,20 @@ Project rules that every change follows:
   own `UserData`. `OPGA_MODS_CHECK_ONLY=<case>` runs one game case while you work (the script cases are `scripts-title`,
   `scripts-api`, `scripts-menu`, `battle`, `pause-item`, `sound-menu` and `sound-battle`); run `all` before you commit.
   A new or moved hook site also needs `node tools/check-sites.mjs`.
+- The same holds for the ids and saves of phase 4 (design 17.8): `projects/opga/tables.toml`, the translator's
+  `Translator.Core/Tables/`, the registries (`registry`, `runtime/src/mods/registries/`), the relocated tables
+  (`tables_relocation`, `tables_layout`), the extended record, the mod save store and the sanitiser
+  (`extended_record`, `save_store`, `sanitiser`, the card bridge's file observer). A change to `tables.toml` or the
+  translator also needs `node tools/check-tables.mjs` and `dotnet test`; a change to what reaches the memory card needs
+  the `card-dropin` and `fresh-save` cases (the golden fresh save must not move) and `node tools/gci-check.mjs` on the
+  GCI it writes. A game check enters the scene it tests directly (`OPGA_TEST_ENTER`, `OPGA_TEST_FORCE`,
+  `docs/test-entry.md`) instead of walking the menus, and the unit tests write to a temp folder of their own per run
+  (`runtime/tests/test_temp_dir.h`).
+- Checks come in two tiers. Each change runs the fast tier: build, ctest, `dotnet test` when the translator changed,
+  check-tables, check-sites, `node tools/m1-gate.mjs`, the headless `mods-check` cases and the game cases on what it
+  touches. A finished phase of the mod system, and a release, runs the full tier once: also `mods-check all`,
+  `mods-check guard` (after `tools/build.ps1 -TableGuard`), `credits-check`, `cli-check`, `controls-check` and the m3
+  / m10 gates.
 - A change to what scripts can see or do (a new binding, API call, capability, or a new rule of the sandbox or the
   budget) comes with a fixture in `runtime/tests/mods/` and its row in `runtime/tests/mods/README.md` (what the check
   expects), a case in `tools/mods-check.mjs`, and a test in `runtime/tests/script_api_tests.cpp` or
