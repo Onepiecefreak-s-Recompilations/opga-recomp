@@ -545,6 +545,137 @@ void StageList() {
     Check(same && item(0, 0) == 0 && Memory::Read32(kMenu + 0xE8) == 0, "select.stages: a subscriber that edits nothing leaves the page");
 }
 
+// -------------------------------------------------------------------------------- select.characters (phase 6 step 6)
+
+// The Versus grid (character.select_grid_versus): four columns of seven, the DATA cell 0x18-0x1B last in each.
+const std::vector<uint32_t> kVersusGrid = {22, 17, 0, 2, 4, 23, 0x18, 7, 20, 1, 3, 5, 10, 0x19,
+                                           14, 21, 11, 12, 19, 8, 0x1A, 16, 6, 9, 15, 13, 18, 0x1B};
+
+// The game's BuildCellList on a record with Chaser (6) darkened and Eneru (0x10) a "?": value = id, state 1 for the
+// open ones and the DATA cells.
+void FillCharacterPage(uint32_t work) {
+    Memory::Write32(work + 0x14, 1);
+    Memory::Write32(work + 0x31F80, 28);
+    Memory::Write32(work + 0x31F84, 7);
+    for (uint32_t c = 0; c < 28; ++c) {
+        const uint32_t id = kVersusGrid[c], item = work + 0x31F88 + 0x2C * c;
+        Memory::Write32(work + 0x21CC + 0xB4 * c, 0x10821);
+        Memory::Write32(item, id == 6 || id == 0x10 ? 0xFFFFFFFFu : id);
+        Memory::Write32(item + 4, id == 0x10 ? 0xFFFFFFFFu : id);
+        Memory::Write32(item + 8, id == 6 ? 2 : id == 0x10 ? 3 : 1);
+    }
+}
+
+void CharacterList() {
+    std::vector<uint32_t> order;
+    for (const uint32_t id : kVersusGrid) if (id < 0x18) order.push_back(id);
+    // CharacterPage: Shanks (7) leaves his cell empty, Luffy (0) and Zolo (1) change cells.
+    std::vector<uint32_t> shown;
+    for (const uint32_t id : order) if (id != 7) shown.push_back(id);
+    std::iter_swap(std::find(shown.begin(), shown.end(), 0u), std::find(shown.begin(), shown.end(), 1u));
+    std::vector<uint32_t> withExtra = shown;
+    withExtra.push_back(0x20);
+    withExtra.push_back(3);
+    std::vector<std::string> notes;
+    const std::vector<int32_t> page = points::menu::CharacterPage(order, withExtra, &notes);
+    std::vector<int32_t> expected(order.begin(), order.end());
+    expected[2] = 1;
+    expected[6] = -1;
+    expected[8] = 0;
+    Check(page == expected, "select.characters: CharacterPage empties Shanks' cell and swaps Luffy / Zolo");
+    Check(notes.size() == 1 && notes[0].find("32") != std::string::npos, "select.characters: an id off the page is noted, a repeat dropped");
+    Check(points::menu::CharacterPage(order, order) == std::vector<int32_t>(order.begin(), order.end()),
+          "select.characters: the whole list gives the game's page");
+
+    // The adapter on 801BD518: the script-like subscriber of the fixture chara-select-list.
+    static const char* const kCodes[24] = {"luf", "zor", "nam", "uso", "snj", "cho", "smk", "syn", "bon", "crc", "nic", "bgy",
+                                           "kro", "krk", "mhk", "arn", "enl", "ace", "orm", "wpo", "bib", "tsg", "kui", "zef"};
+    bool edit = true, removeAllOpen = false;
+    Boot([&](OwnerId owner) {
+        points::menu::characters.Subscribe(owner, [&](points::menu::CharSelect&, points::menu::CharacterList::Edit& e) {
+            if (removeAllOpen) {
+                for (const uint32_t id : order) {
+                    if (id != 6 && id != 0x10) e.Remove(std::string("vanilla:") + kCodes[id]);
+                }
+                return;
+            }
+            if (!edit) return;
+            e.Remove("vanilla:syn");
+            e.Move("vanilla:zor", mods::Anchor::Before("vanilla:luf"));
+            e.Move("vanilla:luf", mods::Anchor::After("vanilla:bib"));
+            e.Add("x:new", 0x20);
+        });
+    });
+    for (uint32_t c = 0; c < 28; ++c) Memory::Write32(0x80318108u + 4 * c, kVersusGrid[c]);
+    const uint32_t kWork = 0x80C00000u, kMenu = 0x80C40000u;
+    g_bodyHooks[0x801BD518u] = [&](CpuContext*) { FillCharacterPage(kWork); };
+    Memory::Write32(kWork + 0x39F68, kMenu);
+    Memory::Write32(kWork + 0x39F6C, kMenu);
+    Memory::Write32(kWork + 0x39F70, kMenu + 0x7AC);
+    Memory::Write32(kMenu + 4, 7);          // side 1's last fighter: Shanks, hidden
+    Memory::Write32(kMenu + 0x7AC, 7);      // and its default
+    Memory::Write32(kMenu + 0x68, 9);       // side 2: Crocodile, on the page
+    Memory::Write32(kMenu + 0x7B8, 9);
+    CpuContext cpu = NewCpu();
+    cpu.gpr[3] = kWork;
+    Call(0x801BD518u, cpu);
+    const auto item = [&](uint32_t cell, uint32_t o) { return Memory::Read32(kWork + 0x31F88 + 0x2C * cell + o); };
+    const auto drawn = [&](uint32_t cell) { return (Memory::Read32(kWork + 0x21CC + 0xB4 * cell) & kNoDraw) == 0; };
+    Check(item(7, 0) == 0xFFFFFFFFu && item(7, 4) == 0xFFFFFFFFu && item(7, 8) == 4 && !drawn(7),
+          "select.characters: Shanks' cell is empty (value -1, picture -1, state 4, face not drawn)");
+    Check(item(2, 0) == 1 && item(2, 8) == 1 && item(9, 0) == 0 && item(9, 4) == 0 && drawn(2) && drawn(9),
+          "select.characters: Luffy and Zolo swapped with their own words");
+    Check(item(22, 0) == 0xFFFFFFFFu && item(22, 4) == 6 && item(22, 8) == 2 && item(18, 8) == 1 && item(23, 4) == 9 && item(21, 8) == 3,
+          "select.characters: a darkened fighter keeps its cell and words");
+    Check(item(6, 0) == 0x18 && item(13, 0) == 0x19 && item(27, 0) == 0x1B && drawn(6), "select.characters: the DATA row stays");
+    Check(Memory::Read32(kMenu + 0x7AC) == 22 && Memory::Read32(kMenu + 0x7B8) == 9,
+          "select.characters: side 1's start fighter left the page, its default is the first open fighter (Kuina); side 2 keeps Crocodile");
+
+    // Restart: SetupSprites rewrote the face flags; StatePlaceCells' adapter flags the empty cell again.
+    g_bodyHooks[0x801BF874u] = [&](CpuContext*) { Memory::Write32(kWork + 0x21CC + 0xB4 * 7, 0x10821); };
+    Call(0x801BF874u, cpu);
+    Check(!drawn(7) && drawn(2), "select.characters: after StatePlaceCells the empty cell is not drawn again");
+
+    // Y: the seed skips each draw whose first open id is Shanks. The body draws as UpdateRandomPick does.
+    const uint32_t kCursor = 0x80C50000u;
+    Memory::Write32(kCursor + 0xFC, kWork);
+    Memory::Write32(0x803FC880u, 0x41F00000u);  // 30.0f
+    const auto next = [](uint32_t s) { return s * 0x41C64E6Du + 0x3039u; };
+    const auto firstOpen = [&](uint32_t s) {
+        for (;;) {
+            s = next(s);
+            const uint32_t id = ((s >> 16) & 0x7FFFu) % 24;
+            if (id != 6 && id != 0x10) return id;
+        }
+    };
+    uint32_t seed = 1;
+    while (firstOpen(seed) != 7) seed = next(seed);
+    uint32_t drawnId = 99;
+    g_bodyHooks[0x801B7850u] = [&](CpuContext*) { drawnId = firstOpen(Memory::Read32(0x803F8488u)); };
+    Memory::Write32(0x803F8488u, seed);
+    Memory::Write32(kCursor + 0x40, 4);  // the fifth frame: a draw
+    cpu.gpr[3] = kCursor;
+    Call(0x801B7850u, cpu);
+    Check(drawnId != 7 && drawnId < 24 && Memory::Read32(0x803F8488u) != seed, "select.characters: the random pick never draws the hidden Shanks");
+    Memory::Write32(0x803F8488u, seed);
+    Memory::Write32(kCursor + 0x40, 5);  // the sixth frame: no draw, the seed is left
+    Call(0x801B7850u, cpu);
+    Check(drawnId == 7 && Memory::Read32(0x803F8488u) == seed, "select.characters: a frame without a draw keeps the seed");
+
+    // No edit: the game's page stays, word for word; no open fighter left: the game's page is kept.
+    edit = false;
+    cpu.gpr[3] = kWork;
+    Call(0x801BD518u, cpu);
+    bool same = true;
+    for (uint32_t c = 0; c < 28; ++c) same = same && drawn(c) && item(c, 8) != 4;
+    Check(same && item(2, 0) == 0 && item(7, 0) == 7, "select.characters: a subscriber that edits nothing leaves the page");
+    removeAllOpen = true;
+    Call(0x801BD518u, cpu);
+    same = true;
+    for (uint32_t c = 0; c < 28; ++c) same = same && drawn(c) && item(c, 8) != 4;
+    Check(same, "select.characters: a page without an open fighter is refused (the game's page stays)");
+}
+
 // -------------------------------------------------------------------------------------------------------- adventure
 
 void Adventure() {
@@ -925,6 +1056,7 @@ int main() {
         Menu();
         MenuLists();
         StageList();
+        CharacterList();
         Adventure();
         Battle();
         GfxAndInput();

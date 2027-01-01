@@ -501,7 +501,75 @@ Goal: mods hide and move vanilla fighters on the select grid.
     A (support): the block's fighter is Zolo.
 - Fast tier with translate (wrap); game cases the two above, `hidden-select`, `stage-select-entry`.
 
-As built: (to be filled when committed)
+As built (`select.characters` in `mods/points/menu.{h,cpp}` (`BuildCellListAdapter`, `StatePlaceCellsAdapter`,
+`UpdateRandomPickAdapter`, `CharacterPage`, the script binding) and three `wrap` rows of `projects/opga/sites.toml`; test
+`opga_mod_points_tests` `CharacterList` (the harness's sites 64-66); fixture `runtime/tests/mods/chara-select-list`; the game
+cases `chara-select-list` and `chara-select-pick` of `tools/mods-check.mjs`; `docs/test-entry.md`):
+
+- **RQ5** (Ghidra `opga`, read-only, and the R5j decoder on `main.dol`, 2027-01-01).
+  - **Buttons.** Every `andi.` / `andis.` / `rlwinm` / `rlwinm.` with shift 0 in `801B2D98`-`801C1218`, and every `and` /
+    `andc` and `lis` of 0x8 / 0x10 / 0x20 there: the pad words are tested only for A 0x8000 (`801B6FE0`), Y 0x40000
+    (`801B709C`), X 0x20000 (`801B70C8`), B 0x10000 (`801B3464`, `801B754C`, `801B8558`), held 0x10 (`801B6FF4`) and the
+    directions 0x81 / 0x102 / 0x204 / 0x408 (`801B70F8`-`801B7110`, `801B7280`-`801B7298`, `801B75AC`-`801B75C4`,
+    `801B82F8`-`801B8454`). **Z 0x80000 and digital L / R are read nowhere on the screen**, so step 7's Z stays free.
+  - **Moves over an empty cell.** The grid uses the same list functions as the stage select (phase 5 step 8 RQ8):
+    `ListMoveVertical` 801C35F8 steps over state 0 only, `ListMoveHorizontal` 801C3B58 wraps by the count of non-zero
+    states, so state 4 keeps the wrap and the cursor may rest on the cell. Resting there: `ShowCellCharacter` 801B419C
+    hides the recruit mark for value -1; `UpdateHoverInfo` 801BE3E8 calls `KSCharSelectCHGraph::RequestCharacter` 801B3044
+    with +4 and +8, and `SetCharacter` 801B2D98 shows the **full portrait and name of any id >= 0** (only state 2 darkens
+    it; -1 gives picture 0x6F, the "?", and no name). So an empty cell's +4 is -1, not the fighter's id (the plan said
+    only value -1 / state 4). A on it: `HandleDecide` 801B59AC case 0 plays sound 6 for value -1; X needs state 1
+    (`801B7144`). `StatePlaceCells` 801BF874 sets no texture for value -1 with state 4 (only states 2 and 3).
+  - **Start cells.** `StateCreateCursors` 801BF388: side i's block fighter (`*(work +0x39F6C)` +4 / +0x68) is searched
+    with `FindItemByValue` 801C4BEC (value words only), unless it is 0 or 0x19, which search the default first; -1 falls
+    back to the default `*(work +0x39F70)` + 0 / 0xC (`SetSettingsBlock` 801C0608: the menu work +0x7AC); a second -1 is
+    stored unchecked (cursor +0x30 / +0xB4). A moved start fighter is found in its new cell; a hidden one falls to the
+    default, and the adapter rewrites the default only when that is hidden too.
+  - **Y.** `UpdateRandomPick` 801B7850 (`rand` 80226D54: seed `0x803F8488` = seed x 0x41C64E6D + 0x3039, returns
+    (seed >> 16) & 0x7FFF) draws id = rand() % 24 until `IsStateOpen(GetCharaState(id))` on every fifth frame below the
+    float at `0x803FC880`, then `FindItemByValue(cells, 0x1E, id)` and uses the index unchecked (cursor position, face
+    scale, `UpdateHoverInfo` with cell -1's words). The Tournament roll `StateRandomFillCpu` 801BE6BC draws the same way
+    but writes the block only (no cell lookup), so a hidden fighter can still be a CPU entrant there (kept; step 5 wraps
+    that roll).
+  - **Restart.** `BuildCellList` has one caller (`StateLoad` 801C013C). `Restart` 801C0E80 (callers `OpenCharSelect`
+    801AE750, `UpdateOpenTrainingSelect` 801AF188, `UpdateWaitGameSelect` 801AF55C, `OpenAtSubMode` 801AFD94) runs
+    `SetupSprites` 801B92F4, whose loop `801B95D8`-`801B960C` calls `SpriteDef::SetupFlat` 80193B80(face, 5, 0x55, ...) for
+    sprites 0x2D-0x48 (rewriting each face's flag word), then `StatePanelsIn` > `StatePlaceCells` from the cell words that
+    are still there. `ResumeSelections` 801C063C only ORs 0x40 into the face flags.
+- **`select.characters`** (list, `mods/points/menu.h`). Entries are the 24 fighter cells in cell order (the grid runs down
+  each column; the Versus grid's DATA cells 0x18-0x1B are not entries and keep their cells), read from the grid copy the
+  base read (`character.select_grid` or `_versus` through `mods::tables::Resolve`), ids `vanilla:<code>`, entry = the
+  id. After the base the page is laid out by `CharacterPage` as `StagePage` does: a removed fighter leaves its cell empty
+  (value -1, +4 -1, **state 4**, face flag 0x2000000), the others fill the remaining fighter cells with their own three
+  words (a locked fighter stays locked). Three sites: the list on `BuildCellList` 801BD518; `StatePlaceCells` 801BF874
+  flags the empty cells again after the game placed them (the Restart path); `UpdateRandomPick` 801B7850 advances the rand
+  seed past every draw whose first open id is a hidden open fighter, before a frame that draws (frame + 1 below the limit
+  and a multiple of 5), so Y never picks a fighter without a cell (logged `[mods] select.characters: the random pick
+  skipped N draw(s) of hidden fighters`). When a side's start fighter and its default are both off the page, the default
+  word becomes the first open fighter shown (a hub note). A page without an open fighter is refused: one warning, the
+  game's page stays (both the start search and Y need one). Adds are refused with a note; they come on step 7's pages.
+  With no subscriber the three adapters run the base only (no read, no write); a subscriber that changes nothing leaves
+  every word. Logged once per page: `[mods] select.characters: 23 of 24 fighters shown (hidden: vanilla:syn); cells 0:0x16
+  ... 7:- ...`. Scripts: `ids`, `contains`, `remove`, `move`; `add` returns false ("extended fighters come on runtime
+  pages"). The pointer adapter needed no change (mouse-menus' `CellListView` already treats states 0 and 4 as no target).
+- **Checks** (2027-01-01, main checkout; times of this checkout):
+  - translate 8.2 s (three wrap sites); build 50.5 s (a reconfigure: the glob picked up step 1's `chara_probe.cpp`) and
+    6.4 s incremental; ctest `-R '^opga_'` 46/46 5.3 s (a first run failed on a wrong cell index in the new test itself,
+    fixed); check-tables 482/482, 0 unlisted, runtime literals 14 (13 vanilla, 1 moved, 0 open) 1.1 s; check-sites 345/345
+    0.9 s; m1 gate FINISHED 1.0 s; `mods-check` headless 44/44 6.3 s. No translator change, so no `dotnet test`.
+  - game `chara-select-pick` (headless, 46.3 s): the page line as above, the chara probe P1 +0xC 0x1 `zor`, P2 0x9 `crc`,
+    `ko:p2@frames=300`, `battle.end`.
+  - game `chara-select-list` (windowed, four runs of about 7 s, 26.5 s): the page line (cell 7 `-`, 2 `0x1`, 9 `0x0`, the
+    rest as the grid), the script line (`removed true, moved true true, added false`), no page line without the mod; per-
+    cell mean difference of the face middles against the no-mod run: cells 2 / 9 / 7 66.1 / 33.6 / 10.2, every other cell
+    0.0-2.9; the three mod runs within 7.5 of each other; the pointer adapter lists 27 cells (not 7) with the mod, 28
+    without. A first run with the default start fighter failed at cells 3, 8, 10 and 16 (17-51): the 1P cursor model
+    stood on Luffy's cell (9 with the mod, 2 without) and covered its neighbours; `fighter_select:p1=20` starts both pages
+    on Vivi (cell 8, which stays). Shanks is darkened in a new record, so his emptied cell differs by only about 10
+    (threshold 6 for that cell).
+  - routes: `hidden-select` 14.8 s (windowed), `stage-select-entry` 37.3 s, `fresh-save` 11.3 s (golden `ed95981b...`,
+    two runs agree). The Y skip is proven by the unit test only: in a new record the hidden Shanks is not open, so the
+    game's draw never reaches him on the fixture's page.
 
 ### Step 7: runtime pages of extended fighters
 

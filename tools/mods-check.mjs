@@ -410,6 +410,16 @@
 //   - headless chara-status-tool: --check on the disc's oga2.apf (the 79 _status.bin of the chara packs identical when
 //     written back and through the TOML form; r2st.py's census) and --selftest (every field edit changes exactly its
 //     bytes, unused and reserved bytes copied, the refusals); skipped without data/extract.
+//
+// Phase 6 step 6 (docs/mod-system-phase6.md I10, step 6; fixture chara-select-list: select.characters hides vanilla:syn
+// and swaps vanilla:luf / vanilla:zor):
+//   - chara-select-list (windowed, three runs and one without the mod; fighter_select:p1=20, so both pages start the 1P
+//     cursor on Vivi, whose cell stays): the page line (cell 7 empty, cells 2 / 9 Zolo / Luffy, the DATA row not in
+//     it), the script's edit line (the add refused); each face's middle 4 s after the scene change differs from the
+//     no-mod page at cells 2 and 9 (over 30) and 7 (over 6: Shanks is darkened in a new record) only (10 at most
+//     elsewhere) and agrees between the three runs; the pointer adapter (mouse-menus) lists 27 cells, not 7;
+//   - chara-select-pick (headless): LEFT from Luffy's new cell onto Zolo, A A A, the CPU's Crocodile A A A, the stage
+//     select's A on RANDOM: the chara probe shows P1 Zolo (0x1 "zor") and P2 Crocodile (0x9 "crc"), ko:p2@frames=300.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -3579,6 +3589,103 @@ gameTest('chara-base-cpu: versus:p2=chara-base:uso (0x21, base uso) as the CPU r
   const off = Object.keys(u.same).filter((t) => !u.same[t].includes('0x3'));
   if (Object.keys(u.same).length < 20 || off.length) p.push(`P2 rows not equal to vanilla 0x3: ${off.join(' ') || `(${Object.keys(u.same).length} tables)`}`);
   return [p, run.res];
+});
+
+// ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----
+
+// The page line of the adapter (mods/points/menu.cpp) and the cells it lists ("2:0x1", "7:-").
+const CHARA_PAGE_LINE = /^\[mods\] select\.characters: (\d+) of 24 fighters shown \(hidden: ([^)]*)\); cells (.*)$/m;
+const charaCells = (text) => Object.fromEntries((text ?? '').split(' ').filter(Boolean).map((w) => w.split(':')));
+// The Versus grid (character.select_grid_versus): cell c shows this fighter without a mod.
+const VERSUS_GRID = [0x16, 0x11, 0x0, 0x2, 0x4, 0x17, 0x18, 0x7, 0x14, 0x1, 0x3, 0x5, 0xA, 0x19,
+  0xE, 0x15, 0xB, 0xC, 0x13, 0x8, 0x1A, 0x10, 0x6, 0x9, 0xF, 0xD, 0x12, 0x1B];
+// The pointer adapter's item line of the grid (mouse-menus CellListView: x0,y0,x1,y1 of each cell it can point at).
+const cellListItems = (out) => {
+  for (const m of out.matchAll(/mouse: menu CellListView [0-9A-F]{8} selected -?\d+ items(.*)$/gm)) {
+    const items = Object.fromEntries([...m[1].matchAll(/ (\d+):([\d.]+),([\d.]+),([\d.]+),([\d.]+)/g)].map((x) => [Number(x[1]), x.slice(2).map(Number)]));
+    if (Object.keys(items).length >= 20) return items;
+  }
+  return null;
+};
+// A face's box shrunk to its middle (its own pixels, not the cursor model beside it).
+const faceCore = ([x0, y0, x1, y1]) => { const dx = (x1 - x0) * 0.2, dy = (y1 - y0) * 0.2; return [x0 + dx, y0 + dy, x1 - dx, y1 - dy]; };
+
+gameTest('chara-select-list: select.characters (fixture chara-select-list) empties Shanks\' cell and swaps Luffy / Zolo on the vanilla page; the faces differ from the no-mod page at those three cells only, the same on three runs; the pointer adapter skips the empty cell', async () => {
+  const p = [];
+  const root = makeGameRoot('chara-select-list', 'chara-select-list', ['chara-select-list'], { skipLogos: true, skipMovie: true });
+  const options = (prefix) => ({ headless: false, until: DIRECT_SELECT, shots: { prefix, times: [SELECT_TIMES[0]] }, pad: '', killMs: 90000,
+    extraEnv: { OPGA_TEST_ENTER: 'fighter_select:p1=20' } });
+  writeDirectConfig(root.userData, ['chara-select-list']);
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(root.userData, options(`charasel_${i}_`)));
+  writeDirectConfig(root.userData, []);
+  const off = await runGameTwice(root.userData, options('charasel_off_'));
+  for (const [label, res] of [...runs.map((r, i) => [`run ${i + 1}`, r]), ['no mod', off]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: the character select was not entered`);
+  }
+  const first = runs[0].output;
+  const line = first.match(CHARA_PAGE_LINE);
+  console.log(`      ${line?.[0] ?? 'no select.characters line'}`);
+  if (!line || line[1] !== '23' || line[2] !== 'vanilla:syn') p.push('no "[mods] select.characters: 23 of 24 fighters shown (hidden: vanilla:syn)" line');
+  const cells = charaCells(line?.[3]);
+  const moved = [2, 7, 9];
+  for (let c = 0; c < 28; c++) {
+    if (VERSUS_GRID[c] >= 0x18) { if (cells[c] !== undefined) p.push(`DATA cell ${c} is in the page line`); continue; }
+    const want = c === 7 ? '-' : c === 2 ? '0x1' : c === 9 ? '0x0' : `0x${VERSUS_GRID[c].toString(16).toUpperCase()}`;
+    if (cells[c] !== want) p.push(`cell ${c} is ${cells[c]}, not ${want}`);
+  }
+  if (!/select\.characters: .* \(removed true, moved true true, added false\)/.test(first)) p.push('the script\'s edit line (removed true, moved true true, added false) is missing');
+  if (/\[mods\] select\.characters:/.test(off.output)) p.push('no mod: select.characters arranged the page');
+  // The pointer adapter: every cell but 7 on the mod page, all 28 without the mod.
+  const targets = cellListItems(first), offTargets = cellListItems(off.output);
+  console.log(`      pointer targets with the mod: ${targets ? Object.keys(targets).join(' ') : 'none'}; without: ${offTargets ? Object.keys(offTargets).length : 0} cells`);
+  if (!targets || targets[7] || Object.keys(targets).length !== 27) p.push('the pointer adapter does not list the 27 cells without cell 7');
+  if (!offTargets || Object.keys(offTargets).length !== 28) p.push('no mod: the pointer adapter does not list 28 cells');
+  const shot = (res, prefix) => res.captured.find((f) => f.endsWith(`${prefix}${SELECT_TIMES[0]}.png`));
+  const files = runs.map((r, i) => shot(r, `charasel_${i}_`));
+  const offFile = shot(off, 'charasel_off_');
+  if (files.some((x) => !x) || !offFile || !offTargets) p.push('a capture (or the no-mod cell boxes) is missing');
+  else {
+    const box = (c) => faceCore(offTargets[c]);
+    const vsOff = files.map((x) => Array.from({ length: 28 }, (_, c) => boxDifference(x, offFile, box(c))));
+    const between = [1, 2].map((k) => Array.from({ length: 28 }, (_, c) => boxDifference(files[0], files[k], box(c))));
+    const fmt = (row) => row.map((d, c) => `${c}:${d?.toFixed(1)}`).join(' ');
+    console.log(`      run 1 vs no mod, per cell: ${fmt(vsOff[0])}`);
+    console.log(`      run 1 vs runs 2 / 3, worst cell: ${Math.max(...between.flat()).toFixed(2)}`);
+    for (const [r, row] of vsOff.entries()) {
+      for (let c = 0; c < 28; c++) {
+        if (row[c] === null) { p.push(`run ${r + 1}: capture sizes differ`); break; }
+        if (moved.includes(c) && row[c] < (c === 7 ? 6 : 30)) p.push(`run ${r + 1}: cell ${c} differs from the no-mod page by only ${row[c].toFixed(1)}`);
+        if (!moved.includes(c) && row[c] > 10) p.push(`run ${r + 1}: cell ${c} differs from the no-mod page by ${row[c].toFixed(1)}`);
+      }
+    }
+    for (const row of between) for (let c = 0; c < 28; c++) if (row[c] === null || row[c] > 10) p.push(`the mod runs disagree at cell ${c} (${row[c]?.toFixed(1)})`);
+  }
+  return [p, { ...runs[0], seconds: [...runs, off].reduce((t, r) => t + r.seconds, 0) }];
+});
+
+// fighter_select with one picker: LEFT takes the 1P cursor from Luffy (moved to cell 9) onto Zolo (cell 2, Luffy's old
+// cell), A opens the costume list, A takes costume 1P, A the first own support; the CPU's cursor on Crocodile (a fighter
+// that stayed) the same; the stage select's A on RANDOM starts the battle (the presses count from the scene change).
+const CHARA_PICK_PAD = '+4.5:LEFT:0.1;+5.5:A:0.15;+6.5:A:0.15;+7.5:A:0.15;+8.7:A:0.15;+9.7:A:0.15;+10.7:A:0.15;+14:A:0.15';
+
+gameTest('chara-select-pick: on the page of chara-select-list, picking Zolo in Luffy\'s old cell and the CPU\'s Crocodile starts the battle with Zolo against Crocodile', async () => {
+  const p = [];
+  const root = makeGameRoot('chara-select-pick', 'chara-select-list', ['chara-select-list'], { skipLogos: true, skipMovie: true });
+  writeDirectConfig(root.userData, ['chara-select-list']);
+  const env = { OPGA_TEST_ENTER: 'fighter_select', OPGA_TEST_FORCE: 'ko:p2@frames=300', OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_CHARA_PROBE: '60' };
+  const res = await runGameTwice(root.userData, { headless: true, until: BATTLE_OVER, afterMs: 1000, pad: CHARA_PICK_PAD, killMs: 120000, extraEnv: env });
+  gameCommon(res, p);
+  const out = res.output;
+  const probe = charaProbe(out);
+  console.log(`      ${out.match(CHARA_PAGE_LINE)?.[0] ?? 'no select.characters line'}`);
+  console.log(`      P1 +0xC ${probe.p1.id ?? '-'} code ${probe.p1.code ?? '-'}, P2 +0xC ${probe.p2.id ?? '-'} code ${probe.p2.code ?? '-'}; ${res.seconds.toFixed(1)} s`);
+  if (!CHARA_PAGE_LINE.test(out)) p.push('no select.characters page line');
+  if (probe.p1.id !== '0x1' || probe.p1.code !== 'zor') p.push(`P1 is ${probe.p1.id} ${probe.p1.code}, not Zolo (0x1 zor)`);
+  if (probe.p2.id !== '0x9' || probe.p2.code !== 'crc') p.push(`P2 is ${probe.p2.id} ${probe.p2.code}, not Crocodile (0x9 crc)`);
+  if (!res.seen) p.push('no battle.end (ko:p2@frames=300)');
+  return [p, res];
 });
 
 // ---- phase 5 step 2: the reskinned stage in the game ----

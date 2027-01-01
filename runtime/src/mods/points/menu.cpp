@@ -42,6 +42,9 @@ OPGA_SITE(game_KSMenuCursor__ListHandleInput)     // 801C320C
 OPGA_SITE(game_KSCharSelectCursor__Update)        // 801B8FD4
 OPGA_SITE(game_KSStageSelect__StateInput)         // 801C9CCC
 OPGA_SITE(game_KSStageSelect__BuildStageList)     // 801C95CC
+OPGA_SITE(game_KSCharSelect__BuildCellList)       // 801BD518
+OPGA_SITE(game_KSCharSelect__StatePlaceCells)     // 801BF874
+OPGA_SITE(game_KSCharSelectCursor__UpdateRandomPick) // 801B7850
 OPGA_SITE(game_KSAdvPartySel__StateSelectFighter) // 80180EC0
 OPGA_SITE(game_PauseMenu__UpdateItemLayout)       // 8016046C
 OPGA_SITE(game_KSAdvWorldMap__StateSelectPoint)   // 80176F10
@@ -60,6 +63,7 @@ namespace mods::points::menu {
 TopList top("menu.top");
 GrandBattleList grandBattle("menu.grand_battle");
 StageList stages("select.stages");
+CharacterList characters("select.characters");
 FilterPoint<TopMenuCreate, uint32_t> topMode("menu.top.mode");
 FilterPoint<TopMenu, bool> topAutoSave("menu.top.auto_save");
 PhasedFilterPoint<TopMenu> topAutoSaveTest("menu.top.auto_save_test");
@@ -421,6 +425,204 @@ void BuildStageListAdapter(CpuContext* cpu) {
     }
     std::fprintf(stderr, "[mods] select.stages: %zu of %u stages shown (hidden: %s); cells %s\n", shown.size(), kStagePlaces,
                  hidden.empty() ? "none" : hidden.c_str(), layout.c_str());
+}
+
+// ------------------------------------------------------------------------------------------------- select.characters
+
+// KSCharSelect work (vault entities/character-select "Cursors, input and hit areas"): +0x14 the DATA row is present
+// (Versus), cell count +0x31F80 (24 / 28), cells +0x31F88 (0x2C each: +0 value, +4 picture id, +8 state), face sprites
+// +0x21CC + 0xB4 i, the settings block +0x39F6C (side i's character at +4 + 0x64 i) and the default start fighters
+// *(+0x39F70) + 0xC i (the menu work +0x7AC; StateCreateCursors 801BF388).
+constexpr uint32_t kCharSelSize = 0x39F78, kCharDataRow = 0x14, kCharCount = 0x31F80, kCharCells = 0x31F88;
+constexpr uint32_t kCharFaces = 0x21CC, kCharBlock = 0x39F6C, kCharDefaults = 0x39F70;
+constexpr uint32_t kCharFighters = 24, kDataFirst = 0x18, kDataLast = 0x1B, kStartMarker = 0x19;
+constexpr uint32_t kSelectGrid = 0x803180A8;         // tables: vanilla (character.select_grid, 24 ids; read through Resolve)
+constexpr uint32_t kSelectGridVersus = 0x80318108;   // tables: vanilla (character.select_grid_versus, 28; read through Resolve)
+constexpr uint32_t kRandSeed = 0x803F8488;           // rand 80226D54: seed * 0x41C64E6D + 0x3039, returns (seed >> 16) & 0x7FFF
+constexpr uint32_t kRandomPickFrames = 0x803FC880;   // the float UpdateRandomPick 801B7850 compares its frame count with
+constexpr uint32_t kCursorCounter = 0x40, kCursorWork = 0xFC;
+constexpr const char* kCharaCodes[kCharFighters] = {"luf", "zor", "nam", "uso", "snj", "cho", "smk", "syn",
+                                                    "bon", "crc", "nic", "bgy", "kro", "krk", "mhk", "arn",
+                                                    "enl", "ace", "orm", "wpo", "bib", "tsg", "kui", "zef"};
+
+// The character registry's string id of a vanilla fighter (runtime/src/mods/registries/character.toml).
+std::string CharacterStringId(uint32_t id) { return id < kCharFighters ? std::string("vanilla:") + kCharaCodes[id] : std::string(); }
+
+// The page select.characters laid out last: the work, which fighters the game opened (value = id, the same test as
+// UpdateRandomPick's IsStateOpen loop) and which of them are on the page. Read by the two other sites.
+struct CharacterPageState {
+    uint32_t work = 0;
+    uint32_t open = 0;        // bit id: the base wrote value = id
+    uint32_t openShown = 0;   // bit id: open and on the page
+};
+CharacterPageState& CurrentCharacterPage() {
+    static CharacterPageState state;
+    return state;
+}
+
+void BuildCellListAdapter(CpuContext* cpu) {
+    const uint32_t work = cpu->gpr[3];
+    Sites::Base(site::game_KSCharSelect__BuildCellList)(cpu);
+    if (work == 0 || characters.SubscriberCount() == 0 || !Memory::Contains(work, kCharSelSize)) return;
+    CurrentCharacterPage() = {};
+    const uint32_t count = Memory::Read32(work + kCharCount);
+    const uint32_t grid = Memory::Read32(work + kCharDataRow) != 0 ? kSelectGridVersus : kSelectGrid;
+    // The fighter cells in cell order, from the grid the base read (the copy BuildCellList 801BD528 / 801BD560 reads).
+    std::vector<uint32_t> cells, order;
+    std::vector<bool> seen(kCharFighters, false);
+    for (uint32_t c = 0; c < count && c < 28; ++c) {
+        const uint32_t id = Memory::Read32(mods::tables::Resolve(grid + 4 * c));
+        if (id >= kDataFirst && id <= kDataLast) continue;
+        if (id >= kCharFighters || seen[id]) {
+            HookHub::Note("list select.characters: the select grid is not the 24 fighters once each; the page is left as the game made it");
+            return;
+        }
+        seen[id] = true;
+        cells.push_back(c);
+        order.push_back(id);
+    }
+    if (order.size() != kCharFighters) {
+        HookHub::Note("list select.characters: the select grid is not the 24 fighters once each; the page is left as the game made it");
+        return;
+    }
+    std::vector<CharacterList::Item> items;
+    for (const uint32_t id : order) items.push_back({CharacterStringId(id), id});
+    CharSelect ctx{cpu, work};
+    characters.Apply(ctx, items);
+    std::vector<uint32_t> shown;
+    std::vector<std::string> notes;
+    for (const auto& item : items) {
+        if (item.id.rfind("vanilla:", 0) != 0 || item.entry >= kCharFighters || CharacterStringId(item.entry) != item.id) {
+            notes.push_back("list select.characters: '" + item.id + "' is no fighter of the vanilla page; extended fighters come on runtime pages (ignored)");
+            continue;
+        }
+        shown.push_back(item.entry);
+    }
+    const std::vector<int32_t> page = CharacterPage(order, shown, &notes);
+    for (const std::string& note : notes) HookHub::Note(note);
+    // The game's words of each fighter's cell.
+    struct Words { uint32_t value, picture, state; };
+    std::vector<Words> byFighter(kCharFighters);
+    uint32_t open = 0, openShown = 0;
+    for (size_t k = 0; k < cells.size(); ++k) {
+        const uint32_t item = work + kCharCells + kItemSize * cells[k];
+        byFighter[order[k]] = {Memory::Read32(item), Memory::Read32(item + 4), Memory::Read32(item + 8)};
+        if (byFighter[order[k]].value == order[k]) open |= 1u << order[k];
+    }
+    for (const int32_t id : page) {
+        if (id >= 0) openShown |= open & (1u << id);
+    }
+    if (openShown == 0) {
+        const std::string warning = "select.characters: its subscribers (" + SubscriberNames(characters) +
+                                    ") left no open fighter on the page; the page needs one, so the game's page is kept";
+        std::vector<std::string>& warned = Warned();
+        if (std::find(warned.begin(), warned.end(), warning) == warned.end()) {
+            warned.push_back(warning);
+            if (WarningSink()) WarningSink()(warning);
+            else std::fprintf(stderr, "[mods] warning: %s\n", warning.c_str());
+        }
+        return;
+    }
+    bool changed = false;
+    std::string layout, hidden;
+    for (size_t k = 0; k < cells.size(); ++k) {
+        const uint32_t cell = cells[k];
+        const uint32_t item = work + kCharCells + kItemSize * cell;
+        const uint32_t face = work + kCharFaces + kSpriteSize * cell;
+        const int32_t id = page[k];
+        Words w{};
+        if (id < 0) {
+            w = {0xFFFFFFFFu, 0xFFFFFFFFu, kHiddenState};
+            hidden += (hidden.empty() ? "" : ", ") + CharacterStringId(order[k]);
+            Memory::Write32(face, Memory::Read32(face) | kNoDraw);
+        } else {
+            w = byFighter[static_cast<uint32_t>(id)];
+            Memory::Write32(face, Memory::Read32(face) & ~kNoDraw);
+        }
+        changed = changed || id != static_cast<int32_t>(order[k]);
+        Memory::Write32(item, w.value);
+        Memory::Write32(item + 4, w.picture);
+        Memory::Write32(item + 8, w.state);
+        char text[16];
+        std::snprintf(text, sizeof(text), id < 0 ? "%u:-" : "%u:0x%X", cell, static_cast<uint32_t>(id));
+        layout += (layout.empty() ? "" : " ") + std::string(text);
+    }
+    if (!changed) return;
+    CurrentCharacterPage() = {work, open, openShown};
+    // The start cells (StateCreateCursors 801BF388): side i looks for its block fighter (unless it is 0 or 0x19, which
+    // take the default first), then for its default, and stores -1 unchecked when neither is a cell value.
+    const auto onPage = [&](uint32_t value) {
+        for (uint32_t c = 0; c < count; ++c) if (Memory::Read32(work + kCharCells + kItemSize * c) == value) return true;
+        return false;
+    };
+    uint32_t firstOpen = 0xFFFFFFFFu;
+    for (const int32_t id : page) {
+        if (id >= 0 && (openShown >> id & 1u) != 0) { firstOpen = static_cast<uint32_t>(id); break; }
+    }
+    const uint32_t block = Memory::Read32(work + kCharBlock), defaults = Memory::Read32(work + kCharDefaults);
+    for (uint32_t side = 0; side < 2; ++side) {
+        if (!Memory::Contains(block + 4 + 0x64 * side, 4) || !Memory::Contains(defaults + 0xC * side, 4)) continue;
+        const uint32_t start = Memory::Read32(block + 4 + 0x64 * side);
+        const uint32_t fallback = Memory::Read32(defaults + 0xC * side);
+        const bool found = (start != 0 && start != kStartMarker && onPage(start)) || onPage(fallback);
+        if (found) continue;
+        Memory::Write32(defaults + 0xC * side, firstOpen);
+        HookHub::Note("list select.characters: side " + std::to_string(side + 1) + "'s start fighter is not on the page; the cursor starts on " +
+                      CharacterStringId(firstOpen));
+    }
+    std::fprintf(stderr, "[mods] select.characters: %zu of %u fighters shown (hidden: %s); cells %s\n", shown.size(), kCharFighters,
+                 hidden.empty() ? "none" : hidden.c_str(), layout.c_str());
+}
+
+// Restart 801C0E80 runs SetupSprites (SpriteDef::SetupFlat rewrites each face's flag word) and then places the cells
+// again from the words BuildCellList left: the empty cells lose their flag, so it is set again once the cells are placed.
+void StatePlaceCellsAdapter(CpuContext* cpu) {
+    const uint32_t work = cpu->gpr[3];
+    Sites::Base(site::game_KSCharSelect__StatePlaceCells)(cpu);
+    if (work == 0 || characters.SubscriberCount() == 0 || CurrentCharacterPage().work != work || !Memory::Contains(work, kCharSelSize)) return;
+    const uint32_t count = std::min<uint32_t>(Memory::Read32(work + kCharCount), 28);
+    for (uint32_t c = 0; c < count; ++c) {
+        const uint32_t item = work + kCharCells + kItemSize * c;
+        if (Memory::Read32(item) != 0xFFFFFFFFu || Memory::Read32(item + 8) != kHiddenState) continue;
+        const uint32_t face = work + kCharFaces + kSpriteSize * c;
+        Memory::Write32(face, Memory::Read32(face) | kNoDraw);
+    }
+}
+
+// Y (UpdateRandomPick 801B7850, r3 = cursor): every fifth frame below the limit it draws id = rand() % 24 until
+// IsStateOpen(GetCharaState(id)), then looks for the id's cell (FindItemByValue) and stores the index unchecked. A hidden
+// open fighter has no cell, so before such a frame the seed skips each draw whose first open id is a hidden one.
+void UpdateRandomPickAdapter(CpuContext* cpu) {
+    const uint32_t cursor = cpu->gpr[3];
+    const CharacterPageState page = CurrentCharacterPage();
+    if (characters.SubscriberCount() != 0 && page.work != 0 && page.openShown != 0 && page.open != page.openShown &&
+        Memory::Contains(cursor + kCursorCounter, 4) && Memory::Read32(cursor + kCursorWork) == page.work) {
+        const int32_t frame = static_cast<int32_t>(Memory::Read32(cursor + kCursorCounter)) + 1;
+        const uint32_t bits = Memory::Read32(kRandomPickFrames);
+        float limit = 0.0f;
+        std::memcpy(&limit, &bits, sizeof(limit));
+        if (static_cast<float>(frame) < limit && frame % 5 == 0) {
+            const auto next = [](uint32_t s) { return s * 0x41C64E6Du + 0x3039u; };
+            uint32_t seed = Memory::Read32(kRandSeed);
+            int skipped = 0;
+            for (int tries = 0; tries < 4096; ++tries) {
+                uint32_t s = seed, id = kCharFighters;
+                for (int n = 0; n < 100000; ++n) {
+                    s = next(s);
+                    const uint32_t c = ((s >> 16) & 0x7FFFu) % kCharFighters;
+                    if ((page.open >> c & 1u) != 0) { id = c; break; }
+                }
+                if (id >= kCharFighters || (page.openShown >> id & 1u) != 0) break;
+                seed = next(seed);
+                ++skipped;
+            }
+            if (skipped != 0) {
+                Memory::Write32(kRandSeed, seed);
+                std::fprintf(stderr, "[mods] select.characters: the random pick skipped %d draw(s) of hidden fighters\n", skipped);
+            }
+        }
+    }
+    Sites::Base(site::game_KSCharSelectCursor__UpdateRandomPick)(cpu);
 }
 
 // ---------------------------------------------------------------------------------------------------------- textures
@@ -788,11 +990,33 @@ void BindScripts() {
     bindings::Register(bindings::List(grandBattle, {}, {}, kAddRefusal));
     bindings::Register(bindings::List(stages, {}, {},
                                       "extended stages come on runtime pages; scripts may remove and move the vanilla page's stages"));
+    bindings::Register(bindings::List(characters, {}, {},
+                                      "extended fighters come on runtime pages; scripts may remove and move the vanilla page's fighters"));
     bindings::Register(TopModeBinding());
     bindings::Register(PauseBinding());
 }
 
 }  // namespace
+
+std::vector<int32_t> CharacterPage(const std::vector<uint32_t>& order, const std::vector<uint32_t>& shown,
+                                   std::vector<std::string>* notes) {
+    std::vector<uint32_t> kept;
+    for (const uint32_t id : shown) {
+        if (std::find(order.begin(), order.end(), id) == order.end()) {
+            if (notes) notes->push_back("list select.characters: character " + std::to_string(id) + " is not on the vanilla page (ignored)");
+            continue;
+        }
+        if (std::find(kept.begin(), kept.end(), id) != kept.end()) continue;
+        kept.push_back(id);
+    }
+    std::vector<int32_t> page(order.size(), -1);
+    size_t next = 0;
+    for (size_t k = 0; k < order.size(); ++k) {
+        const bool stays = std::find(kept.begin(), kept.end(), order[k]) != kept.end();
+        if (stays && next < kept.size()) page[k] = static_cast<int32_t>(kept[next++]);
+    }
+    return page;
+}
 
 std::vector<int32_t> StagePage(const std::vector<uint32_t>& order, const std::vector<uint32_t>& shown,
                                std::vector<std::string>* notes) {
@@ -846,6 +1070,12 @@ void mods::points::BindMenu() {
                       {&menu::grandBattle});
     HookHub::BindSite(site::game_KSStageSelect__BuildStageList, &menu::BuildStageListAdapter, "select.stages@801C95CC",
                       {&menu::stages});
+    HookHub::BindSite(site::game_KSCharSelect__BuildCellList, &menu::BuildCellListAdapter, "select.characters@801BD518",
+                      {&menu::characters});
+    HookHub::BindSite(site::game_KSCharSelect__StatePlaceCells, &menu::StatePlaceCellsAdapter, "select.characters@801BF874",
+                      {&menu::characters});
+    HookHub::BindSite(site::game_KSCharSelectCursor__UpdateRandomPick, &menu::UpdateRandomPickAdapter,
+                      "select.characters@801B7850", {&menu::characters});
     HookHub::BindSite(site::game_KSTopMenu__Create, &menu::TopMenuCreateAdapter, "menu.top.mode@801CF608", {&menu::topMode});
     HookHub::BindSite(site::game_KSTopMenu__DispatchMode, &menu::DispatchModeAdapter, "menu.top.auto_save@801CEC28",
                       {&menu::topAutoSave});

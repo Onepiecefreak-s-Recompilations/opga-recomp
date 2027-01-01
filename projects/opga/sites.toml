@@ -1001,6 +1001,18 @@ users     = ["runtime:hidden-content"]
 vault     = "entities/grand-battle-menu"
 
 [[site]]
+address   = 0x801B7850
+name      = "game.KSCharSelectCursor::UpdateRandomPick"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/menu.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "entities/character-select"
+
+[[site]]
 address   = 0x801B8FD4
 name      = "game.KSCharSelectCursor::Update"
 kind      = "wrap"
@@ -1010,6 +1022,30 @@ signature = "raw"
 effects   = "full"
 thread    = "game"
 users     = ["bundled:mouse-menus"]
+vault     = "entities/character-select"
+
+[[site]]
+address   = 0x801BD518
+name      = "game.KSCharSelect::BuildCellList"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/menu.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
+vault     = "entities/character-select"
+
+[[site]]
+address   = 0x801BF874
+name      = "game.KSCharSelect::StatePlaceCells"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/menu.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:scripts"]
 vault     = "entities/character-select"
 
 [[site]]

@@ -1,0 +1,12 @@
+[mod]
+id = "chara-select-list"
+name = "Script: character select page"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 6): select.characters on the vanilla character select page hides Shanks and swaps Luffy with Zolo."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

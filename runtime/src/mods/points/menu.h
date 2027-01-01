@@ -56,6 +56,29 @@
 //                                            for a fixed stage (+0xE8 = 0) that is no longer on the page, +0xE8 becomes 2
 //                                            (the cursor starts on RANDOM: StateSetupCursor 801C9FE4 would store
 //                                            FindItemByValue's -1 as the index). With no subscriber the base runs alone.
+//   select.characters        list            KSCharSelect::BuildCellList 801BD518(work) (A.4; phase 6 step 6, I10): the
+//                                            vanilla page's 24 fighter cells in cell order (the grid runs down each
+//                                            column; the Versus grid's DATA row 0x18-0x1B is not an entry and stays),
+//                                            ids "vanilla:<code>" (the character registry), entry = the character id.
+//                                            After the base (cells of 0x2C at work +0x31F88: +0 value, -1 locked, +4
+//                                            the picture's id, +8 state 1 open / 2 darkened / 3 "?"; count +0x31F80) the
+//                                            adapter lays the page out as select.stages does: a removed fighter leaves
+//                                            its cell empty in place (value -1, +4 -1 so a cursor resting there shows
+//                                            the "?" portrait and no name, state 4, face sprite +0x21CC + 0xB4 i flagged
+//                                            0x2000000), the fighters left fill the other fighter cells in the list's
+//                                            order with their own words. Two more sites keep it: after
+//                                            KSCharSelect::StatePlaceCells 801BF874 the flag is set again on the empty
+//                                            cells (Restart 801C0E80 runs SetupSprites, which rewrites the face flags,
+//                                            and places the cells again without BuildCellList); before
+//                                            KSCharSelectCursor::UpdateRandomPick 801B7850 (Y) the rand seed
+//                                            (0x803F8488) skips the draws that would pick a hidden open fighter, whose
+//                                            cell FindItemByValue could not find. When neither a side's start fighter
+//                                            (block +4 / +0x68) nor its default (*(work +0x39F70) + 0 / 0xC, the menu
+//                                            work +0x7AC) is on the page, the default becomes the first open fighter
+//                                            shown (StateCreateCursors 801BF388 would store -1). A page with no open
+//                                            fighter is refused (a warning; the game's page stays). Adds are refused
+//                                            (extended fighters come on runtime pages, step 7). With no subscriber the
+//                                            three sites run the base alone.
 //   menu.texture             provider        TexMan::Get 802CC200(group, index): the texture record of a picture
 //                            (key: group << 16 | index, s16 each)  (*(*TexManSlot(group)) + index * 0x18, texman.slots);
 //                                            vanilla() runs the lookup.
@@ -88,7 +111,8 @@
 //   menu.top.mode                 bound as an event (read-only use): `mode`, the mode KSTopMenu::Create opens in after
 //                                 the C++ subscribers' filters (credits-skip). Scripts read it; they cannot change it.
 //   select.stages                 list, no context fields: ids(), contains, remove and move (adds refused).
-//   menu.pause                    list (phase 3 step 9, F14: the one list scripts may add to), field `mode` (the
+//   select.characters             list, no context fields: ids(), contains, remove and move (adds refused).
+//   menu.pause                   list (phase 3 step 9, F14: the one list scripts may add to), field `mode` (the
 //                                 battle mode, battle parameter block +4). The ids are "item.<type>" for the game's items
 //                                 (and cheats-menu's "cheats-menu.cheats"); a script may remove and move them and add
 //                                 its own: list:add(id, { label = picture or text, on_select = function }, anchor). The
@@ -203,9 +227,23 @@ using StageList = ListPoint<StageSelect, uint32_t>;   // entries: stage ids of t
 std::vector<int32_t> StagePage(const std::vector<uint32_t>& order, const std::vector<uint32_t>& shown,
                                std::vector<std::string>* notes = nullptr);
 
+struct CharSelect {
+    CpuContext* cpu;
+    uint32_t work;  // r3: KSCharSelect work (task +0x14)
+};
+using CharacterList = ListPoint<CharSelect, uint32_t>;  // entries: character ids of the vanilla page's fighter cells
+
+// The vanilla page's fighter cells (select.characters): "order" the character id of each fighter cell in cell order (24,
+// the DATA cells left out), "shown" the ids the subscribers left in their order. The answer has one word per fighter
+// cell: the id it shows, -1 for an empty cell. Fighters of "order" not in "shown" leave their cell empty; the others
+// fill the remaining cells in the order of "shown". Ids not in "order", and repeats, are dropped (a note each).
+std::vector<int32_t> CharacterPage(const std::vector<uint32_t>& order, const std::vector<uint32_t>& shown,
+                                   std::vector<std::string>* notes = nullptr);
+
 extern TopList top;                                      // "menu.top"
 extern GrandBattleList grandBattle;                      // "menu.grand_battle"
 extern StageList stages;                                 // "select.stages"
+extern CharacterList characters;                         // "select.characters"
 extern FilterPoint<TopMenuCreate, uint32_t> topMode;     // "menu.top.mode"
 extern FilterPoint<TopMenu, bool> topAutoSave;           // "menu.top.auto_save"
 extern PhasedFilterPoint<TopMenu> topAutoSaveTest;       // "menu.top.auto_save_test"
