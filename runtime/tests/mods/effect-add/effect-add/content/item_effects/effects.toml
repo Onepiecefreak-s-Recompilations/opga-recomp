@@ -1,0 +1,20 @@
+# Three added item effects in one file: haste 0x10, edge 0x11, wall 0x12 (docs/mod-system-phase9.md L1, L3). Step 5
+# runs duration, acts_as, mirror and group.
+
+[[item_effect]]
+id = "haste"
+duration = 600
+acts_as = ["vanilla:shoes"]
+mirror = 4
+
+[[item_effect]]
+id = "edge"
+duration = 600
+acts_as = ["vanilla:sword"]
+mirror = 1
+group = "item"
+
+[[item_effect]]
+id = "wall"
+acts_as = ["vanilla:shield"]
+mirror = 2

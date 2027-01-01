@@ -459,6 +459,73 @@ vanilla entries and extended ids, before anything runs them.
   `fresh-save` (`ids.toml` gains the four kinds), `table-registry`.
 - Fast tier, no translate; game cases `registry-probe`, `fresh-save`.
 
+As built (`runtime/src/mods/registries/{status,item_effect,item,hazard}.toml`; `registry::Kind` `Status`, `ItemEffect`,
+`Item`, `Hazard` (`kKindCount` 10), `KindInfo::ownContent`, `SharesIds`, `Entry::values` / `Value` and the sparse
+loader in `runtime/{include,src}/mods/registry.*`; `kRegistryNamespaces` in `mods/tables.h`;
+`runtime/{include,src}/mods/status_content.*` and `item_content.*` (new); `PlanRegistries` in `mods/boot.cpp`; the
+report's "Statuses and items" section (`StatusItemRow`); `opga_registry_tests`; fixtures `runtime/tests/mods/status-add`,
+`effect-add`, `item-add`, `status-bad`; the headless case `registries-status` and run 1 of the game case
+`registry-probe` in `tools/mods-check.mjs`):
+
+- **Registries as built.** `status` 18 entries: the slots 0-7, 9, 0xC-0x12 named as planned (`burning` ... `carried`),
+  each with the values `hit_type`, `duration`, `scaled_by_stat` (and `exclusive` for 0xE-0x10) of
+  `ApplyStatusEffect`'s cases; `frozen` (3) has no hit type (damage reaction 19); the read-only `vanilla:dizzy` and
+  `vanilla:invincible` got the ids **0x1E / 0x1F** (below the extended ids, above every slot; `Set` refuses ids above
+  0x13), `read_only = true`. `item_effect` 10: slots 0-9 with `mirror`, `exclusive` (0-3, 9) and `timed` (0-3, 9).
+  `item` 23: every type below 0x1100 of categories 2-5 except 0x102B (the Maxim gondola container, no item source), by
+  model name, with `category`; `hazard` 10: 0x1100-0x1109 with `category` (7, but 5 for the bee swarm 0x1105).
+  Ranges: status 0x20-0xFF, item_effect 0x10-0x3F, item and hazard one block 0x1300-0x1FFF (`SharesIds`: a candidate id is
+  free only when neither registry nor the map holds it; one id in both `[item]` and `[hazard]` of ids.toml refuses the
+  map). The four files say `sparse = true` (ids need not be 0 .. n - 1) and hold inline tables `{ id = ..., <key> =
+  <integer or boolean> }`; every base / fallback / flag lookup of the registry code is by id now (`FindId`), not by
+  position.
+- **Nothing runs them yet.** `RegistryOf` gives `PlanWords` / `WriteWords` no registry for the four kinds, so the `item`
+  count `80126040` (`addi r29,r28,0x75`) stays 0x75 with added items (step 6 adds its count space), and
+  `ExtendedEntries` gives `FillCopies` no rows for them (`item.type_records` keeps its id at +8, L7). The added entries
+  are visible (`entry.visible`); `hidden = true` in an edit sets a vanilla or mod entry's `visible = false`
+  (`[mods] registry status 0x01 = vanilla:poison hidden by <mod>`).
+- **Content.** `content/statuses/*.toml`, `content/item_effects/*.toml`, `content/items/*.toml`,
+  `content/hazards/*.toml`: flat files for adds and edits, `[status]` or an array `[[status]]` (file order: the
+  fixtures use arrays so their ids follow the plan's order, soaked 0x20, venom 0x21, slow 0x22), `id` (default the
+  stem; required in an array), `edit`, `hidden` (an edit's only). Keys and the step that reads them (kept now, listed
+  in the report): status `duration`, `scaled_by_stat`, `tick`, `blocks`, `ends_on`, `group` (4), `hit_type` (now),
+  `speed`, `input`, `contact`, `cleansed`, `ai` (10), `look`, `sound` (13); item effect `duration`, `acts_as`,
+  `mirror`, `group` (5), `speed` (10), `look`, `sound` (13); item `category`, `base`, `model`, `attacks` (6),
+  `touch`, `use`, `life`, `uses`, `contents`, `ai` (12), `look` (13), `appear` (15); hazard `category`, `base`,
+  `model`, `attacks` (6), `life` (12), `look` (13). An item's `model` is a path relative to the mod folder (it must
+  exist and stay inside) or `vanilla:<item>`. `mods::Boot` collects them after the registry's own content, screens
+  them in load order against the vanilla registries (`Screen`: before any id is handed out, so a refused entry never
+  takes an id), hands `registry::Build` plain declarations, then plans the fields over the live registries
+  (`statuses::Live()`, `items::Live()`: an added status's hit type, `blocks` / `ends_on` / `acts_as` / `touch` /
+  `attacks[].status` resolved to ids, an item's base by L8's defaults).
+- **Hit types** (L1): an added status's hit type is its own id; `hit_type` may name only a free vanilla value 4, 5 or 0xB,
+  once (the second claim is refused); 0, 0x13-0x1F, above 0xFF, a vanilla status's value and an explicit 0x20-0xFF are
+  refused; an edit's `hit_type` is a warning.
+- **Refusals** (one report error each, no id): an added status without `duration`; a hit type as above; an `acts_as`
+  that is no vanilla slot; an edit of `vanilla:dizzy` / `vanilla:invincible`; an item base that is no vanilla item or
+  hazard (the message names the registry it is in, "a support entry"); an unknown category; an item with neither
+  category nor base (a hazard without either takes `vanilla:fire_patch`). A missing model file is an error that drops
+  the key (the base's model stays); an unknown status or item effect in `blocks`, `ends_on`, `touch`, `attacks` a
+  warning.
+- **Report.** "## Statuses and items": entry, registry, id, hit type, base, the keys given with their values and steps
+  ("duration 300 (step 4); tick 1% every 30 (step 4); blocks vanilla:burning (step 4)"), state ("added", "edited by
+  `m`", "hidden by `m`"), mod; stderr `[mods] status 0x20 status-add:soaked: added, hit type 0x20`. The Registries
+  section lists the four new rows (`status` 18 / size 0x20, `item_effect` 10, `item` 23 / 0x102B, `hazard` 10 /
+  0x110A) and the Entries and Id map tables their mod entries.
+- **Tests.** `opga_registry_tests`: the four registries against main.dol (the 117 type records' ids and categories; the
+  15 status cases of the jump table 0x80327058 (tables: vanilla), each `li r31` / `li r30` / `li r29` equal to
+  status.toml, the "no status" exit for 0, 4, 5, 0xB; `CharaStatus::Set`'s `cmpwi 0x13` and the group stores +0xDC /
+  +0xE4 / +0xEC; the mirror masks at 0x80300B58 + 0x50 (tables: vanilla); both item-effect setters' `cmpwi 9 / 4 / 0` and
+  the group clears of slots 0-3, 9), the content rules and refusals on a temp tree of the four fixtures, the shared
+  block with a hazard id in the map, the refused map, the `item` word and FillCopies rows left vanilla.
+- **Checks** (2027-01-01, in `programs/Recomp-p9b`; times of this worktree): translate 27 s (setup only, no codegen
+  change); build 187 s (first, fresh tree) / 60 s (with this step); check-tables 482/482 (1 s); check-sites 377/377
+  (1 s); m1 gate FINISHED (1 s); ctest `^opga_` 51/51 (5 s); `mods-check` headless 48/48 (7 s; `registries-status` new,
+  0.1 s); game `fresh-save` (12 s: the golden `ed95981b...` both runs, no USA/ModSaves) and `registry-probe` (10 s: run 1
+  now also with `status-add`, `effect-add`, `item-add`: their ids in ids.toml under `[status]`, `[item_effect]`,
+  `[item]`, the golden fresh save, the copies that differ still only `character.own_supports` row 24).
+- **Not run** (user's speed rule): `table-registry` and the other cases of the phase tier.
+
 ### Step 3: `tools/spd.mjs`
 
 Goal: a modder writes a support's `.spd` as text (L11), as `tools/chara-status.mjs` does for `_status.bin`.

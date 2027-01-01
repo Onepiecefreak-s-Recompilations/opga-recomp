@@ -13,8 +13,16 @@
 //   belonging     124, numeric names ("vanilla:0" ... "vanilla:123"; belonging.records, main.dol 80315174;
 //                 record 124 is the end mark)
 //   enemy_group   99, numeric names ("vanilla:0" ... "vanilla:98"; enemy_group.rows, main.dol 8032AB08)
+//   status        18 (phase 9 step 2): the 16 status slots 0-0x12 of CharaStatus ("vanilla:burning" = 0 ...
+//                 "vanilla:carried" = 0x12; 8, 0xA, 0xB are no entries) and the read-only states "vanilla:dizzy" 0x1E
+//                 and "vanilla:invincible" 0x1F, which have no slot
+//   item_effect   10, the item-effect slots 0-9 ("vanilla:sword" = 0 ... "vanilla:free_support" = 9)
+//   item          23, the battle item types of categories 2-5 ("vanilla:barrel" = 0x1000 ... "vanilla:capsule" = 0x102A)
+//   hazard        10, the objects items create ("vanilla:blast" = 0x1100 ... "vanilla:hazard_1109" = 0x1109)
 // A vanilla entry keeps its game id, is visible, is its own save fallback, and has the flags tables.toml's quirks give
-// its id (tables::LinkedFlags, design 8.1 "Quirk flags are registry fields").
+// its id (tables::LinkedFlags, design 8.1 "Quirk flags are registry fields"). The four phase 9 registries are sparse
+// (`sparse = true`: their ids are not 0 .. n - 1) and their entries are inline tables whose other keys are the entry's
+// vanilla values (Entry::values: hit_type, duration, category ...), checked against main.dol by opga_registry_tests.
 //
 // Mod content (G10). Mods add to character, stage and support and edit the flags of any entry of them:
 //   content/characters/<name>/character.toml   [character] id (default <name>), base, save_fallback, visible; [flags]
@@ -29,6 +37,14 @@
 // quirks: a boolean, or a number for a value field (duck_race_mount); an unknown field is a warning, and so is a mask
 // field of a vanilla entry, which cannot be edited (G8: its test is 1 << id in the game's code). Edits merge in load
 // order; a later mod's value wins, and the report lists each value with what it replaces.
+//
+// Phase 9 step 2 (docs/mod-system-phase9.md L1): statuses, item effects, items and hazards are content/statuses/*.toml,
+// content/item_effects/*.toml, content/items/*.toml and content/hazards/*.toml, flat files for adds and edits alike,
+// read by their own modules (mods/status_content.h, mods/item_content.h: KindInfo::ownContent), which hand the
+// registry plain declarations: an add (visible), or an edit that may hide a vanilla entry (`hidden = true`, visible =
+// false). Their ids: status 0x20-0xFF, item_effect 0x10-0x3F, item and hazard one shared block 0x1300-0x1FFF
+// (SharesIds: an id is free only when neither registry nor the map holds it). Their bound and end words stay vanilla
+// here (PlanWords; step 6 widens `item`), and FillCopies gives them no rows (ExtendedEntries).
 //
 // Extended ids (design 8.2, G11): character 0x20-0x3F then 0x60-0x7F, stage and support 0x40-0x7F. They are fixed at
 // boot, before the tables are filled, by the installation id map USA/ModSaves/ids.toml under the user data folder:
@@ -61,8 +77,10 @@
 
 namespace mods::registry {
 
-enum class Kind : uint8_t { Character, Stage, Support, SpecialGame, Belonging, EnemyGroup };
-inline constexpr size_t kKindCount = 6;
+enum class Kind : uint8_t { Character, Stage, Support, SpecialGame, Belonging, EnemyGroup, Status, ItemEffect, Item, Hazard };
+inline constexpr size_t kKindCount = 10;
+// Phase 9 step 2: item and hazard ids are one block (docs/mod-system-phase9.md L1).
+bool SharesIds(Kind a, Kind b);
 const char* KindName(Kind kind);                          // "character", "special_game"
 std::optional<Kind> KindFromName(std::string_view name);
 
@@ -78,6 +96,9 @@ struct KindInfo {
     const char* name;      // "character"
     const char* folder;    // content/<folder>: "characters"; nullptr: no mod content in phase 4
     const char* phase;     // the phase that reads an added entry's other fields: "phase 6"
+    // Phase 9 step 2: content/<folder>/*.toml is read by the kind's own module (status_content, item_content), which
+    // gives Build its declarations; CollectContent skips the folder.
+    bool ownContent = false;
 };
 const KindInfo& Info(Kind kind);
 
@@ -96,11 +117,14 @@ struct Entry {
     int64_t saveFallback = -1; // the vanilla id the memory card gets; -1: the field's empty value
     bool visible = true;
     std::map<std::string, uint32_t> flags;  // field -> value; a field the entry does not set is 0
+    // Phase 9 step 2: a sparse registry's vanilla values (the inline table's keys besides id; booleans are 0 / 1).
+    std::map<std::string, int64_t> values;
     std::string file;          // "content/characters/probe/character.toml"; the registry file for vanilla entries
     int line = 0;
 
     bool Vanilla() const { return mod == "vanilla"; }
     uint32_t Flag(std::string_view field) const;
+    std::optional<int64_t> Value(std::string_view key) const;
 };
 
 struct Registry {

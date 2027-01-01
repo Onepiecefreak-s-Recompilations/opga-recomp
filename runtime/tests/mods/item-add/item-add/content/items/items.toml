@@ -1,0 +1,23 @@
+# Three added items in one file: crate 0x1300, tonic 0x1301, firepot 0x1302 (docs/mod-system-phase9.md L1, L8). The
+# tonic and the firepot name statuses of the fixture status-add. models/firepot.gmf is not in the repository:
+# tools/mods-check.mjs writes it (the brazier's kagari.gmf from stage/arb_a_0.pac of the disc). Step 6 appends their
+# records and rows, step 12 runs touch.
+
+[[item]]
+id = "crate"
+category = "container"
+base = "vanilla:box"
+model = "vanilla:box"
+
+[[item]]
+id = "tonic"
+category = "touch"
+base = "vanilla:meat"
+touch = { heal = 0.2, status = "status-add:soaked" }
+
+[[item]]
+id = "firepot"
+category = "carried"
+base = "vanilla:kagari"
+model = "models/firepot.gmf"
+attacks = [{ set = 0, damage = 120, status = "status-add:venom" }]

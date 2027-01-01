@@ -1,0 +1,6 @@
+[mod]
+id = "status-bad"
+name = "Status bad"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 2): four entries the status, item_effect and item registries refuse, one report error each."

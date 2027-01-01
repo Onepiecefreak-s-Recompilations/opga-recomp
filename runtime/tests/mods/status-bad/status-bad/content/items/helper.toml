@@ -1,0 +1,5 @@
+# Refused: an item whose base is a support (vanilla:kjg is support 0), not a vanilla item or hazard.
+
+[item]
+category = "carried"
+base = "vanilla:kjg"

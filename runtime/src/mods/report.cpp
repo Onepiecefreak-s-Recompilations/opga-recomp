@@ -464,6 +464,22 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    if (!result.statusItems.empty()) {
+        // Phase 9 step 2 (mods/status_content.h, mods/item_content.h): each added or edited status, item effect, item
+        // and hazard with its id, hit type, base and the keys its mods gave (with the step that reads each).
+        out << "\n## Statuses and items\n\n| Entry | Registry | Id | Hit type | Base | Fields | State | Mod |\n"
+               "| --- | --- | --- | --- | --- | --- | --- | --- |\n";
+        for (const StatusItemRow& row : result.statusItems) {
+            char id[16];
+            std::snprintf(id, sizeof(id), "0x%02X", row.id);
+            out << "| " << ReportCode(row.stringId) << " | " << ReportCode(row.registry) << " | " << ReportCode(id) << " | "
+                << (row.hitType.empty() ? std::string("-") : ReportCode(row.hitType)) << " | "
+                << (row.base.empty() ? std::string("-") : ReportCode(row.base)) << " | "
+                << (row.fields.empty() ? std::string("-") : ReportCell(row.fields)) << " | " << ReportCell(row.state) << " | "
+                << ReportCode(row.mod) << " |\n";
+        }
+    }
+
     if (!result.tableCopies.empty()) {
         // Phase 4 step 2 (mods/tables_layout.h): the relocated tables' copies in mod RAM, which the game reads and the
         // table patches below write; the DOL's tables stay vanilla. Absent in a --no-tables build.

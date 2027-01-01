@@ -1,0 +1,6 @@
+[mod]
+id = "status-add"
+name = "Status add"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 2): three added statuses, soaked (a slow tick that blocks burning), venom (a fast tick that may KO, scaled by the ITM stat) and slow (half speed), for the status registry's ids and hit types."

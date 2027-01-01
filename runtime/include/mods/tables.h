@@ -75,8 +75,9 @@ inline constexpr const char* kPatchFileSuffix = ".patch.toml";
 // The id prefix of the game's own names (design 8.1).
 inline constexpr const char* kVanillaIdPrefix = "vanilla:";
 // The namespaces whose ids are registry entries (mods/registry.h KindName; opga_registry_tests checks the list).
-inline constexpr const char* kRegistryNamespaces[] = {"character", "stage",     "support",
-                                                     "special_game", "belonging", "enemy_group"};
+inline constexpr const char* kRegistryNamespaces[] = {"character", "stage",       "support", "special_game",
+                                                     "belonging", "enemy_group", "status",  "item_effect",
+                                                     "item",      "hazard"};
 
 namespace tables {
 

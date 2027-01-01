@@ -27,6 +27,11 @@ constexpr KindInfo kKinds[kKindCount] = {
     {Kind::SpecialGame, "special_game", nullptr, "phase 8"},
     {Kind::Belonging, "belonging", nullptr, "phase 6"},
     {Kind::EnemyGroup, "enemy_group", nullptr, "phase 7"},
+    // Phase 9 step 2 (docs/mod-system-phase9.md L1): read by mods/status_content.h and mods/item_content.h.
+    {Kind::Status, "status", "statuses", "phase 9", true},
+    {Kind::ItemEffect, "item_effect", "item_effects", "phase 9", true},
+    {Kind::Item, "item", "items", "phase 9", true},
+    {Kind::Hazard, "hazard", "hazards", "phase 9", true},
 };
 
 std::string Hex(uint32_t value, int digits = 2) {
@@ -163,14 +168,30 @@ void LoadVanilla(const std::vector<tables::EmbeddedFile>& files, Set& set, std::
                         }
                     }
                     std::vector<std::pair<std::string, int64_t>> names;
+                    std::map<std::string, std::map<std::string, int64_t>> values;
                     // numeric = <n>: the names "0" ... "<n - 1>" (a key of [registry]).
                     if (head.contains("numeric") && head.at("numeric").is_integer()) {
                         for (int64_t id = 0; id < head.at("numeric").as_integer(); ++id) names.emplace_back(std::to_string(id), id);
                     }
+                    // Phase 9 step 2: sparse = true: the ids need not be 0 .. n - 1 (each once), and an entry may be an
+                    // inline table { id = <id>, <key> = <integer or boolean> ... } whose other keys are its values.
+                    const bool sparse = head.contains("sparse") && head.at("sparse").is_boolean() && head.at("sparse").as_boolean();
                     if (doc.contains("entries") && doc.at("entries").is_table()) {
                         for (const auto& [name, value] : doc.at("entries").as_table()) {
+                            if (sparse && value.is_table() && IsValidName(name) && value.contains("id") && value.at("id").is_integer()) {
+                                std::map<std::string, int64_t>& fields = values[name];
+                                for (const auto& [key, field] : value.as_table()) {
+                                    if (key == "id") continue;
+                                    if (field.is_integer()) fields[key] = field.as_integer();
+                                    else if (field.is_boolean()) fields[key] = field.as_boolean() ? 1 : 0;
+                                    else fail(ValueLine(field), "entry '" + name + "': '" + key + "' is not a number or a boolean");
+                                }
+                                names.emplace_back(name, value.at("id").as_integer());
+                                continue;
+                            }
                             if (!value.is_integer() || !IsValidName(name)) {
-                                fail(ValueLine(value), "entry '" + name + "' is not <name> = <id>");
+                                fail(ValueLine(value), "entry '" + name + "' is not <name> = <id>" +
+                                                           (sparse ? std::string(" or <name> = { id = <id>, ... }") : std::string()));
                                 continue;
                             }
                             names.emplace_back(name, value.as_integer());
@@ -178,10 +199,13 @@ void LoadVanilla(const std::vector<tables::EmbeddedFile>& files, Set& set, std::
                     }
                     std::sort(names.begin(), names.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
                     for (size_t i = 0; i < names.size(); ++i) {
-                        if (names[i].second != static_cast<int64_t>(i)) {
-                            fail(0, std::string("the ") + KindName(*kind) + " ids are not 0.." +
-                                        std::to_string(names.size() - 1) + " in order (id " +
-                                        std::to_string(names[i].second) + ")");
+                        const bool inOrder = sparse ? names[i].second >= 0 && names[i].second <= 0xFFFF &&
+                                                          (i == 0 || names[i].second != names[i - 1].second)
+                                                    : names[i].second == static_cast<int64_t>(i);
+                        if (!inOrder) {
+                            fail(0, std::string("the ") + KindName(*kind) + " ids are not " +
+                                        (sparse ? std::string("distinct ids 0-0xFFFF") : "0.." + std::to_string(names.size() - 1) + " in order") +
+                                        " (id " + std::to_string(names[i].second) + ")");
                             registry.entries.clear();
                             break;
                         }
@@ -189,9 +213,10 @@ void LoadVanilla(const std::vector<tables::EmbeddedFile>& files, Set& set, std::
                         entry.stringId = std::string(kVanillaIdPrefix) + names[i].first;
                         entry.mod = "vanilla";
                         entry.name = names[i].first;
-                        entry.id = static_cast<uint32_t>(i);
+                        entry.id = static_cast<uint32_t>(names[i].second);
                         entry.saveFallback = entry.id;
                         entry.file = shown;
+                        if (const auto found = values.find(names[i].first); found != values.end()) entry.values = found->second;
                         registry.entries.push_back(std::move(entry));
                     }
                 }
@@ -219,8 +244,9 @@ void ApplyVanillaFlags(const tables::Flags* flags, Set& set) {
         if (!kind) continue;  // object_type: not a registry (its support_actor flag comes with phase 6)
         Registry& registry = set.Of(*kind);
         for (uint32_t n = 0; n < flag.count; ++n) {
-            if (flag.ids[n] < registry.entries.size() && registry.entries[flag.ids[n]].Vanilla()) {
-                registry.entries[flag.ids[n]].flags[flag.field] = flag.value;
+            // By id, not by position: the phase 9 registries are sparse.
+            for (Entry& entry : registry.entries) {
+                if (entry.id == flag.ids[n] && entry.Vanilla()) entry.flags[flag.field] = flag.value;
             }
         }
     }
@@ -268,9 +294,20 @@ std::optional<Kind> KindFromName(std::string_view name) {
 
 const KindInfo& Info(Kind kind) { return kKinds[static_cast<size_t>(kind)]; }
 
+bool SharesIds(Kind a, Kind b) {
+    const auto block = [](Kind kind) { return kind == Kind::Item || kind == Kind::Hazard; };
+    return a == b || (block(a) && block(b));
+}
+
 uint32_t Entry::Flag(std::string_view field) const {
     const auto found = flags.find(std::string(field));
     return found == flags.end() ? 0 : found->second;
+}
+
+std::optional<int64_t> Entry::Value(std::string_view key) const {
+    const auto found = values.find(std::string(key));
+    if (found == values.end()) return std::nullopt;
+    return found->second;
 }
 
 const Entry* Registry::Find(std::string_view stringId) const {
@@ -396,6 +433,16 @@ MapParse ParseIdMap(std::string_view text, const std::string& shown,
                 continue;
             }
             result.map.entries.push_back({*kind, stringId, number});
+        }
+    }
+    // Phase 9 step 2: item and hazard ids are one block, so one id in both tables is held twice.
+    for (const MapEntry& a : result.map.entries) {
+        for (const MapEntry& b : result.map.entries) {
+            if (a.kind < b.kind && SharesIds(a.kind, b.kind) && a.id == b.id) {
+                result.errors.push_back(shown + ": " + KindName(b.kind) + " id " + Hex(b.id) + " of '" + b.stringId +
+                                        "' is held twice (the " + KindName(a.kind) + " '" + a.stringId +
+                                        "' has it; item and hazard ids are one block)");
+            }
         }
     }
     if (!format && result.errors.empty()) result.errors.push_back(shown + ": no [format] version = 1");
@@ -590,7 +637,7 @@ static uint32_t CountCostumes(const fs::path& modFolder, const std::string& mod,
 std::vector<Declaration> CollectContent(const fs::path& modFolder, const std::string& mod, std::vector<ReportLine>& report) {
     std::vector<Declaration> declarations;
     for (const KindInfo& info : kKinds) {
-        if (info.folder == nullptr) continue;
+        if (info.folder == nullptr || info.ownContent) continue;  // phase 9: status_content / item_content read these
         const fs::path folder = modFolder / kContentFolder / info.folder;
         std::error_code ec;
         if (!fs::is_directory(folder, ec)) continue;
@@ -703,8 +750,9 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
         entry.file = declaration.file;
         entry.line = declaration.line;
         // Phase 5 step 9 (docs/mod-system-phase5.md H4, H11): a stage's visible = true is honoured (the runtime stage
-        // select pages show it); the other kinds stay hidden until their phase.
-        entry.visible = declaration.kind == Kind::Stage && declaration.visible.value_or(false);
+        // select pages show it); the other kinds stay hidden until their phase. Phase 9 step 2: a status, item effect,
+        // item or hazard is visible (its module gives it no visible key; `hidden` is an edit's).
+        entry.visible = info.ownContent || (declaration.kind == Kind::Stage && declaration.visible.value_or(false));
         // Phase 5 step 2 (docs/mod-system-phase5.md H1): a stage plays as its base, one of the 34 stages with a hook
         // record (ids 0-0x21); db0-db7 have neither a record nor files.
         if (declaration.kind == Kind::Stage && declaration.base.empty()) {
@@ -768,9 +816,18 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
         std::optional<uint32_t> id = set.map.Find(declaration.kind, stringId);
         std::string state = "kept";
         if (!id) {
+            // Phase 9 step 2: an id of a shared block (item and hazard) is free only when no registry of the block and
+            // no map entry of it holds it.
+            const auto free = [&](uint32_t candidate) {
+                for (const KindInfo& other : kKinds) {
+                    if (!SharesIds(declaration.kind, other.kind)) continue;
+                    if (set.map.Holds(other.kind, candidate) || set.Of(other.kind).FindId(candidate) != nullptr) return false;
+                }
+                return true;
+            };
             for (const Range& range : registry.extended) {
                 for (uint32_t candidate = range.first; candidate <= range.last && !id; ++candidate) {
-                    if (!set.map.Holds(declaration.kind, candidate) && registry.FindId(candidate) == nullptr) id = candidate;
+                    if (free(candidate)) id = candidate;
                 }
                 if (id) break;
             }
@@ -821,7 +878,7 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
                                        entry.base >= 0 ? "base" : "vanilla"});
         }
         result.log.push_back("[mods] registry " + std::string(info.name) + " " + Hex(entry.id) + " = " + stringId + " (" +
-                             state + (entry.base >= 0 ? ", base " + registry.entries[entry.base].stringId : "") +
+                             state + (entry.base >= 0 ? ", base " + registry.FindId(static_cast<uint32_t>(entry.base))->stringId : "") +
                              (entry.visible ? ", visible)" : ", hidden)"));
         registry.entries.push_back(std::move(entry));
     }
@@ -839,7 +896,15 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
                                          " entry (vanilla:<name>, or <mod>:<name> of a mod that is on; file skipped)"});
             continue;
         }
-        if (declaration.flags.empty()) {
+        // Phase 9 step 2: an edit of a status, item effect, item or hazard may hide the entry (or show it again); its
+        // other fields are its module's (mods/status_content.h, mods/item_content.h).
+        if (info.ownContent) {
+            if (declaration.visible) {
+                entry->visible = *declaration.visible;
+                result.log.push_back("[mods] registry " + std::string(info.name) + " " + Hex(entry->id) + " = " +
+                                     entry->stringId + " " + (entry->visible ? "shown" : "hidden") + " by " + declaration.mod);
+            }
+        } else if (declaration.flags.empty()) {
             result.report.push_back({ReportLine::Level::Note, declaration.mod, where + ": the edit of " + entry->stringId +
                                                                                     " sets no flag"});
         }
@@ -917,7 +982,9 @@ namespace {
 const Registry* RegistryOf(const Set& set, const char* key) {
     if (key == nullptr) return nullptr;
     const std::optional<Kind> kind = KindFromName(key);
-    if (!kind) return nullptr;
+    // Phase 9 step 2: the words and tables keyed by the phase 9 registries (the `item` count 80126040) stay vanilla
+    // until the step that appends their rows (step 6, docs/mod-system-phase9.md TQ1).
+    if (!kind || Info(*kind).ownContent) return nullptr;
     const Registry& registry = set.Of(*kind);
     return registry.entries.empty() ? nullptr : &registry;
 }
@@ -1125,6 +1192,9 @@ tables::IdAnswer PatchIds::Number(std::string_view ns, int64_t number) const {
 std::vector<tables::ExtendedEntry> ExtendedEntries(const Set& set) {
     std::vector<tables::ExtendedEntry> out;
     for (const Registry& registry : set.registries) {
+        // Phase 9 step 2: no rows for statuses, item effects, items and hazards (item.type_records is a searched
+        // table whose id is at +8, not word 0: step 6 fills it itself, docs/mod-system-phase9.md L7).
+        if (Info(registry.kind).ownContent) continue;
         for (const Entry& entry : registry.entries) {
             if (entry.Vanilla()) continue;
             out.push_back({KindName(registry.kind), entry.id, entry.base});

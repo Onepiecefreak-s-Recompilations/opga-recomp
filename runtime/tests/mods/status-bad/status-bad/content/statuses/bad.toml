@@ -1,0 +1,10 @@
+# Refused: a status without duration, and one whose hit type is burning's (docs/mod-system-phase9.md step 2).
+
+[[status]]
+id = "nodur"
+tick = { percent = 1.0, interval = 20 }
+
+[[status]]
+id = "stolen"
+duration = 300
+hit_type = 0x01

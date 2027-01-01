@@ -1,0 +1,6 @@
+[mod]
+id = "item-add"
+name = "Item add"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 2): three added items on vanilla bases, a crate (a container on the box), a tonic (a touch item that heals and soaks) and a firepot (the brazier with its own model and a venom attack), for the item registry's ids."

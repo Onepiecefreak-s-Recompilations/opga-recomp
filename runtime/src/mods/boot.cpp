@@ -49,6 +49,8 @@
 #include "mods/stage_slots.h"
 #include "mods/test_entry.h"
 #include "mods/thunks.h"
+#include "mods/status_content.h"  // phase 9 step 2
+#include "mods/item_content.h"    // phase 9 step 2
 #include "fiber_manager.h"
 #include "memory.h"
 #include "runtime_config.h"
@@ -202,6 +204,22 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
             declarations.push_back(std::move(declaration));
         }
     }
+    // Phase 9 step 2 (mods/status_content.h, mods/item_content.h): statuses, item effects, items and hazards, screened
+    // in load order against the vanilla registries before any id is handed out.
+    std::vector<statuses::Declaration> statusDeclarations;
+    std::vector<items::Declaration> itemDeclarations;
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind != FoundMod::Kind::Folder) continue;
+        for (statuses::Declaration& d : statuses::CollectContent(mod->path, mod->id, result.plan.report)) statusDeclarations.push_back(std::move(d));
+        for (items::Declaration& d : items::CollectContent(mod->path, mod->id, result.plan.report)) itemDeclarations.push_back(std::move(d));
+    }
+    if (!statusDeclarations.empty() || !itemDeclarations.empty()) {
+        const registry::Set vanilla = registry::Build(registry::EmbeddedRegistryFiles(), {}, {}).set;
+        statusDeclarations = statuses::Screen(std::move(statusDeclarations), vanilla, result.plan.report);
+        itemDeclarations = items::Screen(std::move(itemDeclarations), vanilla, result.plan.report);
+        for (const statuses::Declaration& d : statusDeclarations) declarations.push_back(statuses::ToRegistry(d));
+        for (const items::Declaration& d : itemDeclarations) declarations.push_back(items::ToRegistry(d));
+    }
     registry::BuildOptions build;
     build.flags = tables::LinkedFlags();
     std::filesystem::path mapFile;
@@ -254,8 +272,12 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
                                      extended.empty() ? "none" : extended});
         for (const registry::Entry& entry : kind.entries) {
             if (entry.Vanilla()) continue;
-            const std::string base = entry.base >= 0 ? kind.entries[static_cast<size_t>(entry.base)].stringId : "";
-            const std::string fallback = entry.saveFallback >= 0 ? kind.entries[static_cast<size_t>(entry.saveFallback)].stringId : "";
+            // By id (the phase 9 registries are sparse; their bases are their modules' and stay -1 here).
+            const registry::Entry* baseEntry = entry.base >= 0 ? kind.FindId(static_cast<uint32_t>(entry.base)) : nullptr;
+            const registry::Entry* fallbackEntry =
+                entry.saveFallback >= 0 ? kind.FindId(static_cast<uint32_t>(entry.saveFallback)) : nullptr;
+            const std::string base = baseEntry != nullptr ? baseEntry->stringId : "";
+            const std::string fallback = fallbackEntry != nullptr ? fallbackEntry->stringId : "";
             result.registryEntries.push_back({registry::KindName(kind.kind), entry.stringId, entry.id, base, fallback,
                                               entry.visible, entry.mod, entry.file});
         }
@@ -279,6 +301,18 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
         result.idMap.push_back({registry::KindName(id.kind), id.stringId, id.id, id.state});
     }
     registry::SetLive(std::move(built.set));
+
+    // Phase 9 step 2: the fields of every status, item effect, item and hazard over the live registries, and the
+    // report's "Statuses and items" rows (the steps that run them read statuses::Live() / items::Live()).
+    statuses::Live() = statuses::BuildPlan(registry::Live(), statusDeclarations, result.plan.report);
+    items::Live() = items::BuildPlan(registry::Live(), statuses::Live(), itemDeclarations, result.plan.report);
+    result.statusItems = statuses::Rows(statuses::Live());
+    for (StatusItemRow& row : items::Rows(items::Live())) result.statusItems.push_back(std::move(row));
+    for (const StatusItemRow& row : result.statusItems) {
+        std::fprintf(stderr, "[mods] %s 0x%02X %s: %s%s%s%s%s\n", row.registry.c_str(), row.id, row.stringId.c_str(),
+                     row.state.c_str(), row.hitType.empty() ? "" : ", hit type ", row.hitType.c_str(),
+                     row.base.empty() ? "" : ", base ", row.base.c_str());
+    }
 }
 
 // Phase 6 step 2 (mods/chara_content.h): the character.toml keys of every added fighter of the live registries.
