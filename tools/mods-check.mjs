@@ -359,8 +359,9 @@
 //     0x41's pack edit on a missing entry is refused and its row keeps stage/fsm_a_0.pac, the stage's track bgm_tours
 //     0x80BF plays on slot 0 (AX trace) instead of arb_a's 0x808F, the light colour is arb_a's, the round ends;
 //   - stage-reskin-look (windowed, three runs and one on 0xA; p2cpu=0, so both fighters stand still): magenta floor
-//     pixels in the lower middle of the capture 3 s after the round runs, many on each reskin run (their counts within
-//     2 %), none on arb_a.
+//     pixels in the lower middle of the captures 1, 1.5 and 2 s after the round runs (a pixel counts when it is magenta
+//     in any of them; arb_a's tornado spawns 3-9 s into the round and covers the floor, P186), many on each reskin run (their counts within 2 %),
+//     none on arb_a.
 //
 // Phase 5 step 7 (docs/mod-system-phase5.md H10, step 7; design 18.2 R4b; tools/hsdc.mjs, fixture stage-collision):
 //   - headless hsdc: --check on the disc's oga2.apf (47 collision files identical, 17 of the older layout refused) and
@@ -4109,25 +4110,39 @@ gameTest('stage-reskin: versus:stage=stage-reskin:docks loads stage/x40_0.pac an
 });
 
 // Magenta floor pixels (the fixture paints arb_field.gmf's textures RGB565 0xF81F) in the lower middle of the capture.
+// arb_a's tornado covers the middle of the floor once it spawns (P186: one capture at 3 s counted 245k, 249k and 328k
+// on three runs). StageArb::UpdateTornado 800B3838 rolls its first delay as ((rand() & 0x7FFF) % 7 + 3) * 60 stage
+// frames (800B3860-800B38A8), counted only while the round plays (StageMan +8 bit 0x800 clear, cleared by
+// Stage::ResetForNextRound at 8005E3B8 from BattleMain::Init), so it never shows before 3 s of play. The case captures
+// at 1, 1.5 and 2 s after the round runs, before the earliest tornado, and counts a pixel that is magenta in any of the
+// three (the fighters stand still; the union also covers the thin drifting haze). Six runs counted 352.5k-353.0k.
 const FLOOR_BOX = [0.1, 0.55, 0.9, 0.95];
-function floorMagenta(file) {
-  const { width, height, channels, pixels } = readPng(file);
-  const [fx0, fy0, fx1, fy1] = FLOOR_BOX;
-  const x0 = Math.floor(width * fx0), x1 = Math.ceil(width * fx1), y0 = Math.floor(height * fy0), y1 = Math.ceil(height * fy1);
-  let magenta = 0;
-  for (let y = y0; y < y1; y++) {
-    for (let x = x0; x < x1; x++) {
-      const i = (y * width + x) * channels, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
-      if (r >= g + 60 && b >= g + 60) magenta++;
+const FLOOR_SHOTS = [1, 1.5, 2];
+function floorMagenta(files) {
+  let union = null, size = 0, width = 0;
+  const each = [];
+  for (const file of files) {
+    const png = readPng(file);
+    const [fx0, fy0, fx1, fy1] = FLOOR_BOX;
+    const x0 = Math.floor(png.width * fx0), x1 = Math.ceil(png.width * fx1), y0 = Math.floor(png.height * fy0), y1 = Math.ceil(png.height * fy1);
+    if (union === null) { width = png.width; size = (x1 - x0) * (y1 - y0); union = new Uint8Array(png.width * png.height); }
+    if (png.width !== width) return null;
+    let magenta = 0;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * png.width + x) * png.channels, r = png.pixels[i], g = png.pixels[i + 1], b = png.pixels[i + 2];
+        if (r >= g + 60 && b >= g + 60) { magenta++; union[y * png.width + x] = 1; }
+      }
     }
+    each.push(magenta);
   }
-  return { magenta, size: (x1 - x0) * (y1 - y0) };
+  return { magenta: union ? union.reduce((s, v) => s + v, 0) : 0, each, size };
 }
 
-gameTest('stage-reskin-look: the reskinned floor draws magenta 3 s after the round runs on three runs, and arb_a (0xA) draws none', async () => {
+gameTest('stage-reskin-look: the reskinned floor draws magenta 1-2 s after the round runs on three runs, and arb_a (0xA) draws none', async () => {
   const p = [];
   const { userData } = reskinRoot('stage-reskin-look');
-  const options = (prefix, stage) => ({ headless: false, until: ROUND_RUNS, shots: { prefix, times: [3] }, pad: '', killMs: 120000,
+  const options = (prefix, stage) => ({ headless: false, until: ROUND_RUNS, shots: { prefix, times: FLOOR_SHOTS }, pad: '', killMs: 120000,
     extraEnv: { OPGA_TEST_ENTER: `versus:stage=${stage},p2cpu=0` } });  // both fighters human and idle: a still scene
   const runs = [];
   for (let i = 0; i < 3; i++) runs.push(await runGameTwice(userData, options(`reskin_${i}_`, 'stage-reskin:docks')));
@@ -4135,11 +4150,12 @@ gameTest('stage-reskin-look: the reskinned floor draws magenta 3 s after the rou
   const counts = [];
   for (const [label, res, prefix] of [...runs.map((r, i) => [`run ${i + 1}`, r, `reskin_${i}_`]), ['0xA', base, 'reskin_base_']]) {
     gameCommon(res, p);
-    const file = res.captured.find((f) => f.endsWith(`${prefix}3.png`));
-    if (!res.seen || !file) { p.push(`${label}: no capture 3 s after the round runs`); counts.push(null); continue; }
-    const c = floorMagenta(file);
+    const files = FLOOR_SHOTS.map((s) => res.captured.find((f) => f.endsWith(`${prefix}${s}.png`)));
+    if (!res.seen || files.some((f) => !f)) { p.push(`${label}: not every capture ${FLOOR_SHOTS.join(' / ')} s after the round runs`); counts.push(null); continue; }
+    const c = floorMagenta(files);
+    if (!c) { p.push(`${label}: capture sizes differ`); counts.push(null); continue; }
     counts.push(c.magenta);
-    console.log(`      ${label}: ${c.magenta} magenta of ${c.size} pixels in the floor box; ${file}; ${res.seconds.toFixed(1)} s`);
+    console.log(`      ${label}: ${c.magenta} magenta of ${c.size} pixels in the floor box in any capture (each ${c.each.join(' / ')}); ${files[0]}; ${res.seconds.toFixed(1)} s`);
   }
   const [r1, r2, r3, b] = counts;
   const reskin = [r1, r2, r3].filter((c) => c !== null);
