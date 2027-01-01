@@ -421,6 +421,9 @@
 //     bytes; a second run opens the Command Chart (DIRECT_CHART_PAD) and reads battle/pause/cmd_x20.pac_eng;
 //   - chara-look (windowed, three runs and one with vanilla:luf): the magenta body 2 s after the round runs.
 // chara-base / chara-base-cpu (step 1) now expect the canonical code and names (chara/x20_1p_c.pac, ...).
+// Phase 6 step 8 (docs/mod-system-phase6.md I9; fixture chart-own): chart-own (windowed: the lang/ names of chart-own:own
+// on the Command Chart against its base's, the pack fighter's names equal Zolo's) and chart-base (headless: a fighter
+// without the role or names opens its base's chart), described where they are defined.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -4311,6 +4314,118 @@ gameTest('chara-look: chara-files:red draws its magenta body 2 s after the round
     if (hi - lo > 0.15 * hi) p.push(`the three runs disagree: ${own.join(', ')} magenta pixels`);
   }
   return [p, { ...runs[0], seconds: [...runs, base].reduce((s, r) => s + r.seconds, 0) }];
+});
+
+// ---- phase 6 step 8: the Command Chart of an extended fighter (docs/mod-system-phase6.md I9, step 8; fixture chart-own) ----
+//   - chart-own (windowed; stage 0xA, p2=1 p2cpu=0; DIRECT_CHART_PAD, a capture 4.5 s after the pause opens): three runs
+//     of chart-own:own (names from lang/, drawn by the text service), one of vanilla:luf (its base), one of
+//     chart-own:pack (command_chart a copy of vanilla:zor's file) and one of vanilla:zor. The chart opens on page 2: the
+//     name column of the Super and Secret rows (CHART_NAME_BOXES) differs from the base's and agrees between the three
+//     runs; the pack fighter's equals Zolo's; the stderr lines name the lang pictures served (19-23) and the boot line
+//     and report warning the refused chart.own.3 ("Tornado Dash": no T in the pause font).
+//   - chart-base (headless): chart-own:plain, neither role nor names: cmd_x22.pac_eng is read from the composed
+//     oga2.apf (Luffy's bytes under the canonical name), the runtime sees the chart load into its group and draw (the
+//     first name lookup) and serves no lang picture; no fault.
+const CHART_NAME_BOXES = [[0.40, 0.355, 0.72, 0.565], [0.40, 0.715, 0.72, 0.77]];
+const chartRoot = (name) => {
+  const root = makeGameRoot(name, 'chart-own', ['chart-own'], { skipLogos: true, skipMovie: true });
+  writeDirectConfig(root.userData, ['chart-own']);
+  return root;
+};
+const chartEnter = (p1) => `versus:p1=${p1},p2=1,p2cpu=0,stage=0xA`;
+const CHART_LOAD_LINE = (id, sid) => new RegExp(`^\\[mods\\] command chart ${id} ${sid}: loading battle/pause/cmd_x${id.slice(2).toLowerCase()}\\.pac_eng into group 0x[0-9A-F]+; (\\d+) name\\(s\\) from lang/$`, 'm');
+
+gameTest('chart-own: the Command Chart of chart-own:own shows its lang/ names (three runs agree, the base\'s differ); chart-own:pack shows the names of its file (vanilla:zor\'s)', async () => {
+  const p = [];
+  const { userData } = chartRoot('chart-own');
+  const options = (prefix, p1) => ({ headless: false, until: CHEATS_READY, shots: { prefix, times: [4.5] }, pad: DIRECT_CHART_PAD, killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: chartEnter(p1) } });
+  // A capture of the window's frame only (the window was not on screen when it was taken: 160 x 28) is taken again once.
+  const run = async (prefix, p1) => {
+    const res = await runGameTwice(userData, options(prefix, p1));
+    const file = res.captured.find((f) => f.endsWith(`${prefix}4.5.png`));
+    if (!file || readPng(file).width >= 640) return res;
+    console.log(`      ${prefix}4.5.png is ${readPng(file).width} px wide (the window was not captured); once more`);
+    const again = await runGameTwice(userData, options(prefix, p1));
+    return { ...again, seconds: again.seconds + res.seconds };
+  };
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(['own', `run ${i + 1}`, await run(`chart_own_${i}_`, 'chart-own:own'), `chart_own_${i}_`]);
+  runs.push(['base', 'vanilla:luf', await run('chart_own_luf_', '0'), 'chart_own_luf_']);
+  runs.push(['pack', 'chart-own:pack', await run('chart_own_pack_', 'chart-own:pack'), 'chart_own_pack_']);
+  runs.push(['zor', 'vanilla:zor', await run('chart_own_zor_', '1'), 'chart_own_zor_']);
+  const files = {};
+  for (const [kind, label, res, prefix] of runs) {
+    gameCommon(res, p);
+    const file = res.captured.find((f) => f.endsWith(`${prefix}4.5.png`));
+    if (!res.seen || !file) { p.push(`${label}: no Command Chart capture (pause not reached)`); continue; }
+    (files[kind] ??= []).push(file);
+    console.log(`      ${label}: ${file}; ${res.seconds.toFixed(1)} s`);
+  }
+  const own = runs.filter((r) => r[0] === 'own').map((r) => r[2]);
+  for (const [i, res] of own.entries()) {
+    const load = res.output.match(CHART_LOAD_LINE('0x20', 'chart-own:own'));
+    if (!load || load[1] !== '24') p.push(`run ${i + 1}: no load line with 24 lang names (${load?.[0] ?? 'none'})`);
+    const served = [...res.output.matchAll(/^\[mods\] command chart 0x20 chart-own:own: name (\d+) from lang\/ "([^"]*)" \(text picture (0x[0-9A-F]+), record (0x[0-9A-F]+)\)$/gm)];
+    const indexes = served.map((m) => Number(m[1])).sort((a, b) => a - b);
+    if (i === 0) console.log(`      run ${i + 1}: lang names served ${served.map((m) => `${m[1]} "${m[2]}"`).join(', ') || 'none'}`);
+    for (const want of [19, 20, 21, 22]) if (!indexes.includes(want)) p.push(`run ${i + 1}: name ${want} was not served from lang/`);
+    if (indexes.some((n) => n === 3 || n > 24)) p.push(`run ${i + 1}: served indexes ${indexes.join(', ')}`);
+    if (!/^\[mods\] command chart 0x20 chart-own:own: 24 name\(s\) from lang\/ \(0-2, 4-24\), the others from the base's file$/m.test(res.output)) p.push(`run ${i + 1}: no boot line of the 24 lang names`);
+  }
+  if (!reportLine(own[0]?.report ?? '', 'warning', 'chart-own', 'chart-own:own: lang key chart.own.3: the game\'s menu font has no \'T\'')) p.push('no report warning for chart.own.3');
+  const pack = runs.find((r) => r[0] === 'pack')?.[2];
+  if (pack) {
+    if (!/^\[mods\] oga2\.apf:\/battle\/pause\/cmd_x21\.pac_eng from chart-own$/m.test(pack.output)) p.push('pack: cmd_x21.pac_eng was not read from the mod');
+    const load = pack.output.match(CHART_LOAD_LINE('0x21', 'chart-own:pack'));
+    if (!load || load[1] !== '0') p.push(`pack: no load line with 0 lang names (${load?.[0] ?? 'none'})`);
+    if (/command chart 0x21 chart-own:pack: name \d+ from lang/.test(pack.output)) p.push('pack: a lang name was served');
+  }
+  const diff = (a, b) => CHART_NAME_BOXES.map((box) => boxDifference(a, b, box));
+  const fmt = (d) => d.map((v) => (v === null ? '-' : v.toFixed(1))).join(' / ');
+  if (files.own?.length === 3 && files.base?.length === 1) {
+    for (const [i, f] of files.own.entries()) {
+      const d = diff(f, files.base[0]);
+      console.log(`      run ${i + 1} against vanilla:luf (Super names / Secret name): ${fmt(d)}`);
+      if (d.some((v) => v === null || v < 8)) p.push(`run ${i + 1}: the name column differs from the base's by only ${fmt(d)}`);
+    }
+    for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
+      const d = diff(files.own[i], files.own[j]);
+      console.log(`      run ${i + 1} against run ${j + 1}: ${fmt(d)}`);
+      if (d.some((v) => v === null || v > 3)) p.push(`runs ${i + 1} and ${j + 1} disagree in the name column (${fmt(d)})`);
+    }
+  }
+  if (files.pack?.length === 1 && files.zor?.length === 1) {
+    const d = diff(files.pack[0], files.zor[0]);
+    console.log(`      chart-own:pack against vanilla:zor: ${fmt(d)}`);
+    if (d.some((v) => v === null || v > 3)) p.push(`chart-own:pack's names differ from vanilla:zor's (${fmt(d)})`);
+    if (files.base?.length === 1) {
+      const b = diff(files.pack[0], files.base[0]);
+      console.log(`      chart-own:pack against vanilla:luf: ${fmt(b)}`);
+      if (b.some((v) => v === null || v < 8)) p.push(`chart-own:pack's names equal the base's (${fmt(b)})`);
+    }
+  }
+  return [p, { ...runs[0][2], seconds: runs.reduce((s, r) => s + r[2].seconds, 0) }];
+});
+
+gameTest('chart-base: chart-own:plain (no command_chart role, no lang names) opens its base\'s Command Chart: cmd_x22.pac_eng with Luffy\'s bytes, no lang picture, no fault', async () => {
+  const p = [];
+  const { userData } = chartRoot('chart-base');
+  const drawn = /^\[mods\] command chart 0x22 chart-own:plain: the chart draws \(first name lookup: index \d+\)$/m;
+  const res = await runGameTwice(userData, { headless: true, until: drawn, afterMs: 2500, pad: DIRECT_CHART_PAD, killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: chartEnter('chart-own:plain') } });
+  gameCommon(res, p);
+  const out = res.output;
+  if (!/^\[test-entry\] p1 chart-own:plain = 0x22$/m.test(out)) p.push('no "[test-entry] p1 chart-own:plain = 0x22" line');
+  if (!/^\[mods\] oga2\.apf:\/battle\/pause\/cmd_x22\.pac_eng from chart-own$/m.test(out)) p.push('cmd_x22.pac_eng was not read from the composed oga2.apf');
+  const load = out.match(CHART_LOAD_LINE('0x22', 'chart-own:plain'));
+  if (!load || load[1] !== '0') p.push(`no load line with 0 lang names (${load?.[0] ?? 'none'})`);
+  if (!res.seen) p.push('the chart did not draw (no first name lookup)');
+  if (/command chart 0x22 chart-own:plain: name \d+ from lang/.test(out)) p.push('a lang name was served');
+  if (/command chart 0x22 chart-own:plain: \d+ name\(s\) from lang/.test(out)) p.push('a boot line gives plain lang names');
+  const other = out.match(/^\[mods\] command chart 0x22 chart-own:plain: lookup of index .*$/m)?.[0];
+  console.log(`      chart-base: ${load?.[0] ?? 'no load line'}; ${out.match(drawn)?.[0] ?? 'not drawn'}; ${other ?? 'no other lookup'}; ${res.seconds.toFixed(1)} s`);
+  return [p, res];
 });
 
 // ---- phase 5 step 2: the reskinned stage in the game ----

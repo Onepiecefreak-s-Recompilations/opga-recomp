@@ -1,0 +1,7 @@
+# A hidden test fighter (0x21 on a fresh map): Luffy-based; its Command Chart file is a copy of Zolo's
+# (battle/pause/cmd_zor.pac_eng served as cmd_x21.pac_eng), so its chart shows Zolo's names.
+[character]
+base = "vanilla:luf"
+
+[files.menu]
+command_chart = { from = "vanilla:zor" }

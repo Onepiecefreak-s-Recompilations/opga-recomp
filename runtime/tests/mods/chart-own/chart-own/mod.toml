@@ -1,0 +1,6 @@
+[mod]
+id = "chart-own"
+name = "Command Chart"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 8): the Command Chart of extended fighters: names from lang/ keys chart.<name>.<n> drawn with the game's pause font, a shipped chart file (a copy of Zolo's), and a fighter without either that shows its base's chart."
