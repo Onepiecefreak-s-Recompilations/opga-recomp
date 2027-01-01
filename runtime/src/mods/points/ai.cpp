@@ -56,6 +56,7 @@ constexpr uint32_t kAiManSize = 0x1B0;             // the AI_MAN fields the poin
 constexpr int32_t kMaxMode = 10;                   // SetupFighter's modes 1, 3-10; InitAiMan's 0 and 2
 
 std::array<Counters, 2> g_counters;
+TargetTrace g_targetTrace = nullptr;
 
 // ---- routes (the live character registry, mods::Boot) ----
 
@@ -279,11 +280,13 @@ void TargetEntry(CpuContext* cpu, const Site& site, int32_t plan) {
     }
     const uint32_t id = Memory::Read32(ai + kAiChara);
     const Route& route = RouteOf(choose_target, g_targetRoutes, id);
-    Counters& counters = g_counters[SlotOf(ai)];
-    ++counters.targetCalls;
+    const uint32_t slot = SlotOf(ai);
+    Counters& counters = g_counters[slot];
+    const uint32_t call = ++counters.targetCalls;
     if (route.key.empty() && route.baseId < 0) {
         next(cpu);
         if (cpu->gpr[3] != 0) ++counters.targetHandled;
+        if (g_targetTrace != nullptr) g_targetTrace(slot, call, plan, cpu->gpr[3] != 0 ? 1 : 0);
         return;
     }
     const CpuContext entry = *cpu;
@@ -303,6 +306,7 @@ void TargetEntry(CpuContext* cpu, const Site& site, int32_t plan) {
     const int32_t handled = route.key.empty() ? base(ctx) : choose_target.Call(route.key, ctx, base);
     cpu->gpr[3] = handled != 0 ? 1u : 0u;
     if (handled != 0) ++counters.targetHandled;
+    if (g_targetTrace != nullptr) g_targetTrace(slot, call, plan, handled != 0 ? 1 : 0);
 }
 
 void ChooseTargetEntry(CpuContext* cpu) { TargetEntry(cpu, site::game_AiPlan__ChooseTarget, 0); }
@@ -462,6 +466,8 @@ void SetRouter(Router router) {
 }
 
 const Counters& CountersOf(uint32_t player) { return g_counters[player & 1u]; }
+
+void SetTargetTrace(TargetTrace trace) { g_targetTrace = trace; }
 
 namespace detail {
 void ResetAiForTesting() {

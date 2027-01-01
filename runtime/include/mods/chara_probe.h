@@ -19,11 +19,12 @@
 // caller's GetCharaSoundIdOffset.
 //
 // Phase 6 step 10 (the AI): "ai pick: P<n> select_attack|select_chase_attack fighter <id> attack <AI_MAN +0x20> step
-// <+0x34> at update <n>" for each pick of CpuAI::SelectAttack 80010390 / SelectChaseAttack 80010F4C that returns 1 (runtime-tier
+// <+0x34> at update <n> call <k>" (k: the picker call's number as it entered, every call counted; P189) for each pick of CpuAI::SelectAttack 80010390 / SelectChaseAttack 80010F4C that returns 1 (runtime-tier
 // handlers over the ai.choose_command adapter), and at battle.ko per player "ai P<n>: updates <CpuAI::Update 800177A0
-// calls> picks <n> command answers <n> target calls <n> target swaps <n> target handled <n> mode answers <n> mode <AI_MAN +0x192>" (the
-// counters of mods/points/ai.h); "ai mode: P<n> <old> -> <new> at update <n>" for each change of AI_MAN +0x192 across an
-// update.
+// calls> picks <n> command answers <n> target calls <n> target swaps <n> target handled <n> mode answers <n> mode <AI_MAN +0x192>
+// picker calls <n>" (the counters of mods/points/ai.h); "ai mode: P<n> <old> -> <new> at update <n>" for each change of
+// AI_MAN +0x192 across an update; "ai target: P<n> call <k> plan <0|1> returned 1" for each ChooseTarget /
+// ChooseTargetAndAttack call that returned 1 (mods::points::ai::SetTargetTrace; P189).
 //
 // Each line starts with "[chara-probe] ". Without the switch nothing subscribes.
 

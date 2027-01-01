@@ -77,11 +77,14 @@ and slot (`PickVoiceId` 80091F68, with its answer and the caller's `GetCharaSoun
 fighter's `[voices]`), `script`, `game` or `game (as its base)`. The AI picks come with step 10.
 
 The AI lines (phase 6 step 10, `mods/points/ai.h`): `ai pick: P<n> select_attack|select_chase_attack fighter <AI_MAN +8>
-attack <+0x20> step <+0x34> at update <n>` for each pick of `CpuAI::SelectAttack` 80010390 / `SelectChaseAttack` 80010F4C
-that returns 1, `ai mode: P<n> <old> -> <new> at update <n>` for each change of AI_MAN +0x192 across a `CpuAI::Update`
-800177A0, and at `battle.ko` per player `ai P<n>: updates <CpuAI::Update calls> picks <n> command answers <n> target
-calls <n> target swaps <n> target handled <n> mode answers <n> mode <+0x192>` (the runtime-tier handlers of the probe on
-the three sites and the counters of the AI points).
+attack <+0x20> step <+0x34> at update <n> call <k>` for each pick of `CpuAI::SelectAttack` 80010390 / `SelectChaseAttack`
+80010F4C that returns 1 (k numbers every picker call of the player as it enters), `ai mode: P<n> <old> -> <new> at update
+<n>` for each change of AI_MAN +0x192 across a `CpuAI::Update` 800177A0, `ai target: P<n> call <k> plan <0|1> returned
+1` for each `AiPlan::ChooseTarget` / `ChooseTargetAndAttack` call that returned 1 (k: the target call's number), and at
+`battle.ko` per player `ai P<n>: updates <CpuAI::Update calls> picks <n> command answers <n> target calls <n> target swaps
+<n> target handled <n> mode answers <n> mode <+0x192> picker calls <n>` (the runtime-tier handlers of the probe on the
+three sites, the target trace of the AI points and their counters). The call numbers (P189) let `ai-identity` compare
+the `ai-vanilla` providers' `vanilla()` results with what the game did, call by call.
 
 With the chara probe set, phase 6 step 11 (`mods/chara_special.h`) also logs at each `battle.ko` one `[chara-special] ko:
 <fighter> (<id>): init c/v/w, release c/v/w, update c/v/w (calls / vanilla / game word)` line per fighter with a special

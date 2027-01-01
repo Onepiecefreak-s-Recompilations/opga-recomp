@@ -3636,8 +3636,12 @@ gameTest('chara-base-cpu: versus:p2=chara-base:uso (0x21, base uso) as the CPU r
 //   - ai-identity: without a mod the CPU's picks are the game's own (more than one attack id, every one a pair of the
 //     table of mods/points/ai.cpp, no mode change); with ai-vanilla (every provider returns vanilla()) the adapters
 //     replace no pick and no mode (0 answers) while every provider runs (select_mode and the tick once per update,
-//     choose_target once per call), and the picks again are pairs of the table with more than one attack id. Two runs
-//     do not pick alike (the first pick came at AI update 215 in one run and 196 in another, with rand's state set at
+//     choose_target once per call), and the picks again are pairs of the table with more than one attack id. Since P189
+//     the run is also compared call by call: each provider logs what its vanilla() returned (numbered as the calls
+//     enter) and runs it exactly once per call; every choose_command call's vanilla() pick equals the probe's pick line
+//     of the same call number (no line for "no attack"), every choose_target call whose vanilla() returned 1 is a probe
+//     "ai target" line of the same number and plan and the other way round, the vanilla() mode changes are the probe's
+//     mode lines and the last vanilla() mode is the mode at the KO. Two runs do not pick alike (the first pick came at AI update 215 in one run and 196 in another, with rand's state set at
 //     the first update), so the runs are not compared pick by pick;
 //   - ai-extended: P2 chara-base:uso (0x21, base uso) as the CPU: ChooseTarget / ChooseTargetAndAttack run with Usopp's
 //     id (target swaps = target calls), 600 fight frames without a fault.
@@ -3645,15 +3649,16 @@ gameTest('chara-base-cpu: versus:p2=chara-base:uso (0x21, base uso) as the CPU r
 const AI_PAIRS = new Set(['0x2/0xB', '0x5/0xB', '0x1/0xB', '0x4/0xB', '0x6/0xB', '0x7/0xB', '0x0/0xB', '0x3/0xB', '0x8/0xB',
   '0x0/0x12', '0x1/0x12', '0x2/0x12', '0x7/0x12', '0x4/0x12', '0x5/0x12', '0x3/0xE', '0x4/0xE', '0x0/0xE', '0x1/0xE', '0x2/0xE', '0x7/0xE']);
 function aiProbe(out) {
-  const picks = (n) => [...out.matchAll(new RegExp(`^\\[chara-probe\\] ai pick: P${n} (select_attack|select_chase_attack) fighter (0x[0-9A-F]+) attack (0x[0-9A-F]+) step (0x[0-9A-F]+) at update (\\d+)$`, 'gm'))]
-    .map((m) => ({ kind: m[1], fighter: m[2], attack: m[3], step: m[4], update: Number(m[5]) }));
+  const picks = (n) => [...out.matchAll(new RegExp(`^\\[chara-probe\\] ai pick: P${n} (select_attack|select_chase_attack) fighter (0x[0-9A-F]+) attack (0x[0-9A-F]+) step (0x[0-9A-F]+) at update (\\d+) call (\\d+)$`, 'gm'))]
+    .map((m) => ({ kind: m[1], fighter: m[2], attack: m[3], step: m[4], update: Number(m[5]), call: Number(m[6]) }));
   const counts = (n) => {
-    const m = out.match(new RegExp(`^\\[chara-probe\\] ai P${n}: updates (\\d+) picks (\\d+) command answers (\\d+) target calls (\\d+) target swaps (\\d+) target handled (\\d+) mode answers (\\d+) mode (0x[0-9A-F]+|-)$`, 'm'));
+    const m = out.match(new RegExp(`^\\[chara-probe\\] ai P${n}: updates (\\d+) picks (\\d+) command answers (\\d+) target calls (\\d+) target swaps (\\d+) target handled (\\d+) mode answers (\\d+) mode (0x[0-9A-F]+|-) picker calls (\\d+)$`, 'm'));
     return m ? { updates: Number(m[1]), picks: Number(m[2]), answers: Number(m[3]), targets: Number(m[4]), swaps: Number(m[5]),
-      handled: Number(m[6]), modeAnswers: Number(m[7]), mode: m[8] } : null;
+      handled: Number(m[6]), modeAnswers: Number(m[7]), mode: m[8], pickerCalls: Number(m[9]) } : null;
   };
   const modes = (n) => [...out.matchAll(new RegExp(`^\\[chara-probe\\] ai mode: P${n} (0x[0-9A-F]+ -> 0x[0-9A-F]+ at update \\d+)$`, 'gm'))].map((m) => m[1]);
-  return { p1: picks(1), p2: picks(2), c1: counts(1), c2: counts(2), m2: modes(2) };
+  const targets = (n) => [...out.matchAll(new RegExp(`^\\[chara-probe\\] ai target: P${n} call (\\d+) plan (\\d) returned 1$`, 'gm'))].map((m) => `${m[1]} plan ${m[2]}`);
+  return { p1: picks(1), p2: picks(2), c1: counts(1), c2: counts(2), m2: modes(2), t2: targets(2) };
 }
 async function aiRun(name, fixture, enabled, enter) {
   const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
@@ -3719,11 +3724,36 @@ gameTest('ai-identity: without a mod the CPU vanilla:luf makes the game\'s own p
   }
   if (bare.ai.m2.length || pass.ai.m2.length) p.push(`mode changes: ${bare.ai.m2.join(', ') || '-'} / ${pass.ai.m2.join(', ') || '-'}`);
   if (pass.ai.c2 && (pass.ai.c2.answers !== 0 || pass.ai.c2.modeAnswers !== 0)) p.push(`ai-vanilla: ${pass.ai.c2.answers} command answers, ${pass.ai.c2.modeAnswers} mode answers (none expected)`);
-  const calls = pass.res.output.match(/^\[mod:ai-vanilla\] ai-vanilla: choose_command (\d+) select_mode (\d+) choose_target (\d+) tick (\d+)$/m);
+  const calls = pass.res.output.match(/^\[mod:ai-vanilla\] ai-vanilla: choose_command (\d+) select_mode (\d+) choose_target (\d+) tick (\d+); vanilla\(\) calls (\d+) (\d+) (\d+); last mode P2 (0x[0-9A-F]+|-)$/m);
   if (!calls) p.push('no count line of ai-vanilla at battle.ko');
-  else if (pass.ai.c2 && (Number(calls[2]) !== pass.ai.c2.updates || Number(calls[4]) !== pass.ai.c2.updates || Number(calls[3]) !== pass.ai.c2.targets)) {
-    p.push(`ai-vanilla calls ${calls.slice(1).join(' / ')} for ${pass.ai.c2.updates} updates and ${pass.ai.c2.targets} target calls`);
+  else if (pass.ai.c2) {
+    const [command, mode, target, tick, ranCommand, ranMode, ranTarget] = calls.slice(1, 8).map(Number);
+    if (mode !== pass.ai.c2.updates || tick !== pass.ai.c2.updates || target !== pass.ai.c2.targets || command !== pass.ai.c2.pickerCalls) {
+      p.push(`ai-vanilla calls ${calls.slice(1, 5).join(' / ')} for ${pass.ai.c2.pickerCalls} picker calls, ${pass.ai.c2.updates} updates and ${pass.ai.c2.targets} target calls`);
+    }
+    // P189: every provider call ran the game's code once.
+    if (ranCommand !== command || ranMode !== mode || ranTarget !== target) p.push(`ai-vanilla: vanilla() ran ${ranCommand} / ${ranMode} / ${ranTarget} times for ${command} / ${mode} / ${target} provider calls`);
+    if (calls[8] !== pass.ai.c2.mode) p.push(`ai-vanilla: the last vanilla() mode of P2 is ${calls[8]}, the probe's mode at the KO ${pass.ai.c2.mode}`);
   }
+  // P189: call by call, what vanilla() returned against what the game then did (the probe's lines of the same call).
+  const out = pass.res.output;
+  const said = (re) => [...out.matchAll(re)];
+  const vPicks = new Map(said(/^\[mod:ai-vanilla\] ai-vanilla: command (\d+) P2 vanilla (0x[0-9A-F]+\/0x[0-9A-F]+)$/gm).map((m) => [Number(m[1]), m[2]]));
+  const gPicks = new Map(pass.ai.p2.map((k) => [k.call, `${k.attack}/${k.step}`]));
+  const pickOff = [...new Set([...vPicks.keys(), ...gPicks.keys()])].sort((a, b) => a - b).filter((n) => vPicks.get(n) !== gPicks.get(n));
+  if (!vPicks.size || pickOff.length) {
+    p.push(`ai-vanilla: ${vPicks.size} vanilla() picks; calls where the game's pick differs: ${pickOff.slice(0, 5).map((n) => `${n} vanilla ${vPicks.get(n) ?? 'none'} game ${gPicks.get(n) ?? 'none'}`).join(', ') || '-'}`);
+  }
+  const vTargets = said(/^\[mod:ai-vanilla\] ai-vanilla: target (\d+) P2 plan (\d) vanilla 1$/gm).map((m) => `${m[1]} plan ${m[2]}`);
+  const targetOff = [...vTargets.filter((x) => !pass.ai.t2.includes(x)).map((x) => `${x} vanilla 1 game 0`), ...pass.ai.t2.filter((x) => !vTargets.includes(x)).map((x) => `${x} vanilla 0 game 1`)];
+  // The probe's target lines up to its count line at battle.ko are its handled calls (the run goes on after the KO).
+  const koAt = out.search(/^\[chara-probe\] ai P2: /m);
+  const targetsBeforeKo = koAt < 0 ? -1 : aiProbe(out.slice(0, koAt)).t2.length;
+  if (pass.ai.c2 && targetsBeforeKo !== pass.ai.c2.handled) p.push(`the probe's target lines before battle.ko (${targetsBeforeKo}) are not its ${pass.ai.c2.handled} handled calls`);
+  if (targetOff.length) p.push(`ai-vanilla: target calls where the game's answer differs: ${targetOff.slice(0, 5).join(', ')}`);
+  const vModes = said(/^\[mod:ai-vanilla\] ai-vanilla: mode P2 (0x[0-9A-F]+ -> 0x[0-9A-F]+ at update \d+)$/gm).map((m) => m[1]);
+  if (vModes.join(', ') !== pass.ai.m2.join(', ')) p.push(`ai-vanilla: vanilla() mode changes ${vModes.join(', ') || 'none'}, the probe's ${pass.ai.m2.join(', ') || 'none'}`);
+  console.log(`      ai-identity: ai-vanilla ${vPicks.size} vanilla() picks = ${gPicks.size} probe picks of ${pass.ai.c2?.pickerCalls ?? '-'} picker calls, ${vTargets.length} vanilla() targets = ${pass.ai.t2.length} probe targets, mode changes ${vModes.length} / ${pass.ai.m2.length}`);
   const seq = (r) => r.ai.p2.map((k) => `${k.attack}/${k.step}@${k.update}`).join(' ');
   console.log(`      ai-identity: no mod ${seq(bare)}`);
   console.log(`      ai-identity: ai-vanilla ${seq(pass)}`);

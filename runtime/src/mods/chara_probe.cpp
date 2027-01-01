@@ -198,6 +198,7 @@ void ReportFighter(battle::Tick& tick, uint32_t player) {
 
 uint32_t g_aiUpdates[2] = {};
 uint32_t g_aiPicks[2] = {};
+uint32_t g_aiPickerCalls[2] = {};  // every SelectAttack / SelectChaseAttack call, numbered as it enters (P189)
 uint32_t g_lastAi[2] = {};
 int32_t g_lastMode[2] = {-1, -1};
 
@@ -224,15 +225,24 @@ void ProbeCpuUpdate(CpuContext* cpu) {
 
 void ProbePick(CpuContext* cpu, const Site& site, const char* what) {
     const uint32_t ai = cpu->gpr[3];
-    HookHub::Next(site)(cpu);
     const uint32_t slot = AiSlot(ai);
+    const uint32_t call = slot < 2 ? ++g_aiPickerCalls[slot] : 0;
+    HookHub::Next(site)(cpu);
     if (slot >= 2 || cpu->gpr[3] == 0) return;
     ++g_aiPicks[slot];
     Line("ai pick: P" + std::to_string(slot + 1) + " " + what + " fighter " + Hex(Word(ai + 8)) + " attack " +
-         Hex(Memory::Read16(ai + 0x20)) + " step " + Hex(Word(ai + 0x34)) + " at update " + std::to_string(g_aiUpdates[slot]));
+         Hex(Memory::Read16(ai + 0x20)) + " step " + Hex(Word(ai + 0x34)) + " at update " + std::to_string(g_aiUpdates[slot]) +
+         " call " + std::to_string(call));
 }
 void ProbeSelectAttack(CpuContext* cpu) { ProbePick(cpu, site::game_CpuAI__SelectAttack, "select_attack"); }
 void ProbeSelectChaseAttack(CpuContext* cpu) { ProbePick(cpu, site::game_CpuAI__SelectChaseAttack, "select_chase_attack"); }
+
+// Each ChooseTarget / ChooseTargetAndAttack call that returned 1 (mods::points::ai::SetTargetTrace), by its number.
+void ProbeTarget(uint32_t player, uint32_t call, int32_t plan, int32_t handled) {
+    if (player >= 2 || handled == 0) return;
+    Line("ai target: P" + std::to_string(player + 1) + " call " + std::to_string(call) + " plan " + std::to_string(plan) +
+         " returned 1");
+}
 
 void OnKo(battle::Ko&) {
     for (uint32_t player = 0; player < 2; ++player) {
@@ -243,7 +253,7 @@ void OnKo(battle::Ko&) {
              std::to_string(g_aiPicks[player]) + " command answers " + std::to_string(c.commandAnswers) + " target calls " +
              std::to_string(c.targetCalls) + " target swaps " + std::to_string(c.targetSwaps) + " target handled " +
              std::to_string(c.targetHandled) + " mode answers " +
-             std::to_string(c.modeAnswers) + " mode " + mode);
+             std::to_string(c.modeAnswers) + " mode " + mode + " picker calls " + std::to_string(g_aiPickerCalls[player]));
     }
 }
 
@@ -276,6 +286,7 @@ void Arm() {
     ::mods::points::fighter::SetVoiceTrace(true);  // phase 6 step 9: the voice picks
     // Phase 6 step 10: the AI updates, picks and mode changes, the counts at battle.ko.
     battle::ko.Subscribe(owner, &OnKo);
+    ::mods::points::ai::SetTargetTrace(&ProbeTarget);
     HookHub::AttachRuntime(site::game_CpuAI__Update, &ProbeCpuUpdate, "runtime:chara-probe cpu_update");
     HookHub::AttachRuntime(site::game_CpuAI__SelectAttack, &ProbeSelectAttack, "runtime:chara-probe select_attack");
     HookHub::AttachRuntime(site::game_CpuAI__SelectChaseAttack, &ProbeSelectChaseAttack,

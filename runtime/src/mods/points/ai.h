@@ -174,6 +174,12 @@ struct Counters {
 };
 const Counters& CountersOf(uint32_t player);
 
+// The chara probe's trace of the target plans (OPGA_TEST_CHARA_PROBE, P189): after each ChooseTarget /
+// ChooseTargetAndAttack call the player, the call's number (Counters::targetCalls as the call entered, from 1), the plan
+// (0 ChooseTarget, 1 ChooseTargetAndAttack) and what the call returned (0 or 1, the answer of a provider included).
+using TargetTrace = void (*)(uint32_t player, uint32_t call, int32_t plan, int32_t handled);
+void SetTargetTrace(TargetTrace trace);
+
 namespace detail {
 void ResetAiForTesting();
 }  // namespace detail
