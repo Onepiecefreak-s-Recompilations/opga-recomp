@@ -753,8 +753,60 @@ slots), `4c36b30` + `0a1ec79` (table schemas and patches), `30e9d24` (hidden men
 - Checked at step 6 (P124): mods-check all 27/27, check-sites 286/286, ctest 305 + 14 aurora `NOT_BUILT`, credits
   25/25, cli-check 8/8, controls 3837/3885 (the 48 stale prompt lines of the baseline), m1 / m3 / m10 FINISHED.
 
-Next: phase 3 of the design (18.1): Luau host, thunk pool, mod RAM, text service, sound service, options, first user
-hook points (battle, menu lists, stage music, AI level).
+### Mod system, phase 3: scripts and services (2027-01-01, branch `feature/mod-system`)
+
+Plan and as-built notes per step: `docs/mod-system-phase3.md`; design `docs/mod-system-design.md` (17.7 lists where
+the build differs). Commits `af78e01` (plan), `8ef3cf7` (mod RAM and the runtime arena), `e684630` (the thunk pool),
+`6b2396e` (Luau 0.751 vendored) + `08b65fb` (the script host), `6706b37` (the script API core), `63a513a` (options),
+`3cdbeee` (menu lists for scripts), `fa636e8` + `8dd206d` (battle, AI level and stage music points), `d0de927` (the
+text service and a scripted pause item), `4c5f950` (the sound service and the MusyX pop fix). Step 3 (the mod heap)
+was dropped: no memory fitting on PC (user decision 2026-12-31, plan F15). What exists now:
+
+- **Mod RAM** (`runtime/src/mods/mod_ram.cpp`): 8 MiB of guest RAM at `0x81800000` (physical `0x01800000`, uncached
+  `0xC1800000`) on the MEM1 store; a first-fit runtime arena `0x81800000`-`0x81FFBFFF` with an owner per block, and
+  the thunk pool `0x81FFC000`-`0x81FFFFFF` (4,096 trap words). The cheats-menu and adventure-autosave blocks moved
+  there, so ArenaLo is the vanilla `0x8040E4A0` again. No mod heap, no allocation retry, no headroom checks.
+- **Thunks** (`runtime/src/mods/thunks.cpp`): the `[thunks]` table of `projects/opga/sites.toml` (checked by
+  check-sites against the runtime), 4,096 natives registered before the function registry is finalized; C++ owners
+  take them with a typed handler; a call to an unheld thunk is a fatal report.
+- **Luau scripts** (`runtime/third_party/luau`, `runtime/src/mods/script_host.cpp`, `script_api.cpp`,
+  `script_bindings.cpp`): one sandboxed VM per user mod with `[scripts] entry` and `capabilities.scripts`, a time
+  budget (2 s load, 100 ms per call, 250 ms per frame), errors that stop only that mod's scripts (log, report, Mods
+  page row), calls only on the game fiber with a 256 KiB host-stack reserve. API: `opga.log`, `opga.api`, `opga.hook`
+  on 16 bound points, `opga.options`, `opga.mem` (`memory_raw`), `opga.actions.ping`, `opga.text`, `opga.sound`.
+- **New sites** (`sites.toml` 286 -> 297 rows, 71 wrap): the `frame` point `8007F4BC` with the action queue,
+  `StartNextScene` `80071DCC` for `scene.change`, `battle.start` / `round_start` / `ko` / `end` (`800522C0`,
+  `800A3D00`, `800A2958`, `800501D4`), `ai.level` (`8005A3F4`), `stage.music` (`8004E428` + `800A7364`), the AI log
+  `8007763C` and the pop fix `80231520`.
+- **Options**: `options.toml` of a user mod (bool, int, choice, string), drawn on F10 > Mods, stored under
+  `[mods.<id>]`, read live by `opga.options.get`.
+- **Menus**: scripts remove and move `menu.top` / `menu.grand_battle` entries (adds refused until mod screens) and add
+  `menu.pause` items with a label and an `on_select` callback.
+- **Text service** (`runtime/src/mods/text_service.cpp`): `lang/<code>.toml` strings and labels drawn from the game's
+  own menu-font glyphs into the arena, served as `menu.texture` keys 0xB:0x110-0x1FF; the cheats menu uses it with
+  byte-identical labels.
+- **Sound service** (`runtime/src/mods/adx_encoder.cpp`, `sound_service.cpp`): `content/sounds/*.toml` cues; a mod's
+  WAV encoded to ADX bit-exact to the game's decoder, cached per set, appended to `oga_bgm.afs` / `eventeng.afs`;
+  `opga.sound.play` queued to the frame point; cue ids for `stage.music`.
+- **Fix: MusyX deferred group pop** (`runtime/src/hle/opga/sound_pop.cpp`, runtime tier on `80231520`,
+  `OPGA_HLE_SOUND_POP`): a drained deferred pop clears the deferred group's FX base; the vanilla end of a Versus
+  battle defers three pops and drains them in one call.
+- **Report**: new sections "Mod RAM" (with the thunks), "Options", "Scripts" and "Sounds".
+- **Checks.** New ctest programs `opga_mod_ram_tests`, `opga_thunk_tests`, `opga_script_host_tests`,
+  `opga_mod_options_tests`, `opga_script_api_tests`, `opga_text_service_tests`, `opga_sound_service_tests`;
+  `node tools/mods-check.mjs` adds the script, options, menu, battle, pause-item and sound cases and the game cases
+  `modram`, `modram-autosave`, `modram-thunks`, `scripts-title`, `scripts-api`, `scripts-menu`, `battle` (the Versus
+  route on a fresh card with quick-start off), `pause-item`, `sound-menu`, `sound-battle`; `tools/cli-check.mjs` a
+  failing-script case. Test switches: `OPGA_TEST_MODRAM`, `OPGA_TEST_THUNKS`, `OPGA_TEST_BATTLE_PROBE`,
+  `OPGA_TEST_TEXT_DUMP`, `OPGA_TRACE_AI`, `OPGA_TRACE_SOUND_GROUPS`, `OPGA_SCRIPTS_DEBUG`.
+- Checked per step (ledger P134, P145, P137-P143): step 1 ctest 306, mods-check 29/29, check-sites 286/286; step 2
+  ctest 307, `dotnet test` 847, mods-check 30/30; step 4 ctest 309, mods-check 41/41, cli-check 9/9; step 6 mods-check
+  32/32; step 5 ctest 310, check-sites 288/288, mods-check 44/44; step 7 mods-check 46/46; step 8 check-sites 296/296,
+  mods-check 48/48; step 9 ctest 311, mods-check 50/50; step 10 ctest 312 (plus the 14 aurora `NOT_BUILT`),
+  check-sites 297/297, m1-gate FINISHED, mods-check all 53/53, credits 25/25, cli-check 9/9, controls 3837/3885 (the
+  48 stale prompt lines of the baseline), m3 / m10 FINISHED.
+
+Next: phase 4 of the design (18.1), saves and ids: `docs/mod-system-phase4.md` (plan committed `0354c9f`).
 
 ## Current blocker
 

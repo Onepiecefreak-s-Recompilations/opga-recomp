@@ -1,6 +1,12 @@
 # Mod system phase 3: scripts and services
 
-Status: in progress (started 2026-12-31, after phase 2 completed: design 17.6). The user asked that the phases run back to back, so the open questions of the draft were settled with their recommendations ("Decisions taken" at the end).
+Status: complete (2026-12-31 to 2027-01-01). Commits: `af78e01` (plan), `8ef3cf7` (step 1, mod RAM), `e684630` (step 2,
+the thunk pool), step 3 dropped (F15), `6b2396e` + `08b65fb` (step 4, Luau and the script host), `6706b37` (step 5, the
+script API core), `63a513a` (step 6, options), `3cdbeee` (step 7, menu lists), `fa636e8` + `8dd206d` (step 8, battle
+points), `d0de927` (step 9, the text service), `4c5f950` (step 10, the sound service and the pop fix), then the step 11
+docs commit. As built: design `docs/mod-system-design.md` 17.7; each step's "As built" note below. Started after phase
+2 completed (design 17.6). The user asked that the phases run back to back, so the open questions of the draft were
+settled with their recommendations ("Decisions taken" at the end).
 
 Phase 3 of `docs/mod-system-design.md` 18.1 adds the following, on branch `feature/mod-system` with one commit per
 verified step, on top of phase 2:
@@ -1281,6 +1287,22 @@ changed `include/mods/afs_writer.h` / `src/mods/afs_writer.cpp` (AfsExtraFile), 
   - then `obsidian-wiki memory sync --vault @recomp`.
 - OPGA vault: each step files its game facts (RQ answers, ADX header rules, routes) when it finds them, and step 11
   checks that `index.md`, `log.md` and `hot.md` were synced.
+
+As built (docs only, no code change):
+
+- `docs/mod-system-design.md`: 17.7 "Phase 3 as built" (F1-F15 and what the steps added, in 26 items) and "As built in
+  phase 3" notes in 5.4, 6.2, 9.1, 9.5, 9.6.1, 10, 11.1-11.4, 17.4-17.6 (items that said "phase 3"), 18.1, 18.2 (the
+  pop-fix check), 19 (heap budget), A.1, A.3, A.8, A.12, A.13, A.17, A.18 and A.19 (the 16 script-bound points); the
+  status line says phases 0-3 are built.
+- README, STATUS (history entry, "Next" = phase 4) and CONTRIBUTING describe scripts, `options.toml`, `lang/`,
+  `content/sounds/`, the new checks and switches.
+- The modder guide `docs/modding-scripts.md` of the plan is not written: the API as built is 17.7 items 10-20, and the
+  fixtures with their expectations are in `runtime/tests/mods/README.md`.
+- Shared vault `@recomp`: `projects/opga.md` has a phase 3 summary after the per-step entries; the mod RAM, thunk pool
+  and Luau facts were filed on `frameworks/wiicompiled.md` and the pop-fix row in `synthesis/shared-hle-runtime.md` by
+  steps 1, 2, 4 and 10.
+- OPGA vault: every step that found game facts synced `index.md`, `log.md` and `hot.md` (the last at 2027-01-01
+  01:38, step 10).
 
 ## Decisions taken (2026-12-31)
 

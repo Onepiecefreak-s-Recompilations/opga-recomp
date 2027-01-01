@@ -150,8 +150,8 @@ one run. A `Config.toml` of an earlier version keeps its choices: the runtime mo
 `cheats_menu`, `mouse_menus`, `auto_load_save`, `skip_logos`, `skip_opening_movie`, `adventure_auto_save`, `[video]`
 `model_outline`) to `[mods]` / `[mods.<id>]` the first time it reads the file.
 
-**Your own mods** (phases 1 and 2 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5 and
-17.6). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
+**Your own mods** (phases 1 to 3 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5 to
+17.7). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
 `[paths] mods_root` in `Config.toml` moves the folder (relative to `Config.toml`). `enabled = ["id", ...]` under
 `[mods]` lists the mods that are on, in load order (a later mod wins); a mod it does not list is new and off. So far a
 mod can replace or add whole disc files (`files/`, by disc path), entries of `oga2.apf` (`files/oga2.apf/<path>`),
@@ -161,11 +161,27 @@ appended) and slots of the five `.nxd` banks (`files/oga2.apf/buff/eventface.nxd
 (`patches/*.patch.toml`: `stage.music`, `arena.ladder`, `character.start_stats`, `character.start_exp`); hide main menu
 and Grand Battle entries (`content/remove.toml`, `menu_entries = ["top.card_collection"]`; the save is not changed); and
 add textures (`textures/`, Dolphin naming, below your own `texture_replacements`). The game reads all of it with its own
-code: the runtime serves composed archives and caches what it generates in `Cache/mods/<set-hash>/`. **F10 > Mods**
-turns bundled and installed mods on and off, sets the bundled mods' options and the load order, and opens the mods
-folder; changes apply at the next start. Every start writes `Logs/mods-report.md` (load order, states and reasons, file
-overrides, texture layers, archive entries, pack edits, table patches, hidden content); `--mods-check` on the command
-line writes it without starting the game and exits 1 when an enabled mod did not load.
+code: the runtime serves composed archives and caches what it generates in `Cache/mods/<set-hash>/`.
+
+A mod can also run **Luau scripts** (`[scripts] entry = "scripts/main.luau"` and `capabilities.scripts = true` in
+`mod.toml`; design 17.7). Each mod gets its own sandboxed Luau 0.751 VM (no `io`, `os` only with `clock`, `require` only
+inside the mod's `scripts/` folder) with a time budget (2 s at load, 100 ms per call, 250 ms per frame); a script that
+fails or runs too long stops that mod's scripts only, and the log, the report and F10 > Mods say why. Scripts hook
+`frame`, `scene.change` / `scene.result`, the main menu and Grand Battle lists (remove and move entries), the pause menu
+(add an item with a label and a callback), `battle.start` / `round_start` / `ko` / `end`, `battle.damage` /
+`battle.clock` / `battle.tick`, `ai.level` and `stage.music` through `opga.hook`, and use `opga.log`, `opga.options`,
+`opga.text` (strings from `lang/<code>.toml` and labels drawn in the game's own menu font), `opga.sound` (play a cue)
+and, with `capabilities.memory_raw`, `opga.mem`. A mod declares its settings in `options.toml` (bool, int range, choice,
+string); F10 > Mods draws them, they are stored under `[mods.<id>]` in `Config.toml` and apply at once. Sounds are cues
+in `content/sounds/*.toml`: a 16-bit PCM WAV of the mod (encoded once to ADX and appended to `oga_bgm.afs` for music or
+`eventeng.afs` for effects and voices), a disc track or a game sound id. Examples: the fixtures in `runtime/tests/mods/`
+(`scripts-api`, `scripts-menu`, `battle-script`, `pause-item`, `sound-script`).
+
+**F10 > Mods** turns bundled and installed mods on and off, sets the bundled mods' options, your mods' options and the
+load order, and opens the mods folder; changes apply at the next start, options at once. Every start writes
+`Logs/mods-report.md` (load order, states and reasons, file overrides, texture layers, archive entries, pack edits,
+table patches, hidden content, mod RAM, options, scripts, sounds); `--mods-check` on the command line writes it without
+starting the game and exits 1 when an enabled mod did not load or its scripts stopped.
 
 **An in-game settings bar.** Press **F10** in the game window for the runtime settings bar: resolution, graphics
 (display mode, aspect ratio, VSync, FPS counter, the outline around models, edge smoothing (4x multisample
@@ -263,10 +279,14 @@ Milestones M1, M3 and M6 to M10 have a gate script in `tools/` (`m1-gate.mjs`, `
 each one checks and gives the evidence for the other milestones.
 
 The mod loader has its own check, `node tools/mods-check.mjs [all | game | page]`: without a mode it runs `--mods-check`
-on the fixtures of `runtime/tests/mods/`; `game` starts the game with each kind of mod (a whole file, textures,
-`oga2.apf` entries, an AFS entry, a pack edit, a bank slot, a table patch, hidden menu entries) and checks the log, the
-report and captures of the window (`OPGA_MODS_CHECK_ONLY=<case>` runs one of them); `page` drives F10 > Mods and checks
-the `Config.toml` it writes; `all` runs every case. Each run uses a user data folder of its own through
+on the fixtures of `runtime/tests/mods/` (the script fixtures included); `game` starts the game with each kind of mod (a
+whole file, textures, `oga2.apf` entries, an AFS entry, a pack edit, a bank slot, a table patch, hidden menu entries,
+mod RAM and the thunk pool, scripts at the title and in the menus, a Versus battle with a battle script, a scripted
+pause item, mod sounds at the title and in a battle) and checks the log, the report and captures of the window
+(`OPGA_MODS_CHECK_ONLY=<case>` runs one of them); `page` drives F10 > Mods (with the options of a user mod) and checks
+the `Config.toml` it writes; `all` runs every case. The test switches the game cases use (`OPGA_TEST_MODRAM`,
+`OPGA_TEST_THUNKS`, `OPGA_TEST_BATTLE_PROBE`, `OPGA_TEST_TEXT_DUMP`, `OPGA_TRACE_AI`, `OPGA_TRACE_SOUND_GROUPS`) are
+listed in design 17.7 item 24. Each run uses a user data folder of its own through
 `OPGA_TEST_USER_DATA_DIR` (test runs only), so `build/native/UserData` and its memory card are never touched.
 
 ### Layout

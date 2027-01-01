@@ -1,10 +1,11 @@
 # Mod system: design
 
-Status: phases 0-2 are built: phase 0 (the substrate, 18.1), phase 1 (the frame) and phase 2 (data) (2026-12-31, branch
-`feature/mod-system`); where they differ from the sections below, 17.4, 17.5 and 17.6 list it. Phases 3-9 are design
-only. The reverse-engineering research is closed (18.2): its results are in the body, in `projects/opga/tables.toml` and
-in the hook catalogue of Appendix A; the checks it leaves for the implementation are listed in 18.2. It answers STATUS
-item I8 ("optional launcher with settings and mods") for the mod half.
+Status: phases 0-3 are built: phase 0 (the substrate, 18.1), phase 1 (the frame), phase 2 (data) (2026-12-31) and phase
+3 (scripts and services, 2027-01-01), branch `feature/mod-system`; where they differ from the sections below, 17.4,
+17.5, 17.6 and 17.7 list it. Phases 4-9 are design only. The reverse-engineering research is closed (18.2): its results
+are in the body, in `projects/opga/tables.toml` and in the hook catalogue of Appendix A; the checks it leaves for the
+implementation are listed in 18.2. It answers STATUS item I8 ("optional launcher with settings and mods") for the mod
+half.
 
 Game facts come from the OPGA vault (`wiki/` in the workspace) and are cited as *(vault: page)*. Runtime facts are
 cited as `path:line` in this repository. No statement is marked **(verify)** any more; what still needs a run in the
@@ -224,7 +225,7 @@ the id; step 2 reads `Config.toml` `[mods] enabled`, and a mod it does not list 
 new / off / on; conflicts are judged before dependencies, dependency and `after` / `before` edges form cycles alike,
 and the sort takes, among the mods that are ready, the earliest in the user order. Step 5 hashes each file's path,
 size and time instead of its contents. In step 6 a user mod that is on gets a `Tier::User` owner but no subscription
-until phase 3.
+until phase 3 (since phase 3 its scripts subscribe through that owner, 17.7 item 6).
 
 ### 5.5 Conflict model
 
@@ -325,9 +326,9 @@ Because the game never sees anything but its own formats, this needs **no hook i
 
 As built in phase 2 (17.6 items 2-10): `oga2.apf`, both AFS files and the five `.nxd` banks are range maps served by
 `dvd.cpp`, with the mod paths of 17.6 item 3. The limits are checked, but a composed archive past one is **refused**
-(an error, and the archive is served as it is): the mod-RAM mount described above is not built and comes with mod RAM
-in phase 3. The file limit is 3,762 files (1,362 + 2,400, a margin below the replay's 2,481). Bank slots can be
-replaced as well as appended, and the padding of a slot is a zero gap of the range map.
+(an error, and the archive is served as it is): the mod-RAM mount described above is not built. Phase 3 dropped it
+(F15, 17.7 item 1), so the refusal stays. The file limit is 3,762 files (1,362 + 2,400, a margin below the replay's
+2,481). Bank slots can be replaced as well as appended, and the padding of a slot is a zero gap of the range map.
 
 ### 6.3 Path lookup hook
 
@@ -1067,6 +1068,10 @@ Properties:
   The player's machine compiles the game (`launcher/README.md:96-118`), so a site added by a runtime update reaches
   players with the next local rebuild, which the build fingerprint already triggers.
 
+As built in phase 3 (17.7 item 4): the pool is the one `[thunks]` table above (`base`, `count`), not `kind = "thunk"`
+rows, which check-sites refuses; the translator emits nothing for it, and the runtime registers one native per thunk
+before the function registry is finalized (no `HookHub::InvokeThunk`).
+
 **Sites of the work-object side blocks (R5w).** No work object behind a `write` bound can grow in place (8.3), so
 each one gets a `wrap` site on the function that allocates and fills it; the handler runs the base body for the
 vanilla ids and builds the rows of extended ids in a side block it owns. `texture_slot` needs no site of its own.
@@ -1177,6 +1182,11 @@ fiber unchanged (`runtime/src/hle/os/os_thread.cpp:248-301`). A pointer that rea
 never allocates there; the mod heap (slot 14) and the rest of mod RAM end below `0x81FFC000`. Only the cached
 addresses are dispatch entries: no vanilla code calls through an alias.
 
+As built in phase 3 (17.7 item 4): the pool is at `0x81FFC000`-`0x81FFFFFF` as placed, trap-filled, with the runtime
+arena below it (there is no mod heap, F15). `mods::thunks` hands thunks to C++ owners only (scripts never see one),
+before and after the freeze; a call to a thunk nobody holds is a fatal report naming its index and last holder. No
+registry or mod screen uses the pool yet.
+
 ### 9.6 Tiers and bundled mods
 
 Every subscriber belongs to a tier. Tiers order chains and decide what may be attached where:
@@ -1210,7 +1220,7 @@ the Mods page, and keep their behaviour, their settings and their switches. They
 | Fix: CRI stream stop | `runtime/src/hle/opga/stream_stop.cpp` | `runtime` tier on its `wrap` sites; `OPGA_HLE_STREAM_STOP` |
 | Fix: sound mode on load | `runtime/src/hle/opga/sound_mode.cpp` | `runtime` tier on its `wrap` sites (as built, 17.4 item 1); `OPGA_HLE_SOUND_MODE` |
 | Fix: heap failure report | `runtime/src/hle/opga/heap_watch.cpp` | `runtime` tier on its `wrap` sites; `OPGA_HLE_HEAP_WATCH` |
-| Fix: MusyX deferred group pop (new, 11.2) | not written yet; `SoundBank::PopGroup` `80231520` (vault: references/musyx-banks) | `runtime` tier on a `wrap` site of `80231520` (`sound.pop_group`, A.17): a drained deferred pop calls `ClearFxBase` with the deferred group's word instead of the caller's |
+| Fix: MusyX deferred group pop (new, 11.2) | `runtime/src/hle/opga/sound_pop.cpp` (built in phase 3, 17.7 item 21); `SoundBank::PopGroup` `80231520` (vault: references/musyx-banks) | `runtime` tier on a `wrap` site of `80231520` (`sound.pop_group`, A.17): a drained deferred pop calls `ClearFxBase` with the deferred group's word instead of the caller's; `OPGA_HLE_SOUND_POP` |
 | Host settings: aspect ratio, graphics options, music / effects / voice volume, key bindings, mouse camera drag, rumble, Discord status, FPS counter | `runtime_config.h`, `settings_overlay.cpp`, `dynamic_aspect.cpp`, `audio_categories.cpp`, `input_mapping.cpp`, `discord_presence.cpp` ... | host code and `Config.toml` / F10 settings; mods cannot change them (section 16) |
 
 Mouse menus were weighed for this list and stay a bundled mod: the pointer targets of 12.1 item 7 carry their
@@ -1218,9 +1228,13 @@ per-screen knowledge, `input.pointer`, `input.pad` and `menu.pick` do the rest, 
 (`ui.pointer`, `runtime/src/mouse_pointer.cpp`). If the adapters turn out not to cover a screen, mouse menus move here.
 
 The only change to the four existing fixes is how they attach: a `sites.toml` row instead of a `REGISTER_NATIVE_*` line,
-once the old macros are gone (17.3). The MusyX pop fix is the one integrated change that does not exist yet; it is
+once the old macros are gone (17.3). The MusyX pop fix is the one integrated change that did not exist before; it is
 written on its `wrap` site directly, and its run with an out-of-order release is a check left for the implementation
 (18.2).
+
+As built in phase 3 (17.7 item 21): the pop fix exists (`hle/opga/sound_pop.{h,cpp}`, owner `runtime:sound-pop`, on
+the wrap row `80231520`, off with `OPGA_HLE_SOUND_POP=0`). A vanilla route already releases out of order: at the end
+of a Versus battle three deferred pops are drained in one call, and the fix clears their FX bases.
 
 ### 9.7 Threads
 
@@ -1234,6 +1248,14 @@ hook points are either data-only (no script) or queue an event to the next frame
 - the audio mixer and the GX worker are host threads and have no sites.
 
 ## 10. Scripting
+
+As built in phase 3 (17.7 items 5-14): Luau 0.751 (interpreter only, no JIT) in `runtime/third_party/luau`, one
+sandboxed VM per mod with `[scripts] entry` and `capabilities.scripts = true`. The budget is by time, not by
+instruction count (Luau has no count hook): 2 s for the entry chunk, 100 ms per call, 250 ms per frame. A script error
+or budget stop stops that mod's scripts (its handlers pass through) and shows in the log, the report and the Mods page
+row; there is no toast and no developer reload yet. The API built so far is `opga.log`, `opga.api`, `opga.hook`,
+`opga.options`, `opga.mem`, `opga.actions.ping`, `opga.text` and `opga.sound`, on an opt-in binding layer of 16
+points; actions run at the `frame` point (`8007F4BC`).
 
 ### 10.1 Choice: Luau
 
@@ -1339,6 +1361,13 @@ service turns strings from `lang/<language>.toml` into the same textures:
 - results are texture records in a free group (groups 0x30-0x3F are handed out by `802CC2B4`, vault: references/menu-texture-groups),
   or entries inside composed packs, cached per set hash.
 
+As built in phase 3 (17.7 item 19): strings from `lang/<code>.toml` (English fallback) and menu labels only, drawn from
+the game's own 33-pixel menu-font glyphs (a string with a letter the font lacks is refused, naming the letters). No
+bundled font and no dialogue, help-line, name-plate or command-chart styles yet. The pictures are C4 records in the
+mod-RAM arena, served through `menu.texture` as group 0xB keys 0x110-0x1FF rather than a free group, rendered in guest
+memory at first use and kept per owner and text for the run (no set-hash cache). The cheats menu is built on the
+service, with byte-identical labels.
+
 ### 11.2 Sound service
 
 - Mod authors ship WAV, FLAC or OGG; the loader converts them once to ADX like the vanilla entries (encoding 3,
@@ -1395,10 +1424,24 @@ service turns strings from `lang/<language>.toml` into the same textures:
 - Fallback: anything that needs no MusyX macro or positional mode (menu jingles, announcer lines, music, one-shot
   voice clips the service starts itself) goes through ADX in the composed AFS as above.
 
+As built in phase 3 (17.7 items 20 and 21): the ADX path only. Mods ship 16-bit PCM WAV (no FLAC or OGG); cues are
+`content/sounds/*.toml` (not `sounds/*.toml`) and name a mod WAV, a disc stream (`vanilla:<bgm name>`) or a MusyX game
+sound id. Music is appended stereo to `oga_bgm.afs`, effects and voices mono to `eventeng.afs`. `opga.sound.play`
+and cue ids for `stage.music` are built, and so is the pop fix of 9.6.1. The MusyX mod bank writer, DSP-ADPCM, the
+resident bank and `treasure.voice_group` come with phase 6 (fighter voices).
+
 ### 11.3 Mod RAM
 
 An extra guest region outside the 24 MiB the game knows about. It holds extended tables the runtime builds,
 text-service textures, extended records, the mod heap below and other runtime-owned data the game reads.
+
+As built in phase 3 (17.7 items 1-3): mod RAM is mapped as placed below (8 MiB, three windows on the MEM1 store,
+`opga_mod_ram_tests` and an `OPGA_TEST_MODRAM=1` run on Windows), with one runtime arena `0x81800000`-`0x81FFBFFF` kept
+on the host and the thunk pool above it. No memory fitting on PC (F15, user decision 2026-12-31): the mod heap (slot
+14), its slot-15 retry in `heap.alloc_failed`, the soft-reset rebuild `heap.mod_heap_reset` and the headroom work
+described under "Mod heap" and "Heap 5's ARAM copy" below are not built (the scene-leftover report is deferred, 17.7
+item 26); those paragraphs stay as the research record. The blocks of the bundled mods moved from under ArenaLo into the
+arena, so ArenaLo is the vanilla `0x8040E4A0` again.
 
 **Placement: `0x81800000`-`0x81FFFFFF` (8 MiB), directly above MEM1, with the two aliases MEM1 has: physical
 `0x01800000` and uncached `0xC1800000`** (vault: entities/main-dol-layout). `Memory::Config` gets three regions (`MODRAM_PHYS`, `MODRAM`,
@@ -1448,14 +1491,14 @@ What was checked (task R6; addresses in vault: entities/main-dol-layout, "Pointe
   picture as the vanilla run. macOS (`guest_flat_memory_macos.cpp`) is not run yet: later (implementation check,
   R6f, blocked: needs macOS).
 
-**Mod heap and `heap.alloc_failed`.** Game heaps still hold what the game loads itself; allocations return 0 without
-a report, so the loader reports each composed pack's size against its vanilla size. The heap module (vault:
-entities/main-dol-layout, "Heap module and free paths"): table `0x803E2F08` of 16 slots; the game creates slots 0
-(root), 1 (library init), 15 (the rest of heap 0, `8007F1C0`) and 5 (a battle, 3 MiB, `80051864`), and in a battle its
-own allocation hooks `8004C5EC` / `8004C584` already fall back from slot 5 to slot 15. `802BBEE4` is the handle
-allocator, not a free path; the free paths are `802BC15C`, `802BCE98`, `802BC718` and `802BBD38` (handles). Each takes
-the heap slot from the block header (`*(p - 8)`); an empty slot makes it return without writing, otherwise it merges
-the block with adjacent free neighbours of its ring. None checks the slot or the address.
+**Mod heap and `heap.alloc_failed`** (not built: dropped in phase 3, F15). Game heaps still hold what the game loads
+itself; allocations return 0 without a report, so the loader reports each composed pack's size against its vanilla
+size. The heap module (vault: entities/main-dol-layout, "Heap module and free paths"): table `0x803E2F08` of 16
+slots; the game creates slots 0 (root), 1 (library init), 15 (the rest of heap 0, `8007F1C0`) and 5 (a battle, 3 MiB,
+`80051864`), and in a battle its own allocation hooks `8004C5EC` / `8004C584` already fall back from slot 5 to slot 15.
+`802BBEE4` is the handle allocator, not a free path; the free paths are `802BC15C`, `802BCE98`, `802BC718` and
+`802BBD38` (handles). Each takes the heap slot from the block header (`*(p - 8)`); an empty slot makes it return without
+writing, otherwise it merges the block with adjacent free neighbours of its ring. None checks the slot or the address.
 
 So the runtime builds **slot 14 as a real game heap inside mod RAM** (vault: entities/main-dol-layout): a descriptor and block ring in the layout
 `InitializeSub` `802BCC58` writes (descriptor +0x00 first block, +0x08 handle table of 256, +0x18 size; block header
@@ -1525,6 +1568,11 @@ game loop. So `heap.alloc_failed`:
 `options.toml` declares typed options (bool, int range, choice, string) with labels; the Mods page draws them in the
 F10 overlay (ImGui, `runtime/src/settings_overlay.cpp`), they are stored in `Config.toml` under `[mods.<id>]`, and
 scripts read them through `opga.options`.
+
+As built in phase 3 (17.7 item 15): `[[option]]` rows with `key`, `type`, `label`, `description`, `default` and the
+per-type fields; an int is always a slider (`min` and `max` are required). The Mods page draws the options of a mod
+that was on at the start; changes apply at once, without a restart. `opga.options.get(key)` reads the live value;
+there is no `options.changed` event yet.
 
 ## 12. Systems
 
@@ -2722,6 +2770,8 @@ Invariant: **the GCI save never contains an extended id or a mod-only value**.
 ## 16. Safety
 
 - Luau without `io`, `os`, `debug`, `load` of bytecode; file access only to the mod's own folder, read-only; no network.
+  As built in phase 3 (17.7 item 6): `os` keeps only `clock` and `debug` only `traceback`, and the only file access is
+  `require` from a snapshot of the mod's `scripts/` folder.
 - No native code in mods.
 - Capabilities declared in `mod.toml` and shown on the Mods page; anything undeclared is refused at call time.
 - Mods cause guest calls only through actions (10.4); keyboard keys bound to no GameCube control need `input_host`,
@@ -2808,7 +2858,8 @@ Phase 0 was built on branch `feature/mod-system` in the steps of `docs/mod-syste
    `Sites::Freeze` refuses a provider without a row, a second native on an address and a stale table. Calls keep the
    function registry and its guards; there is no `platform::<name>` symbol and no generated typed adapter (the
    `OPGA_PLATFORM` expansion reads the arguments, `abi_bridge.h` `AbiCall`).
-5. **Thunks** parse (`kind = "thunk"`) and `check-sites` rejects them until mod RAM exists (phase 3, B5).
+5. **Thunks** parse (`kind = "thunk"`) and `check-sites` rejects them until mod RAM exists (phase 3, B5). (Phase 3
+   kept the refusal: the pool is the `[thunks]` table, 17.7 item 4.)
 6. **The Ghidra check is opt-in** (`tools/check-sites.mjs --ghidra`, B6).
 7. **Hook points of the bundled mods** are built on the sites the modules used before (B7): Appendix A.19.
 8. **No shim stage** (B8, replaces 17.3 step 1): the old macros kept registering until their last user was ported;
@@ -2904,7 +2955,8 @@ above, this list wins (decisions D1-D7 of the phase-1 plan, then what the steps 
     Phase 2, which first writes composed files, may switch to content hashes for the files it composes. (It did not:
     the set hash stays the cache key, and each generated file has a stamp of its own; 17.6 item 7.)
 13. **Boot** (`mods::Boot`): the user mods are planned before the bundled mods subscribe, and every mod that is on
-    gets a `Tier::User` owner, in load order, before `HookHub::Freeze`. Nothing subscribes for it until phase 3.
+    gets a `Tier::User` owner, in load order, before `HookHub::Freeze`. Nothing subscribes for it until phase 3 (its
+    scripts do since then, 17.7 item 6).
     `mods::BootReport()` keeps the plan for the DVD layer, the texture layers and the Mods page.
 14. **The cache** is `Cache/mods/<set-hash>/set.toml` (the ordered ids and versions), rewritten and touched at every
     start. Pruning only looks at folders named by 16 hex digits and keeps the current set and the two most recently
@@ -2936,7 +2988,7 @@ above, this list wins (decisions D1-D7 of the phase-1 plan, then what the steps 
     and an optional `current` / `apply` pair for an option that takes effect at once), declared with
     `OPGA_BUNDLED_MOD_WITH_OPTIONS` by `quick-start`, `adventure-autosave` and `model-outline`. Only model-outline's
     switch has `current` / `apply`: it is live and stays in step with F10 > Graphics. User mods' `options.toml` is
-    phase 3 (11.4).
+    phase 3 (11.4; built, 17.7 item 15).
 20. **The Mods page** (F10 > Mods, `runtime/src/mods_page.cpp`): at its first draw it reads the options from
     `Config.toml` (`RuntimeConfigFile::FindModOption`) and takes `[mods] enabled` (repeats collapsed) and `[mods] disabled`
     (unknown and user ids kept, in order) from the start-up configuration, then keeps its own copies of all three; every change goes through
@@ -3005,7 +3057,8 @@ list wins (decisions E1-E7 of the phase-2 plan, then what the steps added). As i
    file where the archive has a folder, or a folder where it has a file, is skipped with a warning. The report's
    "Archive entries" section lists archive, path, mod and what each entry replaces.
 5. **Limits and refusals** (E5, design 6.2). A limit that is passed refuses the whole composition of that archive with
-   a report error, and the archive is served as it is; the mod-RAM fallback of 6.2 is not built (phase 3, with mod RAM).
+   a report error, and the archive is served as it is; the mod-RAM fallback of 6.2 is not built (phase 3, with mod RAM;
+   phase 3 dropped it, 17.7 item 1).
    - `oga2.apf`: a path over 63 characters or outside printable ASCII, two files of one mod naming one entry, a file of
      4 GiB, a composed archive of 2 GiB, more than 3,762 files (1,362 + 2,400, a margin of 81 below the replay's
      2,481), a walk deeper than 300.
@@ -3027,7 +3080,7 @@ list wins (decisions E1-E7 of the phase-2 plan, then what the steps added). As i
    warnings. Ranges: the header from the cache, each run of untouched entries as one vanilla range, each mod file, and
    the name table after the header in the same cache file. The report's second "Archive entries" table lists archive,
    index, stream id (`0x8000 + index` for `oga_bgm.afs`, `0xA000 + index` for `eventeng.afs`), entry name, mod and
-   what it replaces. Stable ids for appended sounds are the sound registry's job in phase 3.
+   what it replaces. Stable ids for appended sounds are the sound registry's job in phase 3 (cues, 17.7 item 20).
 7. **The cache** (E4, `mods/cache_file.h`). The key stays the set hash of 17.5 item 12; no content hashes. Each
    generated file has a stamp beside it: two comment lines, the writer version, the base file's size and last-write
    time, and the size and FNV-1a 64 of the bytes. The files are `Cache/mods/<set-hash>/oga2.apf.head`,
@@ -3174,7 +3227,8 @@ list wins (decisions E1-E7 of the phase-2 plan, then what the steps added). As i
       another slot (one frame late, since it fires before `ListHandleInput` `801C320C`).
     - `OPGA_MODS_CHECK_ONLY=<case>`: `tools/mods-check.mjs` runs only that game case.
 21. **Not built, still design.** The path lookup hook of 6.3 (no phase 2 edit needed it), the mod-RAM mount past the
-    archive limits (6.2, phase 3), stable sound ids for appended AFS entries (phase 3), registry ids and relocated
+    archive limits (6.2, phase 3; dropped there, 17.7 item 1), stable sound ids for appended AFS entries (phase 3; the
+    cues of 17.7 item 20), registry ids and relocated
     tables (phase 4), schemas in pack entries (phases 7 and 8), the other lists of 12.1 and the other keys of
     `remove.toml`. Not covered by a game run: a battle playing a patched `stage.music` track (the probes prove the value
     in guest RAM, and the translated reader reads guest RAM), the way back to the menus after a battle or a special
@@ -3189,6 +3243,246 @@ list wins (decisions E1-E7 of the phase-2 plan, then what the steps added). As i
     passed plus the 14 aurora `NOT_BUILT`, mods-check all 27/27, credits 25/25, cli-check 8/8, controls 3837/3885 (the
     same 48 prompt lines), m3-gate and m10-gate FINISHED.
 
+### 17.7 Phase 3 as built
+
+Phase 3 was built on branch `feature/mod-system` in the steps of `docs/mod-system-phase3.md` (2026-12-31 to 2027-01-01;
+plan `af78e01`, mod RAM and the runtime arena `8ef3cf7`, the thunk pool `e684630`, Luau vendored `6b2396e` and the
+script host `08b65fb`, the script API core `6706b37`, options `63a513a`, menu lists for scripts `3cdbeee`, battle, AI
+and stage-music points `fa636e8` + `8dd206d`, the text service and a pause item `d0de927`, the sound service and the
+MusyX pop fix `4c5f950`; step 3 was dropped; each step's "As built" note there). Where the result differs from sections
+9, 10, 11, 12.1 and Appendix A above, this list wins (decisions F1-F15 of the phase-3 plan, then what the steps added).
+Mod code now runs: a user mod's Luau scripts subscribe to the hook points bound for scripts.
+
+1. **No memory fitting on PC** (F15, user decision 2026-12-31). Mod RAM exists only because translated code reaches
+   guest addresses by itself; it is one plain region with a simple arena. Dropped with step 3: the mod heap (slot 14),
+   the slot-15 retry of `heap.alloc_failed`, the soft-reset rebuild `heap.mod_heap_reset` and every headroom or budget
+   measurement (11.3); F13 (the slot-14 retry in `heap_watch.cpp`) went with them. Dropped from step 2: the `oga2.apf`
+   mount fallback in mod RAM (6.2, `vfs.mount`), so the 3,762-file limit stays a refusal (17.6 item 5). Should a mod set
+   need more, the mount's alloc / free hook words `0x80356708` / `0x8035670C` can then point at two thunks on the arena.
+   If mod RAM ever runs out, the fix is a wider window (40 MiB, 11.3), not a smaller mod.
+2. **Mod RAM** (F1, step 1; `guest_abi/memory.h`, `memory.cpp`, `mods/mod_ram.h`). 8 MiB at `0x81800000`, physical
+   `0x01800000`, uncached `0xC1800000`. `GameCubeDefaults` has seven regions (`MEM1_PHYS`, `MODRAM_PHYS`, `MEM1`,
+   `MODRAM`, `MEM1_UNCACHED`, `MODRAM_UNCACHED`, `LOCKED_CACHE`); `ClassifyBacking` puts the six RAM windows on the MEM1
+   store, which `guest_flat_memory.cpp` sizes from the highest region end (32 MiB). Layout: the runtime arena
+   `0x81800000`-`0x81FFBFFF` (0x7FC000 bytes; the plan's arena end `0x81BFFFFF` and the mod heap above it went with F15)
+   and the thunk pool `0x81FFC000`-`0x81FFFFFF`, 4,096 `trap` words `0x7FE00008` that `modram::InitializeGuest` writes
+   and reads back right after `Memory::Init`. Beyond the plan: `TryResolveRegion` runs on into the next region when it
+   starts where the last one ended, so the checked path, like the fast path, takes one host range across `0x81800000`.
+   Widened to 32 MiB: `CanonicalizeGxMainRamAddress` and the GX write-generation map, the aurora alias,
+   `MixResolveRange` (`g_mixRamSize`), `heap_watch.cpp` `InRam`, the `milestones.cpp` bound and the crash dump's
+   hexdump; `tables.cpp` keeps MEM1 only (a schema names a game table). `guest_flat_memory_macos.cpp` needed no change;
+   its run (R6f) stays blocked.
+3. **The arena** (`mods::modram`): first fit, the books on the host (no guest headers), alignment 32 by default (a power
+   of two, at least 4), an owner per block; `Allocate`, `AllocateQuiet` (no log line), `Free`, `Blocks`, `UseByOwner`,
+   `Failures`. A request that does not fit returns 0 and is a report error; there is no budget or headroom check. The
+   bundled mods' blocks left ArenaLo, which is the vanilla `0x8040E4A0` again: `adventure-autosave` at `0x81800000`
+   (+0x1000, taken whenever the mod is on, whatever its option says) and `cheats-menu` at `0x81801000` (+0x10000, since
+   step 9 +0x100). The report's "Mod RAM" section lists the blocks, the use per owner and the thunks;
+   `mods::RecordModRam()` rewrites it for owners that allocate after the boot.
+4. **Thunks** (F2, step 2; `mods/thunks.h`). `projects/opga/sites.toml` has one `[thunks] base = 0x81FFC000, count =
+   4096` table; `kind = "thunk"` rows stay refused, now because pool addresses are not function starts (replacing the
+   reason of 17.4 item 5). check-sites compares the table with `mods/thunks.h` and `mods/mod_ram.h` (inside mod RAM,
+   above the arena, no `[[site]]` row in the pool) and reports `"thunks": 4096`. Codegen is unchanged: `thunks::Freeze`
+   runs from `mods::Boot` right after `Sites::Freeze` (not inside it) and before `TranslatedFunctionRegistry::Finalize`,
+   registering 4,096 natives `thunk#<i>` (`Entry<I>`, the f14-f31 guard) that `FindRawByAddressPtr` finds. API:
+   `Allocate(owner, name, handler, thread)` (the lowest free thunk, or 0), `AllocateQuiet`, `Release`, `Typed(callable)`
+   (integers, enums and guest pointers from r3.., floats from f1.., the result to r3 or f1), `AddressOf`, `IndexOf`,
+   `IsThunk`, `InPool`. Beyond the plan, thunks can be taken before and after the freeze (the entries are registered
+   once; a holder fills an atomic slot, and a released holder is kept until exit). A call to a thunk nobody holds is a
+   fatal report naming the index, the address, LR and the last holder. Each thunk declares the thread the game calls it
+   on (9.7). Phase 3 has no user of the pool besides the test switch `OPGA_TEST_THUNKS`.
+5. **Luau** (F3, step 4). Luau 0.751 (commit `658989e5a686c2983fc47bbf28c20a4733aef232`, MIT) in
+   `runtime/third_party/luau`, the 127 upstream files byte-identical to the tag, recorded in `UPSTREAM.txt` and
+   `THIRD-PARTY-NOTICES.md` (with the Lua 5.1 licence). Built: `Common`, `Ast`, `Bytecode` (beyond F3: the compiler's
+   `BytecodeBuilder` moved there upstream), `Compiler` and `VM`, as the static library `opga_luau` from
+   `runtime/cmake/Luau.cmake` (no unity build, `-w`, none of the runtime's `-ffast-math`). No CLI, tests or `CodeGen`:
+   interpreter only (decision 6). It is compiled from source in every configuration, not carried by the native prebuilt
+   package; the third-party source fingerprint already covers it.
+6. **VMs and the sandbox** (10.2, 16; `mods/script_host.h`). One `lua_State` per user mod that is on and has `[scripts]
+   entry`, loaded in load order in `mods::Boot` after the Hub owners and before `HookHub::Freeze` (F7). Opened: base,
+   coroutine, table, string, math, utf8, bit32; `os` holds `clock` only and `debug` `traceback` only; `io`,
+   `loadstring`, `getfenv`, `setfenv`, `buffer` and `vector` are absent. Every module is compiled from source, so no
+   bytecode a mod ships is loaded. `luaL_sandbox` seals the globals, libraries, string metatable and `opga`; each module
+   runs in its own environment. `require` reads a snapshot of `scripts/` taken once: `./` and `../` names are relative
+   to the requiring module, others to `scripts/`; names that leave the folder, backslashes, drives, absolute paths and
+   `@aliases` are refused, links out of the folder skipped, cycles errors, names case-sensitive. A guest-reading call at
+   top level raises "<api> is not available while loading". Memory has no cap; the report shows each VM's bytes. No
+   developer reload (F9). `print` writes `[mod:<id>] <text>`.
+7. **Budget** (F4): `lua_callbacks()->interrupt` measures time: the entry chunk 2,000 ms, one call 100 ms, all calls of
+   one frame 250 ms (new; active from the first frame point). Past a limit it raises at every later safepoint, so a
+   `pcall` in the script cannot swallow it. There is no developer mode, so calls over 2 ms are counted per handler (the
+   report's Calls table) and the first is logged.
+8. **Errors** (F5): every entry into a VM is `lua_pcall` with a traceback inside a C++ `try`. The first error or budget
+   stop stops the VM, and its handlers pass through (a filter keeps its input, a veto allows, a provider runs
+   `vanilla()`, a list is not edited, phased halves do nothing). The log gets `[scripts] <id>: scripts stopped:
+   <message>` and the traceback, the report an error and the Scripts rows, the Mods page row "scripts stopped:
+   <message>"; the mod's files, tables and textures stay. No toast (decision 5; 10.2). `--mods-check` exits 1 when
+   scripts of an enabled mod stopped.
+9. **Capabilities** (F8): `[scripts] entry` without `capabilities.scripts = true`, or an entry that is not a `.luau` /
+   `.lua` path inside `scripts/`, is a load error (`mods::Resolve`). `opga.mem` needs `memory_raw`. `save`,
+   `input_host`, `settings_write` and `card_errors` parse but have no API yet (`opga.api.has` is false). Beyond the
+   plan, the Mods page lists each user mod's declared capabilities under its row (16).
+10. **The binding layer** (F6; `mods/script_bindings.h`, no Luau in it). A point is visible to scripts only when its
+    group registers a `Binding`: `Event`, `Filter`, `Phased`, `Veto`, `Provider` or `List` (with an adder, or a refusal
+    text), with typed fields `ReadOnly`, `Writable` (type- and range-checked, optional `min` / `max`) and `Computed`,
+    and `Record` tables of named integers. `Binding::check` (`IntegerRange`) checks a script's result, `fromString` lets
+    a script return a name where an integer is expected (cue ids). A point of the job or interrupt thread cannot be
+    bound. Contexts never expose a `CpuContext`. The 16 bound points: `frame`, `scene.change`, `scene.result`;
+    `menu.top`, `menu.grand_battle`, `menu.top.mode`, `menu.pause`; `battle.start`, `battle.round_start`, `battle.ko`,
+    `battle.end`, `battle.damage`, `battle.clock`, `battle.tick`; `ai.level`; `stage.music`.
+11. **The API** (10.3 as built; `mods/script_api.h`; `opga.api.version` `"1.0"`, major 1, minor 0).
+    - `opga.log.info / warn / error / debug`: `[mod:<id>] ...` lines, at most 60 a second per mod (the rest counted in
+      one line); `debug` only with `OPGA_SCRIPTS_DEBUG=1`.
+    - `opga.api.has(name)`: true for bound points and built services (`log`, `api`, `hook`, `options`, `actions`,
+      `actions.ping`, `text`, `text.get`, `text.label`, the sound calls; `mem` only with `memory_raw`).
+    - `opga.hook.event / filter / veto / provide / list`: only while the entry chunk runs; `{ priority = n }` for
+      filters, `{ override = true }` for providers, `{ before = f, after = g }` for phased filters. A bad subscription
+      (unbound point, wrong kind, a second provider, a key of the wrong type, after load) is the script's error at load.
+      Each subscription is a report row. The context is a userdata proxy valid during the call only.
+    - `opga.options.get(key)`; `opga.mem.read8/16/32`, `write8/16/32` (mapped ranges of MEM1, mod RAM, their aliases and
+      the locked cache; unsigned reads, writes from -2^(n-1) to 2^n - 1); `opga.actions.ping(tag)`; `opga.text.get /
+      label / language` (item 19); `opga.sound.play / cue` (item 20).
+    - Not yet: the other namespaces of 10.3 (`registry`, `battle`, `fighter`, `ai`, `stage`, `menu`, `input`, `card`,
+      `record`, `status`, `item`, `settings`, `ui`, `scene`, `adventure`, `save`).
+12. **The frame point and actions** (A.1, 10.4). `frame` is a wrap of `Main::UpdateSoundListener` `8007F4BC`, not begin
+    frame `8025A544`: one caller (`8007F368` in `Main::RunGameLoop` `8007F1C0`), once per loop pass also on passes
+    without draws, never in the disc-error loop `80081188`. The adapter counts frames from 1, fires `frame` and runs the
+    game's code. When a VM runs, the runtime owner `runtime:scripts` subscribes first: it resets the per-frame budget
+    and runs the actions queued since the last frame point in order (`api::QueueAction`, `false` with a reason when the
+    game's state refuses); a stopped mod's actions are dropped. Without scripts the site stays on the game's code.
+13. **`scene.change`** gets its `to` from a second new wrap, `PrjRoot::StartNextScene` `80071DCC`: in the menu branch
+    the router `8006D934` starts the next scene itself and clears the ring slot, so reading the ring after the router
+    saw an empty slot. `from` is the previous change's `to` (nil at the first). Fields: `scene.change` `from`, `to`,
+    `branch`, `result`, `data`; `scene.result` `from`, `branch`, `result` (writable), `data`; `frame` `number`.
+14. **The game fiber and the host stack** (9.7). Every call into a VM first checks that it runs on the host thread that
+    booted the mods, on the default guest thread; a call off it is a fatal report (a runtime bug, not the script's).
+    `api::StackHeadroom` stops the mod's scripts when a call would have less than 256 KiB (`kStackReserve`) of host
+    stack left (Windows `VirtualQuery`, Linux `pthread_getattr_np`, macOS `pthread_get_stackaddr_np`; off Windows a
+    libco fiber's stack is not measured). Measured: 688 bytes per nested Luau C call; the game's first calls had
+    1019-1021 KiB left.
+15. **Options** (11.4, F10; step 6, with `opga.options.get` moved to step 5; `mods/options.h`). `options.toml`
+    `[[option]]` rows: `key` (`[A-Za-z0-9_-]`, at most 64), `type` bool / int (`min` and `max` required, `step`, 1 by
+    default) / choice (`choices`, `{ value, label }` or plain strings, values unique) / string (`max_length` in code
+    points, default 256, at most 4096), `label` (default the key), `description` (`help` accepted), `default`. A bad row
+    is dropped with a warning; a stored value of the wrong type, out of range, not a choice or too long falls back to
+    the default with a warning (Config.toml is not rewritten). Values live in `Config.toml` `[mods.<id>]`
+    (`RuntimeConfigFile::WriteSetting`, no change needed). The Mods page draws a checkbox, a slider snapped to the step,
+    a combo and a text field under each user mod that was on at the start, disabled while its checkbox is off; bool and
+    choice write at once, the slider and the text field at the end of the edit; options apply at once, without "Restart
+    to apply changes". `LoadOptions` runs before the scripts, so a top-level `opga.options.get` works; there is no
+    `options.changed` event. The report's "Options" section shows the values of the start.
+16. **Menu lists for scripts** (F14, A.3; step 7). `menu.top` and `menu.grand_battle` are bound as lists without fields:
+    `list:ids()`, `contains`, `remove`, `move(id, "start" | "end" | { before = id } | { after = id })` on the phase 2
+    ids. `list:add` returns false and logs "adding entries comes with mod screens; scripts may remove and move the
+    game's entries" without stopping the script. `menu.top.mode` is an event with a read-only `mode` for scripts (the
+    C++ point stays a filter; a script sees the mode after every bundled filter). The chain order is
+    `runtime:hidden-content` (`content/remove.toml`), the bundled mods, then the scripts in load order, so a script
+    cannot bring back an entry `remove.toml` hid. A list left with nothing to show keeps the game's list, now with a
+    report warning naming the subscribers (`menu::SetWarningSink` -> `mods::RecordRuntimeLine`). No site row changed.
+17. **`menu.pause` is the one list scripts may add to** (F14; step 9). `list:add(id, { label = picture or text,
+    on_select = fn }, anchor)`; field `mode` (battle parameter block +4). The item is the game's type 9, which the
+    dispatch `8015FBA8` has no case for; the draw table's entry 9, the halfword `0x803118CA` (read only by
+    `PauseMenu::Draw` `801605B0`), is set to key 0x10F, whose provider gives the n-th lookup since the title 0xB:0x22
+    the n-th scripted row in draw order. A on the item (`menu.pause.input`, the game's own A conditions) plays the
+    confirm sound, logs `[mods] menu.pause: '<id>' selected` and calls `on_select` on the game fiber;
+    `PauseTask::TakeInput()` hides the pad words from the game's update for that call, so the game does not also buzz.
+    Scripts may remove and move the game's items (`item.<type>`, `cheats-menu.cheats`). Beyond the plan: slots after the
+    list are written -1, an emptied list keeps the game's list with a warning, and a scripted item past the eighth row
+    or without a drawable label is left out with a hub note.
+18. **Battle, AI and stage music** (A.8, A.12, A.13; step 8; all after the game's code of their site).
+    - `battle.start` on `Battle::Create` `800522C0` (`type`, `stage`, `adventure`, `wins_needed`, records `p1` / `p2`
+      `{character, support, costume, cpu}`); `battle.round_start` on `BattleMain::Create` `800A3D00` (`round`,
+      `p1_wins`, `p2_wins`; not when the task allocation failed); `battle.ko` on `BattleMain::CheckKnockout` `800A2958`
+      when it returns non-zero (`round`, `winner`); `battle.end` on `Battle::SetBattleOver` `800501D4`, once per battle
+      (the game's own flag guard), `reason` `main_menu` / `fighter_select` / `forfeit` (the pause menu's calls) or
+      `finished`.
+    - `ai.level` filters `BattleParam::GetPlayerCpuLevel` `8005A3F4`, not `8001F6B4` / `80035F48` (they return nothing):
+      the CPU level 0-3 (the parameter word less 1), only for CPU players, every reader of the word sees it.
+    - `stage.music`: `Battle::StartStageBgm` `8004E428` sets a scope flag, and `BattleSound::PlayStream` `800A7364`'s r4
+      (the track) is filtered only inside it; battle work +0x490 keeps the game's track. A result is an `oga_bgm.afs`
+      stream id 0x8000-0x9FFF or, since step 10, a music cue id.
+    - Script bindings also for `battle.damage` (phased; `player`, `max_hp`, `hp_taken`, writable `amount`
+      -32768..32767), `battle.clock` (phased; writable `clock`, written back only when changed; since step 9 the after
+      half reads the clock the game's step left) and `battle.tick` (`remaining`, `elapsed`). `battle.hit_result` stays
+      unbound.
+    - The eighth new wrap row is `DebugStub::CpuAILog` `8007763C`, whose retail body only returns: `hle/opga/ai_log.cpp`
+      (runtime tier, owner `runtime:ai-log`) prints the game's `[AI] P<n> cpu level <l>` lines with `OPGA_TRACE_AI=1`.
+    - The battle route (decision 1): `tools/m9-check.mjs`' Versus route works on a fresh test card once `quick-start` is
+      off (`[mods] disabled = ["quick-start"]`); the fight starts at 123 s.
+19. **The text service** (11.1, F11; step 9; `mods/text_service.h`). Strings: `lang/<code>.toml` of every folder mod
+    that is on, read before the scripts (flat keys or tables joined with `.`), looked up in the current language
+    (`"en"`), then English. Pictures: the cheats menu's label builder moved unchanged into `text::font`; the letters are
+    those of the 28 menu-font words of group 0xB plus the drawn `w`, `K`, `B`, `:`
+    (`':ABCDEFGHIJKMNOPRSUVYabcdefghiklmnoprstuwy`), at most 48 bytes, and a missing letter is refused naming each. A
+    picture is one arena block (record +0, image entry +0x18, TPL header +0x20, C4 texels +0x60; record +0xC 8, +0x10
+    width, +0x12 33, +0x14 0) plus one shared palette block of `runtime:text`, rendered on first use once the font is in
+    guest RAM. Keys of group 0xB (`TexMan::Get` `802CC200` has no bound check): 0x100-0x10E the cheats menu, 0x10F the
+    pause rows, 0x110-0x1FF 240 service pictures, each a `menu.texture` provider of `runtime:text` (a key without a
+    picture falls back to 0xB:0x22). The cheats menu uses the service (pictures 0x110-0x11A, its block 0x100 bytes;
+    `hle/opga/cheats_labels.*` removed), and its labels are byte-identical to the builder of `fa636e8`
+    (`opga_text_service_tests` on a synthetic font and on dumps of game runs: 12 of 12 labels with the test mod, 11 of
+    11 without). Not in phase 3 (decision 2): the bundled font, the dialogue styles and free texture groups.
+20. **The sound service** (11.2, F12; step 10; `mods/adx_encoder.h`, `mods/sound_service.h`).
+    - Encoder: 16-bit PCM WAV (format 1 or extensible), mono or stereo, 1,000-384,000 Hz; a windowed-sinc resampler to
+      48,000 Hz (Blackman, 32 taps a side); CRI ADX encoding 3, version 4, cutoff 500, in the disc's shape (copyright
+      offset 0x24, the 0x8001 end frame for a clip, the v4 loop block with the loop start's frame on a sector),
+      bit-exact to the game's decoder (`ADX_DecodeMono4` `802A8528`, `ADX_GetCoefficient` `802A1CB8`: 7400 / -3342 at
+      48,000 Hz). No FLAC or OGG (decision 3).
+    - Cues: `content/sounds/*.toml` `[[cue]]` rows: `id`, `kind` music / effect / voice, one of `file` (a WAV beside the
+      `.toml`), `stream` (0x8000-0xBFFF or `vanilla:<bgm name>`) and `game_sound` (below 0x4000); `volume` 0-4; `loop`,
+      `loop_start`, `loop_end`. Bad rows are report errors. Cache: `Cache/mods/<set-hash>/sounds/<mod>/<id>.adx` with a
+      stamp. Music goes stereo into `oga_bgm.afs` (stream `0x8000 + index`), effects and voices mono into `eventeng.afs`
+      (`0xA000 + index`), through `AfsExtraFile` (always appended, after the mod's own `files/<archive>/` files; the
+      archive is composed even without a `files/` folder). Stream ids come from the composer's rows; the report gains
+      "Sounds"; the mixer puts a mod stream in the category of its cue's kind.
+    - `opga.sound.play(cue)` (not at top level) queues to the frame point and returns a handle whose `state` is
+      `queued`, then `playing` (with `slot`, the LsStream slot 0-5), `busy` (logged) or `failed`. Music plays with
+      `LsStream::Play(id, 2, -1)` `80232FC0`, everything else with `Sound::Play` `80231A20`. There is no stop.
+      `opga.sound.cue(cue)` describes a cue. A cue name is the mod's own `<id>`, another mod's `<mod>:<id>` or
+      `vanilla:<name>`; `stage.music` takes a music cue id. Not observed: whether CRI loops an encoded cue.
+    - Not in phase 3 (decision 4): the MusyX mod bank writer, DSP-ADPCM, `sound.resident_bank` and
+      `treasure.voice_group` (phase 6).
+21. **The MusyX deferred pop fix** (9.6.1, `sound.pop_group`; `hle/opga/sound_pop.{h,cpp}`, runtime tier, owner
+    `runtime:sound-pop`, a new wrap row `80231520`; `OPGA_HLE_SOUND_POP=0` turns it off, `OPGA_TRACE_SOUND_GROUPS=1`
+    logs every call). It snapshots the deferred words and the caller's FX base, runs the game's `SoundBank::PopGroup`,
+    clears the FX base (u16 `0x80369900 + 2 * ((word >> 23) & 0x1FF)` = 0xFFFF) of every drained word unless another
+    pushed or deferred word has the same group, and gives the caller its base back when the caller was deferred. The
+    check of 18.2 ran without mod banks: at the end of a Versus battle `PopGroup` ran 5 times, 3 of them deferred, and
+    the pop of `0x170007D4` drained all three in one call; the fix cleared their bases (the game's drain would have
+    cleared the caller's three times). The shared vault's fix matrix has the row.
+22. **Sites and generated code.** Eleven new `wrap` rows: `8007F4BC`, `80071DCC` (step 5); `800522C0`, `800A3D00`,
+    `800A2958`, `800501D4`, `8005A3F4`, `8004E428`, `800A7364`, `8007763C` (step 8); `80231520` (step 10). Each needed a
+    translate rerun, and the calls to them now dispatch (as for every wrap row). check-sites 286 -> 297 rows (71 wrap)
+    plus `"thunks": 4096`. Nothing under `generated/` is committed.
+23. **The report** gains "Mod RAM" (with "Thunks"), "Options", "Scripts" (a row per VM, a block per stopped VM, the
+    Calls table, whose times are the only part that varies between runs) and "Sounds". Lines that arrive after the boot
+    rewrite it: `mods::RecordRuntimeLine`, `RecordModRam`, `RecordScripts`.
+24. **Test-only and developer switches** (none is a user setting): `OPGA_TEST_MODRAM=1` (disc reads, ARQ / AR transfers,
+    AI DMA blocks and CMPR / C4 / C8 textures staged through arena blocks of `runtime:modram-test`),
+    `OPGA_TEST_THUNKS=1` (thunk 0 stored in the task-update hook word `0x80399570` at the first scene change),
+    `OPGA_TEST_BATTLE_PROBE=1` (runtime owner `runtime:battle-probe`: damage, the four events, `ai.level`,
+    `stage.music`), `OPGA_TEST_TEXT_DUMP=<file>` (the font words and every picture as written), `OPGA_TRACE_AI=1`,
+    `OPGA_TRACE_SOUND_GROUPS=1`, `OPGA_SCRIPTS_DEBUG=1` (`opga.log.debug` lines). `opga_sound_service_tests` reads the
+    disc through `OPGA_TEST_DISC_FILES` like the phase-2 tests. `OPGA_HLE_SOUND_POP` is the integrated fix's switch
+    (9.6.1).
+25. **Checks.** New ctest programs `opga_mod_ram_tests`, `opga_thunk_tests`, `opga_script_host_tests`,
+    `opga_mod_options_tests`, `opga_script_api_tests`, `opga_text_service_tests` and `opga_sound_service_tests` (ctest
+    305 -> 312 passed, plus the 14 aurora `NOT_BUILT`); the translator tests cover the `[thunks]` table (`dotnet test`
+    847 at step 2). `tools/mods-check.mjs` adds headless cases for the script fixtures (`scripts-good`, `-syntax`,
+    `-error`, `-loop`, `-capability`, `-sandbox`, `-nocap`, two mods isolated, `scripts-hook`, `scripts-api`,
+    `scripts-menu`, `battle-script`, `pause-item`, `sound-script`) and `options`, the page case `options`, and the game
+    cases `modram`, `modram-autosave`, `modram-thunks`, `scripts-title`, `scripts-api`, `scripts-menu`, `battle`,
+    `pause-item`, `sound-menu` and `sound-battle` (fixtures in `runtime/tests/mods/README.md`); `tools/cli-check.mjs`
+    adds `--mods-check` with a failing script (9 cases). Checked at step 10 (P143): build ok, ctest 312 passed plus the
+    14 aurora `NOT_BUILT`, check-sites 297/297, m1-gate FINISHED, mods-check all 53/53 (the dev UserData untouched),
+    credits 25/25, cli-check 9/9, controls 3837/3885 (the same 48 prompt lines), m3-gate and m10-gate FINISHED.
+26. **Not built, still design.** Developer reload (10.2, F9), the toast, `options.changed`, the bundled font and the
+    dialogue styles (phase 7), FLAC / OGG, MusyX mod banks and the resident bank (phase 6), a way to stop a sound, adds
+    to `menu.top` / `menu.grand_battle` (mod screens, 12.1), the other points and namespaces of 10.3 and Appendix A for
+    scripts, any registry or mod-screen user of the thunk pool, the mount fallback (item 1), the Luau JIT, and the
+    secret-attack leftover report (no scripted route reaches a secret attack). Not covered by a game run: mod RAM on
+    macOS (R6f) and a looping encoded cue.
+
 ## 18. Implementation plan
 
 ### 18.1 Phases
@@ -3198,7 +3492,7 @@ list wins (decisions E1-E7 of the phase-2 plan, then what the steps added). As i
 | **0. Substrate** | `sites.toml`, translator and `check-sites`, Hook Hub, tiers, integrated fixes and bundled mods ported, old system deleted (section 17.3) | runtime and translator only |
 | **1. Frame** | mod discovery, manifest, order, Mods page, report, set-hash cache, aurora texture layers per mod, whole-file `files/`. Done 2026-12-31, as built in 17.5 | phase 0 |
 | **2. Data** | composed `oga2.apf` / AFS / nxd, pack entry edits, table schemas for documented tables, remove (hide) for menu entries. Done 2026-12-31, as built in 17.6 | R1 |
-| **3. Scripts and services** | Luau host, thunk pool, mod RAM, text service, sound service, options, first user hook points (battle, menu lists, stage music, AI level) | R6 (settled; the macOS run R6f is a check in 18.2) |
+| **3. Scripts and services** | Luau host, thunk pool, mod RAM, text service, sound service, options, first user hook points (battle, menu lists, stage music, AI level). Done 2027-01-01, as built in 17.7 | R6 (settled; the macOS run R6f is a check in 18.2) |
 | **4. Saves and ids** | registries with extended ids, `tables.toml` and table relocation in the translator, widened bounds, quirk flags, the extended record, mod save store (including the owned bits of extended costumes as store fields, 12.2.8), sanitising | R5 |
 | **5. Stages** | reskinned stages, scripted stage slots, gimmicks, stage select pages | R4 for new collision |
 | **6. Characters** | fighters with their own ids and optional bases, file roles, voice sets, AI providers, command chart, character select pages; costumes for any fighter with the `costume.*` hook points, the five-slot row readers (`fighter.model`, `fighter.head_offset`, `fighter.part_records`, `fighter.costume_branch`) and the scrolling pickers (12.2.8) | R2, R3, R5 |
@@ -3327,7 +3621,9 @@ or a short code check when the system is built; until then the fallback named in
   references/character-ids).
 - **Costumes** (12.2.8): read in Ghidra before phase 6: the party select list `80180214`, the random pick `801B7850`, the Tournament roll `801BE6BC`, the Treasure viewer Z `801ECB78`, the favourite `8014A470` and `LoadCostumePac` `801BA25C` for arrays sized by five costumes; and the sites Grand Adventure+ patches for its scrolling lists, candidates only: `801C35F8`, `801C2558`, `801C2358`, `801C14EC`, `801C5CE4` (vault: references/grand-adventure-plus). Also unread: which vanilla motion scripts use branch condition 0x21 (`CmdBranch` `80023E50`) and which variants they test, which fixes what the `costume.logic` default keeps (vault: references/moveset-files); whether a save record field or the Grand Adventure party state holds a chosen costume (the accessors `80073C14`-`80076F0C`, vault: entities/save-record), which decides the sanitiser rule of 12.2.8 Saves; and which of `SetupFighter`'s callees read fighter +0x10, should a later hook want to change the costume word during `SetupFighter` (12.2.8 does not). Until then extended costumes are offered on the character select only.
 - **MusyX pop fix** (9.6.1): an out-of-order release of a mod fighter bank through `SoundBank::PopGroup` `80231520`
-  keeps every FX base right with the fix (11.2; vault: references/musyx-banks).
+  keeps every FX base right with the fix (11.2; vault: references/musyx-banks). As built in phase 3 (17.7 item 21) the
+  fix runs on a vanilla out-of-order release at the end of a Versus battle (three deferred pops drained in one call);
+  the run with a mod fighter bank comes with phase 6.
 
 ## 19. Open questions and risks
 
@@ -3336,6 +3632,8 @@ or a short code check when the system is built; until then the fallback named in
   (8.3), so missed sites surface with their address; those logs decide when new content is safe to ship.
 - **Heap budget**: modded packs larger than vanilla may not fit the game heaps; `heap.alloc_failed` falls back to the
   mod heap in mod RAM (11.3, settled by R6). Memory is not a design limit (section 11), so this is a report, not a cap.
+  As built in phase 3 there is no mod heap (F15, 17.7 item 1): if a real mod set ever fails a game allocation, the
+  fix is a larger or extra game heap (section 11), not a smaller mod.
 - **Checks left for implementation**: the runs and code checks listed at the end of 18.2 (models, collision, stage
   setup, support files, the area-picture swap, the battle request clear, the MusyX pop fix, mod RAM on macOS). Each
   has a fallback in the body until it is done.
@@ -3401,6 +3699,11 @@ is from the vault page in its row.
 | `scene.push` | API | root scene ring (+0xC) | entities/menu-framework | first |
 | `frame` | event | main loop `8007F1C0` | entities/menu-framework | first |
 
+As built in phase 3 (17.7 items 12 and 13): `frame` is a wrap of `Main::UpdateSoundListener` `8007F4BC`, called once
+per pass of `Main::RunGameLoop` `8007F1C0` (at `8007F368`); it carries the action queue. `scene.change` takes its `to`
+from a second wrap, `PrjRoot::StartNextScene` `80071DCC`. `frame`, `scene.change` and `scene.result` are bound for
+scripts.
+
 ### A.2 `input`: controllers, mouse and keyboard
 
 | Hook point | Kind | Guest function | Vault | Added |
@@ -3453,6 +3756,12 @@ is from the vault page in its row.
 As built in phase 2 (17.6 item 16): `menu.top` and `menu.grand_battle` are on the sites `801CCD48`, `801D37B4`,
 `801D38F8` (main menu) and `801B04B4`, `801B0234`, `801B03BC`, `801B171C` (Grand Battle); `801CF608` (`KSTopMenu::Create`) is not a
 `menu.top` list site; its own wrap row carries `menu.top.mode` (phase 0, used by credits-skip).
+
+As built in phase 3 (17.7 items 16, 17 and 19): `menu.top` and `menu.grand_battle` are bound for scripts (remove and
+move; adds are refused until mod screens exist), `menu.top.mode` as a read-only event. `menu.pause` stays on
+`BuildItemList` `8015F70C` (A.19) and is the one list a script may add to: a type-9 item with a text-service label
+(key 0xB:0x10F through the draw table entry `0x803118CA`) and an `on_select` run from `menu.pause.input` `8015FBA8`.
+The text service owns `menu.texture` keys 0xB:0x110-0x1FF.
 
 ### A.4 `select`: character and stage select
 
@@ -3527,6 +3836,12 @@ own auto save writes it like a change made in Options.
 | `battle.pause` | event | the pause menu opens (PAUSE_MENU_Init `80160CC0`) | entities/battle-pause-menu-and-cheats | 2026-12-30 |
 | `special_game.stage` | filter (key: battle type) | the stage a special game or a Rumble Battle level plays on: the stage immediates of `Battle::Setup` `80051864` before `BattleParam::SetStageId` `80059AD4`, and the Rumble Battle levels of `KSBattleSet::UpdateDifficultyInput` `801AAF34` (menu +0xE4); at the Rumble levels it also answers the enemy group (menu +0xF8, the block byte +0xC; R5ad, vault: entities/battle-settings) | entities/special-games, entities/battle-settings | 2026-12-30 (R5h) |
 | `special_game.mount` | filter (key: special game) | the Duck Race mount the Grand Battle menu writes as a literal in `KSBattleMenu::ApplyExitSettings` `801ADA80` (Karoo 0x28, Trace's boat 0x23, Waver 4); the game's own choice per fighter is the character field `duck_race_mount` (8.1) | references/character-ids | 2026-12-30 (R5h) |
+
+As built in phase 3 (17.7 item 18): `battle.start` is on `Battle::Create` `800522C0`, `battle.round_start` on
+`BattleMain::Create` `800A3D00`, `battle.ko` on `BattleMain::CheckKnockout` `800A2958` (when it returns non-zero) and
+`battle.end` on `Battle::SetBattleOver` `800501D4` (once per battle, with a `reason`), each after the game's code. These
+four, `battle.damage` (phased, writable `amount`), `battle.clock` (phased, writable `clock`) and `battle.tick` are bound
+for scripts; `battle.hit_result` is not.
 
 ### A.9 `fighter`: fighters, movesets and costumes
 
@@ -3634,12 +3949,17 @@ new item is data, and the rows above are for behaviour beyond data.
 |---|---|---|---|---|
 | `ai.select_mode` | provider (key: fighter) | `8002000C` | entities/training-mode | first |
 | `ai.choose_command` | provider (key: fighter) | CpuAI state machine `80008BB0` | entities/function-map | first |
-| `ai.level` | filter | `8001F6B4`, `80035F48` | entities/training-mode, entities/adventure-battles-and-rewards | first |
+| `ai.level` | filter | `8001F6B4`, `80035F48`; as built `BattleParam::GetPlayerCpuLevel` `8005A3F4` (17.7 item 18) | entities/training-mode, entities/adventure-battles-and-rewards | first |
 | `ai.tick` | event (key: fighter) | each CPU fighter's AI update, after the state machine `80008BB0`: a read-only view for overlays and training tools (12.2.6) | entities/function-map | 2026-12-30 (P99: 12.2.6) |
 | `ai.choose_target` | provider (key: fighter) | the per-character cases of the AI's target choice: `ChooseTarget` `8001E4C4` and `ChooseTargetAndAttack` `8001EC98` switch on AI_MAN +8 (`cmplwi 0x17` at `8001E50C`, `8001EFC8`); `vanilla()` runs the game's body, whose default case serves a fighter without a provider; the id tests after the switch (`8001EAFC`, `8001F064`) are `[[quirk]]` rows (R5ac) | references/character-ids | 2026-12-30 (R5h) |
 
 The AI's tests of its own character are the `ai_*` fields of the character registry (8.1, R5ac), not hooks; a
 fighter's AI profile is data (12.2.6).
+
+As built in phase 3 (17.7 item 18): `8001F6B4` (`SetCpuLevel`) and `80035F48` return nothing, so `ai.level` filters the
+getter `BattleParam::GetPlayerCpuLevel` `8005A3F4` that every reader of the level calls: the CPU level 0-3, for CPU
+players only, bound for scripts. The game's `[AI]` log lines go through the empty `DebugStub::CpuAILog` `8007763C`,
+which the runtime prints with `OPGA_TRACE_AI=1`.
 
 ### A.13 `stage`: stages and training
 
@@ -3648,7 +3968,7 @@ fighter's AI profile is data (12.2.6).
 | `stage.<slot>`: `stage.load` / `stage.init` / `stage.handle_event` / `stage.exit` / `stage.update` / `stage.draw` | provider (key: stage) | hook table `8032A0F0`, StageMan `0x803F85B0` +0x1C (thunks): slots 0-5 of the record; slots 6-17 are the next row (12.3) | entities/function-map | first |
 | `stage.collision_alloc` / `stage.collision_free` / `stage.collision_line_filter` / `stage.ground_query` / `stage.line_query` / `stage.attack_contact` / `stage.body_contact` / `stage.push` / `stage.fighter_late` / `stage.over_floor` / `stage.material_at` | provider (key: stage) | slots 6-17 of the hook record, through thunks like `stage.<slot>` (contracts in the 12.3 table): 6-8 installed into the root collision part by `Stage::Update` `80062ABC`, 9 / 10 / 17 queries of the part (`SetGroundQueryFunc` `80132000`, `SetAttributeQueryFunc` `80131FB0`), 11 / 12 from `HitContMan::ProcessAttackCallbacks` `80056500`, 13 `Stage::ApplyForcesHook` `80060094`, 14 `Stage::CallHook58` `8005D8D4`, 15 `Stage::IsPositionOverFloor` `8005FE80`; slot 16 has no reader | references/stage-collision | 2026-12-30 (P99: R4) |
 | `stage.gimmick` | API (thunks) | `801252F4` | entities/function-map | first |
-| `stage.music` | filter | `8004E428` | entities/battle-flow-and-hud | first |
+| `stage.music` | filter | `8004E428`; as built with `BattleSound::PlayStream` `800A7364` (17.7 item 18) | entities/battle-flow-and-hud | first |
 | `training.stage` | filter | `801ADA80` | entities/training-mode | first |
 | `stage.light_color` | provider (key: stage) | `Battle::GetStageLightColor` `8004BEA8` (jump table on the stage id, `cmplwi 0x20` at `8004BEC0`, white otherwise) | entities/stage-select | 2026-12-30 (R5h) |
 | `stage.damage_ignore` | provider (key: stage) | which object hits a stage ignores: `StageObjHit::IsDamageIgnoredByStage` `800F8280` (cases for stages 0, 1, 2, 0xA, 0xB, 0xE) | entities/stage-select | 2026-12-30 (R5h) |
@@ -3658,6 +3978,11 @@ fighter's AI profile is data (12.2.6).
 Enemy groups are the `enemy_group` registry (8.1, authoring in 12.3) and a stage's spawn points are stage data
 (12.3); `stage.enemy_groups` only picks a stage's default group, and `special_game.stage` (A.8) answers the Rumble
 levels' groups.
+
+As built in phase 3 (17.7 items 18 and 20): `stage.music` is a scope flag set by `Battle::StartStageBgm` `8004E428` and
+a filter of the track (r4) of `BattleSound::PlayStream` `800A7364` inside it, so the track the game plays changes and
+battle work +0x490 keeps the game's pick. It takes an `oga_bgm.afs` stream id 0x8000-0x9FFF or a music cue id and is
+bound for scripts.
 
 ### A.14 `adventure`: Grand Adventure, its map, its ending and the credits
 
@@ -3729,7 +4054,7 @@ vault: entities/grand-adventure), so they sit in this group.
 |---|---|---|---|---|
 | `vfs.lookup` | internal (VFS) | `80252DD4` archive lookup | references/fsm | first |
 | `vfs.open` | internal (VFS) | `80299D7C` file open | references/fsm | first |
-| `vfs.mount` | internal (VFS fallback) | `80252FB0` mount `oga2.apf` | references/fsm | first |
+| `vfs.mount` | internal (VFS fallback) | `80252FB0` mount `oga2.apf`. Dropped in phase 3 (F15, 17.7 item 1): a composed archive past the limits is refused | references/fsm | first |
 | `pack.handlers` | internal (thunks) | `80252638` set handler type 0x20-0x2F | references/fsm | first |
 | `select.costume_list` | internal (wrap, C++ handler) | the character select costume picker `OpenCostumeList` `801B3F68`: five 0x2C-byte items at work +0x32730 + 0xDC x player and five label sprites; builds the list from `costume.list` / `costume.owned`, shows five rows and scrolls past them; base body unchanged while the fighter's list holds only its vanilla costumes (12.2.8) | entities/character-select | 2026-12-31 |
 | `adventure.party_costumes` | internal (wrap, C++ handler) | the party select costume list `80180214` (work +0x114) and its icons `StateSetupCostumeIcons` `8017D28C`, as `select.costume_list` (12.2.8) | entities/adventure-menus, entities/menu-framework | 2026-12-31 |
@@ -3747,7 +4072,7 @@ vault: entities/grand-adventure), so they sit in this group.
 | `heap.alloc_failed` | internal | `AllocFromHeap` `802BC2C4` and `AllocHandleFromHeap` `802BBEE4`: a 0 from the slot-15 call is reported and retried in the mod heap, slot 14 in mod RAM (11.3). Dropped in phase 3 (F15, docs/mod-system-phase3.md): there is no mod heap and no slot-14 retry | entities/main-dol-layout | first |
 | `heap.mod_heap_reset` | internal | after `Mem::DestroyHeap` `802BC99C` destroys slot 15 (only from `SoftReset` `8007F3D0`) the runtime rebuilds slot 14 as one free block (11.3). Dropped in phase 3 with the mod heap (F15, docs/mod-system-phase3.md) | entities/main-dol-layout | 2026-12-30 (P99: R6b) |
 | `sound.resident_bank` | internal | after `oga2_base` is pushed in `PrjRoot::Create` `80072B38`: pushes the resident mod bank and marks it with `SoundRes::SetResident` `8023280C`, so no scene pop waits for it (11.2) | references/musyx-banks | 2026-12-30 (P99: R7b) |
-| `sound.pop_group` | internal (integrated fix, 9.6.1) | `SoundBank::PopGroup` `80231520`: a drained deferred pop clears the FX base with the deferred group's word, not the caller's (11.2) | references/musyx-banks | 2026-12-30 (P99: R7b) |
+| `sound.pop_group` | internal (integrated fix, 9.6.1) | `SoundBank::PopGroup` `80231520`: a drained deferred pop clears the FX base with the deferred group's word, not the caller's (11.2). Built in phase 3 (17.7 item 21) | references/musyx-banks | 2026-12-30 (P99: R7b) |
 | `treasure.voice_group` | internal (filter, C++ handler) | `GetWaveGroupId` `801F15E0`: the packed sound word of a Treasure voice page comes from constants, and an extended character gets 0 (which merges into `oga2_base`), so the handler answers its bank's word from the registry (11.2, 12.4) | references/musyx-banks | 2026-12-30 (P99: R7b) |
 | `status.effect_banks` | internal | the particle-bank and common-model bindings of `Battle::Setup` `80051864` (the wrap `special_game.stage` also uses) and of the stage and fighter loads: mod particle files get free bank numbers above 0x6F, mod models free common model numbers (12.8 item 3) | entities/status-effects | 2026-12-30 (P99: R10) |
 | `select.costume_pac` | internal (wrap, C++ handler) | `KSCharSelect::LoadCostumePac` `801BA25C`: TexMan slot id + 0xD and the loaded flag at select work +0x18 + 4 x id for vanilla ids; an extended id gets a pool slot and a flag in a side block | references/character-ids | 2026-12-30 (R5h) |
@@ -3788,13 +4113,13 @@ mod-facing ones:
 
 | System | Built from |
 |---|---|
-| virtual file system (6) | `vfs.lookup`, `vfs.open`, `vfs.mount` (mount fallback in mod RAM), `pack.handlers` |
+| virtual file system (6) | `vfs.lookup`, `vfs.open`, `vfs.mount` (mount fallback in mod RAM; dropped in phase 3, F15), `pack.handlers` |
 | extended content ids (8.3) | the relocated getters `fighter.code`, `fighter.stats`, `fighter.model`, `fighter.head_offset`, `stage.files`; the side blocks `select.costume_pac`, `pause.record_rows`, `treasure.gallery_rows`, `treasure.share_rows`, `treasure.character_wheel`, `texture_slot`; the id answers `character.flag_set`, `character.entrant_masks`, `stage.round_drawn`, `adventure.event_unlocks`, `battle_menu.exit_settings` (with `training.stage`, `special_game.mount`), `adventure.party_supports`, `belonging.find`, `special_game.slot` / `special_game.ranking_table`; the pages of `select.characters`, `select.stages`, `select.supports`, `select.captains`, `menu.special_games`, `menu.card_sets` |
 | extended record and saves (8.3, 13) | `record.route`, `record.mirror`, `record.sanitise`, `save.read` / `save.write`, `record.loaded`, `record.unlock_notice` |
 | compiled Grand Adventure data (12.5) | `adventure.event_table`, `adventure.event_panel`, `adventure.area_pictures`, `adventure.campaign` and the campaign providers of A.14 |
 | status and item side blocks (12.8) | `status.route`, `item_effect.route`, `status.effect_banks`, `item.types`, `item.find_hit_type`; the runtime HUD layer through `status.icon` / `item_effect.icon` |
 | sound service (11.2, 12.4) | `sound.resident_bank`, `treasure.voice_group`, `sound.play` (queued one-shot mod sounds); the integrated fix `sound.pop_group` (9.6.1) |
-| mod heap (11.3) | `heap.alloc_failed`, `heap.mod_heap_reset` |
+| mod heap (11.3) | `heap.alloc_failed`, `heap.mod_heap_reset` (both dropped in phase 3, F15: there is no mod heap) |
 
 ### A.19 Phase 0: the points the bundled mods use, as built
 
@@ -3829,6 +4154,11 @@ Groups in `runtime/src/mods/points/<group>.{h,cpp}`; each header states its poin
 Not built yet for these mods: `settings.get` (the mods call `IsAutoSave` `80073CE0`), `record.changed` (`800760D8`),
 `card.save` (the mods call `8007C488`), `ui.sprite` (`80154A1C`), `input.button` / `input.bindings` (the credits skip
 reads the host input directly), `menu.targets` / `menu.pick` (the per-screen adapters are still in the mod).
+
+Phase 3 (17.7 item 10) bound these points for scripts: `frame` and `scene.change` (new sites `8007F4BC`, `80071DCC`),
+`scene.result`, `menu.top`, `menu.grand_battle`, `menu.top.mode` (an event for scripts), `menu.pause` (with an adder),
+`battle.tick`, `battle.damage`, `battle.clock`, and the new `battle.start` / `round_start` / `ko` / `end`, `ai.level`
+and `stage.music` (eight new sites with `8007763C`, 17.7 item 18). The other points of this table stay C++ only.
 
 ## Appendix B. Example: a new fighter
 

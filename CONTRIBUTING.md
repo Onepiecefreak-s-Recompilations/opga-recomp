@@ -28,9 +28,19 @@ Project rules that every change follows:
   `hle/storage/dvd.cpp`; `docs/mod-system-design.md` 17.5), and after touching the archive, pack, bank, table or menu
   code of the mod system (`composed_file`, `fsm_writer`, `archive_compose`, `afs_writer`, `pack_edit`, `cache_file`,
   `bank_compose`, `tables` and `runtime/src/mods/schemas/`, `content_remove`, `hidden_content`,
-  `runtime/src/mods/points/menu.cpp`; design 17.6). It runs `--mods-check` and the game on temporary user data folders
-  (`OPGA_TEST_USER_DATA_DIR`); never point a check at your own `UserData`. `OPGA_MODS_CHECK_ONLY=<case>` runs one game
-  case while you work; run `all` before you commit. A new or moved hook site also needs `node tools/check-sites.mjs`.
+  `runtime/src/mods/points/menu.cpp`; design 17.6), and after touching the scripts and services of phase 3 (design
+  17.7): mod RAM and the thunk pool (`mod_ram`, `thunks`), the Luau host and API (`script_host`, `script_api`,
+  `script_bindings`, `script_sound`, the point groups' script bindings in `runtime/src/mods/points/`), `options`,
+  `text_service` / `text_points`, `adx_encoder`, `sound_service` / `sound_play` and `hle/opga/sound_pop.cpp`. It runs
+  `--mods-check` and the game on temporary user data folders (`OPGA_TEST_USER_DATA_DIR`); never point a check at your
+  own `UserData`. `OPGA_MODS_CHECK_ONLY=<case>` runs one game case while you work (the script cases are `scripts-title`,
+  `scripts-api`, `scripts-menu`, `battle`, `pause-item`, `sound-menu` and `sound-battle`); run `all` before you commit.
+  A new or moved hook site also needs `node tools/check-sites.mjs`.
+- A change to what scripts can see or do (a new binding, API call, capability, or a new rule of the sandbox or the
+  budget) comes with a fixture in `runtime/tests/mods/` and its row in `runtime/tests/mods/README.md` (what the check
+  expects), a case in `tools/mods-check.mjs`, and a test in `runtime/tests/script_api_tests.cpp` or
+  `script_host_tests.cpp`. Fixtures contain no game files; a sound fixture's WAV files are written by the check, not
+  committed.
 
 ## If you use AI tools
 
