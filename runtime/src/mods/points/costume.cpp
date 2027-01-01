@@ -13,6 +13,7 @@ namespace mods::points::costume {
 CostumeList list("costume.list");
 FilterPoint<CostumeCtx, bool> owned("costume.owned");
 ProviderPoint<std::string, CostumeCtx, std::string> label("costume.label");
+FilterPoint<CostumeCtx, std::string> logic("costume.logic");
 
 namespace {
 
@@ -73,6 +74,26 @@ costumes::UnlockResult Unlock(const costumes::Costume& costume) {
     return result;
 }
 
+const costumes::Costume* Logic(const costumes::Costume& costume) {
+    const costumes::Plan& plan = costumes::Live();
+    const costumes::Costume* fallback = costume.base.empty() ? &costume : plan.Find(costume.base);
+    if (fallback == nullptr) fallback = &costume;
+    if (logic.SubscriberCount() == 0) return fallback;
+    CostumeCtx ctx = CtxOf(costume);
+    const std::string answer = logic.Apply(ctx, fallback->stringId);
+    if (answer == fallback->stringId) return fallback;
+    const costumes::Costume* chosen = plan.Find(answer);
+    const costumes::Fighter* f = plan.FighterOf(costume.fighter);
+    const bool ofFighter = chosen != nullptr && (chosen->fighter == costume.fighter ||
+                                                 (f != nullptr && f->base >= 0 && chosen->fighter == static_cast<uint32_t>(f->base)));
+    if (!ofFighter) {
+        HookHub::Note("filter costume.logic: '" + answer + "' is no costume of " + costume.fighterId + " or its base (" +
+                      costume.stringId + " keeps " + fallback->stringId + ")");
+        return fallback;
+    }
+    return chosen;
+}
+
 std::string ProvidersOf(const std::string& stringId) {
     if (!HookHub::Frozen() || !label.Provided(stringId)) return {};
     return std::string(label.Name()) + " (" + HookHub::Owner(label.Holder(stringId)).id + ")";
@@ -94,4 +115,5 @@ void mods::points::BindCostume() {
                                           b::ReadOnly("index", &CostumeCtx::index)};
     b::Register(b::Filter(owned, fields));
     b::Register(b::Provider(label, fields));
+    b::Register(b::Filter(logic, fields));  // step 4
 }

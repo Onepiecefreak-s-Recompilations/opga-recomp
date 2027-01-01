@@ -371,6 +371,16 @@
 //     opga.costume owned / list / label / get through the game's record (GetCostumeFlags 80193574, the extended row of
 //     costume-add:red), its unlocks (robe into the store, red-two through SetCostumeOwned 80075B5C), the golden GCI and
 //     the store file costume-add.toml (red's owned byte 0x07, robe = true).
+// Phase 6 step 4 (docs/mod-system-phase6.md I5, step 4; fixture costume-add; p1costume=<costume id>, docs/test-entry.md):
+//   - costume-battle (headless, versus:p1=0,p1costume=costume-add:sun-vest against Zolo): model variant 6, requests
+//     chara/luf_1p_c / luf_7p_a / luf_7p_b, a the derived pack of costume-add (one entry operation), b, the versus
+//     picture an alias of costume 0's, the part record in mod RAM (+4 0x18) and head offset 0.5 through the wraps, the
+//     InitShapeTable one-shot; a second run with p1costume=1 keeps luf_2p_a / _2p_b and the relocated row;
+//   - costume-extended (headless, versus:p1=costume-add:red,p1costume=costume-add:red-two): slot 2 of the extended
+//     fighter: model variant 2, chara/x20_3p_a / _3p_b as aliases of uso_1p_a / _1p_b (red-two's base vanilla:uso/0),
+//     its rows in the relocated copies;
+//   - costume-look (windowed, three runs and one with costume 0; stage 0xA, p2cpu=0): the sun vest's magenta body 2 s
+//     after the round runs, none with costume 0.
 // Phase 5 step 7 (docs/mod-system-phase5.md H10, step 7; design 18.2 R4b; tools/hsdc.mjs, fixture stage-collision):
 //   - headless hsdc: --check on the disc's oga2.apf (47 collision files identical, 17 of the older layout refused) and
 //     --selftest (arb_a exported and built back answers every floor query of a 0.25 grid as the vanilla file; raised by
@@ -1423,7 +1433,7 @@ test('costumes (phase 6 step 3): indexes, model numbers and anchors of costume-a
   // [fighter, costume, index, model, base, fallback, files, label, unlock, providers, mod, note]
   const want = {
     'costume-add:straw-coat': ['`vanilla:luf`', null, '5', '6', '`vanilla:luf/1`', '`vanilla:luf/1`', '-', 'the default', 'owned', '-', '`costume-add`', 'extended index, order first'],
-    'costume-add:sun-vest': ['`vanilla:luf`', null, '6', '7', '`vanilla:luf/0`', '`vanilla:luf/0`', 'pack_a `../../chara/sunvest_a.pac`; model: default_hide 0x18, head_offset_y 0.5', '`Sun Vest`', 'owned', 'costume.label (costume-add)', '`costume-add`', 'extended index'],
+    'costume-add:sun-vest': ['`vanilla:luf`', null, '6', '7', '`vanilla:luf/0`', '`vanilla:luf/0`', 'pack_a `vanilla:luf/0 + sunvest.pack.toml`; model: default_hide 0x18, head_offset_y 0.5', '`Sun Vest`', 'owned', 'costume.label (costume-add)', '`costume-add`', 'extended index'],
     'costume-more:beach': ['`vanilla:luf`', null, '7', '8', '`vanilla:luf/0`', '`vanilla:luf/0`', '-', 'the default', 'owned', '-', '`costume-more`', 'extended index, order after:costume-add:sun-vest'],
     'costume-add:robe': ['`vanilla:zor`', null, '5', '6', '`vanilla:zor/0`', '`vanilla:zor/4`', '-', 'the default', 'locked', '-', '`costume-add`', 'extended index'],
     'costume-add:red-zero': ['`costume-add:red`', null, '0', '1', '`vanilla:uso/0`', '`vanilla:uso/0`', '-', 'the default', 'owned', '-', '`costume-add`', 'slot 0, order before:costume-add:red-one'],
@@ -4966,6 +4976,118 @@ gameTest('costume-store: costume owned state, lists and labels through the game\
     if (!robe) p.push('no "costume-add:robe" = true in [costumes]');
   }
   return [p, res];
+});
+
+// ---- phase 6 step 4: the five-slot rows and the costume files in battle (docs/mod-system-phase6.md I5, step 4; fixture
+// costume-add) ----
+//   - costume-battle (headless): versus:p1=0,p1costume=costume-add:sun-vest (index 6, model number 7): the probe's model
+//     variant 0x6, the requests chara/luf_1p_c.pac, luf_7p_a.pac, luf_7p_b.pac, a read from costume-add (the derived pack
+//     a), the part record in mod RAM with default_hide 0x18 and the head offset 0.5, the one-shot of InitShapeTable, ko:p2;
+//     a second run with p1costume=1 keeps the vanilla path (luf_2p_a / _2p_b, the relocated row, no costume wrap line).
+//   - costume-extended (headless): versus:p1=costume-add:red,p1costume=costume-add:red-two (slot 2 of the extended
+//     fighter based on Usopp): model variant 0x2, requests chara/x20_3p_a.pac and x20_3p_b.pac, both aliases of Usopp's
+//     costume-0 packs (red-two's base), the slot's rows written from vanilla:uso/0, ko:p2.
+//   - costume-look (windowed, three runs and one with costume 0; stage 0xA, p2cpu=0): the sun vest's pack a paints
+//     Luffy's body magenta, so magenta pixels fill part of the fighter box 2 s after the round runs (agreeing), none with
+//     costume 0.
+const COSTUME_LINE = (n) => new RegExp(`^\\[chara-probe\\] P${n} costume (0x[0-9A-F]+): part record (0x[0-9A-F]{8}): \\+0 (0x[0-9A-F]+) \\+4 (0x[0-9A-F]+) \\+8 (0x[0-9A-F]+) \\+C (0x[0-9A-F]+), (\\d+) part\\(s\\); head offset (-?[0-9.e+-]+)$`, 'm');
+function costumeRoot(name) {
+  const root = makeGameRoot(name, 'costume-add', ['costume-add'], { skipLogos: true, skipMovie: true });
+  writeDirectConfig(root.userData, ['costume-add']);
+  return root;
+}
+async function costumeRun(userData, enter) {
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: 'ko:p2@frames=600', OPGA_TEST_CHARA_PROBE: String(CHARA_PROBE_FRAMES),
+    OPGA_TEST_BATTLE_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 120000, extraEnv: env });
+  const probe = charaProbe(res.output);
+  const c = res.output.match(COSTUME_LINE(1));
+  probe.p1.part = c ? { costume: c[1], record: c[2], show: c[3], defaultHide: c[4], hide: c[5], forceShow: c[6], parts: Number(c[7]), head: Number(c[8]) } : null;
+  return { res, probe };
+}
+const showCostume = (f) => `P1 ${f.id ?? '-'} costume ${f.costume ?? '-'} model ${f.model ?? '-'}; requests ${f.requests.join(', ') || '-'}; part ${f.part ? `${f.part.record} +4 ${f.part.defaultHide} ${f.part.parts} part(s), head ${f.part.head}` : '-'}`;
+
+gameTest('costume-battle: p1costume=costume-add:sun-vest (index 6) loads chara/luf_7p_a.pac from the mod and _7p_b as an alias, with its part record and head offset from mod RAM; p1costume=1 keeps the vanilla rows and files', async () => {
+  const p = [];
+  const { userData } = costumeRoot('costume-battle');
+  const run = await costumeRun(userData, 'versus:p1=0,p1costume=costume-add:sun-vest,p2=1,stage=0xA');
+  charaCommon('costume-battle', run, p);
+  const a = run.probe.p1, out = run.res.output;
+  console.log(`      sun-vest: ${showCostume(a)}; ${run.res.seconds.toFixed(1)} s`);
+  if (!/^\[test-entry\] p1costume costume-add:sun-vest = index 6, model number 7$/m.test(out)) p.push('no "[test-entry] p1costume costume-add:sun-vest = index 6, model number 7" line');
+  if (a.id !== '0x0' || a.costume !== '0x6' || a.model !== '0x6') p.push(`P1 ${a.id} costume ${a.costume} model variant ${a.model} (0x0 / 0x6 / 0x6 expected)`);
+  const want = ['0x0 chara/luf_1p_c.pac', '0x0 chara/luf_7p_a.pac', '0x0 chara/luf_7p_b.pac'];
+  if (a.requests.slice(0, 3).join(', ') !== want.join(', ')) p.push(`P1 requests ${a.requests.join(', ') || 'none'} (${want.join(', ')} expected)`);
+  for (const text of ['[mods] oga2.apf:/chara/luf_7p_a.pac from costume-add',
+    '[mods] costume costume-add:sun-vest: /chara/luf_7p_b.pac an alias of /chara/luf_1p_b.pac',
+    '[mods] costume costume-add:sun-vest: /battle/vs/eng_luf_7p.pac an alias of /battle/vs/eng_luf_1p.pac',
+    '[mods] fighter.part_records: costume-add:sun-vest takes its part record (InitShapeTable, SetupFighter\'s masks)']) {
+    if (!out.includes(text)) p.push(`no "${text}" line`);
+  }
+  const composed = out.match(/^\[mods\] costume costume-add:sun-vest: files\.pack_a \/chara\/luf_7p_a\.pac composed, (\d+) bytes, FNV-1a 64 ([0-9A-F]{16}), 1 entry operation\(s\)$/m);
+  if (!composed) p.push('no composed line of the derived pack a (1 entry operation)');
+  const rows = out.match(/^\[mods\] costume rows costume-add:sun-vest: vanilla:luf 0x00 index 6, model number 7, part record (0x[0-9A-F]{8}) \(mod RAM of vanilla:luf\/0; default_hide, head_offset_y\), head offset 0\.5, logic variant 0$/m);
+  if (!rows) p.push('no "[mods] costume rows costume-add:sun-vest ..." line');
+  if (!a.part || a.part.record !== rows?.[1] || a.part.defaultHide !== '0x18' || a.part.head !== 0.5 || a.part.parts < 1) p.push(`P1 part record ${JSON.stringify(a.part)} (the record of the rows line, +4 0x18, head 0.5)`);
+  // Costume 1: the vanilla path.
+  const base = await costumeRun(userData, 'versus:p1=0,p1costume=1,p2=1,stage=0xA');
+  charaCommon('costume-battle costume 1', base, p);
+  const b = base.probe.p1;
+  console.log(`      costume 1: ${showCostume(b)}; ${base.res.seconds.toFixed(1)} s`);
+  const wantBase = ['0x0 chara/luf_1p_c.pac', '0x0 chara/luf_2p_a.pac', '0x0 chara/luf_2p_b.pac'];
+  if (b.model !== '0x1' || b.requests.slice(0, 3).join(', ') !== wantBase.join(', ')) p.push(`costume 1: model ${b.model}, requests ${b.requests.join(', ')}`);
+  if (!b.part || b.part.record === rows?.[1] || !/^0x818/.test(b.part.record)) p.push(`costume 1: part record ${b.part?.record} (the relocated row expected)`);
+  if (/fighter\.part_records: /.test(base.res.output) || /fighter\.model: /.test(base.res.output)) p.push('costume 1: a costume wrap answered');
+  return [p, { ...run.res, seconds: run.res.seconds + base.res.seconds }];
+});
+
+gameTest('costume-extended: the extended fighter costume-add:red in its third costume (slot 2) loads chara/x20_3p_a.pac, an alias of its base costume vanilla:uso/0', async () => {
+  const p = [];
+  const { userData } = costumeRoot('costume-extended');
+  const run = await costumeRun(userData, 'versus:p1=costume-add:red,p1costume=costume-add:red-two,p2=9,stage=0xA');
+  charaCommon('costume-extended', run, p);
+  const a = run.probe.p1, out = run.res.output;
+  console.log(`      red-two: ${showCostume(a)}; ${run.res.seconds.toFixed(1)} s`);
+  if (a.id !== '0x20' || a.code !== 'x20' || a.costume !== '0x2' || a.model !== '0x2') p.push(`P1 ${a.id} "${a.code}" costume ${a.costume} model ${a.model} (0x20 x20 0x2 0x2 expected)`);
+  const want = ['0x20 chara/x20_1p_c.pac', '0x20 chara/x20_3p_a.pac', '0x20 chara/x20_3p_b.pac'];
+  if (a.requests.slice(0, 3).join(', ') !== want.join(', ')) p.push(`P1 requests ${a.requests.join(', ') || 'none'} (${want.join(', ')} expected)`);
+  for (const text of ['[test-entry] p1costume costume-add:red-two = index 2, model number 3',
+    '[mods] costume costume-add:red-two: /chara/x20_3p_a.pac an alias of /chara/uso_1p_a.pac',
+    '[mods] costume costume-add:red-two: /chara/x20_3p_b.pac an alias of /chara/uso_1p_b.pac']) {
+    if (!out.includes(text)) p.push(`no "${text}" line`);
+  }
+  const rows = out.match(/^\[mods\] costume rows costume-add:red-two: costume-add:red 0x20 index 2, model number 3, part record (0x[0-9A-F]{8}) \(the relocated row of vanilla:uso\/0\), head offset [-0-9.e+]+, logic variant 0$/m);
+  if (!rows) p.push('no "[mods] costume rows costume-add:red-two ..." line');
+  if (!a.part || a.part.record !== rows?.[1]) p.push(`P1 part record ${a.part?.record} (${rows?.[1]} expected)`);
+  return [p, run.res];
+});
+
+gameTest('costume-look: the sun vest (costume-add:sun-vest) draws Luffy\'s magenta body 2 s after the round runs on three runs, and costume 0 draws none', async () => {
+  const p = [];
+  const { userData } = costumeRoot('costume-look');
+  const options = (prefix, costume) => ({ headless: false, until: ROUND_RUNS, shots: { prefix, times: [2] }, pad: '', killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: `versus:p1=0,p1costume=${costume},p2=1,p2cpu=0,stage=0xA` } });
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(userData, options(`costume_look_${i}_`, 'costume-add:sun-vest')));
+  const base = await runGameTwice(userData, options('costume_look_base_', '0'));
+  const counts = [];
+  for (const [label, res, prefix] of [...runs.map((r, i) => [`run ${i + 1}`, r, `costume_look_${i}_`]), ['costume 0', base, 'costume_look_base_']]) {
+    gameCommon(res, p);
+    const file = res.captured.find((f) => f.endsWith(`${prefix}2.png`));
+    if (!res.seen || !file) { p.push(`${label}: no capture 2 s after the round runs`); counts.push(null); continue; }
+    const c = boxMagenta(file, FIGHTER_BOX);
+    counts.push(c.magenta);
+    console.log(`      ${label}: ${c.magenta} magenta of ${c.size} pixels in the fighter box; ${file}; ${res.seconds.toFixed(1)} s`);
+  }
+  const [r1, r2, r3, b] = counts;
+  const own = [r1, r2, r3].filter((c) => c !== null);
+  if (b === null || b > 100) p.push(`costume 0: ${b} magenta pixels in the fighter box`);
+  for (const [i, c] of [r1, r2, r3].entries()) if (c !== null && c < 1000) p.push(`run ${i + 1}: only ${c} magenta pixels in the fighter box`);
+  if (own.length === 3) {
+    const lo = Math.min(...own), hi = Math.max(...own);
+    if (hi - lo > 0.15 * hi) p.push(`the three runs disagree: ${own.join(', ')} magenta pixels`);
+  }
+  return [p, { ...runs[0], seconds: [...runs, base].reduce((s, r) => s + r.seconds, 0) }];
 });
 
 // ---- phase 4 step 6: the drop-in card (G15) ----

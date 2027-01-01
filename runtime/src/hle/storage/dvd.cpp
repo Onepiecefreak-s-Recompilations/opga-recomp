@@ -16,6 +16,7 @@
 #include "mods/sound_service.h"
 #include "mods/stage_content.h"
 #include "mods/chara_content.h"
+#include "mods/costumes.h"
 
 // Defined in hle/gx/gx_objects.cpp. DVD reads are DMA-class writes to guest
 // RAM: the game brackets them with DCInvalidateRange (not a flush), so the GX
@@ -583,9 +584,12 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
     const auto stageFiles = mods::stages::ArchiveFiles(mods::stages::Live());
     // Phase 6 step 2 (mods/chara_content.h): the role files and canonical aliases of the added fighters.
     const auto charaFiles = mods::characters::ArchiveFiles(mods::characters::Live());
+    // Phase 6 step 4 (mods/costumes.h CostumeArchiveFiles): the costumes' files under their model numbers.
+    const auto costumeFiles = mods::costumes::CostumeArchiveFiles(mods::costumes::Live(), mods::registry::Live());
     std::set<std::string> stageComposed;
     std::vector<mods::ApfStageResult> stageResults;
-    if (folders.empty() && packFolders.empty() && soundArchives.empty() && stageFiles.empty() && charaFiles.empty()) {
+    if (folders.empty() && packFolders.empty() && soundArchives.empty() && stageFiles.empty() && charaFiles.empty() &&
+        costumeFiles.empty()) {
         if (!lines.empty()) {
             mods::RecordArchiveEntries({}, std::move(lines));
         }
@@ -594,7 +598,7 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
     std::map<std::string, std::vector<const mods::ArchiveFolder*>> byArchive;
     for (const mods::ArchiveFolder& folder : folders) byArchive[NormalizePath(folder.dvdPath)].push_back(&folder);
     const std::string apfKey = NormalizePath(std::string("/") + mods::kApfName);
-    if (!packFolders.empty() || !stageFiles.empty() || !charaFiles.empty()) {
+    if (!packFolders.empty() || !stageFiles.empty() || !charaFiles.empty() || !costumeFiles.empty()) {
         byArchive[apfKey];
     }
     for (const std::string& archive : soundArchives) byArchive[NormalizePath("/" + archive)];
@@ -636,6 +640,17 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
                     byLayer[layer].id = mod;
                     byLayer[layer].charaFiles = files.files;
                     byLayer[layer].aliases = files.aliases;
+                }
+            }
+            // A costume's files after its mod's fighter files; its alias rules before the fighter rules of that layer (an
+            // extended fighter's slot rule wins the name over the base's file of the same slot).
+            for (const auto& [mod, files] : costumeFiles) {
+                for (size_t layer = 0; layer < sources.size(); ++layer) {
+                    if (sources[layer].id != mod) continue;
+                    mods::ApfSource& source = byLayer[layer];
+                    source.id = mod;
+                    source.charaFiles.insert(source.charaFiles.end(), files.files.begin(), files.files.end());
+                    source.aliases.insert(source.aliases.begin(), files.aliases.begin(), files.aliases.end());
                 }
             }
         }
@@ -740,6 +755,7 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
     mods::RecordArchiveEntries(std::move(entries), std::move(lines), std::move(packEdits));
     if (!stageFiles.empty()) mods::ConfirmStageFiles(stageComposed, stageResults);
     if (!charaFiles.empty()) mods::ConfirmCharacterFiles(stageComposed, stageResults);
+    if (!costumeFiles.empty()) mods::ConfirmCostumeFiles(stageResults);  // phase 6 step 4
 }
 
 // The user mods' files/ layers (mod system phase 1 step 3, mods/file_layers.h), registered after the disc's files/

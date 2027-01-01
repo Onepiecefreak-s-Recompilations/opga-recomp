@@ -4,14 +4,16 @@
 // its own content, like a fighter or a stage: any mod may add costumes to any fighter of the character registry,
 // vanilla or extended. This module plans them (pure C++ on files and the live registries); the hook points
 // costume.list, costume.owned, costume.label and the action costume.unlock are runtime/src/mods/points/costume.h, the
-// script API opga.costume runtime/src/mods/script_costume.cpp. Nothing draws a costume in step 3: the pickers, the
-// five-slot row readers and the files come with steps 4 and 5.
+// script API opga.costume runtime/src/mods/script_costume.cpp. Step 4 gives the costumes their rows and files in battle
+// (WriteBattleRows, CostumeArchiveFiles below; the wraps of the row readers are mods/costume_battle.h); the pickers come
+// with step 5.
 //
 // Vanilla costumes: runtime/src/mods/registries/costume.toml ([counts]: byte 0 of the attribute rows 0x802EF460, tables: vanilla
 // (GetCostumeCount 800737B8): 5 for luf zor nam uso snj cho nic, 2 for the others), "vanilla:<code>/<index>".
 //
 // Content: content/costumes/<name>.toml, or content/characters/<name>/costumes/<name>.toml (the fighter defaults to
 // that folder's "<mod>:<name>"):
+// (a <name>.pack.toml beside them is the pack entry edits of a derived file role, not a costume)
 //
 //   [costume]
 //   id = "sun-vest"                    # optional: the file's stem; the string id is "<mod>:<id>"
@@ -25,7 +27,8 @@
 //   label = "@lang:costume.sun_vest"   # optional: "@lang:<key>", a picture (a path ending .png / .tpl), or a text
 //   order = "after:vanilla:luf/4"      # optional: "first", "last" (default), "after:<costume>", "before:<costume>"
 //   [files]                            # by role, paths in the mod (checked here, served by step 4): pack_a pack_b
-//   pack_a = "chara/sunvest_a.pac"     #   pack_d select_picture vs_picture secret_model arena_portrait costume_art
+//   pack_a = "chara/sunvest_a.pac"     #   pack_d select_picture vs_picture secret_model arena_portrait costume_art;
+//   pack_b = { from = "vanilla:luf/0", edits = "vest.pack.toml" }   # or a derived pack (step 4)
 //   [model]                            # optional: the part record and head offset (step 4)
 //   default_hide = 0x18                # default_hide / hide / show: u32 masks; parts: at most 32 node names
 //   head_offset_y = 0.0
@@ -59,6 +62,7 @@
 // (the model or the files) of one vanilla costume conflict: reported, the later in load order wins (design 12.2.8
 // "Combination"); adding costumes to one fighter never conflicts.
 
+#include "mods/archive_compose.h"
 #include "mods/registry.h"
 #include "mods/report.h"
 #include "mods/tables.h"
@@ -95,12 +99,18 @@ VanillaTable LoadVanilla(const std::vector<tables::EmbeddedFile>& files, const r
 enum class Condition : uint8_t { Owned, Locked, Later };
 const char* ConditionName(Condition condition);  // "owned", "locked", "later"
 
-// A file role of [files].
+// A file role of [files]: a file in the mod, or (step 4, the pack roles and vs_picture / secret_model) a derived pack
+// `{ from = "vanilla:luf/0" | "<path in the mod>", edits = "<file>.pack.toml" }` (phase 2 pack entry edits; `from`
+// defaults to the costume's base, `edits` may be left out for a plain copy).
 struct FileRole {
     std::string role;              // "pack_a"
-    std::string written;           // as written
-    std::filesystem::path host;    // the file in the mod
+    std::string written;           // as written ("chara/sunvest_a.pac", "vanilla:luf/0 + sunvest.pack.toml")
+    std::filesystem::path host;    // the file in the mod; empty: derived
+    std::string from;              // derived: a vanilla costume ("vanilla:luf/0"), or "" (the base, or fromHost)
+    std::filesystem::path fromHost;   // derived from a file in the mod
+    std::filesystem::path edits;   // derived: the edits file; empty: a plain copy
     int line = 0;
+    bool Derived() const { return host.empty(); }
 };
 inline constexpr const char* kRoles[] = {"pack_a", "pack_b", "pack_d", "select_picture", "vs_picture",
                                          "secret_model", "arena_portrait", "costume_art"};
@@ -241,6 +251,87 @@ std::vector<CostumeRow> Rows(const Plan& plan, const std::function<std::string(c
 // `layout` (after FillCopies). Returns the log lines; problems as report errors.
 std::vector<std::string> WriteRows(const Plan& plan, const tables::Layout& layout, tables::GuestMemory& memory,
                                    std::vector<ReportLine>& report);
+
+// ---- step 4: the five-slot rows and the costume files in battle (docs/mod-system-phase6.md step 4) ----
+//
+// Three per-fighter tables hold five slots: the model numbers (character.model_number, 5 bytes,
+// main.dol 0x80300DF0, tables: vanilla), the part records (character.part_visibility, 5 x 0x90,
+// 0x802E97F4, tables: vanilla; picked by model number - 1) and the head offsets (character.head_offset_y, 5 floats,
+// 0x803025F8, tables: vanilla). A part record:
+// +0 the show mask SetupFighter passes to SetShapeVisibility, +4 the default hide mask (SetupFighter's hide mask and
+// ApplyDefaultPartVisibility's), +8 the hide mask and +0xC the show mask of ResetModelState / ApplyPartVisibility,
+// +0x10 up to 32 pointers to node names (0-terminated). The content's [model] keys: default_hide -> +4, hide -> +8,
+// show -> +0xC, parts -> +0x10 (strings in mod RAM), head_offset_y -> the head offset.
+//
+// WriteBattleRows (FillTableCopies, after WriteRows) gives each costume the rows it reads:
+//   - an extended fighter's own slot k: the fighter's relocated rows, model number k + 1 (so its files are
+//     chara/x20_<k+1>p_<lod>.pac), the base costume's part record and head offset with the [model] keys;
+//   - a costume past the slots (index 5 up, model number index + 1): a part record in mod RAM (the base's with the
+//     [model] keys) and a head offset, answered by the wraps of mods/costume_battle.h;
+//   - an edited vanilla costume with [model]: its own relocated rows.
+// The base costume is `base` (a vanilla costume); a base-less fighter's costumes start from its own slot (the template's
+// row, or slot 0 past the slots). The logic variant is the model variant of the base (costume.logic's default), which
+// the motion-script branch 0x21 sees (fighter.costume_branch).
+inline constexpr uint32_t kRecordSize = 0x90;
+inline constexpr uint32_t kRecordNames = 0x10;
+
+struct BattleCostume {
+    std::string stringId;
+    std::string mod;
+    uint32_t fighter = 0;
+    uint32_t index = 0;
+    uint32_t modelNumber = 0;      // the model number the game forms file names with (index + 1)
+    uint32_t record = 0;           // the guest address of its part record (mod RAM past the slots, else the relocated row)
+    float headOffsetY = 0.0f;      // what GetCharaHeadOffsetY reads for it (negative: the fighter's slot 0)
+    uint32_t logicVariant = 0;     // the model variant of its base (the branch 0x21 default)
+    bool extendedIndex = false;    // index 5 up: the wraps answer for it
+    std::string from;              // the costume whose rows were the defaults ("vanilla:luf/0")
+};
+
+struct BattleRows {
+    std::vector<BattleCostume> costumes;   // every costume whose rows the runtime wrote
+    const BattleCostume* Find(uint32_t fighter, uint32_t index) const;
+    bool AnyExtendedIndex() const;
+};
+
+// Writes the rows above into the relocated copies of `layout` and records in memory `allocate(size, what)` gives (mod
+// RAM). Returns the log lines; problems are report errors of the costume's mod.
+std::vector<std::string> WriteBattleRows(const Plan& plan, const tables::Layout& layout, tables::GuestMemory& memory,
+                                         const std::function<uint32_t(uint32_t, const std::string&)>& allocate,
+                                         BattleRows& out, std::vector<ReportLine>& report);
+
+// The readers' answers for the wraps (mods/costume_battle.h) and the tests.
+// GetModelVariant 80098678(fighter, costume): a costume past the slots with rows: its model number - 1; nullopt: the
+// base body (a slot, or a costume the plan has no rows for).
+std::optional<uint32_t> ModelVariant(const BattleRows& rows, uint32_t fighter, uint32_t costume);
+// GetCharaHeadOffsetY 800AD3F0(fighter, index): a costume past the slots: its head offset; nullopt: the base body
+// (for a negative offset too, which the adapter runs with index 0, as the game does).
+std::optional<float> HeadOffset(const BattleRows& rows, uint32_t fighter, uint32_t index);
+// The part record the readers use for (fighter, costume): the costume's record past the slots, else the relocated row
+// picked by the model number; 0 when the layout has no copy.
+uint32_t PartRecord(const BattleRows& rows, const tables::Layout& layout, const tables::GuestMemory& memory, uint32_t fighter,
+                    uint32_t costume);
+// The model variant of a costume as the rows give it (a slot: its relocated model number - 1; past the slots: index).
+uint32_t VariantOf(const Costume& costume, const tables::Layout& layout, const tables::GuestMemory& memory);
+
+// The costume files served under the costume's model number in the composed oga2.apf (mods/archive_compose.h), by
+// the mod whose layer adds them: each given role as a file, and the base costume's other files (the _w / s / _e sets,
+// the pack d, the pack b where it follows the costume, the versus picture, a vanilla fighter's Secret Attack models)
+// as alias rules. A rule of an extended fighter's slot is put in the fighter's mod, before that fighter's own rules,
+// so it wins the name (chara/x20_<k+1>p_<lod>.pac) over the base's file of the same slot.
+struct ArchiveFiles {
+    std::vector<ApfStageFile> files;
+    std::vector<ApfAliasRule> aliases;
+};
+std::vector<std::pair<std::string, ArchiveFiles>> CostumeArchiveFiles(const Plan& plan, const registry::Set& set);
+// "x20" for an extended id (mods/chara_content.h CanonicalCode), the vanilla code for 0-0x17.
+std::string FighterCode(const registry::Set& set, uint32_t fighter);
+// The archive path of a costume file role (pack_a / pack_b / pack_d / vs_picture / secret_model) of fighter `code`
+// with model number n: "chara/luf_7p_a.pac", "battle/vs/eng_luf_7p.pac", "esoteric/luf_7p.pac"; "" for the roles of
+// step 5 and phase 8 (select_picture, arena_portrait, costume_art).
+std::string RoleArchivePath(const std::string& role, const std::string& code, uint32_t n);
+
+BattleRows& LiveBattle();
 
 // The live plan (mods::Boot builds it after the registries; the points, the script API and the report read it).
 Plan& Live();

@@ -36,6 +36,7 @@
 #include "mods/stage_probe.h"
 #include "mods/chara_probe.h"
 #include "mods/costumes.h"         // phase 6 step 3
+#include "mods/costume_battle.h"    // phase 6 step 4
 #include "mods/points/costume.h"  // phase 6 step 3
 #include "mods/stage_slots.h"
 #include "mods/test_entry.h"
@@ -542,6 +543,7 @@ void Boot(const BootOptions& options) {
     stage_gimmicks::Bind();  // phase 5 step 5: gimmick.init ... gimmick.draw (mods/stage_gimmicks.h)
     stage_pages::Attach();   // phase 5 step 9: the stage select's runtime pages (mods/stage_pages.h)
     points::BindCostume();   // phase 6 step 3: costume.list / owned / label (mods/points/costume.h)
+    costume_battle::Attach();  // phase 6 step 4: the five-slot row readers (mods/costume_battle.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -711,6 +713,36 @@ void ConfirmCharacterFiles(const std::set<std::string>& composed, const std::vec
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
 
+void ConfirmCostumeFiles(const std::vector<ApfStageResult>& results) {
+    BootResult& result = BootState();
+    std::vector<ReportLine> lines;
+    size_t served = 0, aliases = 0;
+    for (const ApfStageResult& r : results) {
+        const costumes::Costume* c = costumes::Live().Find(r.stage);
+        if (c == nullptr) continue;  // a file of a stage or a fighter
+        char text[400];
+        if (!r.ok) {
+            lines.push_back({ReportLine::Level::Error, r.mod, r.stage + ": " + r.key + " /" + r.path + " is not served: " + r.why});
+            continue;
+        }
+        if (r.alias) {
+            ++aliases;
+            std::snprintf(text, sizeof(text), "[mods] costume %s: /%s an alias of /%s", r.stage.c_str(), r.path.c_str(),
+                          r.aliasOf.c_str());
+        } else {
+            ++served;
+            std::snprintf(text, sizeof(text), "[mods] costume %s: %s /%s composed, %llu bytes, FNV-1a 64 %016llX, %zu entry operation(s)",
+                          r.stage.c_str(), r.key.c_str(), r.path.c_str(), static_cast<unsigned long long>(r.size),
+                          static_cast<unsigned long long>(r.fnv), r.operations);
+        }
+        std::fprintf(stderr, "%s\n", text);
+    }
+    std::fprintf(stderr, "[mods] costume files: %zu file(s), %zu alias(es) in oga2.apf\n", served, aliases);
+    std::fflush(stderr);
+    AddBootLines(result, std::move(lines));
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
 void RecordModRam() {
     BootResult& result = BootState();
     ReadModRam(result);
@@ -837,6 +869,15 @@ void FillTableCopies() {
     if (!characters::Live().fighters.empty()) result.characters = characters::Rows(characters::Live());
     // Phase 6 step 3 (mods/costumes.h): the costume count byte of each extended fighter with costumes of its own.
     for (const std::string& line : costumes::WriteRows(costumes::Live(), *layout, memory, lines)) {
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
+    // Phase 6 step 4 (mods/costumes.h WriteBattleRows): the model numbers, part records and head offsets of the costumes
+    // that have rows of their own (an extended fighter's slots, the rows past the slots in mod RAM, edited vanilla ones).
+    const auto allocateCostume = [](uint32_t size, const std::string& what) {
+        return modram::Allocate(size, "runtime:costumes", what, 4);
+    };
+    for (const std::string& line :
+         costumes::WriteBattleRows(costumes::Live(), *layout, memory, allocateCostume, costumes::LiveBattle(), lines)) {
         std::fprintf(stderr, "%s\n", line.c_str());
     }
     // Phase 5 step 3 (mods/stage_slots.h, docs/mod-system-phase5.md H7): a thunk in each provided slot of the stage.hooks

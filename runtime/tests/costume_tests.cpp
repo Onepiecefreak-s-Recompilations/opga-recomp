@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -377,6 +378,115 @@ void TestRows() {
           "the report's rows: the fighter's costumes and the base's slots");
 }
 
+// Step 4: the rows WriteBattleRows gives each costume on a buffer, and each reader's answer for indexes 0-4 (the
+// relocated row, the base body) and 5 up (the record); the files under the model numbers.
+void TestBattleRows() {
+    const registry::Set set = Registry({{"ext:red", "vanilla:uso"}});
+    const VanillaTable vanilla = Vanilla(set);
+    std::vector<ReportLine> report;
+    std::vector<Declaration> ds;
+    ds.push_back(Parse("a", "sun", "[costume]\ncharacter = \"vanilla:luf\"\n[model]\ndefault_hide = 0x18\nhide = 3\nshow = 4\n"
+                                   "head_offset_y = 0.5\nparts = [\"vestShape\", \"hatShape\"]\n", report));
+    ds.push_back(Parse("a", "dark", "[costume]\ncharacter = \"vanilla:luf\"\nbase = \"vanilla:luf/2\"\n[model]\nhead_offset_y = -1.0\n",
+                       report));
+    ds.push_back(Parse("ext", "r0", "[costume]\ncharacter = \"red\"\n", report));
+    ds.push_back(Parse("ext", "r1", "[costume]\ncharacter = \"red\"\nbase = \"vanilla:uso/4\"\n", report));
+    ds.push_back(Parse("ext", "r2", "[costume]\ncharacter = \"red\"\n[model]\nhead_offset_y = 2.0\n", report));
+    report.clear();
+    const costumes::Plan plan = Build(set, vanilla, ds, report);
+    Check(Errors(report) == 0, "battle plan has no error" + Dump(report));
+    // Three copies of 256 rows on a buffer, the vanilla rows of Luffy (0) and Usopp (3) written as main.dol holds them
+    // (model numbers 1-5, a record per slot with +4 = 0x10 + k and one name, head offsets 0.1 x (k + 1)).
+    constexpr uint32_t kModels = 0x81000000u, kParts = 0x81001000u, kHeads = 0x8102E000u, kRam = 0x81040000u;
+    const tables::TableCopy copies[] = {
+        {"character.model_number", "character", 0x80300DF0u, 5, 24, 256, kModels, 5 * 256, tables::Fill::Id, false, nullptr, 0},  // tables: vanilla
+        {"character.part_visibility", "character", 0x802E97F4u, 0x2D0, 24, 256, kParts, 0x2D0 * 256, tables::Fill::Id, false, nullptr, 0},  // tables: vanilla
+        {"character.head_offset_y", "character", 0x803025F8u, 0x14, 24, 256, kHeads, 0x14 * 256, tables::Fill::Id, false, nullptr, 0},  // tables: vanilla
+    };
+    const tables::Layout layout{1, 0x81000000u, 0x50000, copies, 3, 0, false, ""};
+    tables::BufferMemory memory(0x81000000u, 0x50000);
+    const auto put32 = [&](uint32_t at, uint32_t value) {
+        const uint8_t b[4] = {static_cast<uint8_t>(value >> 24), static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 8),
+                              static_cast<uint8_t>(value)};
+        memory.Write(at, b, 4);
+    };
+    const auto get32 = [&](uint32_t at) {
+        uint8_t b[4] = {};
+        memory.Read(at, b, 4);
+        return Be32(b);
+    };
+    const auto floatBits = [](float f) { uint32_t u = 0; std::memcpy(&u, &f, 4); return u; };
+    for (const uint32_t id : {0u, 3u, 0x20u}) {
+        for (uint32_t k = 0; k < 5; ++k) {
+            const uint8_t n = static_cast<uint8_t>(k + 1);
+            memory.Write(kModels + 5 * id + k, &n, 1);
+            put32(kParts + 0x2D0 * id + 0x90 * k + 4, 0x10 + k + 0x100 * id);
+            put32(kParts + 0x2D0 * id + 0x90 * k + 0x10, 0x802E9000u + 0x10 * id + k);
+            put32(kHeads + 0x14 * id + 4 * k, floatBits(0.1f * static_cast<float>(k + 1)));
+        }
+    }
+    uint32_t next = kRam;
+    const auto allocate = [&next](uint32_t size, const std::string&) {
+        const uint32_t at = next;
+        next += (size + 3) & ~3u;
+        return at;
+    };
+    BattleRows rows;
+    const std::vector<std::string> lines = WriteBattleRows(plan, layout, memory, allocate, rows, report);
+    Check(Errors(report) == 0 && rows.costumes.size() == 5 && lines.size() == 5, "five costumes get rows" + Dump(report));
+    const uint32_t red = 0x20;
+    // The extended fighter's slots: its relocated rows, model number k + 1, the base's record and head offset.
+    uint8_t n = 0;
+    memory.Read(kModels + 5 * red + 2, &n, 1);
+    Check(n == 3 && get32(kParts + 0x2D0 * red + 0x90 * 1 + 4) == 0x314 && get32(kParts + 0x2D0 * red + 0x90 * 2 + 4) == 0x310,
+          "ext:red's slots 1 / 2: model number 3, the records of vanilla:uso/4 and /0");
+    Check(get32(kHeads + 0x14 * red + 8) == floatBits(2.0f) && get32(kHeads + 0x14 * red + 4) == floatBits(0.1f * 5.0f),
+          "ext:red's head offsets: its own 2.0, the base's 0.5 (uso/4)");
+    Check(rows.Find(red, 1) != nullptr && rows.Find(red, 1)->logicVariant == 4 && rows.Find(red, 0)->logicVariant == 0,
+          "the branch variant of a slot is its base's");
+    Check(!ModelVariant(rows, red, 2) && !HeadOffset(rows, red, 2), "a slot is the base body's (the relocated row)");
+    Check(PartRecord(rows, layout, memory, red, 2) == kParts + 0x2D0 * red + 0x90 * 2, "a slot's record is its relocated row");
+    // Luffy's costumes past the slots.
+    const Costume* sun = plan.Find("a:sun");
+    const Costume* dark = plan.Find("a:dark");
+    Check(sun != nullptr && dark != nullptr && sun->index == 5 && dark->index == 6, "a:sun 5, a:dark 6");
+    Check(ModelVariant(rows, 0, 5) == std::optional<uint32_t>(5) && ModelVariant(rows, 0, 6) == std::optional<uint32_t>(6),
+          "fighter.model: index 5 up answers model number - 1");
+    Check(!ModelVariant(rows, 0, 1) && !ModelVariant(rows, 0, 7), "fighter.model: a slot and an unknown costume are the base body's");
+    Check(HeadOffset(rows, 0, 5) == std::optional<float>(0.5f) && !HeadOffset(rows, 0, 6) && !HeadOffset(rows, 0, 0),
+          "fighter.head_offset: 0.5; a negative offset and a slot are the base body's");
+    const uint32_t record = PartRecord(rows, layout, memory, 0, 5);
+    Check(record >= kRam && get32(record + 4) == 0x18 && get32(record + 8) == 3 && get32(record + 0xC) == 4,
+          "fighter.part_records: a:sun's record in mod RAM with its masks");
+    const uint32_t name0 = get32(record + 0x10), name1 = get32(record + 0x14);
+    char text[16] = {};
+    memory.Read(name1, reinterpret_cast<uint8_t*>(text), 8);
+    Check(name0 >= kRam && std::string(text) == "hatShape" && get32(record + 0x18) == 0, "its part names, 0-terminated");
+    const uint32_t darkRecord = PartRecord(rows, layout, memory, 0, 6);
+    Check(get32(darkRecord + 4) == 0x12 && get32(darkRecord + 0x10) == 0x802E9002u && rows.Find(0, 6)->logicVariant == 2,
+          "a:dark: vanilla:luf/2's record and branch variant");
+    Check(PartRecord(rows, layout, memory, 0, 1) == kParts + 0x90, "a vanilla slot's record is the row the model number picks");
+    Check(VariantOf(*plan.Find("vanilla:uso/4"), layout, memory) == 4 && VariantOf(*sun, layout, memory) == 5, "VariantOf");
+
+    // The files under the model numbers.
+    const auto files = CostumeArchiveFiles(plan, set);
+    const ArchiveFiles* a = nullptr;
+    const ArchiveFiles* ext = nullptr;
+    for (const auto& [mod, f] : files) (mod == "a" ? a : mod == "ext" ? ext : a) = &f;
+    Check(a != nullptr && a->files.empty() && a->aliases.size() == 6, "a: no role, three rules per costume");
+    if (a != nullptr && a->aliases.size() == 6) {
+        Check(a->aliases[0].pattern.rfind("chara/luf((?:_w|s|_e)?)_1p_([", 0) == 0 && a->aliases[0].replace == "chara/luf$1_6p_$2.pac" &&
+                  a->aliases[1].replace == "battle/vs/eng_luf_6p.pac" && a->aliases[2].replace == "esoteric/$1_6p.pac" &&
+                  a->aliases[3].pattern.rfind("chara/luf((?:_w|s|_e)?)_3p_([", 0) == 0 && a->aliases[3].owner == "a:dark",
+              "a:sun's pack, versus and Secret Attack rules under 6; a:dark from luf's 3p");
+    }
+    Check(ext != nullptr && ext->aliases.size() == 6 && ext->aliases[2].pattern.rfind("chara/uso((?:_w|s|_e)?)_5p_([", 0) == 0 &&
+              ext->aliases[2].replace == "chara/x20$1_2p_$2.pac",
+          "ext:red's slot 1 from uso's 5p under x20_2p (no Secret Attack rule for an extended fighter)");
+    Check(RoleArchivePath("pack_b", "x20", 3) == "chara/x20_3p_b.pac" && RoleArchivePath("select_picture", "luf", 6).empty(),
+          "role paths");
+}
+
 // costume.list / costume.owned / costume.label on the hub, with C++ subscribers.
 void TestPoints() {
     const registry::Set set = Registry({});
@@ -436,6 +546,7 @@ int main() {
         TestRefusals();
         TestOwned();
         TestRows();
+        TestBattleRows();
         TestPoints();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: threw " << error.what() << "\n";

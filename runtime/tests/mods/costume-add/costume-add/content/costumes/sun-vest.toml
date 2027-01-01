@@ -1,10 +1,12 @@
-# Luffy's sun vest: appended to his list (index 6 once straw-coat takes 5), label from the script's provider.
+# Luffy's sun vest: appended to his list (index 6 once straw-coat takes 5), label from the script's provider. Its pack a
+# is Luffy's costume-0 pack with the body painted magenta (sunvest.pack.toml), served as chara/luf_7p_a.pac (phase 6
+# step 4); every other file of the model number 7 is an alias of costume 0's.
 [costume]
 character = "vanilla:luf"
 label = "Sun Vest"
 
 [files]
-pack_a = "../../chara/sunvest_a.pac"
+pack_a = { from = "vanilla:luf/0", edits = "sunvest.pack.toml" }
 
 [model]
 default_hide = 0x18

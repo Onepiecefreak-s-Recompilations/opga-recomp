@@ -6,6 +6,8 @@
 #include <toml.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -290,6 +292,49 @@ Declaration ParseDeclaration(std::string_view text, const std::string& shown, co
                     warning(line, "'" + role + "' is not a file role of a costume (ignored)");
                     continue;
                 }
+                if (value.is_table()) {
+                    // Step 4: a derived pack { from, edits } (pack roles, vs_picture, secret_model).
+                    if (role != "pack_a" && role != "pack_b" && role != "pack_d" && role != "vs_picture" &&
+                        role != "secret_model") {
+                        error(line, "files." + role + " is not a path (only pack roles, vs_picture and secret_model are "
+                                    "derived packs)");
+                        continue;
+                    }
+                    FileRole derived{role, "", {}, {}, {}, {}, line};
+                    bool good = true;
+                    for (const auto& [key, part] : value.as_table()) {
+                        if (key != "from" && key != "edits") {
+                            warning(ValueLine(part), "'" + key + "' is not a key of files." + role + " (ignored)");
+                            continue;
+                        }
+                        if (!part.is_string() || part.as_string().empty()) {
+                            error(ValueLine(part), "files." + role + "." + key + " is not a string");
+                            good = false;
+                            continue;
+                        }
+                        const std::string text = part.as_string();
+                        if (key == "from" && text.rfind("vanilla:", 0) == 0) {
+                            derived.from = text;  // a vanilla costume, checked when the plan is built
+                            continue;
+                        }
+                        std::string why;
+                        const std::optional<fs::path> host = InsideMod(folder, modFolder, text, why);
+                        std::error_code ec;
+                        if (!host || !fs::is_regular_file(*host, ec)) {
+                            error(ValueLine(part), "files." + role + "." + key + ": " + (host ? "'" + text + "' is missing" : why));
+                            good = false;
+                            continue;
+                        }
+                        (key == "from" ? derived.fromHost : derived.edits) = *host;
+                    }
+                    if (!good) continue;
+                    const std::string fromText = !derived.from.empty()          ? derived.from
+                                                 : !derived.fromHost.empty()   ? Utf8(derived.fromHost.filename())
+                                                                               : std::string("the base");
+                    derived.written = fromText + (derived.edits.empty() ? "" : " + " + Utf8(derived.edits.filename()));
+                    d.files.push_back(std::move(derived));
+                    continue;
+                }
                 if (!value.is_string()) {
                     error(line, "files." + role + " is not a path");
                     continue;
@@ -305,7 +350,7 @@ Declaration ParseDeclaration(std::string_view text, const std::string& shown, co
                     error(line, "files." + role + ": '" + value.as_string() + "' is missing");
                     continue;
                 }
-                d.files.push_back({role, value.as_string(), *host, line});
+                d.files.push_back({role, value.as_string(), *host, {}, {}, {}, line});
             }
         }
     }
@@ -388,7 +433,9 @@ std::vector<Declaration> CollectContent(const fs::path& modFolder, const std::st
         if (!fs::is_directory(folder, ec)) return;
         std::vector<fs::path> files;
         for (const fs::directory_entry& item : fs::directory_iterator(folder, ec)) {
-            if (item.is_regular_file(ec) && item.path().extension() == ".toml") {
+            const std::string leaf = Utf8(item.path().filename());
+            const bool packEdits = leaf.size() > 10 && leaf.compare(leaf.size() - 10, 10, ".pack.toml") == 0;
+            if (item.is_regular_file(ec) && item.path().extension() == ".toml" && !packEdits) {  // step 4: edits of a derived role
                 files.push_back(item.path());
             } else if (item.is_directory(ec)) {
                 report.push_back({ReportLine::Level::Warning, mod,
@@ -581,6 +628,20 @@ Plan Build(const registry::Set& set, const VanillaTable& vanilla, const std::vec
         } else if (own >= 0 && static_cast<uint64_t>(own) < kVanillaFighters) {
             c.base = VanillaId(characters, static_cast<uint32_t>(own), 0);
             base = std::make_pair(static_cast<uint32_t>(own), 0u);
+        }
+        // Step 4: a derived role's `from` names a vanilla costume (or, left out, the base, which a base-less fighter has not).
+        for (auto role = c.files.begin(); role != c.files.end();) {
+            const bool vanillaFrom = !role->from.empty();
+            if (role->Derived() && ((vanillaFrom && !ParseVanillaCostume(role->from, characters, vanilla)) ||
+                                    (!vanillaFrom && role->fromHost.empty() && c.base.empty()))) {
+                report.push_back({ReportLine::Level::Error, d.mod,
+                                  At(d.file, role->line) + ": files." + role->role + ": " +
+                                      (vanillaFrom ? "from '" + role->from + "' is no vanilla costume"
+                                                   : std::string("no `from` and the costume has no base")) + " (dropped)"});
+                role = c.files.erase(role);
+                continue;
+            }
+            ++role;
         }
         if (!d.saveFallback.empty()) {
             const std::optional<std::pair<uint32_t, uint32_t>> fallback = ParseVanillaCostume(d.saveFallback, characters, vanilla);
@@ -829,6 +890,310 @@ std::vector<std::string> WriteRows(const Plan& plan, const tables::Layout& layou
         lines.push_back(text);
     }
     return lines;
+}
+
+// ---- step 4: the five-slot rows and the costume files in battle ----
+
+namespace {
+
+const tables::TableCopy* CopyOf(const tables::Layout& layout, std::string_view name) {
+    for (uint32_t i = 0; i < layout.count; ++i) {
+        if (std::string_view(layout.tables[i].name) == name) return &layout.tables[i];
+    }
+    return nullptr;
+}
+
+uint32_t Get32(const tables::GuestMemory& memory, uint32_t at) {
+    uint8_t b[4] = {};
+    memory.Read(at, b, 4);
+    return (uint32_t{b[0]} << 24) | (uint32_t{b[1]} << 16) | (uint32_t{b[2]} << 8) | b[3];
+}
+
+void Put32(uint8_t* to, uint32_t value) {
+    to[0] = static_cast<uint8_t>(value >> 24);
+    to[1] = static_cast<uint8_t>(value >> 16);
+    to[2] = static_cast<uint8_t>(value >> 8);
+    to[3] = static_cast<uint8_t>(value);
+}
+
+uint32_t FloatBits(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, 4);
+    return bits;
+}
+
+float BitsFloat(uint32_t bits) {
+    float value = 0;
+    std::memcpy(&value, &bits, 4);
+    return value;
+}
+
+// Whether the runtime writes rows for `c` (WriteBattleRows): an extended fighter's own slot, a costume past the slots,
+// an edited vanilla costume with [model].
+bool NeedsRows(const Plan& plan, const Costume& c) {
+    if (c.implicit) return false;
+    if (c.vanilla) return !c.editedBy.empty() && c.model.Set();
+    if (!c.Slot()) return true;
+    const Fighter* f = plan.FighterOf(c.fighter);
+    return f != nullptr && f->extended && f->own;
+}
+
+// The costume whose rows are `c`'s defaults: its base, else (a base-less fighter) its own slot or slot 0; a vanilla
+// costume (an edit) is its own.
+std::pair<uint32_t, uint32_t> SourceOf(const Plan& plan, const Costume& c) {
+    if (!c.vanilla && !c.base.empty()) {
+        if (const Costume* base = plan.Find(c.base); base != nullptr) return {base->fighter, base->index};
+    }
+    return {c.fighter, c.Slot() ? c.index : 0u};
+}
+
+std::string FloatText(float value) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%g", static_cast<double>(value));
+    return text;
+}
+
+}  // namespace
+
+const BattleCostume* BattleRows::Find(uint32_t fighter, uint32_t index) const {
+    for (const BattleCostume& c : costumes) {
+        if (c.fighter == fighter && c.index == index) return &c;
+    }
+    return nullptr;
+}
+
+bool BattleRows::AnyExtendedIndex() const {
+    return std::any_of(costumes.begin(), costumes.end(), [](const BattleCostume& c) { return c.extendedIndex; });
+}
+
+std::vector<std::string> WriteBattleRows(const Plan& plan, const tables::Layout& layout, tables::GuestMemory& memory,
+                                         const std::function<uint32_t(uint32_t, const std::string&)>& allocate,
+                                         BattleRows& out, std::vector<ReportLine>& report) {
+    std::vector<std::string> lines;
+    out = {};
+    const tables::TableCopy* models = CopyOf(layout, "character.model_number");
+    const tables::TableCopy* parts = CopyOf(layout, "character.part_visibility");
+    const tables::TableCopy* heads = CopyOf(layout, "character.head_offset_y");
+    for (const Costume& c : plan.costumes) {
+        if (!NeedsRows(plan, c)) continue;
+        const auto [sf, sk] = SourceOf(plan, c);
+        const uint32_t top = std::max(sf, c.fighter);
+        if (models == nullptr || parts == nullptr || heads == nullptr || top >= models->capacity || top >= parts->capacity ||
+            top >= heads->capacity) {
+            report.push_back({ReportLine::Level::Error, c.mod,
+                              c.stringId + ": the character.model_number / part_visibility / head_offset_y copies have no "
+                                           "row " + Hex(top) + " in this runtime; the costume has no rows of its own"});
+            continue;
+        }
+        // The defaults: the source costume's model number, part record and head offset (the relocated copies, which
+        // FillCopies filled from the vanilla rows and earlier edits may have changed).
+        uint8_t sourceModel = 1;
+        memory.Read(models->copy + sf * models->stride + sk, &sourceModel, 1);
+        const uint32_t sourceVariant = sourceModel == 0 ? 0u : sourceModel - 1u;
+        std::array<uint8_t, kRecordSize> record{};
+        memory.Read(parts->copy + sf * parts->stride + (sourceVariant % kSlots) * kRecordSize, record.data(), kRecordSize);
+        float head = BitsFloat(Get32(memory, heads->copy + sf * heads->stride + 4 * sk));
+        // The [model] keys.
+        std::vector<std::string> changed;
+        if (c.model.defaultHide) Put32(&record[4], *c.model.defaultHide), changed.push_back("default_hide");
+        if (c.model.hide) Put32(&record[8], *c.model.hide), changed.push_back("hide");
+        if (c.model.show) Put32(&record[0xC], *c.model.show), changed.push_back("show");
+        if (c.model.parts) {
+            uint32_t size = 0;
+            for (const std::string& name : *c.model.parts) size += static_cast<uint32_t>(name.size()) + 1;
+            const uint32_t strings = allocate ? allocate(std::max(size, 4u), "costume part names " + c.stringId) : 0;
+            if (strings == 0) {
+                report.push_back({ReportLine::Level::Error, c.mod, c.stringId + ": no mod RAM for model.parts; the base's parts are kept"});
+            } else {
+                uint32_t at = strings;
+                for (uint32_t i = 0; i < kMaxParts; ++i) {
+                    uint32_t word = 0;
+                    if (i < c.model.parts->size()) {
+                        const std::string& name = (*c.model.parts)[i];
+                        memory.Write(at, reinterpret_cast<const uint8_t*>(name.c_str()), name.size() + 1);
+                        word = at;
+                        at += static_cast<uint32_t>(name.size()) + 1;
+                    }
+                    Put32(&record[kRecordNames + 4 * i], word);
+                }
+                changed.push_back("parts (" + std::to_string(c.model.parts->size()) + ")");
+            }
+        }
+        if (c.model.headOffsetY) head = *c.model.headOffsetY, changed.push_back("head_offset_y");
+
+        BattleCostume b;
+        b.stringId = c.stringId;
+        b.mod = c.mod;
+        b.fighter = c.fighter;
+        b.index = c.index;
+        b.modelNumber = c.ModelNumber();
+        b.headOffsetY = head;
+        b.logicVariant = sourceVariant;
+        b.extendedIndex = !c.Slot();
+        const Costume* from = plan.FindIndex(sf, sk);
+        b.from = from != nullptr ? from->stringId : c.stringId;
+        uint8_t headBytes[4];
+        Put32(headBytes, FloatBits(head));
+        bool written = true;
+        if (b.extendedIndex) {
+            b.record = allocate ? allocate(kRecordSize, "costume part record " + c.stringId) : 0;
+            written = b.record != 0 && memory.Write(b.record, record.data(), kRecordSize);
+        } else {
+            const uint32_t variant = c.vanilla ? sourceVariant : c.index;  // an edit keeps the vanilla model number
+            if (!c.vanilla) {
+                const uint8_t n = static_cast<uint8_t>(c.ModelNumber());
+                written = memory.Write(models->copy + c.fighter * models->stride + c.index, &n, 1);
+            } else {
+                b.modelNumber = sourceModel;
+                b.logicVariant = sourceVariant;
+            }
+            b.record = parts->copy + c.fighter * parts->stride + (variant % kSlots) * kRecordSize;
+            written = written && memory.Write(b.record, record.data(), kRecordSize) &&
+                      memory.Write(heads->copy + c.fighter * heads->stride + 4 * c.index, headBytes, 4);
+        }
+        if (!written) {
+            report.push_back({ReportLine::Level::Error, c.mod, c.stringId + ": cannot write its part record"});
+            continue;
+        }
+        char text[320];
+        std::snprintf(text, sizeof(text),
+                      "[mods] costume rows %s: %s 0x%02X index %u, model number %u, part record 0x%08X (%s of %s%s%s), "
+                      "head offset %s, logic variant %u",
+                      c.stringId.c_str(), c.fighterId.c_str(), c.fighter, c.index, b.modelNumber, b.record,
+                      b.extendedIndex ? "mod RAM" : "the relocated row", b.from.c_str(), changed.empty() ? "" : "; ",
+                      Join(changed).c_str(), FloatText(head).c_str(), b.logicVariant);
+        lines.push_back(text);
+        out.costumes.push_back(std::move(b));
+    }
+    return lines;
+}
+
+std::optional<uint32_t> ModelVariant(const BattleRows& rows, uint32_t fighter, uint32_t costume) {
+    if (costume < kSlots) return std::nullopt;
+    const BattleCostume* c = rows.Find(fighter, costume);
+    if (c == nullptr) return std::nullopt;
+    return c->modelNumber - 1;
+}
+
+std::optional<float> HeadOffset(const BattleRows& rows, uint32_t fighter, uint32_t index) {
+    if (index < kSlots) return std::nullopt;
+    const BattleCostume* c = rows.Find(fighter, index);
+    if (c == nullptr || !(c->headOffsetY >= 0.0f)) return std::nullopt;
+    return c->headOffsetY;
+}
+
+uint32_t PartRecord(const BattleRows& rows, const tables::Layout& layout, const tables::GuestMemory& memory, uint32_t fighter,
+                    uint32_t costume) {
+    if (costume >= kSlots) {
+        const BattleCostume* c = rows.Find(fighter, costume);
+        return c != nullptr ? c->record : 0;
+    }
+    const tables::TableCopy* models = CopyOf(layout, "character.model_number");
+    const tables::TableCopy* parts = CopyOf(layout, "character.part_visibility");
+    if (models == nullptr || parts == nullptr || fighter >= models->capacity || fighter >= parts->capacity) return 0;
+    uint8_t n = 1;
+    memory.Read(models->copy + fighter * models->stride + costume, &n, 1);
+    return parts->copy + fighter * parts->stride + ((n == 0 ? 0u : n - 1u) % kSlots) * kRecordSize;
+}
+
+uint32_t VariantOf(const Costume& costume, const tables::Layout& layout, const tables::GuestMemory& memory) {
+    if (!costume.Slot()) return costume.index;
+    const tables::TableCopy* models = CopyOf(layout, "character.model_number");
+    if (models == nullptr || costume.fighter >= models->capacity) return costume.index;
+    uint8_t n = 1;
+    memory.Read(models->copy + costume.fighter * models->stride + costume.index, &n, 1);
+    return n == 0 ? 0u : n - 1u;
+}
+
+std::string FighterCode(const registry::Set& set, uint32_t fighter) {
+    if (fighter >= kVanillaFighters) {
+        char text[8];
+        std::snprintf(text, sizeof(text), "x%02x", fighter);  // mods/chara_content.h CanonicalCode (I2)
+        return text;
+    }
+    return CodeOf(set.Of(registry::Kind::Character), fighter);
+}
+
+std::string RoleArchivePath(const std::string& role, const std::string& code, uint32_t n) {
+    const std::string number = std::to_string(n);
+    if (role == "pack_a") return "chara/" + code + "_" + number + "p_a.pac";
+    if (role == "pack_b") return "chara/" + code + "_" + number + "p_b.pac";
+    if (role == "pack_d") return "chara/" + code + "_" + number + "p_d.pac";
+    if (role == "vs_picture") return "battle/vs/eng_" + code + "_" + number + "p.pac";
+    if (role == "secret_model") return "esoteric/" + code + "_" + number + "p.pac";
+    return {};
+}
+
+std::vector<std::pair<std::string, ArchiveFiles>> CostumeArchiveFiles(const Plan& plan, const registry::Set& set) {
+    std::vector<std::pair<std::string, ArchiveFiles>> out;
+    const auto of = [&out](const std::string& mod) -> ArchiveFiles& {
+        for (auto& [id, files] : out) {
+            if (id == mod) return files;
+        }
+        out.emplace_back(mod, ArchiveFiles{});
+        return out.back().second;
+    };
+    const registry::Registry& characters = set.Of(registry::Kind::Character);
+    for (const Costume& c : plan.costumes) {
+        if (!NeedsRows(plan, c) && !(c.vanilla && !c.files.empty())) continue;
+        const Fighter* f = plan.FighterOf(c.fighter);
+        const registry::Entry* entry = characters.FindId(c.fighter);
+        if (f == nullptr || entry == nullptr) continue;
+        const std::string code = FighterCode(set, c.fighter);
+        const uint32_t n = c.vanilla ? c.index + 1 : c.ModelNumber();  // vanilla model numbers are index + 1 (checked)
+        const bool bFollows = entry->Flag("pack_b_per_costume") != 0;
+        const auto [sf, sk] = c.vanilla ? std::make_pair(c.fighter, c.index) : SourceOf(plan, c);
+        const std::string sourceCode = FighterCode(set, sf);
+        const uint32_t sourceN = sk + 1;
+        ArchiveFiles& mine = of(c.mod);
+        // The roles the content gives: files of the costume's mod.
+        for (const FileRole& role : c.files) {
+            const std::string path = RoleArchivePath(role.role, code, n);
+            if (path.empty()) continue;  // select_picture, arena_portrait, costume_art: step 5 and phase 8
+            if (role.role == "pack_b" && !bFollows) continue;  // pack b is n = 1 for this fighter
+            ApfStageFile file;
+            file.path = path;
+            file.stage = c.stringId;
+            file.key = "files." + role.role;
+            file.shown = c.file + " files." + role.role;
+            if (!role.Derived()) {
+                file.host = role.host;
+            } else {
+                if (!role.fromHost.empty()) {
+                    file.fromHost = role.fromHost;
+                } else {
+                    auto [ff, fk] = std::make_pair(sf, sk);
+                    if (!role.from.empty()) {
+                        if (const Costume* from = plan.Find(role.from); from != nullptr) ff = from->fighter, fk = from->index;
+                    }
+                    file.from = RoleArchivePath(role.role, FighterCode(set, ff), fk + 1);
+                }
+                file.edits = role.edits;
+            }
+            mine.files.push_back(std::move(file));
+        }
+        if (c.vanilla) continue;  // an edit keeps the vanilla files it does not give
+        // The source costume's other files under n. An extended fighter's slot: in the fighter's mod, first.
+        ArchiveFiles& rules = f->extended && c.Slot() ? of(f->stringId.substr(0, f->stringId.find(':'))) : mine;
+        std::vector<ApfAliasRule> add;
+        const std::string letters = bFollows ? "abd" : "ad";
+        add.push_back({"chara/" + sourceCode + "((?:_w|s|_e)?)_" + std::to_string(sourceN) + "p_([" + letters + "])\\.pac",
+                       "chara/" + code + "$1_" + std::to_string(n) + "p_$2.pac", c.stringId, "files"});
+        add.push_back({"battle/vs/eng_" + sourceCode + "_" + std::to_string(sourceN) + "p\\.pac",
+                       "battle/vs/eng_" + code + "_" + std::to_string(n) + "p.pac", c.stringId, "files"});
+        if (!f->extended) {
+            // A vanilla fighter's Secret Attack models: <name>_<n>p.pac for its names (luf, lufa, lufw; snjm, snjw).
+            add.push_back({"esoteric/(" + sourceCode + "[a-z]?)_" + std::to_string(sourceN) + "p\\.pac",
+                           "esoteric/$1_" + std::to_string(n) + "p.pac", c.stringId, "files"});
+        }
+        rules.aliases.insert(rules.aliases.end(), add.begin(), add.end());
+    }
+    return out;
+}
+
+BattleRows& LiveBattle() {
+    static BattleRows rows;
+    return rows;
 }
 
 Plan& Live() {

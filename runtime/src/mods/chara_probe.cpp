@@ -18,12 +18,14 @@
 
 #include "hle/opga/guest_call.h"
 #include "memory.h"
+#include "mods/costume_battle.h"
 #include "mods/hook_hub.h"
 #include "mods/points/battle.h"
 #include "mods/points/scene.h"
 #include "mods/tables_layout.h"
 
 #include <cstdint>
+#include <optional>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -153,6 +155,12 @@ void ReportFighter(battle::Tick& tick, uint32_t player) {
     const uint32_t entry = OpgaGuest::Call(*tick.cpu, kGetTableEntry, {id, variant});
     Line(who + ": +0xC " + Hex(id) + " +0x10 " + Hex(costume) + " +0x1C " + Hex(variant) + " code \"" + GuestString(codeAt, 4) +
          "\" model variant " + Hex(model) + " sound offset " + Hex(sound) + " table entry " + Hex(entry));
+    // Phase 6 step 4: the part record the readers use (mods/costume_battle.h) and the head offset GetCharaHeadOffsetY
+    // answers for the model variant (as DrawPlayerMarker asks, 80041428 / 80041434), both through the costume wraps.
+    const std::optional<float> head = costume_battle::HeadOffset(*tick.cpu, id, model);
+    char headText[32];
+    std::snprintf(headText, sizeof(headText), "%g", head ? static_cast<double>(*head) : -1.0);
+    Line(who + " costume " + Hex(costume) + ": part " + costume_battle::DescribeRecord(id, costume) + "; head offset " + headText);
     for (const char* name : {"character.code", "character.model_number", "character.special_hooks", "character.table_entry",
                              "character.sound_id_offset", "character.head_offset_y", "character.attributes"}) {
         Line(who + " row " + name + ": " + Row(name, id));

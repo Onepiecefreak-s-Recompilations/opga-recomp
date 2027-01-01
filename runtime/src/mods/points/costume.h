@@ -16,6 +16,11 @@
 //   costume.label  provider  the list label, keyed by the costume's string id. Context: fighter, character, costume,
 //                            index. Default: costumes::DefaultLabel ("vanilla:<index>" = eng_str.tpl <index>, "1P"-"5P",
 //                            for a slot without a label; "<n>P" past the slots; else the label as written).
+//   costume.logic  filter    the costume a costume-keyed test sees (step 4: the motion-script branch 0x21 through
+//                            fighter.costume_branch, mods/costume_battle.h). Context: fighter, character, costume,
+//                            index; the value a costume string id of the same fighter or of its base. Default: the
+//                            costume's base (costumes::Costume::base), else itself. An answer that is no costume of the
+//                            fighter or its base is dropped with a note (the default is used).
 //   costume.unlock action    Unlock(costume): SetCostumeOwned 80075B5C(c, index, 1) through the guest for a slot (the
 //                            extended record routes an extended fighter's row), the store of the costume's mod for the
 //                            rest. From scripts it is queued to the next frame point (opga.costume.unlock).
@@ -45,6 +50,7 @@ struct CostumeCtx {
 };
 extern FilterPoint<CostumeCtx, bool> owned;                          // "costume.owned"
 extern ProviderPoint<std::string, CostumeCtx, std::string> label;    // "costume.label"
+extern FilterPoint<CostumeCtx, std::string> logic;                   // "costume.logic" (step 4)
 
 // The backend of the defaults (mods::Boot: the guest record and the live store; tests: fakes).
 void SetBackend(costumes::Backend backend);
@@ -63,6 +69,9 @@ bool Owned(const costumes::Costume& costume);
 std::string Label(const costumes::Costume& costume);
 // costume.unlock.
 costumes::UnlockResult Unlock(const costumes::Costume& costume);
+// costume.logic of a costume: the costume its costume-keyed tests see (never null: the default when the answer is no
+// costume of the fighter or its base).
+const costumes::Costume* Logic(const costumes::Costume& costume);
 
 // The providers keyed by a costume, for the report ("costume.label (mod)"), after the freeze.
 std::string ProvidersOf(const std::string& stringId);
