@@ -80,6 +80,10 @@ that returns 1, `ai mode: P<n> <old> -> <new> at update <n>` for each change of 
 calls <n> target swaps <n> target handled <n> mode answers <n> mode <+0x192>` (the runtime-tier handlers of the probe on
 the three sites and the counters of the AI points).
 
+With the chara probe set, phase 6 step 11 (`mods/chara_special.h`) also logs at each `battle.ko` one `[chara-special] ko:
+<fighter> (<id>): init c/v/w, release c/v/w, update c/v/w (calls / vanilla / game word)` line per fighter with a special
+slot thunk: the thunk's calls, how many ran `vanilla()`, and how many of those called a non-zero word of the row.
+
 `OPGA_TEST_GIMMICK_PROBE=<type>[,<type>...]` (`mods/stage_gimmicks.h`, phase 5 step 5) logs, at fight frame 60 (the
 `versus` anchor), one `[gimmick-probe] stage <id> type <t>: row <address> (list <n>) init .. exit .. update .. draw ..`
 line per type: the row `StageObjType::SetCallbacks` 801252F4 would write (the first row with the id in its three lists)

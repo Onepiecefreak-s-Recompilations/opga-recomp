@@ -746,7 +746,70 @@ Goal: a based fighter keeps its base's special code, support class and flag sets
   - game `special-identity` (no mod): `0 thunk(s) written`, the table probe of `character.special_hooks` equals the DOL.
 - Fast tier with translate (wraps); game cases the three above, `chara-base`.
 
-As built: (to be filled when committed)
+As built (`runtime/include/mods/chara_special.h`, `runtime/src/mods/chara_special.cpp`, `chara_special_guest.cpp`;
+`runtime/include/mods/chara_switches.h`, `runtime/src/mods/chara_switches.cpp`, `chara_switches_sites.cpp`; three `wrap`
+rows in `projects/opga/sites.toml`; the hook fields `support_class` and `pirate` in `mods/registry.{h,cpp}`
+(`HookFieldFlags`); wired in `mods/boot.cpp` (Bind / Attach beside the stage slots, the switch router and the special plan
+after the AI router, the writer at the end of `FillTableCopies`); fixture `runtime/tests/mods/chara-special`; unit
+`opga_chara_special_tests` (new) and `opga_registry_tests` `TestHookFields`, `TestAgainstDol`; game cases
+`chara-special`, `chara-switches`, `special-identity` of `tools/mods-check.mjs`; `docs/test-entry.md`):
+
+- **CharaSpecial** (Ghidra `opga`, read-only). `Init` 8008229C reads fighter +0xC, `mulli 0xC`, `lwzx r12` from the table
+  (r4 = the table), `Release` 80082258 / `Update` 80082214 set r4 = the row and read +4 / +8; each tests r12 for 0,
+  `bctrl`s with r3 = the fighter and uses no result. Only three fighters have words (main.dol): Usopp (3) Init 8008208C /
+  Update 80082088, Crocodile (9) Init 800821D0 / Update 80082098, Mihawk (0xE) Init 8008207C / Update 8008204C; every
+  Release word is 0. **Kuro (0xC) has none**, so the fixture's fighter is based on Crocodile, not Kuro.
+- **Writer (I12, the H7 pattern).** `chara_special::Install` at the end of `FillTableCopies` (after the fill, so an
+  extended row holds its base's words): per provided (fighter, slot) a thunk (owner `runtime:chara-special`) in row
+  `copy + id * 0xC`, the old word kept. Logged `[mods] fighter special: <point> <fighter> (<id>) word <n> by <mod>: thunk
+  ... (was ...)` and `[mods] fighter specials: <n> thunk(s) written into the character.special_hooks copy`; a key that
+  names no fighter is a report warning from Boot (also under `--mods-check`). A key writes its own row only: a provider
+  keyed `vanilla:crc` does not reach a fighter based on Crocodile (unlike step 10's AI keys, which fall back to the base's
+  provider). `vanilla()` runs the saved word through `guest_call.h` with the game's registers, nothing for 0. Points
+  `fighter.special.init` / `release` / `update` (`ProviderPoint<std::string, Call, void>`); script fields `fighter`,
+  `id`, `player` (fighter +8), `work` (the fighter), `frame` (update: calls since the fighter's Init); init and release
+  set `vanillaRequired`. With the chara probe set, `[chara-special] ko: <fighter> (<id>): init c/v/w, release c/v/w,
+  update c/v/w` at each `battle.ko` (calls / vanilla() / non-zero words run).
+- **`character.support_class` is not reachable in Versus** (Ghidra, read-only): `Support::Init` 80123AC4 computes the
+  class (work +0x458) only when `BattleParam::GetBattleType` 8005A6B4 is 0x10 (the Duck Race, 80123F34) and the support
+  data byte +3 is 5 (80123F40); otherwise it branches to 80124270 and never reads the owner's id. The class is
+  `CharaParam::GetCharaId` 80097360(`StageObj::GetOwner` 800C7E20) at 80123FA4 through the jump table 0x8033FDA0, r3 used
+  for nothing else; it scales the support's fields by the row at 0x8033FA84 + 0x14 * class. So the handler is a
+  runtime-tier wrap of `GetCharaId` that answers only the call whose return address is 80123FA8: an id whose
+  `support_class` field differs from the class the game would give gets a vanilla id of that class (2, 0, 6, 0xD for
+  0-3), a field above 3 is taken as 0. The plan's Versus case `support-class` cannot be built (no direct entry to the
+  Duck Race yet); the answer is covered by the unit test, and the game case `chara-switches` checks the other switch.
+- **`character.flag_set`**: a wrap of `IsCharaInFlagSet` 800736E0 (a leaf: `cmplwi 0x17`, table 0x8033BB8C, 1 at 80073700,
+  0 at 80073708) answering the `pirate` field of a known id when it differs from the game's answer.
+  **`character.entrant_masks`**: a wrap of `CollectEntrantMasks` 80070988; after the game's body it reads the work
+  (`Task::FindByPriority` 802587C8(0x10) +0x14, entrant ids at +0x7C + 0x7C * order, order bytes +0x838, count +0x74,
+  winner +0x870) and matches an extended entrant by its base's bit (the body's `slw` gives 0 for 0x20-0x3F and
+  0x60-0x7F), setting result / won / other / pirate; male stays the body's. No game case reaches it (the one announcer set
+  has mask 0); unit-tested.
+- **Hook fields.** `support_class` (a value field: 1, 2, 3) and `pirate` are character fields no quirk row names; Build
+  adds their vanilla sets (the two jump tables, checked against main.dol by `opga_registry_tests`) to the known fields and
+  the vanilla entries when it has tables.toml's flags. An added fighter copies its base's; `[flags] support_class = 2` /
+  `pirate = false` work, also on a vanilla fighter. Without an extended fighter or an edited field every handler leaves
+  the game's answer (each handler compares with the game's and logs only what it changed, `[chara-base] ...`).
+- **RQ9 not needed**: the switches of this step answer after the game's body (flag_set, entrant_masks) or replace one
+  return value (support_class); no id word is swapped, so no callee can see or keep a swapped id.
+- **Checks** (2027-01-01, main checkout; the translator unchanged, so no `dotnet test`): translate 7.1 s (three wrap
+  sites); check-tables 482/482, 0 unlisted, runtime literals 0 open (1.1-1.4 s); check-sites 354/354 (0.9 s); build 27 s
+  (new files; 19 s after the registry comment); ctest `^opga_` 47/47 (4.6 s; `opga_chara_special_tests` new: no write
+  without a provider, only the provided words, unknown key and a row past the copy, exclusivity, vanilla() on a saved and
+  a 0 word, the frame count, the count line, the bindings, the support class ids and the entrant masks;
+  `opga_registry_tests` the hook fields against the DOL's jump tables, copied, set, typed); m1 gate FINISHED (0.9 s);
+  `mods-check` headless 44/44 (5.8-6.3 s).
+  - game `chara-special` (37 s, headless): `versus:p1=chara-special:sand,p2=0`: three thunks in row 0x20 (saved words
+    0x800821D0, 0, 0x80082098), at `battle.ko` init 1/1/1, update 788/788/788, release 0/0/0 (`ReleaseFighter` did not run
+    before the case ends, 1.5 s after `battle.end`: Release is checked by the unit test only), the script's counts equal, its frame field equal to its
+    own count; rows 0-0x17 of the copy equal the DOL's, row 0x20 the three thunks.
+  - game `chara-switches` (37 s, headless, fixture `chara-base`): `versus:p1=17,p2=chara-base:luf`: Ace's intro line
+    asks `IsCharaInFlagSet` for 0x20 once: `[chara-base] flag_set: 0x20 (chara-base:luf) pirate 1 (the game's 0), base
+    0x0`, no other answer, 0 special thunks, `battle.end`.
+  - game `special-identity` (0.4 s, no mod): `0 thunk(s) written`, no `runtime:chara-special` thunk, no switch answer,
+    rows 0-0x17 of the copy equal the DOL's.
+  - routes: `chara-base` 72.6 s, `chara-base-cpu` 36.7 s, `battle` 71.0 s (all headless).
 
 ### Step 12: `tools/chara-status.mjs`
 

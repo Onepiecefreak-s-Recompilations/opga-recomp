@@ -222,6 +222,19 @@ void ApplyVanillaFlags(const tables::Flags* flags, Set& set) {
     }
 }
 
+// Phase 6 step 11: the hook fields (HookFieldFlags).
+constexpr uint32_t kSupportClass1[] = {0x0, 0x1, 0x4, 0xA, 0xB, 0x11, 0x12, 0x15, 0x17};
+constexpr uint32_t kSupportClass2[] = {0x6, 0x7, 0x8, 0x9, 0xE, 0xF, 0x10};
+constexpr uint32_t kSupportClass3[] = {0xD, 0x13};
+constexpr uint32_t kPirate[] = {0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x7, 0x8, 0x9, 0xA, 0xB, 0xC, 0xD, 0xE, 0xF, 0x11, 0x13, 0x17};
+const tables::FlagSet kHookFieldSets[] = {
+    {"character", "support_class", 1, false, kSupportClass1, 9},
+    {"character", "support_class", 2, false, kSupportClass2, 7},
+    {"character", "support_class", 3, false, kSupportClass3, 2},
+    {"character", "pirate", 1, false, kPirate, 18},
+};
+const tables::Flags kHookFields{kHookFieldSets, 4, nullptr, 0};
+
 // A `vanilla:<name>` of `registry`, or nullptr.
 const Entry* VanillaEntry(const Registry& registry, std::string_view text) {
     const Entry* entry = registry.Find(text);
@@ -229,6 +242,8 @@ const Entry* VanillaEntry(const Registry& registry, std::string_view text) {
 }
 
 }  // namespace
+
+const tables::Flags& HookFieldFlags() { return kHookFields; }
 
 std::string Set::FlagText(Kind kind, const std::string& field, uint32_t value) const {
     const auto& known = fields[static_cast<size_t>(kind)];
@@ -580,6 +595,13 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
     set.flagsKnown = options.flags != nullptr;
     std::array<std::map<std::string, FieldInfo>, kKindCount>& fields = set.fields;
     for (const KindInfo& info : kKinds) fields[static_cast<size_t>(info.kind)] = FieldsOf(options.flags, info.kind);
+    if (set.flagsKnown) {
+        // Phase 6 step 11: the hook fields of the character switches (HookFieldFlags).
+        ApplyVanillaFlags(&kHookFields, set);
+        for (const KindInfo& info : kKinds) {
+            for (auto& [field, known] : FieldsOf(&kHookFields, info.kind)) fields[static_cast<size_t>(info.kind)][field] = known;
+        }
+    }
     std::set<std::string> assigned[kKindCount];
 
     // The map of the installation (G11).

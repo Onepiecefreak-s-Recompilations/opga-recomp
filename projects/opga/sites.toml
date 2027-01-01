@@ -198,6 +198,45 @@ thread    = "game"
 users     = ["bundled:quick-start"]
 vault     = "entities/boot-and-title"
 
+# Phase 6 step 11 (docs/mod-system-phase6.md I11): the base-keyed character switches character.entrant_masks,
+# character.flag_set and character.support_class (GetCharaId, only its call from Support::Init at 80123FA4)
+# (mods/chara_switches.h).
+[[site]]
+address   = 0x80070988
+name      = "game.PrjRoot::CollectEntrantMasks"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/chara_switches_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:chara-base"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x800736E0
+name      = "game.PrjRoot::IsCharaInFlagSet"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/chara_switches_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:chara-base"]
+vault     = "references/character-ids"
+
+[[site]]
+address   = 0x80097360
+name      = "game.CharaParam::GetCharaId"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/chara_switches_sites.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:chara-base"]
+vault     = "references/character-ids"
+
 [[site]]
 address   = 0x80071848
 name      = "game.PrjRoot::PickStage"

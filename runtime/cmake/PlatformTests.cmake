@@ -510,6 +510,26 @@ target_compile_features(opga_stage_slots_tests PRIVATE cxx_std_20)
 add_test(NAME opga_stage_slots_tests COMMAND opga_stage_slots_tests)
 set_tests_properties(opga_stage_slots_tests PROPERTIES TIMEOUT 60)
 
+# Fighter special slots (runtime/src/mods/chara_special.cpp, docs/mod-system-phase6.md I12, step 11) on a fake
+# character.special_hooks copy with the real thunk pool and hub: thunks only in the provided words, no write without a
+# provider, unknown keys, exclusivity, vanilla() on a saved and on a null word, the frame count, the bindings; and the
+# answers of the base-keyed switches (runtime/src/mods/chara_switches.cpp, I11).
+add_executable(opga_chara_special_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/chara_special_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/chara_special.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/chara_switches.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/thunks.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/hook_hub.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/sites.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/script_bindings.cpp")
+target_include_directories(opga_chara_special_tests PRIVATE
+    "${MKW_TEST_RUNTIME_DIR}/include"
+    "${MKW_TEST_RUNTIME_DIR}/src"
+    "${MKW_TEST_RUNTIME_DIR}/tests")
+target_compile_features(opga_chara_special_tests PRIVATE cxx_std_20)
+add_test(NAME opga_chara_special_tests COMMAND opga_chara_special_tests)
+set_tests_properties(opga_chara_special_tests PROPERTIES TIMEOUT 60)
+
 # The RANDOM / VARIOUS draw of stage.random_pool (runtime/src/mods/stage_pool.cpp, docs/mod-system-phase5.md step 10):
 # the game's bag rule bit for bit without extended stages, no repeat until both bags are empty, the weight of the two
 # bags, a pool without vanilla stages, an empty pool.

@@ -253,6 +253,52 @@ void TestAgainstDol() {
         if (ok && table.terminator) ok = (Be32(rows + table.count * table.stride) & 0x80000000u) != 0;
         Check(ok, std::string("dol: ") + table.name + " holds each id once in word 0" + (table.terminator ? ", then a terminator" : ""));
     }
+    // Phase 6 step 11: the hook fields are the jump tables of Support::Init (0x8033FDA0: 80123FC8 class 0, FD4 1, FE0 2,
+    // FEC 3, FF8 the default 0) and IsCharaInFlagSet (0x8033BB8C: 80073700 1, 80073708 0).
+    const uint8_t* classes = at(0x8033FDA0u, 24 * 4);
+    const uint8_t* pirates = at(0x8033BB8Cu, 24 * 4);
+    bool hookFields = classes != nullptr && pirates != nullptr;
+    for (uint32_t id = 0; hookFields && id < 24; ++id) {
+        const uint32_t target = Be32(classes + 4 * id);
+        const uint32_t cls = target == 0x80123FD4u ? 1 : target == 0x80123FE0u ? 2 : target == 0x80123FECu ? 3 : 0;
+        const bool known = target == 0x80123FC8u || target == 0x80123FD4u || target == 0x80123FE0u ||
+                           target == 0x80123FECu || target == 0x80123FF8u;
+        const uint32_t pirate = Be32(pirates + 4 * id);
+        const Entry& entry = result.set.Of(Kind::Character).entries[id];
+        hookFields = known && (pirate == 0x80073700u || pirate == 0x80073708u) && entry.Flag("support_class") == cls &&
+                     entry.Flag("pirate") == (pirate == 0x80073700u ? 1u : 0u);
+    }
+    Check(hookFields, "dol: support_class and pirate of the 24 fighters equal Support::Init's and IsCharaInFlagSet's tables");
+}
+
+// Phase 6 step 11 (mods/registry.h HookFieldFlags): the hook fields are known with tables.toml's flags, copied from the
+// base, settable, typed; without the flags they do not exist.
+void TestHookFields() {
+    Declaration luf = Add(Kind::Character, "mod-a", "luf", "vanilla:luf");
+    Declaration nam = Add(Kind::Character, "mod-a", "nam", "vanilla:nam");
+    nam.flags["support_class"] = {3, false};
+    nam.flags["pirate"] = {0, true};
+    Declaration bad = Add(Kind::Character, "mod-a", "bad", "vanilla:smk");
+    bad.flags["support_class"] = {1, true};   // a value field written as a boolean
+    Declaration edit = Edit(Kind::Character, "mod-b", "vanilla:smk");
+    edit.flags["pirate"] = {1, true};
+    const BuildResult result = Run({luf, nam, bad, edit});
+    const Entry* l = Find(result, Kind::Character, "mod-a:luf");
+    const Entry* n = Find(result, Kind::Character, "mod-a:nam");
+    const Entry* b = Find(result, Kind::Character, "mod-a:bad");
+    Check(l != nullptr && l->Flag("support_class") == 1 && l->Flag("pirate") == 1, "hook fields: copied from Luffy (1, pirate)");
+    Check(n != nullptr && n->Flag("support_class") == 3 && n->Flag("pirate") == 0, "hook fields: set in [flags]");
+    Check(b != nullptr && b->Flag("support_class") == 2 &&
+              Has(result.report, "'support_class' is a value field (a number)", ReportLine::Level::Warning),
+          "hook fields: support_class is a value field" + Dump(result.report));
+    Check(Find(result, Kind::Character, "vanilla:smk")->Flag("pirate") == 1 &&
+              !Has(result.report, "'pirate' is not a character flag", ReportLine::Level::Warning),
+          "hook fields: a vanilla fighter's pirate can be edited");
+    Check(result.set.FlagText(Kind::Character, "support_class", 2) == "0x02" &&
+              result.set.FlagText(Kind::Character, "pirate", 1) == "true",
+          "hook fields: the report's value text");
+    const BuildResult bare = Run({}, std::nullopt, nullptr);
+    Check(Find(bare, Kind::Character, "vanilla:luf")->flags.empty(), "hook fields: none without tables.toml's flags");
 }
 
 // ---- content ----
@@ -865,6 +911,7 @@ int main() {
         TestAgainstDol();
         TestContentFiles();
         TestAddAndEdit();
+        TestHookFields();
         TestAllocation();
         TestMap();
         TestFill();

@@ -223,6 +223,13 @@ struct Set {
     Registry& Of(Kind kind) { return registries[static_cast<size_t>(kind)]; }
 };
 
+// Phase 6 step 11 (docs/mod-system-phase6.md I11, mods/chara_switches.h): character fields that no quirk row of
+// tables.toml names, because the game tests them in a jump table the runtime's switches answer: support_class (a value
+// field; Support::Init 80123AC4's table 0x8033FDA0: 1, 2 or 3, 0 for the rest) and pirate (PrjRoot::IsCharaInFlagSet
+// 800736E0's table 0x8033BB8C). Build adds them to the known fields and the vanilla entries when it has tables.toml's
+// flags (options.flags); an added fighter copies its base's values like any flag.
+const tables::Flags& HookFieldFlags();
+
 struct BuildOptions {
     const tables::Flags* flags = nullptr;      // tables::LinkedFlags(); nullptr: no quirk fields (not checked)
     std::optional<std::string> mapText;        // the id map file's text; nothing: no map yet

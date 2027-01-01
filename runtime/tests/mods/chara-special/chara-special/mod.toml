@@ -1,0 +1,12 @@
+[mod]
+id = "chara-special"
+name = "Script: fighter special slots"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 11): a hidden fighter based on Crocodile whose CharaSpecial Init, Update and Release are script providers that count their calls and call vanilla()."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

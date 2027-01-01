@@ -3709,6 +3709,103 @@ gameTest('ai-extended: the CPU chara-base:uso (0x21, base uso) runs Usopp\'s Cho
   return [p, run.res];
 });
 
+// ---- phase 6 step 11: special slots and the base-keyed character switches (fixtures chara-special, chara-base) ----
+// docs/mod-system-phase6.md I11, I12, step 11; mods/chara_special.h, mods/chara_switches.h. Direct entry versus, headless.
+//   - chara-special: P1 chara-special:sand (0x20, base vanilla:crc) with script providers on its CharaSpecial Init,
+//     Update and Release that call vanilla(): three thunks in row 0x20 of the character.special_hooks copy (the saved
+//     words Crocodile's Init 800821D0, Release 0, Update 80082098); at battle.ko the runtime's counts: Init once, Update
+//     at least 600 times, every call ran vanilla() and (for Init and Update) Crocodile's word; the script's counts equal
+//     them and its frame field equals its own count; rows 0-0x17 of the copy equal the DOL's;
+//   - chara-switches: P1 Ace (0x11) against chara-base:luf (0x20, base luf): Ace's intro line (PickIntroVoice 800991AC)
+//     asks IsCharaInFlagSet for 0x20, which the game answers 0 (no case above 0x17); the handler answers Luffy's pirate 1.
+//     (The plan's support-class case is not reachable in Versus: Support::Init computes the class only in the Duck Race,
+//     battle type 0x10, for a support whose byte +3 is 5, and there is no direct entry to the Duck Race yet; the unit test
+//     covers the answer.)
+//   - special-identity: no mod: 0 thunks written, no switch answered, rows 0-0x17 of the copy equal the DOL's.
+const SPECIAL_PROBE = 'rows:character.special_hooks:0-0x20';
+function specialRows(out) {
+  const rows = {};
+  for (const m of out.matchAll(/^\[mods\] table probe \(after the DOL load\) rows character\.special_hooks row (0x[0-9A-F]+) copy ([0-9A-F]+|unreadable) dol ([0-9A-F]+|unreadable)$/gm)) {
+    rows[Number(m[1])] = { copy: m[2], dol: m[3] };
+  }
+  return rows;
+}
+function specialRowsEqualDol(rows, p, label) {
+  const differ = [];
+  for (let r = 0; r <= 0x17; r++) if (!rows[r] || rows[r].copy !== rows[r].dol) differ.push(`0x${r.toString(16)}`);
+  if (differ.length) p.push(`${label}: character.special_hooks rows ${differ.join(' ')} differ from the DOL (or are missing)`);
+  return differ;
+}
+async function specialRun(name, fixture, enabled, enter, { until = BATTLE_OVER, frames = 600, afterMs = 1500 } = {}) {
+  const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, enabled);
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: `ko:p2@frames=${frames}`, OPGA_TEST_CHARA_PROBE: '180',
+    OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_TABLE_PROBE: SPECIAL_PROBE };
+  return runGameTwice(userData, { headless: true, until, afterMs, pad: '', killMs: 120000, extraEnv: env });
+}
+
+gameTest('chara-special: the script providers of chara-special:sand (0x20, base crc) run for every CharaSpecial Init / Update / Release call and call vanilla() (Crocodile\'s words) each time; row 0x20 of the copy holds the thunks, rows 0-0x17 the DOL\'s', async () => {
+  const p = [];
+  const res = await specialRun('chara-special', 'chara-special', ['chara-special'], 'versus:p1=chara-special:sand,p2=0');
+  gameCommon(res, p);
+  const out = res.output;
+  if (!/^\[mod:chara-special\] loaded: fighter\.special\.init true, fighter\.special\.release true, fighter\.special\.update true$/m.test(out)) p.push('no load line of chara-special');
+  if (!/^\[test-entry\] p1 chara-special:sand = 0x20$/m.test(out)) p.push('no "[test-entry] p1 chara-special:sand = 0x20" line');
+  if (!res.seen) p.push('no battle.end (ko:p2@frames=600)');
+  const installed = [...out.matchAll(/^\[mods\] fighter special: (fighter\.special\.\w+) chara-special:sand \(0x20\) word (\d) by chara-special: thunk (0x[0-9A-F]{8}) in row 0x[0-9A-F]{8} \(was (0x[0-9A-F]{8})\)$/gm)]
+    .map((m) => ({ point: m[1], slot: Number(m[2]), thunk: m[3], was: m[4] }));
+  const was = Object.fromEntries(installed.map((i) => [i.slot, i.was]));
+  if (installed.length !== 3 || !/^\[mods\] fighter specials: 3 thunk\(s\) written into the character\.special_hooks copy$/m.test(out)) p.push(`${installed.length} fighter special lines (3 expected)`);
+  if (was[0] !== '0x800821D0' || was[1] !== '0x00000000' || was[2] !== '0x80082098') p.push(`saved words ${JSON.stringify(was)} (Crocodile's Init 0x800821D0, Release 0, Update 0x80082098 expected)`);
+  const runtime = out.match(/^\[chara-special\] ko: chara-special:sand \(0x20\): init (\d+)\/(\d+)\/(\d+), release (\d+)\/(\d+)\/(\d+), update (\d+)\/(\d+)\/(\d+) \(calls \/ vanilla \/ game word\)$/m);
+  const script = out.match(/^\[mod:chara-special\] chara-special: init (\d+) update (\d+) release (\d+)$/m);
+  console.log(`      runtime: ${runtime?.[0].replace(/^\[chara-special\] ko: /, '') ?? 'no ko line'}; script: ${script?.[0].replace(/^\[mod:chara-special\] /, '') ?? 'no ko line'}; ${res.seconds.toFixed(1)} s`);
+  if (!runtime) p.push('no "[chara-special] ko: chara-special:sand" line');
+  if (!script) p.push('no count line of the script at battle.ko');
+  if (runtime) {
+    const [ic, iv, iw, rc, rv, rw, uc, uv, uw] = runtime.slice(1).map(Number);
+    if (ic !== 1 || iv !== 1 || iw !== 1) p.push(`init ${ic}/${iv}/${iw} (1/1/1: once, vanilla(), Crocodile's Init)`);
+    if (uc < 600 || uv !== uc || uw !== uc) p.push(`update ${uc}/${uv}/${uw} (at least 600, every call vanilla() and Crocodile's Update)`);
+    if (rv !== rc || rw !== 0) p.push(`release ${rc}/${rv}/${rw} (vanilla() each call, no game word)`);
+    if (script && (Number(script[1]) !== ic || Number(script[2]) !== uc || Number(script[3]) !== rc)) p.push('the script\'s counts differ from the runtime\'s');
+  }
+  if (/^\[mod:chara-special\] update: frame /m.test(out)) p.push('the frame field differed from the script\'s count');
+  if (/^\[scripts\] .*scripts stopped/m.test(out)) p.push('a VM stopped');
+  const rows = specialRows(out);
+  specialRowsEqualDol(rows, p, 'chara-special');
+  const thunkOf = (slot) => installed.find((i) => i.slot === slot)?.thunk.slice(2);
+  const want = [0, 1, 2].map(thunkOf).join('');
+  if (!rows[0x20] || rows[0x20].copy !== want) p.push(`row 0x20 of the copy is ${rows[0x20]?.copy ?? 'missing'} (the three thunks ${want} expected)`);
+  return [p, res];
+});
+
+gameTest('chara-switches: Ace\'s intro line against chara-base:luf (0x20, base luf) asks IsCharaInFlagSet for 0x20, which answers Luffy\'s pirate 1, not the game\'s default 0', async () => {
+  const p = [];
+  const res = await specialRun('chara-switches', 'chara-base', ['chara-base'], 'versus:p1=17,p2=chara-base:luf');
+  gameCommon(res, p);
+  const out = res.output;
+  if (!/^\[test-entry\] p2 chara-base:luf = 0x20$/m.test(out)) p.push('no "[test-entry] p2 chara-base:luf = 0x20" line');
+  if (!res.seen) p.push('no battle.end (ko:p2@frames=600)');
+  const answers = [...out.matchAll(/^\[chara-base\] (support_class|flag_set|entrant_masks): (.*)$/gm)].map((m) => `${m[1]}: ${m[2]}`);
+  console.log(`      answers: ${answers.join('; ') || 'none'}; ${res.seconds.toFixed(1)} s`);
+  if (!answers.includes('flag_set: 0x20 (chara-base:luf) pirate 1 (the game\'s 0), base 0x0')) p.push('no "[chara-base] flag_set: 0x20 (chara-base:luf) pirate 1 (the game\'s 0), base 0x0" line');
+  if (answers.some((a) => !a.startsWith('flag_set: 0x20 '))) p.push(`other answers: ${answers.filter((a) => !a.startsWith('flag_set: 0x20 ')).join('; ')}`);
+  if (!/^\[mods\] fighter specials: 0 thunk\(s\) written into the character\.special_hooks copy$/m.test(out)) p.push('no "[mods] fighter specials: 0 thunk(s) written" line');
+  return [p, res];
+});
+
+gameTest('special-identity: with no mod no fighter special thunk is written, no switch answers, and rows 0-0x17 of the character.special_hooks copy equal the DOL\'s', async () => {
+  const p = [];
+  const res = await specialRun('special-identity', null, [], 'versus:p1=0,p2=9', { until: /^\[mods\] table probe \(after the DOL load\) rows character\.special_hooks row 0x20 /m, afterMs: 300 });
+  gameCommon(res, p);
+  if (!/^\[mods\] fighter specials: 0 thunk\(s\) written into the character\.special_hooks copy$/m.test(res.output)) p.push('no "[mods] fighter specials: 0 thunk(s) written" line');
+  if (/ for runtime:chara-special /.test(res.output)) p.push('a thunk of runtime:chara-special was taken');
+  if (/^\[chara-base\] /m.test(res.output)) p.push('a character switch answered without a mod');
+  const differ = specialRowsEqualDol(specialRows(res.output), p, 'special-identity');
+  console.log(`      rows 0-0x17: ${0x18 - differ.length} of 24 equal the DOL; ${res.seconds.toFixed(1)} s`);
+  return [p, res];
+});
+
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----
 
 // The page line of the adapter (mods/points/menu.cpp) and the cells it lists ("2:0x1", "7:-").

@@ -35,6 +35,8 @@
 #include "mods/stage_pages.h"
 #include "mods/stage_probe.h"
 #include "mods/chara_probe.h"
+#include "mods/chara_special.h"
+#include "mods/chara_switches.h"
 #include "mods/stage_slots.h"
 #include "mods/test_entry.h"
 #include "mods/thunks.h"
@@ -425,6 +427,13 @@ std::optional<uint32_t> StageIdOf(const std::string& stage) {
     return entry->id;
 }
 
+// Phase 6 step 11 (mods/chara_special.h): a fighter string id -> its id in the live character registry.
+std::optional<uint32_t> CharaIdOf(const std::string& fighter) {
+    const registry::Entry* entry = registry::Live().Of(registry::Kind::Character).Find(fighter);
+    if (entry == nullptr) return std::nullopt;
+    return entry->id;
+}
+
 // Phase 5 step 3: a stage slot provider whose key names no stage is a warning (also under --mods-check, which installs
 // nothing: the thunks are written by FillTableCopies).
 void PlanStageSlots(BootResult& result) {
@@ -465,6 +474,10 @@ void Boot(const BootOptions& options) {
     stage_slots::Bind();  // phase 5 step 3: stage.load ... stage.draw (mods/stage_slots.h)
     stage_gimmicks::Bind();  // phase 5 step 5: gimmick.init ... gimmick.draw (mods/stage_gimmicks.h)
     stage_pages::Attach();   // phase 5 step 9: the stage select's runtime pages (mods/stage_pages.h)
+    // Phase 6 step 11: fighter.special.init / release / update (mods/chara_special.h) and the base-keyed character
+    // switches support_class, flag_set, entrant_masks (mods/chara_switches.h).
+    chara_special::Bind();
+    chara_switches::Attach();
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -507,6 +520,7 @@ void Boot(const BootOptions& options) {
     test_entry::Arm();  // OPGA_TEST_ENTER / OPGA_TEST_FORCE (tests only, mods/test_entry.h)
     stage_probe::Arm();  // OPGA_TEST_STAGE_PROBE (tests only, mods/stage_probe.h)
     chara_probe::Arm();  // OPGA_TEST_CHARA_PROBE (tests only, mods/chara_probe.h; phase 6 step 1)
+    chara_special::ArmKoLine();  // with OPGA_TEST_CHARA_PROBE: the special slot counts at battle.ko (phase 6 step 11)
     stage_gimmicks::ArmProbe();  // OPGA_TEST_GIMMICK_PROBE (tests only, mods/stage_gimmicks.h)
     stage_gimmicks::SetReportSink([](ReportLine line) { RecordRuntimeLine(std::move(line)); });
     // Phase 3 step 7: a menu list whose subscribers (scripts) leave no entry to show is a report warning.
@@ -540,6 +554,23 @@ void Boot(const BootOptions& options) {
         }
         return route;
     });
+    // Phase 6 step 11 (I11, I12): the character switches answer the live registry's fields; a fighter special provider
+    // whose key names no fighter is a warning (the thunks are written by FillTableCopies).
+    chara_switches::SetRouter([](uint32_t id) {
+        chara_switches::Fighter fighter;
+        const registry::Entry* entry = registry::Live().Of(registry::Kind::Character).FindId(id);
+        if (entry == nullptr) return fighter;
+        fighter.known = true;
+        fighter.extended = !entry->Vanilla();
+        fighter.base = static_cast<int32_t>(entry->base);
+        fighter.stringId = entry->stringId;
+        fighter.supportClass = entry->Flag("support_class");
+        fighter.pirate = entry->Flag("pirate") != 0;
+        return fighter;
+    });
+    for (const chara_special::Planned& row : chara_special::Plan(&CharaIdOf)) {
+        if (!row.problem.empty()) result.plan.report.push_back({ReportLine::Level::Warning, row.owner, row.problem});
+    }
     PlanStageSlots(result);
     PlanGimmicks(result);
     PlanTablePatches(result);
@@ -770,6 +801,25 @@ void FillTableCopies() {
         if (!slots.installed.empty()) ReadModRam(result);
     } else if (!stage_slots::Plan(&StageIdOf).empty() || !stage_gimmicks::Declared().empty()) {
         lines.push_back({ReportLine::Level::Error, "", "stage slot providers and gimmicks need the relocated stage.hooks "
+                                                        "table (this build keeps the tables in place); none is installed"});
+    }
+    // Phase 6 step 11 (mods/chara_special.h, docs/mod-system-phase6.md I12): a thunk in each provided word of the
+    // character.special_hooks copy, after the fill (an extended fighter's row holds its base's words). No provider:
+    // nothing is written.
+    if (const tables::TableCopy* special = tables::FindCopy("character.special_hooks"); special != nullptr) {
+        const chara_special::InstallResult slots =
+            chara_special::Install(memory, special->copy, special->capacity, special->stride, &CharaIdOf);
+        for (const chara_special::Installed& at : slots.installed) {
+            std::fprintf(stderr, "[mods] fighter special: %s %s (0x%X) word %u by %s: thunk 0x%08X in row 0x%08X (was 0x%08X)\n",
+                         chara_special::PointName(at.slot), at.fighter.c_str(), at.id, at.slot, at.owner.c_str(), at.thunk,
+                         at.row, at.word);
+        }
+        std::fprintf(stderr, "[mods] fighter specials: %zu thunk(s) written into the character.special_hooks copy\n",
+                     slots.installed.size());
+        for (const std::string& problem : slots.problems) lines.push_back({ReportLine::Level::Warning, "", problem});
+        if (!slots.installed.empty()) ReadModRam(result);
+    } else if (!chara_special::Plan(&CharaIdOf).empty()) {
+        lines.push_back({ReportLine::Level::Error, "", "fighter special providers need the relocated character.special_hooks "
                                                         "table (this build keeps the tables in place); none is installed"});
     }
     AddBootLines(result, std::move(lines));

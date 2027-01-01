@@ -1,0 +1,5 @@
+# A hidden test fighter (0x20 on a fresh map): Crocodile's rows, so its CharaSpecial row holds Crocodile's Init 800821D0
+# and Update 80082098 (Release 0).
+[character]
+base = "vanilla:crc"
+save_fallback = "vanilla:crc"
