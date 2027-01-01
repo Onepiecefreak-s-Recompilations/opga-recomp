@@ -166,7 +166,9 @@ item points on the same two sites. Phase 9 step 6: at the anchor one line per ap
 (`item type: 0x1302 item-add:firepot record <copy row> in the type table <heap record> category 0x5 hit rows 2 from (row
 228 of item.hit_types) model key 0x29 slot 0x19F registered (model <p>)`): the slot is the rebased record +0x1C, read in
 DataBank bank 0 (the static block 0x803E2F48: its word 0 points at the model slots of 0x14 bytes; +8 the model, +0 = 0
-unless the slot waits in the release queue).
+unless the slot waits in the release queue). Phase 9 step 8: a third wrap, `StageObj::Destroy` 800CE3B4 (r3 = the
+object), logs `destroy: type 0x1301 object <obj> at 1220` for every item or hazard type 0x1000-0x1FFF, for example
+when a pick-up item's life timer (`InitPickupItemTimer`, 14.98 s) ends.
 
 ## What mods-check uses
 
@@ -195,6 +197,7 @@ unless the slot waits in the release queue).
 | chart-base | `versus:p1=chart-own:plain,p2=1,p2cpu=0,stage=0xA` with `DIRECT_CHART_PAD` until the chart's first name lookup, headless | (new in phase 6 step 8) | about 21 s |
 | force-status, force-effect, force-item | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (no mod; force-status also with `status-add` for the string ids, and the P224 refusals `status:0x13`, `release:p1:7`, `frames=60:120`, `frames=60x`) with `status:0:p2@frames=60;hit:2:p1@frames=60`, `item_effect:2:p1@frames=60;item_effect:0:p2:120@frames=60` and the meat / sword / barrel spawns with `pickup:p1` and `release:p1:1`, `OPGA_TEST_STATUS_PROBE` (and `OPGA_TEST_ITEM_PROBE`), headless | (new in phase 9 step 1) | about 38-45 s a run |
 | item-type, item-types-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with the fixtures `item-add` + `status-add` (the firepot model written from the disc): `item:item-add:crate:p1:1.5`, `pickup:p1`, `release:p1:3`, the same for `item-add:firepot`, `ko:p2@frames=900`, `OPGA_TEST_STATUS_PROBE=600`, `OPGA_TEST_ITEM_PROBE=100,340`; identity: `versus:p1=0,p2=0,p1cpu=0,p2cpu=0,stage=0xA`, `ko:p2@frames=1500`, with `item-add` and without; headless | (new in phase 9 step 6) | 42 s; 52 s a run |
+| item-based | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with `item-add` + `status-add`: `status:0:p1@frames=1` (P1 burns), `item:item-add:tonic:p1@frames=300` (touched: the meat case through the remap), `item:item-add:tonic:p1:-2@frames=320` and `item:0x1013:p1:-3.5@frames=320` (untouched: the meat's pick-up timer), `ko:p2@frames=1500`, `OPGA_TEST_STATUS_PROBE=600`, `OPGA_TEST_ITEM_PROBE=1300` (the destroy lines); headless | (new in phase 9 step 8) | 52 s |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, captures 1, 1.5 and 2 s after the round runs (before arb_a's tornado, which spawns 3-9 s into the round; P186), windowed | (new in phase 5) | about 17 s a run |
 | stage-random, stage-various, stage-training, stage-pool-identity | `versus:stage_mode=2` / `versus:stage_mode=3,wins=2` (fixture `stage-random`), `training` (fixture `stage-training`) and both without a mod, `ko:p2@frames=300` (Training: until the KO line), `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5 step 10) | 33 s, 46 s, 19 s, 50 s |

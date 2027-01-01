@@ -26,12 +26,14 @@
 //         "create: desc type <t> failed at <n>" when Create returned 0;
 //       CharaDamage::ApplyItemEffect 8003BD20(fighter, object, type): "touch: P<n> type <t> object <obj> via <caller> at
 //         <n>", the caller from the return address: OnHitReceived (8003C4D4), OnAttackContact (8003E14C),
-//         TryAbsorbObject (8003D9C0), else the address.
+//         TryAbsorbObject (8003D9C0), else the address;
+//       StageObj::Destroy 800CE3B4(object) (phase 9 step 8): "destroy: type <obj +0x18> object <obj> at <n>" for an item
+//         or hazard type (0x1000-0x1FFF), for example at the end of a pick-up timer.
 //     At each listed fight frame: "snapshot at <n>: P1 held <obj|none> coins <c>; P2 ...".
 //     A fight frame N is the number of battle.ticks with the round running so far; the create and touch lines of the
 //     game's update after tick N say "at N".
 //
-// Each line starts with "[item-probe] ". Without the switch nothing subscribes and the two sites stay unattached.
+// Each line starts with "[item-probe] ". Without the switch nothing subscribes and its sites stay unattached.
 
 namespace mods::item_probe {
 

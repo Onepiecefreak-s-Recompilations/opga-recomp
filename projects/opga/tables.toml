@@ -75,8 +75,16 @@
 #                              line after it computes id == vanilla_id (cntlzw / srwi 5) or its negation (or / srwi 31)
 #                   "encoding" a compare with vanilla_id inside an encoding (event speaker bytes, 12.5): checked only,
 #                              never rewritten
-#   vanilla_id      eq, encoding, arith, split: one integer; tree, mask: an integer or a list
-#   span            tree only: [first, end), the instructions of the tree (at lies inside)
+#                   "remap"    phase 9 step 8 (docs/mod-system-phase9.md L8): a cmpwi / cmplwi of an id with an immediate
+#                              in the key's remap range, or an addi rD, rA, -imm (a subi) that feeds a cmplwi rD right after
+#                              it (a switch or range test), reads base_of(id) from the key's halfword table instead of the
+#                              id (key object_type: 0x1000-0x12FF, 0x10000 entries; mods/object_remap.h); with `span`, every
+#                              such compare / subi of at's register in the span; check-tables fails an instruction of the
+#                              text that tests the range and that no remap row selects (the census)
+#   vanilla_id      eq, encoding, arith, split: one integer; tree, mask: an integer or a list; remap: an integer or the
+#                   list of the selected instructions' immediates in address order (repeats allowed)
+#   span            tree, remap: [first, end), the instructions of the tree or block (at lies inside)
+#   kept            remap only: the row is a census line, checked and never rewritten; the reason
 #   mask, form      mask only: the AND mask; optional form of the test ("and.", "andi.", "andis.", "rlwinm.")
 #   ranges, branch  split only
 #   lo, hi          range only (lo < hi)
@@ -2160,6 +2168,798 @@ writable = true                      # LoadStageTable writes the counts +0x20 / 
 sites = [0x80126094, 0x8012480C, 0x80124908, 0x80124A2C, 0x80124B50, 0x80124C74, 0x80124D98, 0x80124F74, 0x80124F98, 0x80124FBC, 0x80124FE0, 0x80125004]   # R5l: StageObjType::GetTable 80124808 (returned to FindInfo); FindInfo 801248EC: addic. rX,rY,0x120 at the head of each of the five passes (null test of the inlined table pointer, then the row walk base), and the five miss rows (then addi 0x7A80 = row 224)
 end_sites = [0x801260A0]             # addi r6,r4,0x7B0C = 0x80347C2C, the end of the pointer loop: the first real end site of the audit
 data_refs = []                       # not searched (type records and objects point at rows: object +0x198)
+
+# ---------------------------------------------------------------- phase 9 step 8: the type-test census (test "remap", key object_type)
+# docs/mod-system-phase9.md L8 and step 8; vault entities/battle-items "The type-test census (phase 9 step 8)". Every
+# instruction of the text that compares a register with an item / hazard id 0x1000-0x12FF, or subtracts one before a
+# switch (addi rD, rA, -id; not the low half of a lis / addis address), is one of these rows: rewritten to read
+# base_of(register) from the object_type remap table (entry id = the base of an added item or hazard, 0 or the id = no
+# base; mods/object_remap.h), or `kept` with its reason. A row with a span covers every such compare / subi of its `at`
+# register in the span; vanilla_id lists their immediates in order (check-tables proves both, and fails on a test no
+# row covers). Compares with a stage type below 0x1000 or a support type from 0x2000 give an added type 0x1300-0x1FFF
+# and its base the same outcome, so they need no row (the trees of AiItem::Register, MapItemToQueueCode and the 0x2025
+# compare of StageObj::Setup keep them as code).
+
+
+# r0 = the candidate object's record type (lwz 0x8 of GetInfo, 80019A24): shield 0x1016, meat 0x1013 and Den Den Mushi
+# 0x1023 are the pick-up targets
+[[quirk]]
+at = 0x80019A2C                      # AiItem::FindNearestByType 800199C0
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1016, 0x1013, 0x1023]
+span = [0x80019A2C, 0x80019A48]
+
+# r4 = the record type (8001A3A0): 0x1025 shatter pieces are not registered (8001A3BC); in the category 5 case (jump
+# table 0x80326324) the types 0x1201-0x120E are not kind 2 (8001A830 / 8001A838)
+[[quirk]]
+at = 0x8001A3BC                      # AiItem::Register 8001A378
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1025, 0x120F, 0x1201]
+span = [0x8001A3BC, 0x8001A83C]
+
+# r0 = the record type (lwz 0x8(r29)): category 3 kind (0x1016-0x1018 power-up kind 1 flag 0x40, 0x1013 recovery kind
+# 4 flag 0x88, else kind 3; 8001A78C-8001A7A0); Gaimon 0x100F flag 0x20000000 (8001A9EC)
+[[quirk]]
+at = 0x8001A78C                      # AiItem::Register 8001A378
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1016, 0x1013, 0x1019, 0x100F]
+span = [0x8001A78C, 0x8001A9F0]
+
+# r3 = GetType: the fire patch 0x1109 and the oil splash 0x102C have no danger class (-1) for the AI
+[[quirk]]
+at = 0x8001ADB0                      # AiItem::Register 8001A378
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1109, 0x102C, 0x1109, 0x102C]
+span = [0x8001ADB0, 0x8001AE14]
+
+# r3 = GetType: the bomb 0x1006's fuse for the AI
+[[quirk]]
+at = 0x8001BB68                      # AiItem::Refresh 8001BA00
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1006
+
+# r0 = the held object's record type (lwz 0x8(r28)): the blade 0x1022 / bat 0x1021 swing effect and scale (8002B174 /
+# 8002B180); after the swing a barrel 0x1000 or box 0x1007 picks up the nearest container (8002B254 / 8002B25C)
+[[quirk]]
+at = 0x8002B174                      # CharaAction::HeldItemUseMain 8002AFC8
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1022, 0x1021, 0x1007, 0x1000]
+span = [0x8002B174, 0x8002B260]
+
+# r3 = GetType of the held object: no held use for Gaimon 0x100F
+[[quirk]]
+at = 0x8002B494                      # CharaAction::HeldItemUseCheck 8002B3F4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x100F
+
+# r29 = the type argument (GetType(owner) from OnHitReceived / OnAttackContact, the rolled content from
+# TryAbsorbObject): the HUD item-effect icons are cleared for 0x1010 and 0x1016-0x1018 (8003BD44-8003BD5C), and the
+# effect switch subi 0x1010 / cmplwi 0x13 (table 0x80327194)
+[[quirk]]
+at = 0x8003BD44                      # CharaDamage::ApplyItemEffect 8003BD20
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1016, 0x1010, 0x1019, 0x1010]
+span = [0x8003BD44, 0x8003BDA0]
+
+# r3 = GetType(owner) of the hit: the fire patch 0x1107, oil puddle 0x1102 and blast 0x1100 cases
+[[quirk]]
+at = 0x8003C448                      # CharaDamage::OnHitReceived 8003C3C0
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1107, 0x1102, 0x1100]
+span = [0x8003C448, 0x8003C460]
+
+# r3 = the type argument (GetType(owner) at 8003D784, RollContentsForType(0x1007) at 8003D8D4): the queue code of an
+# absorbed object (12 ids, a compare tree with the stage types 0x313 / 0x38F / 0x59F / 0x5A2 that needs no row)
+[[quirk]]
+at = 0x8003D45C                      # CharaDamage::MapItemToQueueCode 8003D454
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1011, 0x1000, 0x1006, 0x1005, 0x1008, 0x1021, 0x1019, 0x1014, 0x101B, 0x1025, 0x1023, 0x1027]
+span = [0x8003D45C, 0x8003D518]
+
+# r30 = RollContentsForType(0x101A) (the rolled chest content): the switch subi 0x1005 / cmplwi 0x21 (table
+# 0x80327250)
+[[quirk]]
+at = 0x8003D9C0                      # CharaDamage::TryAbsorbObject 8003D5B0
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1005
+
+# r3 = GetType of the hit's owner: the stage effect types 0x121F-0x1223 and 0x1225-0x1234 are not hit results (two
+# trees)
+[[quirk]]
+at = 0x800543F4                      # HitContMan::ResolveHitResult 800543A0
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1225, 0x1234, 0x121F, 0x1223, 0x1225, 0x1234, 0x121F, 0x1223]
+span = [0x800543F4, 0x8005446C]
+
+# r3 = GetType of the contact's owner: the stage effect types 0x121F-0x1223 and 0x1225-0x1234 are not contacts
+[[quirk]]
+at = 0x80057FE0                      # HitContMan::CollectContacts 80057F34
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1225, 0x1234, 0x121F, 0x1223]
+span = [0x80057FE0, 0x80057FFC]
+
+[[quirk]]
+at = 0x800A68B8                      # BattleSound::GetSoundCategory 800A6594
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1039, 0x1030, 0x1032, 0x1284, 0x1203, 0x1185, 0x1183, 0x1282, 0x1205, 0x1099, 0x1097, 0x1094, 0x10A8]
+span = [0x800A68B8, 0x800A6DA4]
+kept = "BattleSound::GetSoundCategory 800A6594 compares a sound number (its argument), not an object type"
+
+# r3 = GetType of the thrown object: the brazier 0x1011 and the bomb 0x1006 (Arlong Park tornado)
+[[quirk]]
+at = 0x800B4E90                      # StageArb::ThrowVictim 800B4DA4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1011, 0x1006]
+span = [0x800B4E90, 0x800B4EA0]
+
+# r3 = GetType of the hitting object: the Drum stage object's reaction to 0x1103, 0x1100, 0x1102, 0x1107, 0x1105
+[[quirk]]
+at = 0x800BAA5C                      # StageDrm::OnObjectHit 800BA998
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1103, 0x1100, 0x1102, 0x1107, 0x1105]
+span = [0x800BAA5C, 0x800BAA98]
+
+# r3 = GetType: every live item but Gaimon 0x100F counts against the drop limit
+[[quirk]]
+at = 0x800BD560                      # StageItemDrop::Update 800BD348
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x100F
+
+# r3 = the record type (obj +0x10 +8): the pick-up update switch subi 0x1010 / cmplwi 0x13 (table 0x8033DBA0: glow,
+# blink, the touch attack restart)
+[[quirk]]
+at = 0x800C5B20                      # StageObj::UpdatePickupItem 800C5AF8
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1010
+
+# r3 = the record type: the life timer switch subi 0x1010 / cmplwi 0x13 (table 0x8033DBF0; 14.98 s at 0x803FA780)
+[[quirk]]
+at = 0x800C5D5C                      # StageObj::InitPickupItemTimer 800C5D34
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1010
+
+# r26 = the container's type argument (GetType / record +8 from Break 800CE8D8, UpdateThrownContainer 800C6A08,
+# ResolveInteraction 800F7AAC / 800F7D50): box 0x1007 / barrel 0x1000 use history B and list B, the chest 0x101A
+# history A and list C; a based container acts as its base
+[[quirk]]
+at = 0x800C5F54                      # StageObj::SpawnContents 800C5EF4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A]
+span = [0x800C5F54, 0x800C6348]
+
+[[quirk]]
+at = 0x800C63EC                      # StageObj::RollContentsForType 800C63B4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A]
+span = [0x800C63EC, 0x800C649C]
+kept = "RollContentsForType 800C63B4 is only called with the constants 0x1007 and 0x101A (TryAbsorbObject 8003D8D0 / 8003D9A0): never a based type"
+
+# r3 = the container's type (GetType at 800F7A6C): history B (0x1000, 0x1007) or A (0x101A)
+[[quirk]]
+at = 0x800C6514                      # StageObj::PeekPreviousContents 800C650C
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1007, 0x1000, 0x101A]
+span = [0x800C6514, 0x800C6534]
+
+[[quirk]]
+at = 0x800C6574                      # StageObj::RollContents 800C656C
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A]
+span = [0x800C6574, 0x800C66B4]
+kept = "RollContents 800C656C is only called with the constants 0x1000 and 0x101A (StageItemDrop::Update 800BD394 / 800BD3A0): never a based type"
+
+# r3 = the candidate pair's type (lwz 0x0): the CanSpawn switch subi 0x1005 / cmplwi 0x21 (table 0x8033DCDC, 800C67BC)
+# and with flag 0x20 the whitelist switch subi 0x1000 / cmplwi 0x26 (table 0x8033DC40, 800C683C); any other type
+# weighs 0
+[[quirk]]
+at = 0x800C67BC                      # StageObj::PickWeightedDrop 800C6728
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1005, 0x1000]
+span = [0x800C67BC, 0x800C6840]
+
+# r0 = the record type: the blade 0x1022's throw hits
+[[quirk]]
+at = 0x800C8094                      # StageObj::SetupThrowHits 800C7FF4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1022, 0x1022]
+span = [0x800C8094, 0x800C811C]
+
+# r0 = the record type: the blade 0x1022's release (three tests)
+[[quirk]]
+at = 0x800C8468                      # StageObj::Release 800C81BC
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1022, 0x1022, 0x1022]
+span = [0x800C8468, 0x800C85A8]
+
+# r0 = the carrier's record type: Gaimon 0x100F
+[[quirk]]
+at = 0x800C8B44                      # StageObj::OnCarryRequest 800C8B00
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x100F
+
+# r0 = the carrier's record type: Gaimon 0x100F (two tests)
+[[quirk]]
+at = 0x800C8BD8                      # StageObj::OnCarryQuery 800C8B88
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x100F, 0x100F]
+span = [0x800C8BD8, 0x800C8C30]
+
+# r0 = the record type: the chest 0x101A break
+[[quirk]]
+at = 0x800CE804                      # StageObj::Break 800CE658
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x101A
+
+# r0 = the record type: no blob shadow for the bat 0x1021 and the coin 0x101F
+[[quirk]]
+at = 0x800CED80                      # StageObj::DrawBlobShadow 800CECF8
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1021, 0x101F]
+span = [0x800CED80, 0x800CED8C]
+
+# r0 = the record type: the spore cloud 0x1106 (800D1780); the tree 800D1E5C-800D1EE8 (hit +0x164 |= 0x200 and event
+# 0xD for 0x1005, 0x1006, 0x100C, 0x100F, 0x1011, 0x1014, 0x1019, 0x1021-0x1024, 0x1026, 0x1105; its 0x2025 compare
+# needs no row)
+[[quirk]]
+at = 0x800D1780                      # StageObj::Setup 800D1330
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1106, 0x1019, 0x100F, 0x100C, 0x1007, 0x1005, 0x1014, 0x1011, 0x1026, 0x1023, 0x1021, 0x1025, 0x1105]
+span = [0x800D1780, 0x800D1EEC]
+
+# r0 = the desc type (desc +0): 0x1023 becomes 0x1017 in battle types 0xB / 0x11 (Rumble Battle, 800D1FB4), 0x1108
+# takes desc +0x80 (800D22A4); the record type, category 7: 0x1108 asks IsTinyObj (800D2648)
+[[quirk]]
+at = 0x800D1FB4                      # StageObj::Create 800D1F70
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1023, 0x1108, 0x1108]
+span = [0x800D1FB4, 0x800D264C]
+
+# r3 = GetType of the hitting object: the Arlong Park hanger reacts to 0x1103, 0x1006, 0x121D
+[[quirk]]
+at = 0x800D8238                      # StageObjArpHanger::OnHit 800D818C
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1103, 0x1006, 0x121D]
+span = [0x800D8238, 0x800D8254]
+
+# r3 = GetType of the hitting object: the Baratie swing reacts to 0x1103, 0x1006, 0x1210, 0x120F
+[[quirk]]
+at = 0x800E19C0                      # StageObjBrtSwing::OnHit 800E1910
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1103, 0x1006, 0x1210, 0x120F]
+span = [0x800E19C0, 0x800E19E8]
+
+# r3 = GetType of the hitting object: the cow reacts to the bee swarm 0x1105
+[[quirk]]
+at = 0x800EED30                      # StageObjFsmACow::OnHit 800EEBC8
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1105
+
+# r3 = GetType of the other object: Gaimon 0x100F
+[[quirk]]
+at = 0x800F086C                      # StageObjFsmSignaller::OnContact 800F07E0
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x100F
+
+# r3 = GetType of the other object: the bee swarm 0x1105
+[[quirk]]
+at = 0x800F22F8                      # StageObjFsmGrasses::OnSphereTouched 800F2260
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1105
+
+# r0 = the other object's record type: the bomb blast 0x1103
+[[quirk]]
+at = 0x800F2410                      # StageObjFsmGrasses::OnSphereTouched 800F2260
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1103
+
+# r3 = GetType of the other object: the bee swarm 0x1105
+[[quirk]]
+at = 0x800F2758                      # StageObjFsmGrasses::OnSphereStruck 800F26C8
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1105
+
+# r3 = GetType of the other object: the bee swarm 0x1105
+[[quirk]]
+at = 0x800F3DA0                      # StageObjFsmSpinner::OnContact 800F3C0C
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1105
+
+# r3 = GetType of the other object: the fire patch 0x1107 and the bee swarm 0x1105
+[[quirk]]
+at = 0x800F7368                      # StageObjHit::OnDamageContact 800F70F4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1107, 0x1105]
+span = [0x800F7368, 0x800F7374]
+
+# r3 = PeekPreviousContents(GetType(container)) (800F7A74-800F7A94: the queued content 0x1010, 0x1013, 0x1016-0x1018),
+# then GetType of the other object: the blade 0x1022 and the toadstool 0x1019 (800F7F58 / 800F7F64, 800F817C)
+[[quirk]]
+at = 0x800F7A74                      # StageObjHit::ResolveInteraction 800F7834
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1013, 0x1010, 0x1019, 0x1016, 0x1022, 0x1019, 0x1022]
+span = [0x800F7A74, 0x800F8180]
+
+# r3 = GetType of the hit object: stage effect types 0x1201-0x120E (stage 2) and 0x121E (stage 0xB)
+[[quirk]]
+at = 0x800F8378                      # StageObjHit::IsDamageIgnoredByStage 800F8280
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x120F, 0x1201, 0x121E]
+span = [0x800F8378, 0x800F8410]
+
+# r3 = GetType: stage effect types 0x1201-0x120E
+[[quirk]]
+at = 0x800F8570                      # StageObjHit::IsAttackIgnoredByStage 800F849C
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x120F, 0x1201]
+span = [0x800F8570, 0x800F857C]
+
+# r3 = GetType of the other object (the blade's contact): 0x1107, 0x1014, 0x1006, 0x1103
+[[quirk]]
+at = 0x800F8E5C                      # StageObjBbladeAB::OnContact 800F8DC8
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1107, 0x1014, 0x1006, 0x1103, 0x1107]
+span = [0x800F8E5C, 0x800F8ECC]
+
+# r3 = GetType of the other object: 0x1103, 0x1006
+[[quirk]]
+at = 0x800F9694                      # StageObjBomblet::OnHit 800F95E8
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1103, 0x1006]
+span = [0x800F9694, 0x800F96A4]
+
+# r3 = GetType of the other object: 0x1103, 0x1006
+[[quirk]]
+at = 0x800F98A8                      # StageObjBomblet::OnContact 800F97FC
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1103, 0x1006]
+span = [0x800F98A8, 0x800F98B8]
+
+# r3 = GetType of the other object (the oil puddle): 0x1102, 0x1011, 0x1006, 0x1100, 0x1107, 0x1104, 0x1109
+[[quirk]]
+at = 0x800FA4A4                      # StageObjMine::OnContact 800FA394
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1102, 0x1011, 0x1006, 0x1100, 0x1107, 0x1104, 0x1109]
+span = [0x800FA4A4, 0x800FA4F0]
+
+# r3 = GetType of the other object (the oil puddle): the same seven ids
+[[quirk]]
+at = 0x800FA704                      # StageObjMine::OnHit 800FA5F4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1102, 0x1011, 0x1006, 0x1100, 0x1107, 0x1104, 0x1109]
+span = [0x800FA704, 0x800FA750]
+
+# r3 = GetType: the bomb blast 0x1104 (the broken bomb's second row)
+[[quirk]]
+at = 0x800FAA28                      # StageObjShortBlast::Init 800FAA08
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1104
+
+# r3 = GetType of the other object: switch subi 0x1006 (the capsule / item 0x100C family)
+[[quirk]]
+at = 0x800FDA04                      # StageObjCapsule::OnEvent9 800FD93C
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1006
+
+# r3 = GetType of the other object: switch subi 0x1006
+[[quirk]]
+at = 0x800FDBC4                      # StageObjCapsule::OnEvent14 800FDB04
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1006
+
+# r3 = GetType of the other object: two switches subi 0x1006
+[[quirk]]
+at = 0x800FDD88                      # StageObjCapsule::OnHit 800FDCC0
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1006, 0x1006]
+span = [0x800FDD88, 0x800FDF44]
+
+# r3 = GetType: Gaimon 0x100F
+[[quirk]]
+at = 0x800FE090                      # StageObjCapsule::Update 800FE03C
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x100F
+
+# r3 = GetType of the other object: switch subi 0x1006
+[[quirk]]
+at = 0x800FE454                      # StageObjCapsule::Wrap 800FE3B4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1006
+
+# r3 = GetType: 0x100C
+[[quirk]]
+at = 0x800FE510                      # StageItem100c::HasFlag8 800FE4F8
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x100C
+
+# r3 = GetType of the other object: Gaimon 0x100F
+[[quirk]]
+at = 0x80101DA4                      # StageObjBall::IsBallContactIgnored 80101D70
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x100F
+
+# r3 = GetType of the other object (the blast): 0x1107, 0x1014, 0x1006, 0x1103
+[[quirk]]
+at = 0x80102A68                      # StageObjBlast::OnOtherContact 801029DC
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1107, 0x1014, 0x1006, 0x1103, 0x1107]
+span = [0x80102A68, 0x80102AD8]
+
+# r3 = GetType of the other object (the blast): 0x1107, 0x1014, 0x1006, 0x1103
+[[quirk]]
+at = 0x80102BC8                      # StageObjBlast::OnOtherHit 80102B3C
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1107, 0x1014, 0x1006, 0x1103, 0x1107]
+span = [0x80102BC8, 0x80102C38]
+
+# r3 = GetType of the other object (the brazier): 0x1107, 0x1014, 0x1006, 0x1103
+[[quirk]]
+at = 0x80102D44                      # StageObjClusterBomb::OnContact 80102C9C
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1107, 0x1014, 0x1006, 0x1103, 0x1107]
+span = [0x80102D44, 0x80102DB8]
+
+# r3 = GetType of the other object (the brazier): 0x1107, 0x1014, 0x1006, 0x1103
+[[quirk]]
+at = 0x80102F3C                      # StageObjClusterBomb::OnHit 80102E70
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1107, 0x1014, 0x1006, 0x1103, 0x1107]
+span = [0x80102F3C, 0x80102FB0]
+
+# r3 = GetType of the other object (the oil jar): the seven ids of the puddle
+[[quirk]]
+at = 0x801038BC                      # StageObjMineLauncher::OnContact 801037B4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1102, 0x1011, 0x1006, 0x1100, 0x1107, 0x1104, 0x1109]
+span = [0x801038BC, 0x80103908]
+
+# r3 = GetType of the other object (the oil jar): the seven ids of the puddle
+[[quirk]]
+at = 0x80103B74                      # StageObjMineLauncher::OnHit 80103A38
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1102, 0x1011, 0x1006, 0x1100, 0x1107, 0x1104, 0x1109]
+span = [0x80103B74, 0x80103BC0]
+
+# r3 = GetType: +5 coin 0x1020, +1 coin 0x101F
+[[quirk]]
+at = 0x80103EB8                      # StageObjCoin::GetValue 80103E84
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1020, 0x101F]
+span = [0x80103EB8, 0x80103EC8]
+
+# r3 = GetType of the spawned coin: 0x1020, 0x101F
+[[quirk]]
+at = 0x801050C8                      # StageObjCoin::SpawnBurst 80104D18
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1020, 0x101F]
+span = [0x801050C8, 0x801050D8]
+
+# r3 = the cargo type (gondola work +0xA4): switch subi 0x1006 / cmplwi 0x1E (Maxim stage)
+[[quirk]]
+at = 0x8010C26C                      # StageObjMxm::ReleaseGondolaCargo 8010C1C8
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1006
+
+# r3 = the cargo record type (lwz 0x8(r29)): switch subi 0x1000 / cmplwi 0x24 (desc flags of the cargo)
+[[quirk]]
+at = 0x8010C508                      # StageObjMxm::LoadGondolaCargo 8010C370
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1000
+
+# r4 = the cargo record type: switch subi 0x1006 / cmplwi 0x1E (the cargo's loop effect)
+[[quirk]]
+at = 0x8010C558                      # StageObjMxm::LoadGondolaCargo 8010C370
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1006
+
+# r3 = the cargo type (work +0xA4): switch subi 0x1010 / cmplwi 0x13
+[[quirk]]
+at = 0x8010C90C                      # StageObjMxm::UpdateGondola 8010C5D0
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1010
+
+# r3 = GetType of the hitting object (0x102B, the gondola's container type) and of the partner (switch subi 0x1010 /
+# cmplwi 0x13, 8010D048)
+[[quirk]]
+at = 0x8010CE44                      # StageObjMxm::ApplyImpactToGondolas 8010CD14
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x102B, 0x1010]
+span = [0x8010CE44, 0x8010D04C]
+
+[[quirk]]
+at = 0x80115AFC                      # StageObjSky::BreakBallContents 80115A68
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1103, 0x1100]
+span = [0x80115AFC, 0x80115B0C]
+kept = "a random entry of the constant list 0x80304A80 (copied to the stack at 80115A94): never a based type"
+
+# r3 = GetType: the object value of the meat 0x1013, 0x100C and the coins 0x1020 / 0x101F (skill gauge and the AI's
+# interest)
+[[quirk]]
+at = 0x80117748                      # StageObj::GetCpuInterestValue 80117728
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1013, 0x100C, 0x1020, 0x101F]
+span = [0x80117748, 0x80117770]
+
+# r3 = GetType(owner) of the hit on a support: the bat 0x1021
+[[quirk]]
+at = 0x8011CBDC                      # Support::OnObjectEvent 8011C7BC
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1021
+
+[[quirk]]
+at = 0x801262B8                      # StageObjType::RebaseResourceIndices 8012629C
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1000
+kept = "the resource bank (type < 0x1000 stage bank): every type 0x1000-0x1FFF takes the item bank, based or not, and the record keeps its own model keys"
+
+[[quirk]]
+at = 0x8012AAA4                      # StageUnpac::UnpackStageEffectAnime 8012AA68
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1000
+kept = "the resource bank of a stage-pack entry (type < 0x1000 stage bank): the same outcome for every type 0x1000-0x1FFF, and the entry is the item's own"
+
+[[quirk]]
+at = 0x8012AE7C                      # StageUnpac::UnpackStageAnime 8012ADF4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1000
+kept = "the resource bank of a stage-pack entry (type < 0x1000 stage bank): the same outcome for every type 0x1000-0x1FFF, and the entry is the item's own"
+
+[[quirk]]
+at = 0x8012B03C                      # StageUnpac::UnpackStageModel 8012AFB4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1000
+kept = "the resource bank of a stage-pack entry (type < 0x1000 stage bank): the same outcome for every type 0x1000-0x1FFF, and the entry is the item's own"
+
+[[quirk]]
+at = 0x801BE64C                      # KSCharSelect::StateUnlockTrainingCpu 801BE55C
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1194
+kept = "a frame count of the unlock animation, not a type"
+
+# r3 = GetType: 0x102B
+[[quirk]]
+at = 0x801D4B64                      # StageObj::IsType102bOrSpecial 801D4B44
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x102B
+
+# r3 = GetType of the swallowed object: the bomb 0x1006 (Snake Battle, phase 8)
+[[quirk]]
+at = 0x801E239C                      # SubGameSnake::OnContactSwallow 801E2310
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1006
+
+[[quirk]]
+at = 0x801FAFF0                      # Reset::SpinStage 801FAFE4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1124
+kept = "a byte length (subf r7,r5,r6), not a type"
+
+[[quirk]]
+at = 0x801FFFE8                      # CategorizeError 801FFF5C
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1100
+kept = "an SDK DVD error code (addis r0,r4,-3), not a type"
+
+[[quirk]]
+at = 0x802001A8                      # cbForStateGettingError 80200010
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1100
+kept = "an SDK DVD error code (addis r0,r3,-3), not a type"
+
+[[quirk]]
+at = 0x8021A730                      # 0x8021a554 8021A554
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = [0x1000, 0x1100, 0x1200]
+span = [0x8021A730, 0x8021A744]
+kept = "an SDK exception vector number (0x1000 / 0x1100 / 0x1200), not a type"
+
+[[quirk]]
+at = 0x8025C660                      # SFX_MakeCnvInf 8025C5A0
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1001
+kept = "a CRI Sofdec value, not a type"
+
+[[quirk]]
+at = 0x8025CA94                      # sfxcnv_ExecCnvFrmByCbFunc 8025C9E8
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1001
+kept = "a CRI Sofdec value, not a type"
+
+[[quirk]]
+at = 0x8029E2FC                      # ADXB_DecodeHeaderAiff 8029E2F4
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1000
+kept = "a CRI ADX header value, not a type"
+
+[[quirk]]
+at = 0x802B6D54                      # gcrna_ExecHndl 802B6A34
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1000
+kept = "a CRI audio value, not a type"
+
+[[quirk]]
+at = 0x802E051C                      # PtcParticle::Spawn 802E0050
+key = "object_type"
+flag = "base"
+test = "remap"
+vanilla_id = 0x1000
+kept = "particle flag bits (rlwinm 0x3000), not a type"
 
 # ---------------------------------------------------------------- R1f: .nxd index sources (faces, gallery; cards above)
 

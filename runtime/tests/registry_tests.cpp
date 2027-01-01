@@ -10,6 +10,7 @@
 #include "memory.h"
 #include "mods/item_content.h"
 #include "mods/item_types.h"
+#include "mods/object_remap.h"
 #include "mods/registry.h"
 #include "mods/status_content.h"
 #include "mods/tables.h"
@@ -1310,6 +1311,43 @@ void TestPhase9Content() {
         rows9 = rows9 || entry.key == "item" || entry.key == "status";
     }
     Check(!rows9, "phase 9: FillCopies gets no rows for the phase 9 registries");
+
+    // Phase 9 step 8 (mods/object_remap.h): each added type's base in the object_type remap table, the identity elsewhere.
+    std::vector<std::string> remapProblems;
+    const std::vector<std::pair<uint32_t, uint32_t>> based = object_remap::Entries(types, 0x10000, remapProblems);
+    Check(remapProblems.empty() && based.size() == 4 && based[0] == std::pair<uint32_t, uint32_t>{0x1300, 0x1007} &&
+              based[1] == std::pair<uint32_t, uint32_t>{0x1301, 0x1013} && based[2] == std::pair<uint32_t, uint32_t>{0x1302, 0x1011} &&
+              based[3].first == 0x1303 && based[3].second == types.Find(0x1303)->base,
+          "phase 9 step 8: the remap entries are the bases of crate, tonic, firepot and puddle");
+    const auto half = [&](uint32_t address) {
+        uint8_t b[2] = {};
+        memory.Read(address, b, 2);
+        return static_cast<uint32_t>((b[0] << 8) | b[1]);
+    };
+    const tables::RemapTable remapTable{"object_type", 0x80180000u, 0x10000};
+    const object_remap::WriteResult remapped = object_remap::Write(remapTable, types, memory);
+    Check(remapped.problems.empty() && remapped.based.size() == 4 && half(0x80180000u + 2 * 0x1301) == 0x1013 &&
+              half(0x80180000u + 2 * 0x1300) == 0x1007 && half(0x80180000u + 2 * 0x1013) == 0x1013 &&
+              half(0x80180000u + 2 * 0x2025) == 0x2025 && half(0x80180000u + 2 * 0xFFFF) == 0xFFFF && half(0x80180000u) == 0,
+          "phase 9 step 8: the table holds the identity and the four bases");
+    Check(object_remap::Describe(remapped) == "[mods] object remap: 4 based type(s) in the object_type table 0x80180000 (0x10000 halfwords): "
+                                              "0x1300 -> 0x1007, 0x1301 -> 0x1013, 0x1302 -> 0x1011, 0x1303 -> 0x" +
+                                                  [&] { char b[8]; std::snprintf(b, sizeof(b), "%X", types.Find(0x1303)->base); return std::string(b); }(),
+          "phase 9 step 8: the log line: " + object_remap::Describe(remapped));
+    // A base that is an added type is followed to its vanilla base; a loop is refused.
+    item_types::Plan chain;
+    for (const auto& [id, base] : std::vector<std::pair<uint32_t, uint32_t>>{{0x1400, 0x1401}, {0x1401, 0x1013}, {0x1500, 0x1501}, {0x1501, 0x1500}}) {
+        item_types::Type t;
+        t.id = id;
+        t.base = base;
+        t.stringId = "chain:" + std::to_string(id);
+        chain.types.push_back(t);
+    }
+    std::vector<std::string> chainProblems;
+    const auto chained = object_remap::Entries(chain, 0x10000, chainProblems);
+    Check(chained.size() == 2 && chained[0] == std::pair<uint32_t, uint32_t>{0x1400, 0x1013} && chained[1] == std::pair<uint32_t, uint32_t>{0x1401, 0x1013} &&
+              chainProblems.size() == 2,
+          "phase 9 step 8: a chain of bases ends at the vanilla one, a loop is a problem");
 }
 
 int main() {

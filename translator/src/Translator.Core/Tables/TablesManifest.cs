@@ -40,7 +40,10 @@ public enum QuirkTest
     Split,
     Range,
     Arith,
-    Encoding
+    Encoding,
+    /// <summary>Mod system phase 9 step 8 (L8): a compare of an id with an immediate, or the <c>subi</c> before a switch on
+    /// one, reads <c>base_of(id)</c> from the key's halfword remap table (<see cref="TablesManifest.RemapKeys"/>).</summary>
+    Remap
 }
 
 /// <summary>One <c>[[table]]</c> row: a per-id table at a constant address (design 8.3 "The relocation map").</summary>
@@ -104,7 +107,8 @@ public sealed record QuirkRow(
     uint? Lo,
     uint? Hi,
     bool VanillaIdIsList,
-    int Line = 0);
+    int Line = 0,
+    string? Kept = null);
 
 /// <summary>One <c>[[unmapped]]</c> row: a per-id use the map cannot rewrite; a hook handles it (8.3 "Address forms").</summary>
 public sealed record UnmappedRow(
@@ -160,7 +164,20 @@ public sealed record TablesManifest(
 
     public static readonly string[] BoundKeys = ["at", "key", "vanilla", "delta", "over", "body", "step_bytes", "row_bytes"];
     public static readonly string[] LimitKeys = ["at", "key", "vanilla", "word"];
-    public static readonly string[] QuirkKeys = ["at", "key", "flag", "test", "vanilla_id", "span", "mask", "form", "ranges", "branch", "lo", "hi"];
+    public static readonly string[] QuirkKeys = ["at", "key", "flag", "test", "vanilla_id", "span", "mask", "form", "ranges", "branch", "lo", "hi", "kept"];
+
+    /// <summary>
+    /// The keys a <c>remap</c> quirk may name (phase 9 step 8, L8): the immediates its compares and <c>subi</c>s hold lie in
+    /// <c>[Lo, Hi)</c>, and the remap table has <c>Entries</c> halfwords (entry id = the id's base, 0 = the id itself).
+    /// <c>object_type</c>: the battle item and hazard types 0x1000-0x12FF (and the stage effect types beside them), so a
+    /// type 0x1300-0x1FFF with a base takes its base's outcome; a compare with a stage type below 0x1000 or a support
+    /// type from 0x2000 has the same outcome for the id and its base and is not a row.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, (uint Lo, uint Hi, uint Entries)> RemapKeys =
+        new Dictionary<string, (uint Lo, uint Hi, uint Entries)>(StringComparer.Ordinal)
+        {
+            ["object_type"] = (0x1000u, 0x1300u, 0x10000u)
+        };
     public static readonly string[] UnmappedKeys = ["at", "key", "reason", "fallback", "hook", "entry", "proto", "kind", "no_mod"];
     public static readonly string[] RecordFieldKeys = ["name", "key", "offset", "stride", "rows", "count", "width", "empty"];
     public static readonly string[] UnmappedKinds = ["internal", "list", "provider", "filter", "data-only", "record_route"];
@@ -175,7 +192,8 @@ public sealed record TablesManifest(
         [QuirkTest.Tree] = (["vanilla_id", "span"], []),
         [QuirkTest.Mask] = (["vanilla_id", "mask"], ["form"]),
         [QuirkTest.Split] = (["vanilla_id", "ranges", "branch"], []),
-        [QuirkTest.Range] = (["lo", "hi"], [])
+        [QuirkTest.Range] = (["lo", "hi"], []),
+        [QuirkTest.Remap] = (["vanilla_id"], ["span", "kept"])
     };
 
     public static string FillName(TableFill fill) => fill switch
@@ -194,6 +212,7 @@ public sealed record TablesManifest(
         QuirkTest.Split => "split",
         QuirkTest.Range => "range",
         QuirkTest.Arith => "arith",
+        QuirkTest.Remap => "remap",
         _ => "encoding"
     };
 
@@ -495,7 +514,8 @@ public sealed record TablesManifest(
             "range" => QuirkTest.Range,
             "arith" => QuirkTest.Arith,
             "encoding" => QuirkTest.Encoding,
-            var other => Fields.Invalid<QuirkTest>(row, "test", $"test '{other}' is not eq, tree, mask, split, range, arith or encoding", errors.Fail)
+            "remap" => QuirkTest.Remap,
+            var other => Fields.Invalid<QuirkTest>(row, "test", $"test '{other}' is not eq, tree, mask, split, range, arith, encoding or remap", errors.Fail)
         };
         if (flag is { Length: 0 })
             errors.Fail(row.Get("flag")!.Line, "'flag' is empty");
@@ -535,7 +555,8 @@ public sealed record TablesManifest(
                     vanillaIds = Fields.OptionalAddressArray(row, "vanilla_id", errors.Fail) ?? [];
                     if (vanillaIds.Count == 0)
                         errors.Fail(row.Get("vanilla_id")!.Line, "'vanilla_id' is empty");
-                    Fields.CheckDistinct(row, "vanilla_id", vanillaIds, errors.Fail);
+                    if (kind != QuirkTest.Remap)   // a remap row lists the immediates of its compares in order (repeats allowed)
+                        Fields.CheckDistinct(row, "vanilla_id", vanillaIds, errors.Fail);
                     break;
                 case var other:
                     errors.Fail(other.Line, $"'vanilla_id' must be an integer or an array of integers, not {other.TypeName}");
@@ -579,10 +600,26 @@ public sealed record TablesManifest(
                 ranges = ParseRanges(rangesValue, errors);
         }
 
+        // Phase 9 step 8: a remap row names a key of RemapKeys, its immediates lie in the key's range, and `kept` (a
+        // census line checked only) gives its reason.
+        var kept = Fields.OptionalString(row, "kept", errors.Fail);
+        if (kept is { Length: 0 })
+            errors.Fail(row.Get("kept")!.Line, "'kept' is empty (the reason the instruction stays as code)");
+        if (test == QuirkTest.Remap && key is not null)
+        {
+            if (!RemapKeys.TryGetValue(key, out var remap))
+                errors.Fail(row.Get("key")!.Line, $"a remap row's key is one of {string.Join(", ", RemapKeys.Keys)}, not '{key}'");
+            else
+            {
+                foreach (var outside in vanillaIds.Where(id => id < remap.Lo || id >= remap.Hi).Take(1))
+                    errors.Fail(row.Get("vanilla_id")!.Line, $"vanilla_id 0x{outside:X} lies outside the {key} remap range [0x{remap.Lo:X}, 0x{remap.Hi:X})");
+            }
+        }
+
         if (errors.Failed || at is null || key is null || flag is null || test is null)
             return null;
         return new QuirkRow(at.Value, key, flag, test.Value, vanillaIds, spanStart, spanEnd, mask, form, ranges, branch, lo, hi,
-            vanillaIsList, row.Line);
+            vanillaIsList, row.Line, kept);
     }
 
     private static IReadOnlyList<QuirkRange> ParseRanges(TomlValue value, RowErrors errors)
@@ -767,6 +804,8 @@ public sealed record TablesManifest(
                 Field("lo", Small(lo));
             if (quirk.Hi is { } hi)
                 Field("hi", Small(hi));
+            if (quirk.Kept is { } kept)
+                Field("kept", SitesManifest.Quote(kept));
         }
         foreach (var row in Unmapped)
         {

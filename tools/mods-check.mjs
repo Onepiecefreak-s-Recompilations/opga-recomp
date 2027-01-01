@@ -4660,6 +4660,47 @@ gameTest('item-types-identity: versus with both fighters idle and items at the d
   return [p, vanilla];
 });
 
+// ---- phase 9 step 8: based items through the remap quirk (fixture item-add; docs/mod-system-phase9.md step 8, L8) ----
+
+const ITEM_TOUCH = /^\[item-probe\] touch: (?<who>P\d) type (?<type>0x[0-9A-F]+) object (?<obj>0x[0-9A-F]+) via (?<via>\S+) at (?<at>\d+)$/gm;
+const ITEM_DESTROY = /^\[item-probe\] destroy: type (?<type>0x[0-9A-F]+) object (?<obj>0x[0-9A-F]+) at (?<at>\d+)$/gm;
+const REMAP_LINE = /^\[mods\] object remap: (?<count>\d+) based type\(s\) in the object_type table (?<table>0x[0-9A-F]+)(?<rest>[^\n]*)$/m;
+
+gameTest('item-based: item-add:tonic (a touch item on vanilla:meat) spawned on burning P1 at 300 reaches the meat case of ApplyItemEffect through the remap (HP taken down by 5 % of max HP); a second tonic and a vanilla meat spawned beside P1 at 320 get the meat\'s pick-up timer (InitPickupItemTimer) and vanish at the same frame; the object_type remap table holds 0x1300 -> 0x1007, 0x1301 -> 0x1013, 0x1302 -> 0x1011', async () => {
+  const p = [];
+  const force = 'status:0:p1@frames=1;item:item-add:tonic:p1@frames=300;item:item-add:tonic:p1:-2@frames=320;item:0x1013:p1:-3.5@frames=320;ko:p2@frames=1500';
+  const res = await forceRun('item-based', force, { OPGA_TEST_STATUS_PROBE: '600', OPGA_TEST_ITEM_PROBE: '1300' }, 'item-add',
+    { fixtures: ['status-add'], prepare: writeItemAddModel });
+  forceCommon('item-based', res, p);
+  const out = res.output;
+  const remap = out.match(REMAP_LINE)?.groups;
+  if (!remap || remap.count !== '3' || !/0x1300 -> 0x1007, 0x1301 -> 0x1013, 0x1302 -> 0x1011/.test(remap.rest)) {
+    p.push(`remap line: ${remap ? remap.count + remap.rest : 'none'} (3 based types 0x1300 -> 0x1007, 0x1301 -> 0x1013, 0x1302 -> 0x1011 expected)`);
+  }
+  const creates = probeLines(out, ITEM_CREATE), touches = probeLines(out, ITEM_TOUCH), destroys = probeLines(out, ITEM_DESTROY);
+  const first = creates.find((c) => c.type === '0x1301' && c.at === 300);
+  const second = creates.find((c) => c.type === '0x1301' && c.at === 320);
+  const meat = creates.find((c) => c.type === '0x1013' && c.at === 320);
+  if (!first || !second || !meat) p.push(`creates: tonic at 300 ${!!first}, tonic at 320 ${!!second}, meat at 320 ${!!meat} (all three expected)`);
+  const touch = touches.find((t) => t.who === 'P1' && t.type === '0x1301');
+  if (!touch || touch.at < 300 || touch.at > 302) p.push(`touch: ${touch ? `${touch.type} at ${touch.at} via ${touch.via}` : 'no "touch: P1 type 0x1301" line'} (at 300-302 expected)`);
+  const later = touches.filter((t) => t.at > 305);
+  if (later.length) p.push(`a later touch (${later.map((t) => `${t.who} ${t.type}@${t.at}`).join(', ')}): the items beside P1 must not be touched`);
+  const max = Number(probeLines(out, FIGHTER_LINE).find((f) => f.who === 'P1')?.max ?? 0);
+  const heal = probeLines(out, HP_LINE).find((h) => h.who === 'P1' && touch && h.at > touch.at && h.at <= touch.at + 2 && Number(h.to) < Number(h.from));
+  if (!heal || Number(heal.from) - Number(heal.to) !== Math.min(Number(heal.from), Math.trunc(max * 0.05))) {
+    p.push(`P1 heal after the tonic: ${heal ? `${heal.from} -> ${heal.to}` : 'no hp line'} (the meat's 5 % of ${max} expected)`);
+  }
+  const gone = (obj) => (obj ? destroys.find((d) => d.obj === obj && d.at > 320) : undefined);
+  const dTonic = gone(second?.obj), dMeat = gone(meat?.obj);
+  if (!dMeat) p.push('no destroy line of the vanilla meat spawned at 320 (its pick-up timer)');
+  if (!dTonic) p.push('no destroy line of the tonic spawned at 320: it did not get the meat\'s pick-up timer');
+  if (dTonic && dMeat && !near(dTonic.at, dMeat.at, 1)) p.push(`the tonic vanished at ${dTonic.at}, the meat at ${dMeat.at} (the same frame expected)`);
+  console.log(`      remap ${remap?.table}${remap?.rest ?? ''}; touch ${touch?.type} via ${touch?.via} at ${touch?.at}, heal ${heal?.from}->${heal?.to} (max ${max}); ` +
+    `tonic 320 gone at ${dTonic?.at}, meat 320 gone at ${dMeat?.at}`);
+  return [p, res];
+});
+
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----
 
 // The page line of the adapter (mods/points/menu.cpp) and the cells it lists ("2:0x1", "7:-").

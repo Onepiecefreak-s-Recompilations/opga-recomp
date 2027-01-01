@@ -147,6 +147,15 @@ const FlagTable* FindFlagTable(std::string_view key, std::string_view field) {
     return nullptr;
 }
 
+const RemapTable* FindRemapTable(std::string_view key) {
+    const Words* words = RegisteredWords();
+    if (words == nullptr || words->remaps == nullptr) return nullptr;
+    for (uint32_t i = 0; i < words->remapCount; ++i) {
+        if (words->remaps[i].key != nullptr && key == words->remaps[i].key) return &words->remaps[i];
+    }
+    return nullptr;
+}
+
 const Layout* LinkedLayout() { return Registered(); }
 
 bool Relocated() { return Registered() != nullptr && Registered()->count != 0; }

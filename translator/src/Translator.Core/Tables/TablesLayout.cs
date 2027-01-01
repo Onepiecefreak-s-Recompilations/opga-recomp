@@ -267,6 +267,7 @@ public sealed class TableRelocation
         _ => rewrite.Synthetic switch
         {
             { Kind: TableSyntheticKind.Split } split => $"{rewrite.Register} -> synthetic id (split table 0x{split.SplitTable:X8}, forced 0x{split.Target:X})",
+            { Kind: TableSyntheticKind.Remap } remap => $"{rewrite.Register} -> base_of({rewrite.Register}) (remap table 0x{remap.SplitTable:X8}, 0x{remap.Target:X} halfwords)",
             { } synthetic => $"{rewrite.Register} -> synthetic id (" + string.Join(", ", synthetic.Flags.Select(static flag => $"flags 0x{flag.Table:X8} == 0x{flag.Value:X}")) + ")",
             _ => rewrite.Register
         }
@@ -515,10 +516,18 @@ public static class TablesLayoutEmitter
         if (words.MaskTables.Count == 0)
             table.Append("    {},\n");
         table.Append("};\n");
+        // Phase 9 step 8: the remap tables (halfword entry id = the id's base, 0 = the id itself).
+        table.Append(Invariant($"const ::mods::tables::RemapTable kOpgaRemapTables[{Math.Max(words.RemapTables.Count, 1)}] = {{\n"));
+        foreach (var remap in words.RemapTables)
+            table.Append(Invariant($"    {{\"{remap.Key}\", 0x{remap.Address:X8}u, 0x{remap.Entries:X}u}},\n"));
+        if (words.RemapTables.Count == 0)
+            table.Append("    {},\n");
+        table.Append("};\n");
         table.Append(Invariant(
             $"const ::mods::tables::Words kOpgaWords{{1u, 0x{words.Start:X8}u, 0x{words.End:X8}u, kOpgaBoundWords, {words.Bounds.Count}u, kOpgaEndWords, {words.Ends.Count}u, ") + Invariant(
             $"kOpgaFlagTables, {words.FlagTables.Count}u, kOpgaSplitTables, {words.SplitTables.Count}u, kOpgaMaskTables, {words.MaskTables.Count}u, ") + Invariant(
-            $"{relocation.CodeRewriteCount()}u, {words.RewrittenQuirks.Count}u, {words.Kept.Count(static kept => kept.Kind == "quirk")}u}};\n"));
+            $"{relocation.CodeRewriteCount()}u, {words.RewrittenQuirks.Count}u, {words.Kept.Count(static kept => kept.Kind == "quirk")}u, ") + Invariant(
+            $"kOpgaRemapTables, {words.RemapTables.Count}u}};\n"));
         table.Append("const ::mods::tables::WordsRegistrar kOpgaWordsRegistrar(&kOpgaWords);\n\n");
     }
 

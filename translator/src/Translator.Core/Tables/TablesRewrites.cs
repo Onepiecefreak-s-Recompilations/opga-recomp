@@ -20,7 +20,10 @@ public enum TableCodeForm
     /// every read of the id register reads the synthetic id.</summary>
     QuirkChain,
     /// <summary>A <c>mask</c> <c>slw</c>: <c>rD</c> = the mask word of the id for ids 0-0xFF.</summary>
-    Mask
+    Mask,
+    /// <summary>A <c>remap</c> compare (<c>cmpwi</c> / <c>cmplwi rA, imm</c>) or <c>subi rD, rA, imm</c> (phase 9 step 8, L8):
+    /// the instruction reads <c>base_of(rA)</c> instead of <c>rA</c>.</summary>
+    Remap
 }
 
 /// <summary>
@@ -35,6 +38,9 @@ public enum TableCodeForm
 /// fields it writes are dead at every exit (proved), so only the exit is observable.</item>
 /// <item><see cref="Split"/> (split, range): <c>f</c> = the split table's byte of <c>x</c> (<see cref="ForceOut"/> above
 /// 0xFF); <c>s = f ? Target : x</c>.</item>
+/// <item><see cref="Remap"/> (remap, phase 9 step 8): <c>h</c> = the halfword of <c>x</c> in the key's remap table
+/// (<see cref="SplitTable"/> holds its address; 0 for <c>x</c> at or above the table's <see cref="Target"/> entries);
+/// <c>s = h != 0 ? h : x</c>, so a table entry 0 (every id without a base) is the identity.</item>
 /// </list>
 /// </summary>
 public sealed record TableSynthetic(
@@ -54,13 +60,17 @@ public sealed record TableSynthetic(
 
     public static TableSynthetic Split(uint table, bool forceOut, uint target) =>
         new(TableSyntheticKind.Split, 0, [], 0, table, forceOut, target);
+
+    public static TableSynthetic Remap(uint table, uint entries) =>
+        new(TableSyntheticKind.Remap, 0, [], 0, table, false, entries);
 }
 
 public enum TableSyntheticKind
 {
     Exact,
     Tree,
-    Split
+    Split,
+    Remap
 }
 
 /// <summary>One rewrite of a bound or quirk instruction.</summary>
@@ -197,6 +207,17 @@ public sealed class TableCodePlan
             try
             {
                 PlanSplit(table, code, rewrites, Note);
+            }
+            catch (InvalidDataException ex)
+            {
+                problems.Add(ex.Message);
+            }
+        }
+        foreach (var quirk in words.RewrittenQuirks.Where(static quirk => quirk.Test == QuirkTest.Remap))
+        {
+            try
+            {
+                PlanRemap(quirk, words, code, rewrites, Note);
             }
             catch (InvalidDataException ex)
             {
@@ -361,6 +382,52 @@ public sealed class TableCodePlan
             string.Join(", ", flags.Select((flag, i) => $"0x{flag.Rep:X} -> {exits[i + 1]:X8}")) + "); the span's CR fields are dead at its exits");
     }
 
+    /// <summary>
+    /// The instructions a <c>remap</c> row selects (phase 9 step 8): <c>at</c> alone, or with a <c>span</c> every compare of
+    /// <c>at</c>'s register with an immediate in the key's range and every <c>addi rD, rA, -imm</c> of it with <c>imm</c> in
+    /// the range, in address order, with the immediate each holds. Null when <c>at</c> is neither form.
+    /// </summary>
+    internal static IReadOnlyList<(uint At, GuestWord Word, uint Immediate)>? RemapSelection(QuirkRow quirk, GuestCode code)
+    {
+        if (!TablesManifest.RemapKeys.TryGetValue(quirk.Key, out var range) || GuestWords.At(code, quirk.At) is not { } first)
+            return null;
+        if (RemapImmediate(first, range.Lo, range.Hi) is null)
+            return null;
+        var register = first.A;
+        var selected = new List<(uint, GuestWord, uint)>();
+        var start = quirk.SpanStart ?? quirk.At;
+        var end = quirk.SpanEnd ?? quirk.At + 4;
+        for (var at = start; at < end; at += 4)
+        {
+            if (GuestWords.At(code, at) is { } word && word.A == register && RemapImmediate(word, range.Lo, range.Hi) is { } immediate)
+                selected.Add((at, word, immediate));
+        }
+        return selected;
+    }
+
+    /// <summary>The immediate of a compare (<c>cmpwi</c> / <c>cmplwi</c>) in <c>[lo, hi)</c>, or of an
+    /// <c>addi rD, rA, -imm</c> (rA not r0) with <c>imm</c> in <c>[lo, hi)</c>; null for any other instruction.</summary>
+    internal static uint? RemapImmediate(GuestWord word, uint lo, uint hi)
+    {
+        if (word.IsCompareImmediate && word.CompareImmediate >= lo && word.CompareImmediate < hi)
+            return (uint)word.CompareImmediate;
+        if (word.IsAddi && -word.Simm >= lo && -word.Simm < hi)
+            return (uint)-word.Simm;
+        return null;
+    }
+
+    private static void PlanRemap(QuirkRow quirk, TablesWords words, GuestCode code, List<TableCodeRewrite> rewrites, Action<uint, string> note)
+    {
+        var table = words.RemapTable(quirk.Key) ?? throw new InvalidDataException($"remap 0x{quirk.At:X8}: no remap table for {quirk.Key}");
+        var selected = RemapSelection(quirk, code) ??
+            throw new InvalidDataException($"remap 0x{quirk.At:X8} ({GuestWords.Disassemble(code, quirk.At)}) is not a compare or subi of an id in the {quirk.Key} range");
+        var synthetic = TableSynthetic.Remap(table.Address, table.Entries);
+        foreach (var (at, word, _) in selected)
+            rewrites.Add(new TableCodeRewrite(at, TableCodeForm.Remap, $"remap {quirk.Key}.{quirk.Flag} (0x{quirk.At:X8})", $"r{word.A}", 0, synthetic));
+        note(quirk.At, $"{selected.Count} instruction(s) read base_of(r{selected[0].Word.A}) from the halfword table 0x{table.Address:X8}: " +
+            string.Join(", ", selected.Select(static item => $"{item.At:X8} {(item.Word.IsAddi ? "subi" : "cmp")} 0x{item.Immediate:X}")));
+    }
+
     private static void PlanSplit(TableSplitTable table, GuestCode code, List<TableCodeRewrite> rewrites, Action<uint, string> note)
     {
         if (GuestWords.At(code, table.At) is not { IsCompareImmediate: true } compare)
@@ -512,6 +579,8 @@ public sealed class TableCodePlan
     /// <summary>The synthetic id of <paramref name="id"/> (see <see cref="TableSynthetic"/>).</summary>
     private static string Synthesize(Ops ops, string id, TableSynthetic synthetic)
     {
+        if (synthetic.Kind == TableSyntheticKind.Remap)
+            return SynthesizeRemap(ops, id, synthetic);
         var below = ops.Below256(id);
         switch (synthetic.Kind)
         {
@@ -544,6 +613,19 @@ public sealed class TableCodePlan
                     return ops.Select(id, synthetic.Target, force);
                 }
         }
+    }
+
+    /// <summary>The remap of <paramref name="id"/> (phase 9 step 8): <c>h = id &lt; entries ? table[id] : 0</c> (a big-endian
+    /// halfword, zero-extended; entries is a power of two), <c>s = h != 0 ? h : id</c>.</summary>
+    private static string SynthesizeRemap(Ops ops, string id, TableSynthetic synthetic)
+    {
+        var entries = synthetic.Target;
+        if (entries == 0 || (entries & (entries - 1)) != 0)
+            throw new InvalidDataException($"tables: a remap table of 0x{entries:X} entries (a power of two is needed)");
+        var inside = ops.IsZero(ops.Bin("shr", id, (uint)System.Numerics.BitOperations.Log2(entries)));
+        var offset = ops.Bin("shl", ops.Bin("and", id, entries - 1), 1);
+        var entry = ops.Bin("mul", ops.LoadAt(ops.Bin("add", offset, synthetic.SplitTable), 2), inside);
+        return ops.Select(entry, id, ops.IsZero(entry));
     }
 
     private static bool Uses(IrInstruction instruction, string register) =>
@@ -625,6 +707,26 @@ public sealed class TableCodePlan
                     var compare = (IrSetCrField)output[index];
                     var synthetic = Synthesize(ops, rewrite.Register, rewrite.Synthetic!);
                     output[index] = compare with { Left = IrValue.Register(synthetic) };
+                    output.InsertRange(index, ops.List);
+                    break;
+                }
+            case TableCodeForm.Remap:
+                {
+                    // A compare of the register, or the add of an addi (subi) that reads it: that one read becomes base_of.
+                    var compareIndex = output.FindIndex(instruction => instruction is IrSetCrField { Left: { Kind: "register" } left } &&
+                        string.Equals(left.RegisterName, rewrite.Register, StringComparison.OrdinalIgnoreCase));
+                    var addIndex = output.FindIndex(instruction => instruction is IrBinary { Op: "add", Left: { Kind: "register" } left } &&
+                        string.Equals(left.RegisterName, rewrite.Register, StringComparison.OrdinalIgnoreCase));
+                    var index = compareIndex >= 0 ? compareIndex : addIndex;
+                    if (index < 0 || (compareIndex >= 0 && addIndex >= 0))
+                        Stale($"has no single compare or add of {rewrite.Register}");
+                    var synthetic = Synthesize(ops, rewrite.Register, rewrite.Synthetic!);
+                    output[index] = output[index] switch
+                    {
+                        IrSetCrField compare => compare with { Left = IrValue.Register(synthetic) },
+                        IrBinary binary => binary with { Left = IrValue.Register(synthetic) },
+                        var other => other
+                    };
                     output.InsertRange(index, ops.List);
                     break;
                 }

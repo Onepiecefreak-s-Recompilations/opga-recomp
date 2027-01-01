@@ -33,6 +33,7 @@
 
 OPGA_SITE(game_StageObj__Create)               // 800D1F70
 OPGA_SITE(game_CharaDamage__ApplyItemEffect)  // 8003BD20
+OPGA_SITE(game_StageObj__Destroy)              // 800CE3B4 (phase 9 step 8)
 
 namespace mods::item_probe {
 
@@ -214,6 +215,14 @@ void TouchEntry(CpuContext* cpu) {
     HookHub::Next(site::game_CharaDamage__ApplyItemEffect)(cpu);
 }
 
+// Phase 9 step 8: an item or hazard object (type 0x1000-0x1FFF) leaving play, e.g. at the end of its pick-up timer.
+void DestroyEntry(CpuContext* cpu) {
+    const uint32_t obj = cpu->gpr[3];
+    const uint32_t type = obj != 0 && Memory::Contains(obj + 0x18, 4) ? Memory::Read32(obj + 0x18) : 0;
+    if (type >= 0x1000u && type < 0x2000u) Line("destroy: type " + Hex(type) + " object " + Hex(obj) + At());
+    HookHub::Next(site::game_StageObj__Destroy)(cpu);
+}
+
 }  // namespace
 
 void Arm() {
@@ -232,6 +241,7 @@ void Arm() {
     battle::tick.Subscribe(owner, &OnTick);
     HookHub::AttachRuntime(site::game_StageObj__Create, &CreateEntry, "runtime:item-probe create");
     HookHub::AttachRuntime(site::game_CharaDamage__ApplyItemEffect, &TouchEntry, "runtime:item-probe touch");
+    HookHub::AttachRuntime(site::game_StageObj__Destroy, &DestroyEntry, "runtime:item-probe destroy");
     Line("armed: OPGA_TEST_ITEM_PROBE=" + text);
 }
 

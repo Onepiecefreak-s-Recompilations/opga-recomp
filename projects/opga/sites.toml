@@ -1083,6 +1083,19 @@ thread    = "game"
 users     = ["runtime:scripts"]
 vault     = "entities/battle-flow-and-hud"
 
+# Phase 9 step 8: the item probe's destroy line (mods/item_probe.h): an item's pick-up timer ends in Destroy (r3 = object).
+[[site]]
+address   = 0x800CE3B4
+name      = "game.StageObj::Destroy"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_probe.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-probe"]
+vault     = "entities/battle-items"
+
 # Phase 9 step 1: the item probe's create line (mods/item_probe.h).
 [[site]]
 address   = 0x800D1F70

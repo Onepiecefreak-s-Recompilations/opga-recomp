@@ -54,6 +54,7 @@
 #include "mods/status_content.h"  // phase 9 step 2
 #include "mods/item_content.h"    // phase 9 step 2
 #include "mods/item_types.h"      // phase 9 step 6
+#include "mods/object_remap.h"    // phase 9 step 8
 #include "fiber_manager.h"
 #include "memory.h"
 #include "runtime_config.h"
@@ -1077,6 +1078,16 @@ void FillTableCopies() {
                      written.flagTables, written.splitTables, written.maskTables, words->quirks, words->keptQuirks,
                      words->instructions, written.flagBytes);
         for (const std::string& problem : written.problems) {
+            std::fprintf(stderr, "[tables] %s\n", problem.c_str());
+            lines.push_back({ReportLine::Level::Error, "", problem});
+        }
+    }
+    // Phase 9 step 8 (mods/object_remap.h L8): the object_type remap table the remap quirks read, the identity and each
+    // added item's and hazard's base.
+    {
+        const object_remap::WriteResult remap = object_remap::WriteLinked(item_types::Live(), memory);
+        if (remap.table != 0) std::fprintf(stderr, "%s\n", object_remap::Describe(remap).c_str());
+        for (const std::string& problem : remap.problems) {
             std::fprintf(stderr, "[tables] %s\n", problem.c_str());
             lines.push_back({ReportLine::Level::Error, "", problem});
         }
