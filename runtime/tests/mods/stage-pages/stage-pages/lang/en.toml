@@ -1,0 +1,5 @@
+# stage-pages' strings (docs/mod-system-phase5.md H4): the stages' names and help.
+[stage]
+dock = "Dock"
+dock_help = "Fusha Village A under another name."
+loft = "Loft"

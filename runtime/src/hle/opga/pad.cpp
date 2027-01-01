@@ -27,7 +27,8 @@
 // PAD<n>_<control> (an emulated controller, virtual_pads.h), CLICK_<item> (a control of the F10 Controls page by its test
 // name, settings_overlay.h),
 // MOVE_<x>_<y> (pointer to that place in the window; later MOUSE_ clicks land there, for the F10 pages;
-// the window must not have the focus, else the overlay follows the real pointer).
+// the window must not have the focus, else the overlay follows the real pointer). A time written "+seconds" counts from
+// the script anchor, as in OPGA_PAD_SCRIPT (such inputs wait until it is set).
 #include "hle_stubs.h"
 #include "hle/opga/pad_script.h"
 #include "button_prompts.h"
@@ -161,6 +162,7 @@ struct ScriptedInput {
     bool begun = false;
     int stage = 0;
     bool ended = false;
+    bool anchored = false;  // "+seconds": counted from the script anchor (start is moved to this clock once it is set)
 };
 
 std::vector<ScriptedInput> ParseInputScript(const char* text)
@@ -176,9 +178,11 @@ std::vector<ScriptedInput> ParseInputScript(const char* text)
         const size_t c1 = item.find(':');
         if (c1 == std::string::npos) continue;
         const size_t c2 = item.find(':', c1 + 1);
-        ScriptedInput in{std::atof(item.substr(0, c1).c_str()),
+        const bool anchored = c1 > 0 && item[0] == '+';
+        ScriptedInput in{std::atof(item.substr(anchored ? 1 : 0, c1 - (anchored ? 1 : 0)).c_str()),
                          c2 == std::string::npos ? 0.1 : std::atof(item.substr(c2 + 1).c_str()),
                          item.substr(c1 + 1, c2 == std::string::npos ? std::string::npos : c2 - c1 - 1)};
+        in.anchored = anchored;
         if (!in.what.empty()) inputs.push_back(in);
     }
     return inputs;
@@ -238,7 +242,15 @@ void RunInputScript()
     using Clock = std::chrono::steady_clock;
     static const Clock::time_point start = Clock::now();
     const double now = std::chrono::duration<double>(Clock::now() - start).count();
+    const double anchor = g_scriptAnchor.load(std::memory_order_relaxed);
     for (ScriptedInput& in : script) {
+        if (in.anchored) {
+            if (anchor < 0.0) continue;
+            // The anchor is on the pad script's clock (ScriptStart); this script's clock started at its first call.
+            const double padNow = std::chrono::duration<double>(ScriptClock::now() - ScriptStart()).count();
+            in.start += anchor - (padNow - now);
+            in.anchored = false;
+        }
         if (in.ended || now < in.start) continue;
         const bool wheel = in.what == "WHEEL_UP" || in.what == "WHEEL_DOWN";
         const bool drag = in.what.rfind("DRAG_", 0) == 0;
@@ -347,7 +359,10 @@ void WriteGuestStatus(uint32_t addr, const PADStatus& status)
 
 void OpgaPad::SetScriptAnchor()
 {
-    const double now = std::chrono::duration<double>(ScriptClock::now() - ScriptStart()).count();
+    // The clock's start first: with no pad script it starts here, and now() read before it would give a negative anchor
+    // (which counts as unset, so no "+seconds" input would ever run).
+    const ScriptClock::time_point start = ScriptStart();
+    const double now = std::chrono::duration<double>(ScriptClock::now() - start).count();
     double expected = -1.0;
     if (g_scriptAnchor.compare_exchange_strong(expected, now)) RT_LOGF(RT_TAG_HLE, "PAD: script anchor at %.2f s\n", now);
 }

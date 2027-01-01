@@ -371,6 +371,17 @@ endif()
 add_test(NAME opga_stage_tests COMMAND opga_stage_tests)
 set_tests_properties(opga_stage_tests PROPERTIES TIMEOUT 60)
 
+# The stage select's runtime pages (runtime/src/mods/stage_pages_layout.cpp, docs/mod-system-phase5.md step 9): the page
+# layout for 0, 1, 20, 21 and 41 visible extended stages, the L / R ring, the picture indexes, the box filter and the
+# GX RGBA8 tiles. The guest side (stage_pages.cpp) runs in the game cases stage-pages, stage-pages-pick, stage-pages-locked.
+add_executable(opga_stage_pages_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/stage_pages_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/stage_pages_layout.cpp")
+target_include_directories(opga_stage_pages_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_compile_features(opga_stage_pages_tests PRIVATE cxx_std_20)
+add_test(NAME opga_stage_pages_tests COMMAND opga_stage_pages_tests)
+set_tests_properties(opga_stage_pages_tests PROPERTIES TIMEOUT 60)
+
 # The extended record and the mod save store (runtime/src/mods/extended_record.cpp, save_store.cpp;
 # docs/mod-system-phase4.md step 5) on two fake records in guest memory with fake base bodies: every routed accessor
 # with a vanilla id and an extended id, the three handlers, a nested call, the OnUnlock guard, the record 0 / 1 choice,

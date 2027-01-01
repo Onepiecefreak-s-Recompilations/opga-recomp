@@ -23,7 +23,8 @@
 // The entry's string id is "<mod>:<name>", name [a-z0-9][a-z0-9_-]* (at most 48). `base` names a vanilla entry of the
 // same registry: its rows and flags are the entry's defaults (design 8.3 "A base is only default data"). `save_fallback`
 // names a vanilla entry the memory card gets instead (design 13); absent, a record field gets its empty value. An added
-// entry is hidden (visible = false) until its system's phase: visible = true is noted and overridden. Any other key is a
+// entry is hidden (visible = false) until its system's phase: visible = true is noted and overridden (a stage's is honoured
+// since phase 5 step 9: mods/stage_pages.h shows it on the stage select's runtime pages). Any other key is a
 // warning naming the phase that reads it (stages: 5; characters and supports: 6). [flags] sets fields of tables.toml's
 // quirks: a boolean, or a number for a value field (duck_race_mount); an unknown field is a warning, and so is a mask
 // field of a vanilla entry, which cannot be edited (G8: its test is 1 << id in the game's code). Edits merge in load

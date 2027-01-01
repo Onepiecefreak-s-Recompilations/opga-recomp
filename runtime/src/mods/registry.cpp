@@ -463,7 +463,7 @@ Declaration ParseDeclaration(std::string_view text, const std::string& shown, co
     }
     for (const auto& [key, value] : head.as_table()) {
         if (key == "edit" || key == "id" || key == "base" || key == "save_fallback" || key == "visible") continue;
-        if (stage && (key == "name" || key == "help" || key == "icon" || key == "music" || key == "files" ||
+        if (stage && (key == "name" || key == "help" || key == "icon" || key == "name_picture" || key == "music" || key == "files" ||
                       key == "spawn_points")) {
             continue;
         }
@@ -626,7 +626,9 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
         entry.name = declaration.name;
         entry.file = declaration.file;
         entry.line = declaration.line;
-        entry.visible = false;
+        // Phase 5 step 9 (docs/mod-system-phase5.md H4, H11): a stage's visible = true is honoured (the runtime stage
+        // select pages show it); the other kinds stay hidden until their phase.
+        entry.visible = declaration.kind == Kind::Stage && declaration.visible.value_or(false);
         // Phase 5 step 2 (docs/mod-system-phase5.md H1): a stage plays as its base, one of the 34 stages with a hook
         // record (ids 0-0x21); db0-db7 have neither a record nor files.
         if (declaration.kind == Kind::Stage && declaration.base.empty()) {
@@ -663,7 +665,7 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
                 entry.saveFallback = fallback->id;
             }
         }
-        if (declaration.visible.value_or(false)) {
+        if (declaration.visible.value_or(false) && declaration.kind != Kind::Stage) {
             result.report.push_back({ReportLine::Level::Note, declaration.mod,
                                      where + ": " + stringId + " stays hidden (visible = false) until " + info.phase +
                                          " makes added " + info.name + " entries playable"});
@@ -726,7 +728,7 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
         }
         result.log.push_back("[mods] registry " + std::string(info.name) + " " + Hex(entry.id) + " = " + stringId + " (" +
                              state + (entry.base >= 0 ? ", base " + registry.entries[entry.base].stringId : "") +
-                             ", hidden)");
+                             (entry.visible ? ", visible)" : ", hidden)"));
         registry.entries.push_back(std::move(entry));
     }
 

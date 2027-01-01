@@ -1,0 +1,10 @@
+# The first stage of the runtime page (0x40 on a fresh map; docs/mod-system-phase5.md step 9): Fusha Village A's files
+# and hook record, open in a new record (its base's state word). icon.png (solid magenta) and name.png (solid cyan) are
+# written by tools/mods-check.mjs.
+[stage]
+base = "vanilla:fsm_a"
+visible = true
+name = "@lang:stage.dock"
+help = "@lang:stage.dock_help"
+icon = "icon.png"
+name_picture = "name.png"

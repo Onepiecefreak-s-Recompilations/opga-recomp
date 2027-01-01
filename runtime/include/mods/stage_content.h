@@ -9,7 +9,8 @@
 //   base = "vanilla:arb_a"                  # required: one of the 34 stages with a hook record (ids 0-0x21)
 //   name = "@lang:stage.docks"              # text ids (the text service); drawn by the runtime pages (step 8)
 //   help = "@lang:stage.docks_help"
-//   icon = "icon.png"                       # a PNG next to stage.toml (step 8 draws it)
+//   icon = "icon.png"                       # a PNG next to stage.toml (the runtime pages draw it, step 9)
+//   name_picture = "name.png"               # a PNG of the name for the runtime pages (step 9; else the text service)
 //   music = "vanilla:bgm_tours"             # a stream id, "vanilla:<bgm>", or a music cue "<cue>" / "<mod>:<cue>"
 //   files.main = "docks_0.pac"              # a whole pack in the stage's folder, or
 //   files.sound = { from = "vanilla:arb_a" }                           # a copy of a vanilla (or mod) pack,
@@ -107,6 +108,8 @@ struct Content {
     std::string name, help;           // text ids as written; empty: none
     std::filesystem::path icon;       // empty: none
     std::string iconWritten;
+    std::filesystem::path namePicture;  // name_picture: a PNG of the name for the runtime pages (step 9); empty: none
+    std::string namePictureWritten;
     std::optional<std::string> music; // the value as a TOML literal for the patch row: 0x80BF or "vanilla:bgm_tours"
     std::string musicWritten;
     int musicLine = 0;

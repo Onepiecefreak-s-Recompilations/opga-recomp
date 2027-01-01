@@ -232,26 +232,30 @@ Content ParseContent(std::string_view text, const registry::Entry& entry, const 
     textKey("name", content.name);
     textKey("help", content.help);
 
-    if (head.contains("icon")) {
-        const TomlValue& value = head.at("icon");
+    // icon and name_picture (step 9): a PNG in the mod, next to stage.toml or below it.
+    const auto pngKey = [&](const char* key, fs::path& out, std::string& written) {
+        if (!head.contains(key)) return;
+        const TomlValue& value = head.at(key);
         std::string why;
         if (!value.is_string()) {
-            error(ValueLine(value), "icon must be the path of a PNG next to stage.toml (ignored)");
+            error(ValueLine(value), std::string(key) + " must be the path of a PNG next to stage.toml (ignored)");
         } else if (const auto file = InsideMod(content.folder, modFolder, value.as_string(), why); !file) {
-            error(ValueLine(value), "icon: " + why + " (ignored)");
+            error(ValueLine(value), std::string(key) + ": " + why + " (ignored)");
         } else {
             std::ifstream png(*file, std::ios::binary);
             char signature[8] = {};
             png.read(signature, sizeof(signature));
             if (!png || std::memcmp(signature, "\x89PNG\r\n\x1a\n", 8) != 0) {
-                error(ValueLine(value), "icon '" + value.as_string() + "' is " +
+                error(ValueLine(value), std::string(key) + " '" + value.as_string() + "' is " +
                                             (fs::exists(*file) ? "not a PNG" : "missing") + " (ignored)");
             } else {
-                content.icon = *file;
-                content.iconWritten = value.as_string();
+                out = *file;
+                written = value.as_string();
             }
         }
-    }
+    };
+    pngKey("icon", content.icon, content.iconWritten);
+    pngKey("name_picture", content.namePicture, content.namePictureWritten);
 
     if (head.contains("music")) {
         const TomlValue& value = head.at("music");
@@ -666,6 +670,9 @@ std::vector<StageRow> Rows(const Plan& plan, const std::function<std::string(con
         if (!content.name.empty()) names += "name `" + content.name + "`";
         if (!content.help.empty()) names += (names.empty() ? "" : ", ") + std::string("help `") + content.help + "`";
         if (!content.iconWritten.empty()) names += (names.empty() ? "" : ", ") + std::string("icon `") + content.iconWritten + "`";
+        if (!content.namePictureWritten.empty()) {
+            names += (names.empty() ? "" : ", ") + std::string("name picture `") + content.namePictureWritten + "`";
+        }
         row.names = names;
         row.spawnSet = content.spawnSet;
         row.spawnPoints = static_cast<uint32_t>(content.spawn.size());

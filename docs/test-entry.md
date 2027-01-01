@@ -40,7 +40,9 @@ is; the registry fills its table rows, hook record and quirk flags from its base
 `p2hits=N` (damage calls with a negative amount). The first entry whose condition holds acts, once per round and player.
 
 `OPGA_PAD_SCRIPT` presses written `+seconds:BUTTON:duration` count from the anchor (`hle/opga/pad_script.h`); plain times
-still count from the first PADRead. Each entry logs `[test-entry] ...` lines a check can wait for; `PAD: script anchor at
+still count from the first PADRead. `OPGA_INPUT_SCRIPT` (host keyboard and mouse events, `hle/opga/pad.cpp`) takes `+seconds`
+the same way (phase 5 step 9); the keyboard and mouse reach the game only without `OPGA_PAD_ISOLATE=1`, which the game cases
+set by default. Each entry logs `[test-entry] ...` lines a check can wait for; `PAD: script anchor at
 <s> s` marks the anchor.
 
 `OPGA_TEST_STAGE_PROBE=<frames>` (`mods/stage_probe.h`, phase 5 H14) logs `[stage-probe] ...` lines: from the start each
@@ -70,6 +72,7 @@ subscribes only its own part.
 | record-crew | `captain_select:reset=1`, `+0.3:A:0.2`, headless | card question, title, RIGHT x5 | about 5 s |
 | stage-select-entry | `stage_select`, `+0.5:A:0.2` (A on RANDOM), `ko:p2@frames=300`, headless | (new in phase 5 step 8) | about 38 s |
 | stage-select-list | `stage_select` (three runs with the fixture `stage-select-list`, one without), a capture 1 s after the anchor, windowed | (new in phase 5 step 8) | about 7 s a run |
+| stage-pages, stage-pages-pick, stage-pages-locked | `stage_select:stage=0` (the cursor on cell 0) with the fixture `stage-pages`: `+0.5:R:0.1` opens the runtime page, `+2:L:0.1` the vanilla page again, captures at 1.5 / 3 s, windowed; one pointer run with `OPGA_PAD_ISOLATE=0` and `OPGA_INPUT_SCRIPT=+1:MOVE_1216_874;+1.4:MOUSE_LEFT:0.15` (the indicator's "> R"); headless `+1.5:A:0.2` on cell 0 (`ko:p2@frames=300`, `OPGA_TEST_STAGE_PROBE`) and `+1:DOWN:0.1;+1.8:A:0.2` on the locked cell 1 | (new in phase 5 step 9) | about 9 s a windowed run, 38 s / 13 s headless |
 | stage-base, stage-base-drm | `versus:stage=0x40` / `0xA` / `0x41`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s a run |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, a capture 3 s after the round runs, windowed | (new in phase 5) | about 17 s a run |

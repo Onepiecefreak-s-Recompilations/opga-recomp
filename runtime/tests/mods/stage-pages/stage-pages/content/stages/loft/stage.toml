@@ -1,0 +1,7 @@
+# The second stage (0x41): Fusha Village B's, locked in a new record (Fusha Village B is state 2 by default), so its
+# cell shows dark and A is refused. icon.png (solid green) is written by tools/mods-check.mjs.
+[stage]
+base = "vanilla:fsm_b"
+visible = true
+name = "@lang:stage.loft"
+icon = "icon.png"

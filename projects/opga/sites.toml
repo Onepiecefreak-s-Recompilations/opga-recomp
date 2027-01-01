@@ -1001,6 +1001,18 @@ users     = ["bundled:mouse-menus"]
 vault     = "entities/menu-framework"
 
 [[site]]
+address   = 0x801C4C90
+name      = "game.KSMenuObj::HelpSetText"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/stage_pages.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:stage-pages"]
+vault     = "entities/stage-select"
+
+[[site]]
 address   = 0x801C95CC
 name      = "game.KSStageSelect::BuildStageList"
 kind      = "wrap"
@@ -1009,7 +1021,7 @@ source    = "mods/points/menu.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["runtime:scripts"]
+users     = ["runtime:scripts", "runtime:stage-pages"]
 vault     = "entities/stage-select"
 
 [[site]]
@@ -1021,7 +1033,7 @@ source    = "mods/points/menu.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["bundled:mouse-menus"]
+users     = ["bundled:mouse-menus", "runtime:stage-pages"]
 vault     = "entities/stage-select"
 
 [[site]]
@@ -4479,7 +4491,7 @@ source    = "mods/points/menu.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["bundled:cheats-menu"]
+users     = ["bundled:cheats-menu", "runtime:stage-pages"]
 vault     = "entities/battle-pause-menu-and-cheats"
 
 [[site]]

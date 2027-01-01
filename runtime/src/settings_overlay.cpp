@@ -10,6 +10,7 @@
 #include "model_outline.h"
 #include "mods_page.h"
 #include "mouse_pointer.h"
+#include "mods/stage_pages.h"
 #include "audio_categories.h"
 #include "hle/audio/ax_dsp.h"
 #include "runtime_config.h"
@@ -1233,6 +1234,8 @@ void ReleaseControllers() noexcept {
 void Draw() noexcept {
     // ImGui is only touched on this thread; the render worker replays a frozen copy.
     PersistDisplayModeIfChanged();
+    mods::stage_pages::DrawIndicator(g_topBarVisible || g_exitPromptOpen || controller_mapping_wizard::IsActive() ||
+                                     StartupScreenVisible());
     MousePointer::Draw(g_topBarVisible || g_exitPromptOpen || controller_mapping_wizard::IsActive() ||
                        StartupScreenVisible());
     UpdateCursorAutoHide();

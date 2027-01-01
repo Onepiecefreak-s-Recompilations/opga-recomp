@@ -1,0 +1,6 @@
+[mod]
+id = "stage-pages"
+name = "Stage pages"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 9): two visible extended stages on the stage select's first runtime page; the first open (base Fusha Village A), the second locked (base Fusha Village B, locked in a new record)."

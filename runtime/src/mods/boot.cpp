@@ -31,6 +31,7 @@
 #include "mods/tables_layout.h"
 #include "mods/stage_content.h"
 #include "mods/stage_gimmicks.h"
+#include "mods/stage_pages.h"
 #include "mods/stage_probe.h"
 #include "mods/stage_slots.h"
 #include "mods/test_entry.h"
@@ -287,6 +288,10 @@ void PlanStages(BootResult& result) {
                      stage.content.musicWritten.empty() ? "the base's" : stage.content.musicWritten.c_str(),
                      stage.content.spawnSet ? std::to_string(stage.content.spawn.size()).c_str() : "the base's");
     }
+    // Phase 5 step 9 (mods/stage_pages.h H11): the visible extended stages on the stage select's runtime pages.
+    if (const std::string note = stage_pages::Configure(); !note.empty()) {
+        result.plan.report.push_back({ReportLine::Level::Note, "", note});
+    }
 }
 
 // Phase 3 step 6 (mods/options.h): the options.toml of each user mod that is on, with the values of Config.toml
@@ -449,6 +454,7 @@ void Boot(const BootOptions& options) {
     points::BindAll();
     stage_slots::Bind();  // phase 5 step 3: stage.load ... stage.draw (mods/stage_slots.h)
     stage_gimmicks::Bind();  // phase 5 step 5: gimmick.init ... gimmick.draw (mods/stage_gimmicks.h)
+    stage_pages::Attach();   // phase 5 step 9: the stage select's runtime pages (mods/stage_pages.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);

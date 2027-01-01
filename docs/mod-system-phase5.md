@@ -986,6 +986,91 @@ Goal: visible extended stages are picked on runtime pages of the stage select.
 - Fast tier (translate only if a wrap site was needed for RQ10); game cases: the three above and
   `stage-select-list`.
 
+As built (`runtime/include/mods/stage_pages.h`, `runtime/src/mods/stage_pages.cpp` (the handlers), `stage_pages_layout.cpp`
+(the pure layout and texels), `runtime/src/stage_pages_overlay.cpp` (the indicator) and its call in `settings_overlay.cpp`;
+`stage_pages::Attach` / `Configure` in `mods/boot.cpp`; one `wrap` row of `projects/opga/sites.toml` (`KSMenuObj::HelpSetText`
+801C4C90) and `runtime:stage-pages` in the users of 801C95CC, 801C9CCC and 802CC200; `visible` and `name_picture` in
+`mods/registry.cpp` and `mods/stage_content.{h,cpp}`; the stage select adapter of `mods/bundled/mouse-menus.cpp`; anchored
+`OPGA_INPUT_SCRIPT` times and the anchor clock fix in `hle/opga/pad.cpp`; test `opga_stage_pages_tests` (new); fixture
+`runtime/tests/mods/stage-pages`; the headless case `stage-pages` and the game cases `stage-pages`, `stage-pages-pick`,
+`stage-pages-locked` of `tools/mods-check.mjs`; `docs/test-entry.md`):
+
+- **RQ10** (Ghidra `opga`, read-only, through the ghidra-mcp agent). The 22 icon cells are flat sprites (kind 1): `StatePlaceIcons`
+  801CA2BC only calls `KSSprite::SetTextureIndex` 801C5320 (sprite +0x10 = index; no group argument, +0xC stays 8 from
+  `SpriteDef::SetupFlat` 80193B80(group 8, index 0x17, flags 0x10821) in `Create`) and stores the colour bytes +0x34..+0x36 (0x7F
+  normal, 0x19 locked; alpha +0x37 0). `KSSprite::Draw` 801C5CE4 checks bit 0 and 0x2000000, `TexMan::IsOpened`(group) (801C5D30)
+  and 0 <= index < 0xFF (801C5D40 / 801C5D48), then `DrawPicture` 801C8488 calls `TexMan::Get`(+0xC, +0x10) every frame (801C84C4):
+  nothing is cached, so a page can re-texture a cell at any time. `DrawPicture` reads the record's width / height (+0x10 / +0x12) and
+  `DrawPrim::SetupState` 802DDE70 its image entry (+0: TPL image header, palette; a palette selects `InitGXTexObjCI`) and tag +0x14;
+  the format word +0xC is not read; a zeroed record faults. `KSSprite::SetNodeTexture` 801C515C is for model sprites only (kind 2:
+  `TexMan::Get`, then `LibObj::SetModelFlag8Data` 802C1308 stores the record pointer). Group 8 is opened by `TexMan::Open(8, 0xFF)`
+  in `Create` 801CA95C (zeroed records; the sheet fills 0-0x42), so indexes 0x43-0xFE are free and drawable, and no game code asks
+  group 8 for them (the only `Get(8, ..)` callers are the sprite helpers with the sprite's own index and `HelpCreate` 801C4D6C for
+  0-0x16). The name sprite (work +0x6C8, `SetupFlat(8, 0x2F, 0x10041)`) is shown on arrival with +0x10 = value + 0x2F
+  (`addi r0,r30,0x2F` / `stw r0,0x6D8(r31)` at 801C9DE4 / 801C9DF0; no range check, only compares with 0x14, -1, 0x16) and hidden
+  with bit 0 for -1 / 0x14 / 0x15 (801C9D54-801C9D64). The help line is `KSMenuObj::HelpSetText` 801C4C90(work +0x1E7C, n):
+  n = -1 / 0x14 / 0x15 as they are (801C9D7C), else `KSRecordQuery::GetStageState` 801936BC(v) (the better of records 0 and 1
+  through `PrjRecord::GetStageState` 800758FC) and `PrjRecord::IsStateOpen` 80076F0C: open n = v (801C9E20), not open n = 0x16
+  (the blank entry, 801C9E30). The table (work +0x1E80, 0x17 entries of 0x14, `HelpCreate` in `StateLoad` 801CA6CC) has no room
+  for an extended id: n = 0x40 reads past the 0x2314-byte work. The preview handoff in `HandleInput` 801C96C0 is gated only by
+  work +0xC (set at 801C9954 on a direction, checked at 801C9960, cleared at 801C9C0C with work +0x14 = the value at 801C9C08):
+  graph +0 = v (801C9B10) and `GetStageCode`(v) without a range check. `KSMenuCursor::ListUpdate` 801C3344 returns and clears
+  list +0x10 (801C35D8), which the move curves set when they finish; `StateInput` then changes the name and help. Move sound:
+  `Sound::Play` 80231A20(0, 2) in `ListHandleInput` 801C320C (801C3264 / 801C3284 / 801C32AC / 801C32D4); A (0, 1) 801C9908,
+  refused (0, 6) 801C9808, B (0, 0) 801C97D8. A writes settings +0xE4 = v, +0xE8 = 0 (801C98E0) with no range check; a pending
+  preview load (graph +0x4C) ignores A silently (801C9828). SnPad words: work `*(*(0x803F8780) + 0x14)`, held +0x10, trigger
+  +0x20, repeat +0x30 (+4 per pad; `80152384` read back). **Picked path: runtime-owned indexes of group 8 served by a runtime-tier
+  handler on `TexMan::Get`**, not a texture group of its own: the cells keep group 8, and the name needs no handling of its own
+  because the game already writes 0x2F + value.
+- **The pages** (H11). `Configure` (after the stage plan) takes the registry's added stages with `visible = true` in registry
+  order; `PageCount` = ceil(n / 20). `BuildStageList` (runtime-tier, after the layer under it, so after `select.stages`) records the
+  select's work and group 8 base, asks `KSRecordQuery::GetStageState` for each stage (a guest call) and logs `[mods] stage pages:
+  stage select 0x80F9FA80, 1 runtime page(s); 0x40 state 0, 0x41 state 2`. `StateInput` (runtime-tier, before the layer under it):
+  L / R (menu bits 0x100000 / 0x200000 of the trigger word, pad 1 ORed when settings +0x804 > 1, as `HandleInput` does) while the
+  list is idle (+0xC, +0x30, +0x50 zero) and no A switch the ring vanilla -> 1 .. n -> vanilla: the vanilla page's item words, sprite
+  flags, index and colour are saved at the first switch and put back for page 0; a runtime cell gets value = id (open) or -1
+  (state 2 locked, 3 "?"), +4 = id, +8 = 1 / 2 / 3, index `0xAF + (id - 0x40)` (0x17 for "?"), colour 0x7F / 0x19; an empty cell
+  value -1, state 4 and flag 0x2000000 (as select.stages' hidden cell). Then work +0xC = 1 and list +0x10 = 1 (the game's own
+  refresh of name, help and preview for the cell under the cursor, which keeps its index) and `Sound::Play(0, 2)`. `TexMan::Get`
+  (runtime-tier, only while a live select has pages: state word in KSStageSelect's code and the same group 8 base): group 8 index
+  0xAF-0xEE = the icon of 0x40-0x7F, 0x6F-0xAE = the name (0x2F + id); other keys run the layer under it (the `menu.texture`
+  adapter). `HelpSetText` (the new wrap): n >= 0x17 on the live select's help object becomes 0x16. A fixed extended stage in the
+  block (+0xE8 = 0, +0xE4 from 0x40) sets +0xE8 = 2 (cursor on RANDOM), logged. With no visible extended stage every handler runs
+  the layer under it (the route cases below show the game unchanged).
+- **Pictures.** `icon` (PNG through aurora's `png::load_png_file`, box-filtered to 48 x 56, GX RGBA8 format 6, the record layout
+  of the text service with no palette, in mod RAM owner `runtime:stage-pages`), else the base's icon record (group 8, 0x1A + base);
+  `name_picture` (new key, a PNG at its own size up to 512 x 128), else the text service picture of `name` (only while the pause font
+  of group 0xB is in guest RAM, retried once per select), else a transparent 4 x 4 record. **Not built:** the help line of an
+  extended stage is the blank line (a help picture would need the telop's cached record table, `HelpCreate` 801C4D6C, not traced);
+  the text service cannot draw `name` at the stage select on the direct entry (the pause font is not loaded there).
+- **Indicator.** `L <  Stages k / n  > R` (the vanilla page counts as 1) in a dark box at x 0.70-0.98, y 0.885-0.935 of the
+  picture, drawn over the game's picture into the ImGui foreground list while a select with pages took input in the last 0.2 s
+  (hidden with the F10 bar). `stage_pages::Current()` publishes it; mouse-menus' stage select view adds the two arrows as items 22
+  / 23 (press-only: L / R), so a click switches pages through the same handler.
+- **`visible`** (H4): a stage's `visible = true` is honoured (`registry::Build`; the log says `visible`; the extended record gives
+  a visible stage its base's default state, so a stage on fsm_b starts locked). Characters and supports keep the phase note.
+- **Test tooling.** `OPGA_INPUT_SCRIPT` takes `+seconds` counted from the script anchor like `OPGA_PAD_SCRIPT`. `OpgaPad::
+  SetScriptAnchor` read the clock before starting it when no pad script ran, which gave an anchor of -0.00 s (unset), so anchored
+  inputs never ran; it now starts the clock first. The pointer case needs `OPGA_PAD_ISOLATE=0`: under isolation `PAD__Read_HLE`
+  skips `InputMapping::Apply` and `input.pad_read`, so mouse-menus' frame count stays 1 and it drives a menu once only.
+- **Checks** (2027-01-01, main checkout):
+  - translate 7.1 s (one wrap site); build 26.6 s (the first, with the new files and the reconfigure), 12.5 s incremental;
+    ctest `-R '^opga_'` 45/45 4.1 s (`opga_stage_pages_tests` new); check-tables 466/466, 0 unlisted, runtime literals 10 1.0 s;
+    check-sites 339/339 0.8 s; m1 gate FINISHED 0.9 s; `mods-check` headless 43/43 5.0 s (`stage-pages` new). No translator change,
+    so no `dotnet test`.
+  - game `stage-pages` (windowed, 47.0 s: three runs with R at +0.5 s / L at +2 s, one pointer run, one without the mod): page 1
+    cells `0:0x40/1 1:-1/2`, the rest `-1/4`; captures at +1.5 s: cell 0 mean 253/0/253 (the magenta icon), cell 1 0/49/0 (the green
+    icon darkened, locked); the runs within 0.6 of each other; after L every cell of the icon band within 2.7 of the no-mod run; the
+    pointer run's click on item 23 (`mouse: CellListView 80FA1CD0 click on item 23`) opens page 1 (cell 0 253/0/253); the indicator
+    box differs from the no-mod capture by 53.3.
+  - game `stage-pages-pick` (headless, 38.3 s): `A on cell 0 (0x40) of page 1`, `stage_select: result 6, stage 0x40 mode 0`,
+    battle parameter +0x10 and StageMan +4 0x40, the loader asks for the base's `stage/fsm_a_0.pac`, `ko:p2@frames=300`.
+  - game `stage-pages-locked` (headless, 12.6 s): `A on cell 1 (-1, refused, locked 0x41) of page 1`, no result 6 and no round in
+    the 4 s after. Sound 6 is the game's own refusal path (801C9808); the case does not trace it.
+  - routes this step touches: `stage-select-entry` 38.2 s, `stage-select-list` 29.9 s (windowed; per-cell 118.1 / 77.5 / 78.5 at
+    cells 0 / 4 / 6, others at most 2.1), `hidden-select` 14.6 s (windowed), `stage-reskin` 38.3 s, `fresh-save` 11.1 s (golden
+    `ed95981b...`, two runs agree).
+
 ### Step 10: random pools, round draws and the Training stage
 
 Goal: RANDOM and VARIOUS draw extended stages, a VARIOUS round change works on them, and Training can be moved to a

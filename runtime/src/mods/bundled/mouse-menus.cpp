@@ -28,6 +28,7 @@
 #include "mods/bundled.h"
 #include "mods/points/input.h"
 #include "mods/points/menu.h"
+#include "mods/stage_pages.h"
 #include "mods/tables_layout.h"
 #include "mouse_pointer.h"
 #include "runtime_log.h"
@@ -454,7 +455,8 @@ void SecondListView(uint32_t list) {
 }
 
 // The items of a 0xB8 list as boxes of a fixed size around their cursor positions (+0x1C / +0x20 = cell centres).
-void CellListView(uint32_t list, unsigned ports, float w, float h) {
+// `extra` may add items behind the list's (press-only targets of the screen).
+void CellListView(uint32_t list, unsigned ports, float w, float h, const std::function<void(View&)>& extra = {}) {
     const uint32_t items = R32(list + 0x2C);
     if (!Ok(items)) return;
     View v;
@@ -471,6 +473,7 @@ void CellListView(uint32_t list, unsigned ports, float w, float h) {
     v.selected = S32(list + 0x70);
     v.idle = R32(list + 0x30) == 0 && R32(list + 0x50) == 0;
     v.step = [count, group](int from, int to) { return GroupStep(from, to, count, group, true); };
+    if (extra) extra(v);
     Drive(v);
 }
 
@@ -499,11 +502,24 @@ void CharSelectCursor(uint32_t task) {
 }
 
 // KSStageSelect selecting state (801C9CCC, r3 = work; vault stage-select): list at +0x2250, two rows, icons 48 x 56
-// pixels around the cell centres.
+// pixels around the cell centres. With runtime pages of extended stages (mods/stage_pages.h, phase 5 step 9) the page
+// indicator's two arrows follow as items 22 and 23: a click presses L or R (the runtime switches the page; the cells
+// are read from guest memory each frame, so the targets are the page shown).
 void StageSelect(uint32_t work) {
     const uint32_t list = work + 0x2250;
     Claim(list);
-    CellListView(list, 3, PxX(48), PxY(56));
+    const mods::stage_pages::Indicator pages = mods::stage_pages::Current();
+    CellListView(list, 3, PxX(48), PxY(56), [&](View& v) {
+        if (!pages.shown || pages.work != work) return;
+        v.items.resize(22);
+        v.presses.assign(22, 0);
+        v.items.push_back({pages.prev[0], pages.prev[1], pages.prev[2], pages.prev[3]});
+        v.presses.push_back(PAD_TRIGGER_L);
+        v.items.push_back({pages.next[0], pages.next[1], pages.next[2], pages.next[3]});
+        v.presses.push_back(PAD_TRIGGER_R);
+        const auto step = v.step;
+        v.step = [step](int from, int to) { return to >= 22 ? uint16_t{0} : step(from, to); };
+    });
 }
 
 // ------------------------------------------------------------------------------------------- adventure fighter select

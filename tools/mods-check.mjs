@@ -378,6 +378,18 @@
 //     1 s after the anchor, per cell, differs from a no-mod run at cells 0, 4 and 6 only and agrees between the three mod
 //     runs; the pointer adapter (mouse-menus) lists the cells it can point at without cell 0.
 //
+// Phase 5 step 9 (docs/mod-system-phase5.md H11, step 9; fixture stage-pages: 0x40 open, base fsm_a, and 0x41 locked,
+// base fsm_b, both visible; their PNGs written by the case):
+//   - headless stage-pages: the report's note (2 stages on 1 runtime page), the Stages row's name picture, and
+//     opga_stage_pages_tests (layouts for 0, 1, 20, 21, 41 stages, the ring, the indexes, the RGBA8 tiles);
+//   - stage-pages (windowed, three runs and one without the mod; stage_select:stage=0): R at +0.5 s opens page 1 (cell 0
+//     magenta, cell 1 dark green, the rest empty; the runs agree), L at +2 s the vanilla page (equal to the no-mod band),
+//     and a pointer run (OPGA_PAD_ISOLATE=0, the keyboard and mouse let in): a click on the indicator's "> R"
+//     (OPGA_INPUT_SCRIPT, anchored) opens page 1 through mouse-menus (items 22 / 23 of its list);
+//   - stage-pages-pick (headless): R, then A on cell 0: result 6 with stage 0x40 mode 0, parameter +0x10 and StageMan +4
+//     0x40, the base's stage/fsm_a_0.pac, ko:p2@frames=300;
+//   - stage-pages-locked (headless): R, DOWN, A on cell 1 (the locked 0x41): refused, no battle within 4 s.
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -1293,6 +1305,37 @@ test('stages (phase 5 step 2): the Stages rows with canonical names, the music a
   }
   if (/\*\*(error|warning)\*\* `stage-reskin`/.test(res.report)) p.push('stage-reskin has errors or warnings');
   if (fs.existsSync(path.join(userData, 'USA'))) p.push('--mods-check wrote USA/');
+  return [p, res];
+});
+
+// ---- phase 5 step 9: the stage select's runtime pages (docs/mod-system-phase5.md H11, step 9) ----
+const STAGE_PAGES_ICONS = { dock: [255, 0, 255, 255], loft: [0, 255, 0, 255] };
+function writeStagePagesPictures(mods) {
+  const stages = path.join(mods, 'stage-pages', 'content', 'stages');
+  fs.writeFileSync(path.join(stages, 'dock', 'icon.png'), solidPng(24, 28, STAGE_PAGES_ICONS.dock));
+  fs.writeFileSync(path.join(stages, 'dock', 'name.png'), solidPng(96, 24, [0, 255, 255, 255]));
+  fs.writeFileSync(path.join(stages, 'loft', 'icon.png'), solidPng(24, 28, STAGE_PAGES_ICONS.loft));
+}
+test('stage-pages (phase 5 step 9): visible = true gives the fixture\'s two stages a runtime page (the report note), the Stages rows name the icon and name picture; opga_stage_pages_tests (page layouts for 0, 1, 20, 21, 41 stages) passes', () => {
+  const p = [];
+  const { userData, mods } = makeRoot('stage-pages', ['stage-pages'], ['stage-pages']);
+  writeStagePagesPictures(mods);
+  const res = run(userData);
+  common(res, 0, p);
+  const note = res.report.split('\n').find((l) => l.includes('stage pages: 2 visible extended stage(s) on 1 runtime page(s) of the stage select (L / R): '));
+  if (!note) p.push('no "stage pages: 2 visible extended stage(s) on 1 runtime page(s)" note');
+  else if (!/stage-pages:dock 0x40, stage-pages:loft 0x41/.test(note)) p.push(`the note lists ${note}`);
+  const dock = stageRow(res.report, 'stage-pages:dock');
+  if (!dock || dock[7] !== 'name `@lang:stage.dock`, help `@lang:stage.dock_help`, icon `icon.png`, name picture `name.png`') p.push(`dock names: ${dock?.[7]}`);
+  if (/stays hidden \(visible = false\)/.test(res.report)) p.push('a stage is still noted as hidden');
+  if (/\*\*(error|warning)\*\* `stage-pages`/.test(res.report)) p.push('stage-pages has errors or warnings');
+  // The layouts (unit test, built with the runtime).
+  const unit = path.join(path.dirname(EXE), 'opga_stage_pages_tests.exe');
+  if (!fs.existsSync(unit)) p.push(`${unit} is missing (build the tests)`);
+  else {
+    const u = spawnSync(unit, [], { encoding: 'utf8', timeout: 30000 });
+    if (u.status !== 0 || !/opga_stage_pages_tests: pass/.test(u.stdout)) p.push(`opga_stage_pages_tests: ${(u.stdout + u.stderr).trim().split('\n').slice(-3).join(' / ')}`);
+  }
   return [p, res];
 });
 
@@ -4027,6 +4070,139 @@ gameTest('stage-select-list: select.stages (fixture stage-select-list) empties f
     for (const row of between) for (let c = 0; c < 22; c++) if (row[c] === null || row[c] > 10) p.push(`the mod runs disagree at cell ${c} (${row[c]?.toFixed(1)})`);
   }
   return [p, { ...runs[0], seconds: [...runs, off].reduce((t, r) => t + r.seconds, 0) }];
+});
+
+// Phase 5 step 9 (docs/mod-system-phase5.md H11): the runtime pages. The stage_select entry (the block's stage 0 fixed
+// puts the cursor on cell 0, fsm_a), R / L / A from the pad script after the anchor, the pointer's click by
+// OPGA_INPUT_SCRIPT (anchored too). The fixture's pictures are written by the case (solid PNGs).
+const STAGE_PAGE_LINE = /^\[mods\] stage pages: page (\d+) of (\d+): cells (.*)$/gm;
+const pageLines = (out) => [...out.matchAll(STAGE_PAGE_LINE)].map((m) => ({ page: Number(m[1]), pages: Number(m[2]), cells: m[3] }));
+// Mean R, G, B of a box of a capture.
+function boxMean(file, [fx0, fy0, fx1, fy1]) {
+  const png = readPng(file);
+  const x0 = Math.floor(png.width * fx0), x1 = Math.ceil(png.width * fx1), y0 = Math.floor(png.height * fy0), y1 = Math.ceil(png.height * fy1);
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = (y * png.width + x) * png.channels;
+    for (let c = 0; c < 3; c++) sum[c] += png.pixels[i + c];
+    n++;
+  }
+  return sum.map((s) => s / n);
+}
+// The icon box shrunk to its middle (the icon's own pixels, not the frame around it).
+const iconCore = (i) => { const [x0, y0, x1, y1] = stageCell(i); const dx = (x1 - x0) * 0.25, dy = (y1 - y0) * 0.25; return [x0 + dx, y0 + dy, x1 - dx, y1 - dy]; };
+// The window point of the indicator's "> R" arrow (1280 x 960, the picture fills the window).
+const NEXT_ARROW = [Math.round(1280 * 0.95), Math.round(960 * 0.91)];
+
+gameTest('stage-pages: R opens the runtime page of the fixture stage-pages (cell 0 the magenta icon of 0x40, cell 1 the dark green of the locked 0x41, the other cells empty), the same on three runs; L goes back to the vanilla page, equal to the no-mod band; a click on the indicator\'s "> R" (mouse-menus) opens the page', async () => {
+  const p = [];
+  const root = makeGameRoot('stage-pages', 'stage-pages', ['stage-pages'], { skipLogos: true, skipMovie: true });
+  writeStagePagesPictures(root.mods);
+  const options = (prefix) => ({ headless: false, until: STAGE_SELECT_UP, shots: { prefix, times: [1.5, 3] }, pad: '+0.5:R:0.1;+2:L:0.1',
+    killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'stage_select:stage=0' } });
+  writeDirectConfig(root.userData, ['stage-pages']);
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(root.userData, options(`stagepages_${i}_`)));
+  // The pointer run: the keyboard and mouse reach the game only without OPGA_PAD_ISOLATE (pad.cpp skips InputMapping and
+  // input.pad_read under it), so this run alone lets them in; the click is scripted (OPGA_INPUT_SCRIPT, anchored).
+  const pointer = await runGameTwice(root.userData, { headless: false, until: STAGE_SELECT_UP, shots: { prefix: 'stagepages_ptr_', times: [2.5] }, pad: '',
+    input: `+1:MOVE_${NEXT_ARROW[0]}_${NEXT_ARROW[1]};+1.4:MOUSE_LEFT:0.15`, killMs: 90000,
+    extraEnv: { OPGA_TEST_ENTER: 'stage_select:stage=0', OPGA_PAD_ISOLATE: '0' } });
+  writeDirectConfig(root.userData, []);
+  const off = await runGameTwice(root.userData, options('stagepages_off_'));
+  const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
+  for (const [label, res] of [...runs.map((r, i) => [`run ${i + 1}`, r]), ['pointer run', pointer], ['no mod', off]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: the stage select did not take input`);
+  }
+  const first = runs[0].output;
+  const up = first.match(STAGE_SELECT_UP);
+  if (up && (up[2] !== '0' || up[3] !== '0x0')) p.push(`the cursor starts on item ${up[2]} value ${up[3]}, not fsm_a (0, 0x0)`);
+  for (const [i, r] of runs.entries()) {
+    const lines = pageLines(r.output);
+    console.log(`      run ${i + 1}: pages ${lines.map((l) => l.page).join(' -> ') || 'none'}${i === 0 && lines[0] ? `; page 1 cells ${lines[0].cells}` : ''}`);
+    if (lines.map((l) => l.page).join(',') !== '1,0') p.push(`run ${i + 1}: pages ${lines.map((l) => l.page).join(',')} (1, 0 expected: R, L)`);
+    const cells = lines[0]?.cells.split(' ') ?? [];
+    if (cells[0] !== '0:0x40/1' || cells[1] !== '1:-1/2') p.push(`run ${i + 1}: page 1 starts ${cells.slice(0, 2).join(' ')} (0:0x40/1 1:-1/2 expected)`);
+    if (cells.slice(2).some((c) => !c.endsWith(':-1/4'))) p.push(`run ${i + 1}: page 1 has other cells than empty ones after cell 1`);
+  }
+  const pointerPages = pageLines(pointer.output).map((l) => l.page).join(',');
+  console.log(`      pointer run: ${pointer.output.match(/mouse: CellListView [0-9A-F]{8} click on item \d+.*$/m)?.[0] ?? 'no click line'}; pages ${pointerPages || 'none'}`);
+  if (!/mouse: CellListView [0-9A-F]{8} click on item 23/.test(pointer.output)) p.push('pointer run: the pointer adapter took no click on item 23 (the "> R" arrow)');
+  if (pointerPages !== '1') p.push(`pointer run: pages ${pointerPages} (1 expected: the click on "> R")`);
+  if (!/^\[mods\] stage pages: stage select 0x[0-9A-F]+, 1 runtime page\(s\); 0x40 state 0, 0x41 state 2$/m.test(first)) p.push('no "stage pages: stage select .., 1 runtime page(s); 0x40 state 0, 0x41 state 2" line');
+  if (pageLines(off.output).length || /\[mods\] stage pages:/.test(off.output)) p.push('no mod: a stage pages line');
+  // The pointer adapter's targets (pointer run): the usable cells and the indicator's arrows 22 / 23.
+  const pointerUp = pointer.output.match(STAGE_SELECT_UP)?.[1];
+  const pointerList = pointerUp ? (parseInt(pointerUp, 16) + 0x2250).toString(16).toUpperCase().padStart(8, '0') : null;
+  const targetLines = pointerList ? [...pointer.output.matchAll(new RegExp(`mouse: menu CellListView ${pointerList} selected -?\\d+ items(.*)$`, 'gm'))] : [];
+  if (!targetLines.some((m) => / 22:/.test(m[1]) && / 23:/.test(m[1]))) p.push('the pointer adapter lists no indicator arrows (items 22 / 23)');
+  const files = runs.map((r, i) => [1.5, 3].map((t) => shot(r, `stagepages_${i}_`, t)));
+  const offFiles = [1.5, 3].map((t) => shot(off, 'stagepages_off_', t));
+  const pointerFile = shot(pointer, 'stagepages_ptr_', 2.5);
+  if (files.flat().some((x) => !x) || offFiles.some((x) => !x) || !pointerFile) p.push('a capture is missing');
+  else {
+    const fmt = (v) => v.map((c) => c.toFixed(0)).join('/');
+    for (const [i, f] of files.entries()) {
+      const dock = boxMean(f[0], iconCore(0)), loft = boxMean(f[0], iconCore(1));
+      if (i === 0) console.log(`      page 1: cell 0 mean ${fmt(dock)}, cell 1 mean ${fmt(loft)}`);
+      if (!(dock[0] > 2 * dock[1] + 20 && dock[2] > 2 * dock[1] + 20)) p.push(`run ${i + 1}: cell 0 is not the magenta icon (${fmt(dock)})`);
+      if (!(loft[1] > loft[0] + 5 && loft[1] > loft[2] + 5 && loft[1] < dock[0])) p.push(`run ${i + 1}: cell 1 is not the dark green icon (${fmt(loft)})`);
+    }
+    const clicked = boxMean(pointerFile, iconCore(0));
+    console.log(`      pointer run, after the click: cell 0 mean ${fmt(clicked)}`);
+    if (!(clicked[0] > 2 * clicked[1] + 20 && clicked[2] > 2 * clicked[1] + 20)) p.push(`pointer run: after the click cell 0 is not the magenta icon (${fmt(clicked)})`);
+    const between = [1, 2].map((k) => [0, 1].map((c) => boxDifference(files[0][0], files[k][0], stageCell(c))));
+    console.log(`      page 1, run 1 vs runs 2 / 3 at cells 0 / 1: ${between.map((r) => r.map((d) => d?.toFixed(1)).join(' / ')).join(', ')}`);
+    if (between.flat().some((d) => d === null || d > 10)) p.push('the mod runs disagree at cells 0 / 1 of page 1');
+    // Back on the vanilla page (3 s): every cell of the icon band as without the mod (the cursor on fsm_a in both).
+    const vsOff = files.map((f) => Array.from({ length: 22 }, (_, c) => boxDifference(f[1], offFiles[1], stageCell(c))));
+    console.log(`      vanilla page after L, run 1 vs no mod, worst cell: ${Math.max(...vsOff[0]).toFixed(1)}`);
+    for (const [r, row] of vsOff.entries()) for (let c = 0; c < 22; c++) if (row[c] === null || row[c] > 10) p.push(`run ${r + 1}: after L, cell ${c} differs from the no-mod page by ${row[c]?.toFixed(1)}`);
+    const indicator = boxDifference(files[0][0], offFiles[0], [0.70, 0.885, 0.98, 0.935]);
+    console.log(`      indicator box, run 1 vs no mod: ${indicator?.toFixed(1)}`);
+  }
+  return [p, { ...runs[0], seconds: [...runs, pointer, off].reduce((t, r) => t + r.seconds, 0) }];
+});
+
+gameTest('stage-pages-pick: R then A on cell 0 of the runtime page starts the battle on the extended stage 0x40 (settings +0xE4, battle parameter +0x10), ended by ko:p2@frames=300', async () => {
+  const p = [];
+  const root = makeGameRoot('stage-pages-pick', 'stage-pages', ['stage-pages'], { skipLogos: true, skipMovie: true });
+  writeStagePagesPictures(root.mods);
+  writeDirectConfig(root.userData, ['stage-pages']);
+  const env = { OPGA_TEST_ENTER: 'stage_select:stage=0', OPGA_TEST_FORCE: 'ko:p2@frames=300', OPGA_TEST_BATTLE_PROBE: '1',
+    OPGA_TEST_STAGE_PROBE: String(STAGE_PROBE_FRAMES) };
+  const res = await runGameTwice(root.userData, { headless: true, until: BATTLE_OVER, afterMs: 1000, pad: '+0.5:R:0.1;+1.5:A:0.2', killMs: 120000, extraEnv: env });
+  gameCommon(res, p);
+  const out = res.output;
+  const result = out.match(/^\[test-entry\] stage_select: result 6, stage (0x[0-9A-F]+) mode (\d+), settings/m);
+  const probe = stageProbe(out);
+  console.log(`      ${pageLines(out).map((l) => `page ${l.page}`).join(', ') || 'no page'}; ${out.match(/^\[mods\] stage pages: A on .*$/m)?.[0] ?? 'no A line'}; result 6 stage ${result?.[1] ?? '-'} mode ${result?.[2] ?? '-'}; parameter +0x10 ${probe.param ?? '-'}, StageMan +4 ${probe.stage ?? '-'}; ${res.seconds.toFixed(1)} s`);
+  if (pageLines(out)[0]?.page !== 1) p.push('R did not open page 1');
+  if (!/^\[mods\] stage pages: A on cell 0 \(0x40\) of page 1$/m.test(out)) p.push('no "stage pages: A on cell 0 (0x40) of page 1" line');
+  if (!result || result[1] !== '0x40' || result[2] !== '0') p.push(`the battle is not stage 0x40 mode 0 (${result?.[0] ?? 'no result 6 line'})`);
+  if (probe.param !== '0x40' || probe.stage !== '0x40') p.push(`battle parameter +0x10 ${probe.param}, StageMan +4 ${probe.stage} (0x40 expected)`);
+  if (!probe.requests.some((r) => r === '0x40 0 stage/fsm_a_0.pac')) p.push(`the loader did not ask for the base's stage/fsm_a_0.pac (${probe.requests.join('; ')})`);
+  if (!res.seen) p.push('no battle.end (ko:p2@frames=300)');
+  return [p, res];
+});
+
+gameTest('stage-pages-locked: A on the locked 0x41 (cell 1 of the runtime page) is refused as on a locked vanilla stage: no battle within 4 s', async () => {
+  const p = [];
+  const root = makeGameRoot('stage-pages-locked', 'stage-pages', ['stage-pages'], { skipLogos: true, skipMovie: true });
+  writeStagePagesPictures(root.mods);
+  writeDirectConfig(root.userData, ['stage-pages']);
+  const env = { OPGA_TEST_ENTER: 'stage_select:stage=0', OPGA_TEST_BATTLE_PROBE: '1' };
+  const A_LINE = /^\[mods\] stage pages: A on cell 1 \(-1, refused, locked 0x41\) of page 1$/m;
+  const res = await runGameTwice(root.userData, { headless: true, until: A_LINE, afterMs: 4000, pad: '+0.5:R:0.1;+1:DOWN:0.1;+1.8:A:0.2', killMs: 90000, extraEnv: env });
+  gameCommon(res, p);
+  const out = res.output;
+  console.log(`      ${pageLines(out).map((l) => `page ${l.page}`).join(', ') || 'no page'}; ${out.match(/^\[mods\] stage pages: A on .*$/m)?.[0] ?? 'no A line'}; ${res.seconds.toFixed(1)} s`);
+  if (!res.seen) p.push('no "stage pages: A on cell 1 (-1, refused, locked 0x41) of page 1" line');
+  if (/^\[test-entry\] stage_select: result 6/m.test(out)) p.push('a battle started from the locked stage');
+  if (/battle probe battle\.start|versus: the round is running/.test(out)) p.push('a round started');
+  return [p, res];
 });
 
 // ---- phase 4 step 5: the extended record and the mod save store ----
