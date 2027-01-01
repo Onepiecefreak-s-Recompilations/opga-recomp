@@ -748,6 +748,61 @@ Goal: a stage whose `_hit.hsd` was produced by `hsdc` from a mesh collides like 
     logged), `ko:p2@frames=600`.
 - Fast tier, no translate; game case: `stage-collision`.
 
+As built (`tools/hsdc.mjs`, new, executable; `tools/fsm.mjs`, new: the FSM_v1.2 read side, a port of
+`programs/ApfTools/fsm.py` / `pac.py` for the listing of `oga2.apf`, the pack entries and the chunk methods 0 / 3 / 7;
+fixture `runtime/tests/mods/stage-collision`; the headless case `hsdc` and the game case `stage-collision` of
+`tools/mods-check.mjs`; `OPGA_TEST_FIGHTER_PROBE` in `mods/stage_probe.{h,cpp}`, the same code as step 4's commit
+`d34df71` (this step was built beside step 4 and needs the positions; on merge the two hunks are identical);
+`docs/test-entry.md`). No runtime format code, no translation change, no Ghidra work.
+
+- **Port.** `read` / `write` follow `hsd.py` line for line (the same part dictionary: header, vertices, normals, faces,
+  heights, cells with their two lists, the 0x4C records, the six node arrays, per-vertex records, cell map, dome block
+  and its lists, sub-part table). One change: an empty cell list's offset is written as the current position instead
+  of being kept from the read cell; all 47 files still rebuild byte for byte, so that is the vanilla rule (the builder
+  needs it). `--check` reads every `stage/*.pac` of `oga2.apf` itself (no extracted tree): identical 47, different 0,
+  older layout 17 (refused as `hsd.py` refuses them), the same result as `hsd.py` on the tree of
+  `programs/ModResearch/r4/extract.py`. Sources may be a `.hsd`, a `.pac`, an archive path or `vanilla:<pack stem>`.
+- **OBJ.** `--export` writes `o part<n>` per part (root, then sub-parts depth first), `g k<kind>_m<material>` groups
+  in face order and `# hsdc part <n> parent <p> kind <k>` / `# hsdc like <source>` comments; `--build` takes any OBJ of
+  triangles and quads (a face outside a group is kind 1, material 0).
+- **Build rules, from the 47 files** (checked by rebuilding each from its own export): list A holds the floor faces
+  (kinds 1, 4) and list B the walls (2, 5) whose xz footprint meets the cell grown by **5 % of the cell size** on each
+  side (exact for every (cell, face) pair of arb_a; in all 47 files the largest margin a listed face needs is below
+  and the smallest an unlisted one would need is above 0.05 x the cell size, db6_a's cells of 3.33 included); header
+  +0x40 / +0x44 are the highest / lowest corner height that is not -FLT_MAX (all 137 parts; -FLT_MAX / FLT_MAX for a
+  part without one); corner heights are -FLT_MAX where no floor is. Rebuilt from their own export, the 47 files give
+  equal list A in 43,719 of 43,809 cells and equal list B in all; the corner heights agree in 87 % (the vanilla
+  heights leave out some upper floors and extend some edges: their rule is not derived). The builder sets method 4
+  (faces) in cells with a floor and 5 without, so the corner heights do not decide a fighter's ground. Per cell +0x02
+  = 1 with a floor, flags 1 | 2 with walls | 0x14 without a floor at each corner (vanilla also sets 0x8 in some cells:
+  not traced), +0x08 / +0x0C the highest / lowest y of the list's faces clipped to the cell. From the `--like` file
+  (same part index): the grid, the part kind +0x82, +0x9C and +0xA0; header fields R4 did not trace have no per-cell
+  counterpart to copy, so the plan's "copied from the like file" holds for the header only. No model-node bindings,
+  0x4C records or dome indexes are built (only arp_a / arp_b have them).
+- **`--selftest`** (the unit check of the plan, run by the headless case): arb_a exported, built back like arb_a and
+  queried by the tool's method-4 query (list A, then list B, of the point's cell in every part; the highest face whose
+  triangle fan from vertex 0 holds the point) on a 0.25 grid over the root grid: 4,425 of 36,864 points over a floor,
+  every one equal (worst 0.000000, kind and material equal), and every one 2.0 higher after raising the vertices by
+  2.0. The same test passes for all 47 files (a scratch loop, 14 s).
+- **Game check, not as planned.** `OPGA_PAD_SCRIPT` presses buttons only (no stick) and the D-pad does not walk a
+  fighter (a run holding RIGHT for 6 s left P1 at x 3.000), so nobody is moved: P1 starts at (3, 0) and P2 at (-3, 0)
+  on arb_a (the probe), and the generated collision is arb_a's mesh raised by 2.0 with every face whose centroid lies
+  at x below -1.0 dropped, so the mesh ends between the two. P1 gives the height, P2 the ring-out past the edge.
+- **R4b settled.** A stage pack whose `_hit.hsd` was built by `hsdc` from an OBJ (through a `files.main` pack edit
+  `op = "replace"` with the built file) loads and collides as the vanilla file does: fighters stand on its floor at
+  its height and fall where it has none, with the ring-out of the stage's own `.obj_reg` (height -6) and 300 damage.
+- **Checks** (2027-01-01, in `programs/Recomp-p5c`; no translate, no translator change):
+  - check-tables 466/466, 0 unlisted, runtime literals 9 (8 vanilla, 1 moved, 0 open) 1.0 s; check-sites 337/337
+    0.8 s; m1 gate FINISHED 0.8 s; build 19.6 s incremental (162 s for the worktree's first); ctest 43/43 5.2 s;
+    `mods-check` headless 41/41 5.3 s (`hsdc` new: 0.4 s); `hsdc --check` 0.2 s, `--selftest` 0.2 s (`hsd.py` 0.6 s).
+  - game `stage-collision` (74.2 s, two headless runs of 38.0 / 36.2 s): the derived `x40_0.pac` composed with 1
+    entry operation and served from the composed archive, the loader asked for `stage/x40_0.pac`, arb_a's hook slots;
+    P1 at fight frame 120 at y 1.951 on 0x40 and -0.049 on arb_a (+2.000), the same x / z, never lower on 0x40; P2
+    stands at y -0.125 on arb_a through the round, on 0x40 falls to -6.090 and rings out six times (-300 each) before
+    `ko:p2@frames=600`, P1 none; the built file 123,200 bytes (801 faces, 326 cells; arb_a 163,440).
+  - routes this step touches (the stage probe's arming, the stage pack edit path): `stage-base` 76.7 s,
+    `stage-reskin` 38.4 s, `fresh-save` 11.1 s (golden `ed95981b...`, two runs agree).
+
 ### Step 8: `stage_select` entry and `select.stages` on the vanilla page
 
 Goal: a direct entry into the stage select, and the `select.stages` list over the vanilla page.

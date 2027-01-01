@@ -1,0 +1,9 @@
+# A test stage (0x40 on a fresh map; docs/mod-system-phase5.md step 7, the R4b check): Alabasta A's hook record, models
+# and setup under the canonical names, with a generated collision. files.main is a copy of arb_a's pack whose
+# arb_a_hit.hsd is replaced (collision.pack.toml) by a file tools/mods-check.mjs writes before the run with
+# tools/hsdc.mjs: arb_a's collision exported to OBJ, every vertex raised by 2.0, the faces past the cut removed, built
+# back (--build --like vanilla:arb_a). The sound bank is a plain copy.
+[stage]
+base = "vanilla:arb_a"
+files.main = { from = "vanilla:arb_a", edits = "collision.pack.toml" }
+files.sound = { from = "vanilla:arb_a" }

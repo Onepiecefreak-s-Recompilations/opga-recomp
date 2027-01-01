@@ -360,6 +360,14 @@
 //     pixels in the lower middle of the capture 3 s after the round runs, many on each reskin run (their counts within
 //     2 %), none on arb_a.
 //
+// Phase 5 step 7 (docs/mod-system-phase5.md H10, step 7; design 18.2 R4b; tools/hsdc.mjs, fixture stage-collision):
+//   - headless hsdc: --check on the disc's oga2.apf (47 collision files identical, 17 of the older layout refused) and
+//     --selftest (arb_a exported and built back answers every floor query of a 0.25 grid as the vanilla file; raised by
+//     2.0, 2.0 higher); skipped without data/extract;
+//   - stage-collision (headless, versus:stage=0x40 and 0xA with p2cpu=0, OPGA_TEST_FIGHTER_PROBE every 20 fight
+//     frames): the case writes arb_a_hit.hsd built by hsdc (arb_a raised by 2.0, faces at x below -1 dropped); P1 stands
+//     2.0 higher than on arb_a at fight frame 120, P2 (start x -3, floor on arb_a) falls below -5 and rings out (-300).
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -372,6 +380,7 @@ import zlib from 'node:zlib';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { checkGci, readRecordFields, RECORD, CARD_COPY } from './gci-check.mjs';
+import * as hsdc from './hsdc.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ARGS = process.argv.slice(2);
@@ -1191,6 +1200,21 @@ test('registries-corrupt: a map that does not parse is refused with an error; --
   if (ids !== 'character registry-probe:probe 0x20 assigned; stage registry-probe:arena 0x40 assigned') p.push(`id map rows: ${ids}`);
   if (fs.readFileSync(path.join(userData, ID_MAP), 'utf8') !== '[format\nversion = 1\n' || fs.existsSync(path.join(userData, `${ID_MAP}.bad`))) p.push('--mods-check touched the refused map');
   return [p, res];
+});
+
+// ---- phase 5 step 7: tools/hsdc.mjs on the disc's collision files (docs/mod-system-phase5.md step 7) ----
+test('hsdc (phase 5 step 7): --check rebuilds the 47 collision files of the stage packs byte for byte (17 older-layout files refused); --selftest: export and build of arb_a answer every floor query as the vanilla file, raised by 2.0 2.0 higher', () => {
+  const p = [];
+  const apf = path.join(ROOT, 'data', 'extract', 'files', 'oga2.apf');
+  const started = Date.now();
+  if (!fs.existsSync(apf)) return [p, { r: { status: 0 }, seconds: 0, output: `no ${apf}: skipped` }];
+  const lines = [];
+  const r = hsdc.check(apf, (l) => lines.push(l));
+  if (r.ok !== 47 || r.bad !== 0 || r.older !== 17) p.push(`--check: identical ${r.ok}, different ${r.bad}, older layout ${r.older} (47 / 0 / 17 expected)`);
+  for (const l of lines.filter((x) => x.startsWith('DIFF'))) p.push(l);
+  p.push(...hsdc.selftest(apf, (l) => lines.push(l)));
+  console.log(`      ${lines.filter((l) => l.startsWith('hsdc')).join('; ')}`);
+  return [p, { r: { status: 0 }, seconds: (Date.now() - started) / 1000, output: lines.join('\n') }];
 });
 
 
@@ -3434,6 +3458,85 @@ gameTest('stage-reskin-look: the reskinned floor draws magenta 3 s after the rou
     if (hi - lo > 0.02 * hi) p.push(`the three runs disagree: ${reskin.join(', ')} magenta pixels`);
   }
   return [p, { ...runs[0], seconds: [...runs, base].reduce((s, r) => s + r.seconds, 0) }];
+});
+
+// ---- phase 5 step 7: a collision built by tools/hsdc.mjs (docs/mod-system-phase5.md step 7, design 18.2 R4b) ----
+// Fixture stage-collision: stage-collision:raised (0x40, base vanilla:arb_a) whose files.main is arb_a's pack with
+// arb_a_hit.hsd replaced by the file this case writes: the disc's arb_a_hit.hsd exported to OBJ by hsdc, every vertex
+// 2.0 higher, every face whose centroid lies at x below COLLISION_CUT dropped (the mesh ends there), built back like
+// arb_a. Both fighters are human and idle (p2cpu=0): P1 starts at (3, 0), on the raised floor; P2 at (-3, 0), past the
+// cut mesh's edge, where arb_a has floor, so P2 falls at the round start and rings out (the pad script has no stick and
+// the D-pad does not walk, so nobody is moved). The fighter probe logs both every 20 fight frames; the same run on
+// arb_a (0xA) is the base.
+const COLLISION_FRAMES = Array.from({ length: 29 }, (_, i) => Math.max(1, 20 * i));   // 1, 20, 40 ... 560
+const COLLISION_CUT = -1.0;
+const RING_OUT = -300;   // CharaAction::RingOutMain 8002BFD0: 300 damage out of water (vault references/stage-collision)
+function collisionFighters(out) {
+  const at = {};
+  for (const m of out.matchAll(/^\[stage-probe\] fighters at fight frame (\d+): P1 (\S+) (\S+) (\S+), P2 (\S+) (\S+) (\S+)$/gm)) {
+    at[Number(m[1])] = { p1: [Number(m[2]), Number(m[3]), Number(m[4])], p2: [Number(m[5]), Number(m[6]), Number(m[7])] };
+  }
+  return at;
+}
+function collisionFile() {
+  const vanilla = hsdc.read(hsdc.loadSource('vanilla:arb_a', APF));
+  const cut = (g) => ({ ...g, faces: g.faces.filter((f) => f.vi.reduce((s, v) => s + g.verts[v][0], 0) / f.vi.length >= COLLISION_CUT), sub: g.sub.map(cut) });
+  const obj = hsdc.toObj(cut(hsdc.raise(hsdc.geometry(vanilla), 2.0)), 'vanilla:arb_a');
+  return { built: hsdc.build(hsdc.fromObj(obj).root, vanilla), vanilla };
+}
+async function collisionRun(name, stage, built) {
+  const { userData, mods } = makeGameRoot(name, 'stage-collision', ['stage-collision'], { skipLogos: true, skipMovie: true });
+  fs.writeFileSync(path.join(mods, 'stage-collision', 'content', 'stages', 'raised', 'arb_a_hit.hsd'), built);
+  writeDirectConfig(userData, ['stage-collision']);
+  const env = { OPGA_TEST_ENTER: `versus:stage=${stage},p2cpu=0`, OPGA_TEST_FORCE: 'ko:p2@frames=600', OPGA_TEST_FIGHTER_PROBE: COLLISION_FRAMES.join(','),
+    OPGA_TEST_STAGE_PROBE: String(STAGE_PROBE_FRAMES), OPGA_TEST_BATTLE_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1000, pad: '', killMs: 120000, extraEnv: env });
+  return { res, at: collisionFighters(res.output), probe: stageProbe(res.output), damage: probeDamage(res.output) };
+}
+
+gameTest('stage-collision: stage-collision:raised (0x40, base arb_a) plays on a collision hsdc built from arb_a\'s mesh: P1 stands 2.0 higher than on arb_a at fight frame 120, P2 falls past the cut mesh\'s edge where arb_a has floor and rings out', async () => {
+  const p = [];
+  const file = collisionFile();
+  const built = hsdc.read(file.built);
+  const base = await collisionRun('stage-collision-0a', '0xA', file.built);
+  const mod = await collisionRun('stage-collision', '0x40', file.built);
+  const fmt = (v) => (v ? v.map((x) => x.toFixed(3)).join(' ') : '-');
+  const minY = (at, who) => Math.min(...Object.values(at).map((f) => f[who][1]));
+  for (const [label, r] of [['arb_a', base], ['raised', mod]]) {
+    gameCommon(r.res, p);
+    if (!r.res.seen) p.push(`${label}: no battle.end (ko:p2@frames=600)`);
+    if (!/ko P2 \(frames 600/.test(r.res.output)) p.push(`${label}: no "[test-entry] force: ko P2 (frames 600" line`);
+    if (Object.keys(r.at).length !== COLLISION_FRAMES.length) p.push(`${label}: ${Object.keys(r.at).length} fighter probe lines, ${COLLISION_FRAMES.length} expected`);
+    const rings = r.damage.filter((d) => d.amount === RING_OUT).map((d) => `P${d.player}`);
+    console.log(`      ${label}: P1 at 120 ${fmt(r.at[120]?.p1)}, lowest y ${minY(r.at, 'p1').toFixed(3)}; P2 at 1 ${fmt(r.at[1]?.p2)}, at 120 ${fmt(r.at[120]?.p2)}, ` +
+      `lowest y ${minY(r.at, 'p2').toFixed(3)}; ring-outs (-300) ${rings.join(' ') || 'none'}; ${r.res.seconds.toFixed(1)} s`);
+  }
+  if (!p.length) {
+    const a = base.at, b = mod.at;
+    const dy = b[120].p1[1] - a[120].p1[1];
+    if (Math.abs(dy - 2.0) > 0.05) p.push(`P1 y at fight frame 120: ${b[120].p1[1].toFixed(3)} on 0x40, ${a[120].p1[1].toFixed(3)} on arb_a (2.0 higher expected)`);
+    if (Math.abs(b[120].p1[0] - a[120].p1[0]) > 0.05 || Math.abs(b[120].p1[2] - a[120].p1[2]) > 0.05) p.push(`P1 stands at ${fmt(b[120].p1)} on 0x40, ${fmt(a[120].p1)} on arb_a`);
+    if (Math.abs(minY(b, 'p1') - b[120].p1[1]) > 0.05) p.push(`P1 left the raised floor on 0x40 (lowest y ${minY(b, 'p1').toFixed(3)})`);
+    // arb_a has floor where P2 starts: P2 stays there and takes no ring-out.
+    if (Math.abs(minY(a, 'p2') - a[1].p2[1]) > 0.05 || base.damage.some((d) => d.amount === RING_OUT)) p.push(`P2 did not stand still on arb_a (lowest y ${minY(a, 'p2').toFixed(3)}, start ${fmt(a[1].p2)})`);
+    if (!(a[1].p2[0] < COLLISION_CUT)) p.push(`P2 starts at x ${a[1].p2[0]} on arb_a, not past the cut (${COLLISION_CUT})`);
+    if (!(minY(b, 'p2') < -5)) p.push(`P2's lowest y on 0x40 is ${minY(b, 'p2').toFixed(3)} (below -5 expected: arb_a's ring-out height is -6)`);
+    if (!mod.damage.some((d) => d.player === 2 && d.amount === RING_OUT)) p.push('no ring-out damage (-300) for P2 on 0x40');
+    if (mod.damage.some((d) => d.player === 1 && d.amount === RING_OUT)) p.push('P1 rang out on 0x40');
+    // The tool's own query of the built file agrees with what the game did.
+    const q1 = hsdc.query(built, a[120].p1[0], a[120].p1[2]), v1 = hsdc.query(file.vanilla, a[120].p1[0], a[120].p1[2]);
+    if (!q1 || !v1 || Math.abs(q1.height - v1.height - 2.0) > 0.001) p.push(`hsdc query at P1's start: ${q1?.height} built, ${v1?.height} vanilla`);
+    if (hsdc.query(built, a[1].p2[0], a[1].p2[2]) !== null || hsdc.query(file.vanilla, a[1].p2[0], a[1].p2[2]) === null) p.push('hsdc query at P2\'s start: the built file has floor there or arb_a has none');
+  }
+  const out = mod.res.output;
+  if (!registryLine('stage', '0x40', 'stage-collision:raised', 'assigned').test(out)) p.push('no "[mods] registry stage 0x40 = stage-collision:raised (assigned" line');
+  if (!/^\[mods\] stage 0x40 stage-collision:raised: files\.main \/stage\/x40_0\.pac composed from `vanilla:arb_a` \+ `collision\.pack\.toml`, \d+ bytes, FNV-1a 64 [0-9A-F]{16}, 1 entry operation\(s\)$/m.test(out)) p.push('no "files.main /stage/x40_0.pac composed ... 1 entry operation(s)" line');
+  if (!out.split(/\r?\n/).includes('[mods] oga2.apf:/stage/x40_0.pac from stage-collision')) p.push('no "[mods] oga2.apf:/stage/x40_0.pac from stage-collision" line');
+  if (!mod.probe.requests.includes('0x40 0 stage/x40_0.pac')) p.push(`the loader asked for ${mod.probe.requests.join(', ') || 'nothing'}`);
+  if (!mod.probe.same?.includes('0xA')) p.push(`the hook slots equal ${mod.probe.same?.join(' ') ?? '-'}, not arb_a's`);
+  if (/\*\*error\*\* `stage-collision`/.test(mod.res.report)) p.push('the report has an error of stage-collision');
+  console.log(`      built collision ${file.built.length} bytes (arb_a ${hsdc.write(file.vanilla).length}); ${built.hdr.readUInt16BE(0x30)} faces, ${built.cell.length} cells`);
+  return [p, { ...mod.res, seconds: base.res.seconds + mod.res.seconds }];
 });
 
 // ---- phase 5 step 3: stage slot providers 0-5 (docs/mod-system-phase5.md H7, H8; mods/stage_slots.h) ----

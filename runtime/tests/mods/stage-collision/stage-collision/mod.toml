@@ -1,0 +1,6 @@
+[mod]
+id = "stage-collision"
+name = "Stage collision"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 5 step 7, R4b): Alabasta A under its own id with a collision that tools/hsdc.mjs built from an OBJ: arb_a's mesh raised by 2.0 and cut off past an edge."
