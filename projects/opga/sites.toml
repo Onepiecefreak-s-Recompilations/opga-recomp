@@ -857,6 +857,18 @@ users     = ["runtime:stage-base", "runtime:scripts"]
 vault     = "entities/stage-select"
 
 [[site]]
+address   = 0x8012ACCC
+name      = "game.StageUnpac::UnpackStageTextures"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/chara_stage.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:characters"]
+vault     = "references/character-ids"
+
+[[site]]
 address   = 0x8015EA5C
 name      = "game.PauseMenuSelect::Update"
 kind      = "wrap"

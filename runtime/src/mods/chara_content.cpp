@@ -711,6 +711,29 @@ std::optional<uint32_t> DefaultState(uint32_t id) {
     return fighter != nullptr ? fighter->content.unlockDefault : std::nullopt;
 }
 
+StageCodeSwap::StageCodeSwap(const Plan& plan, const tables::Layout& layout, tables::GuestMemory& memory) : memory_(memory) {
+    const tables::TableCopy* table = TableNamed(layout, "character.code");
+    if (table == nullptr) return;
+    for (const Fighter& fighter : plan.fighters) {
+        const Content& content = fighter.content;
+        if (!fighter.codeWritten || content.id >= table->capacity || content.baseCode.empty()) continue;
+        const uint32_t at = table->copy + content.id * table->stride;
+        std::array<uint8_t, kCodeBytes> row{};
+        if (!memory.Read(at, row.data(), row.size())) continue;
+        if (std::string(reinterpret_cast<const char*>(row.data()), strnlen(reinterpret_cast<const char*>(row.data()), kCodeBytes)) !=
+            CanonicalCode(content.id)) {
+            continue;
+        }
+        if (!WriteText(memory, at, kCodeBytes, content.baseCode)) continue;
+        saved_.emplace_back(at, row);
+        swapped_.emplace_back(content.id, content.baseCode);
+    }
+}
+
+StageCodeSwap::~StageCodeSwap() {
+    for (auto it = saved_.rbegin(); it != saved_.rend(); ++it) memory_.Write(it->first, it->second.data(), it->second.size());
+}
+
 Plan& Live() { return LivePlan(); }
 
 }  // namespace mods::characters

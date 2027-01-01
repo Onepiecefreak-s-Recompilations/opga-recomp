@@ -3,7 +3,7 @@
 // character.toml key and its problems, the refusals of registry::Build (no base without a / b / c or a costume), the
 // template fill, the rows WriteRows gives relocated copies on a buffer (code, code copy, attributes, special hooks, own
 // supports, the secret name), the stats patch rows, the archive files and alias rules, and ConfirmFiles (a role served by
-// its alias, the code written back when nothing is served).
+// its alias, the code written back when nothing is served) and the stage code swap of UnpackStageTextures (P190).
 #include "gx_guest_write.h"
 #include "hle/audio/ax_internal.h"
 #include "memory.h"
@@ -393,6 +393,19 @@ void TestContent() {
     Check(t2 && !t2->codeWritten && RowString(memory, 0x80020000u + 4 * tid, 4) == "luf" && RowString(memory, 0x80021000u + 4 * tid, 4) == "luf" &&
               RowString(memory, 0x80020000u + 4 * rid, 4) == code,
           "confirm: a fighter with no file served gets the template's code back, red keeps x<id>");
+    // P190: while UnpackStageTextures runs, red's code row holds its base's code (strstr finds stg_sfxluf.tpl); tmpl's
+    // row holds "luf" already (its code was written back) and is not in the swap; both code rows come back after it.
+    {
+        StageCodeSwap swap(plan, kLayout, memory);
+        Check(swap.Swapped().size() == 1 && swap.Swapped()[0].first == rid && swap.Swapped()[0].second == "luf" &&
+                  RowString(memory, 0x80020000u + 4 * rid, 4) == "luf" && RowString(memory, 0x80021000u + 4 * rid, 4) == code &&
+                  RowString(memory, 0x80020000u + 4 * tid, 4) == "luf",
+              "stage code swap: red's character.code row holds luf, its code_copy row x<id>");
+        StageCodeSwap inner(plan, kLayout, memory);
+        Check(inner.Swapped().empty(), "stage code swap: a nested swap finds no canonical row");
+    }
+    Check(RowString(memory, 0x80020000u + 4 * rid, 4) == code && RowString(memory, 0x80020000u + 4 * tid, 4) == "luf",
+          "stage code swap: the canonical code is back after the call");
     Check(Has(confirm, "files.a /chara/" + code + "_1p_a.pac is not served from the mod", ReportLine::Level::Error) &&
               Has(confirm, "no file of m:tmpl is served", ReportLine::Level::Error),
           "confirm: the errors" + Dump(confirm));

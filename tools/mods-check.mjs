@@ -420,6 +420,8 @@
 //     bytes; a second run opens the Command Chart (DIRECT_CHART_PAD) and reads battle/pause/cmd_x20.pac_eng;
 //   - chara-look (windowed, three runs and one with vanilla:luf): the magenta body 2 s after the round runs.
 // chara-base / chara-base-cpu (step 1) now expect the canonical code and names (chara/x20_1p_c.pac, ...).
+// P190: chara-stage-sfx (headless, versus:p1=chara-base:luf,p2=0,stage=0x12): the per-character pirate flags of
+// stage/sfx_a_0.pac (stg_sfx<code>.tpl) load for 0x20 as its base's (mods/chara_stage.h), no unmapped touch.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -3744,6 +3746,25 @@ gameTest('chara-base-cpu: versus:p2=chara-base:uso (0x21, base uso) as the CPU r
   if (flags.includes('gum_gum_storm=1')) p.push(`P2 flags ${u.flags}: gum_gum_storm set for Usopp's fighter`);
   const off = Object.keys(u.same).filter((t) => !CANONICAL_CODE_ROWS.includes(t) && !u.same[t].includes('0x3'));
   if (Object.keys(u.same).length < 20 || off.length) p.push(`P2 rows not equal to vanilla 0x3: ${off.join(' ') || `(${Object.keys(u.same).length} tables)`}`);
+  return [p, run.res];
+});
+
+// P190 (mods/chara_stage.h): stage 0x12 (sfx_a) loads a pirate flag per player from stage/sfx_a_0.pac, the chunk whose
+// name holds the fighter's code (StageUnpac::UnpackStageTextures 8012ACCC: strstr with GetCharaCode at 8012AD6C) into
+// stage texture group 9 slot 6 + player; no chunk names x20, so the slot stayed a zeroed record and StageObjSfx::InitFlags
+// 80110B7C drew it (LMDisp::LoadTexture 802D1A98 read a texture at guest address 0: an unmapped touch in
+// Battle::DrawPrimaryLists). While the handler runs the code row holds the base's code: stg_sfxluf.tpl fills slots 6 / 7.
+gameTest('chara-stage-sfx: versus:p1=chara-base:luf,p2=0,stage=0x12 loads the base\'s pirate flag (stage texture 9:6 with character 0x20 as luf) and fights 600 frames without an unmapped touch', async () => {
+  const p = [];
+  const run = await charaRun('chara-stage-sfx', 'versus:p1=chara-base:luf,p2=0,stage=0x12');
+  charaCommon('stage 0x12', run, p);
+  const out = run.res.output;
+  if (run.probe.p1.id !== '0x20' || run.probe.p1.code !== 'x20') p.push(`P1 +0xC ${run.probe.p1.id} code ${run.probe.p1.code} (0x20 "x20" expected)`);
+  if (!/settings .*\+0x70=0x12 /.test(out)) p.push('the versus settings do not hold stage 0x12 (+0x70)');
+  for (const slot of [6, 7]) {
+    if (!new RegExp(`^\\[mods\\] stage texture 9:${slot} loaded with (.*, )?character 0x20 as luf(, |$)`, 'm').test(out)) p.push(`no "[mods] stage texture 9:${slot} loaded with character 0x20 as luf" line`);
+  }
+  for (const bad of [/unmapped guest touch/, /GXInitTexObjCI zero size/, /GXLoadTexObj rejected/]) if (bad.test(out)) p.push(`output has ${bad}`);
   return [p, run.res];
 });
 
