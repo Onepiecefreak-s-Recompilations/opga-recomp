@@ -273,7 +273,9 @@
 //     and like the background with it; the second row against the first is the control.
 //   - hidden-select: registry-probe on the battle route to the fighter select (captured 3 and 3.6 s after Proceed!)
 //     and without: the "[mods] bounds:" line widens the character ids / read rows to 0x21 and the stage hooks search
-//     to 0x23, no write or order-table row; the report's Bounds rows; the select screen equals the no-mod one.
+//     to 0x23, no write or order-table row; the report's Bounds rows; the character grid (SELECT_GRID) equals the
+//     no-mod one at both captures (mean difference at most 1, no grid row over 3). The fire and the scrolling help line
+//     around it are not compared: they differ between two runs by timing alone.
 //   - guard-registry (guard mode): the guard build with registry-probe over the battle route, 0 misses.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
@@ -2894,6 +2896,10 @@ gameTest('quirk-chart: with quirk-edit (third_super = false for Luffy) the Comma
 const SELECT_ROUTE = BATTLE_ROUTE.split(';').filter((step) => Number(step.split(':')[0]) <= 78).join(';');
 const SELECT_SHOWN = /PAD: script buttons 0x0000 at 78\.\d+ s/;
 
+// The Versus fighter select's character grid (the six rows of portraits and DATA1-4 between the two strips), as a fraction
+// of the capture: everything around it animates (the fire) or scrolls (the help line).
+const SELECT_GRID = [0.32, 0.15, 0.68, 0.85];
+
 gameTest('hidden-select: registry-probe\'s hidden fighter and stage draw nothing: the Versus fighter select equals the no-mod one; the bounds log the widened rows (character ids / read 0x21)', async () => {
   const p = [];
   const { userData } = makeGameRoot('hidden-select', 'registry-probe', ['registry-probe'], { skipLogos: false, skipMovie: false });
@@ -2923,10 +2929,18 @@ gameTest('hidden-select: registry-probe\'s hidden fighter and stage draw nothing
   const a = shot(on, 'select_on_', 3), b = shot(off, 'select_off_', 3), a2 = shot(on, 'select_on_', 3.6), b2 = shot(off, 'select_off_', 3.6);
   if (!a || !b || !a2 || !b2) p.push('no pair of fighter select captures');
   else {
-    const whole = boxDifference(a, b, [0, 0, 1, 1]), still = Math.max(boxDifference(a, a2, [0, 0, 1, 1]), boxDifference(b, b2, [0, 0, 1, 1]));
-    const bands = differingBands(a, b, 25, 6);
-    console.log(`      fighter select on / off: mean difference ${whole?.toFixed(2)} (within a run up to ${still.toFixed(2)}); bands over 6: ${bands.map(([i, d]) => `${i} (${d.toFixed(1)})`).join(', ') || 'none'}; ${a}, ${b}`);
-    if (whole === null || whole > Math.max(1.5, 2 * still) || bands.length) p.push(`the fighter select with registry-probe differs from the no-mod one (${whole?.toFixed(2)}, ${bands.length} band(s))`);
+    // Only the character grid is compared: the fire at the sides animates and the help line at the bottom scrolls, so
+    // the whole frame differs between two runs by their timing alone (P150: mean 2.36, band 22 the help line).
+    const grid = boxDifference(a, b, SELECT_GRID), grid2 = boxDifference(a2, b2, SELECT_GRID);
+    const whole = boxDifference(a, b, [0, 0, 1, 1]);
+    const [gx0, gy0, gx1, gy1] = SELECT_GRID;
+    const rows = [];
+    for (let i = 0; i < 14; i++) {
+      const d = boxDifference(a, b, [gx0, gy0 + (gy1 - gy0) * i / 14, gx1, gy0 + (gy1 - gy0) * (i + 1) / 14]);
+      if (d !== null && d >= 3) rows.push([i, d]);
+    }
+    console.log(`      fighter select on / off, character grid: mean difference ${grid?.toFixed(2)} at 3 s, ${grid2?.toFixed(2)} at 3.6 s; grid rows over 3: ${rows.map(([i, d]) => `${i} (${d.toFixed(1)})`).join(', ') || 'none'} (whole frame ${whole?.toFixed(2)}, not compared); ${a}, ${b}`);
+    if (grid === null || grid2 === null || grid > 1 || grid2 > 1 || rows.length) p.push(`the character grid with registry-probe differs from the no-mod one (${grid?.toFixed(2)} / ${grid2?.toFixed(2)}, ${rows.length} row(s) over 3)`);
   }
   return [p, { ...on, seconds: on.seconds + off.seconds }];
 });

@@ -649,8 +649,12 @@ As built (`translator/src/Translator.Core/Tables/TablesWords.cs`, `TablesRewrite
   - **Hidden entries** (`hidden-select`, `registry-probe`): `[mods] bounds:` widens the character `ids` / `read` rows
     (`8018F740`, `80174C14`, `80187140`, `80191990`, `801932A4`, `80149840`, `80149864`) to 0x21 and the two stage hook
     searches (`80064190`, `8006454C`) to 0x23, no write or order-table row; the report's Bounds rows; the Versus fighter
-    select 3 s after Proceed! is pixel-identical to the no-mod one (mean difference 0.00; 8.4 between two captures of
-    one run, the animation). `guard-registry`: the guard build with `registry-probe` over the battle route, 0 misses.
+    select's character grid (`SELECT_GRID`: x 0.32-0.68, y 0.15-0.85 of the capture, the portraits and DATA1-4)
+    3 and 3.6 s after Proceed! equals the no-mod one: mean difference 0.11 at 3 s and 0.00-0.12 at 3.6 s in three runs,
+    no grid row over 3 (the case allows at most 1 and no row over 3). The whole frame is not compared: the animated fire
+    at the sides and the scrolling help line (band 22) make two runs differ by timing alone (mean 2.36, which failed the
+    P150 verification; the first as-built figure, 0.00 for the whole frame, did not repeat). `guard-registry`: the
+    guard build with `registry-probe` over the battle route, 0 misses.
   - **Identity** (no mods): `fresh-save` golden hash on both runs; every bound word the vanilla immediate but texman's
     steps; the phase-3 `battle` case in `mods-check all` (the Versus route: the game's own CPU level and stage track
     without the script, the script's with it; the AI and clock lines were not compared with a pre-step-4 log); `guard` 3/3 with 0 misses (`guard-fresh-save`, `guard-registry`, `guard-battle`).
