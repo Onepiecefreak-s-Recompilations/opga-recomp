@@ -242,6 +242,24 @@
 // battle route with the pause menu. Every "[tables] guard: <pc> reaches <ea> in <table> ..." line is a miss the map
 // missed; the case lists them and fails on any. `node tools/mods-check.mjs guard`.
 //
+// `registry-probe` (phase 4 step 3, docs/mod-system-phase4.md G10 / G11; in `all` and `game`): fixture registry-probe (a
+// hidden character registry-probe:probe based on vanilla:luf, a hidden stage registry-probe:arena based on vanilla:arb_a).
+// Run 1 is the fresh-save route: the log assigns 0x20 and 0x40, USA/ModSaves/ids.toml holds both, the probe
+// (OPGA_TEST_TABLE_PROBE rows:...) shows character.attributes row 0x20 = Luffy's row and rows 0x18-0x1F = the bytes
+// past the DOL's table, stage.hooks a 35th record (row 0x22) with word 0 = 0x40 and arb_a's hooks, character.own_supports
+// a record for 0x20 at row 24 with its terminator moved to row 25 (the only copy row that differs from the DOL's tables),
+// and the record hash is the golden one. Runs 2-4 end when the tables are filled, on the same root: registry-other
+// loaded before registry-probe keeps 0x20 / 0x40 for the probe and takes 0x21 / 0x41; with registry-probe removed and
+// registry-third added, the probe's ids are reserved (report) and the new entry gets 0x22; with registry-probe back, its
+// ids are kept and ids.toml is unchanged.
+//
+// The headless registries cases (phase 4 step 3): registries (the report's Registries section: six registries, the two
+// entries of registry-probe hidden with 0x20 / 0x40, the map "planned", no USA/ModSaves written; a no-mod run lists the
+// vanilla registries only), registries-map (a given ids.toml: kept ids, an unloaded mod's id reserved and not handed
+// out, the file untouched), registries-bad (fixture registry-bad: every refusal and warning of G10), registries-capacity
+// (65 generated characters: 0x20-0x3F, 0x60-0x7F, the 65th refused) and registries-corrupt (a map that does not parse:
+// a report error, new ids, the file neither renamed nor rewritten by --mods-check).
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -813,6 +831,141 @@ test('sound-script: exit 0, the sound fixture loads, its cues are encoded to the
   common(again, 0, p);
   const cached = soundRows(again.report).filter((r) => r[2].includes(', cached'));
   if (cached.length !== 2) p.push(`second start: ${cached.length} cues reused from the cache, not 2`);
+  return [p, res];
+});
+
+
+// ---- phase 4 step 3: registries and the installation id map ----
+
+const ID_MAP = path.join('USA', 'ModSaves', 'ids.toml');
+// A report row of the Registries section's Entries table.
+const entryRow = (report, stringId) => report.split('\n').find((l) => l.startsWith(`| \`${stringId}\` | `));
+// The Id map table's rows: registry, entry, id, state.
+const idRows = (report) => {
+  const at = report.indexOf('\n### Id map\n');
+  if (at < 0) return null;
+  const end = report.indexOf('\n## ', at + 1);
+  return report.slice(at, end < 0 ? undefined : end).split('\n').filter((l) => /^\| `[a-z_]+` \| `/.test(l))
+    .map((l) => l.split(' | ').map((c) => c.replace(/^\| /, '').replace(/ \|$/, '').replaceAll('`', '')));
+};
+const reportLine = (report, level, mod, part) => report.split('\n').some((l) => l.startsWith(`- **${level}** \`${mod}\`: `) && l.includes(part));
+const noteLine = (report, part) => report.split('\n').some((l) => l.startsWith('- ') && !l.startsWith('- **') && l.includes(part));
+
+test('registries (phase 4 step 3): a hidden character and stage get 0x20 and 0x40, --mods-check plans the ids and writes no map', () => {
+  const p = [];
+  const { userData } = makeRoot('registries', ['registry-probe'], ['registry-probe']);
+  const res = run(userData);
+  common(res, 0, p);
+  expectRow(res.report, 'registry-probe', 'on', p);
+  if (!res.report.includes('\n## Registries\n')) p.push('report has no "## Registries"');
+  for (const row of ['| `character` | 24 | 1 | 0x21 | 0x20-0x3F, 0x60-0x7F |', '| `stage` | 42 | 1 | 0x41 | 0x40-0x7F |',
+    '| `support` | 54 | 0 | 0x36 | 0x40-0x7F |', '| `special_game` | 8 | 0 | 0x8 | none |', '| `belonging` | 124 | 0 | 0x7C | none |',
+    '| `enemy_group` | 99 | 0 | 0x63 | none |']) if (!res.report.includes(`\n${row}\n`)) p.push(`report has no registry row ${row}`);
+  const probe = entryRow(res.report, 'registry-probe:probe'), arena = entryRow(res.report, 'registry-probe:arena');
+  if (probe !== '| `registry-probe:probe` | `character` | `0x20` | `vanilla:luf` | `vanilla:luf` | no (hidden) | `registry-probe` | `content/characters/probe/character.toml` |') p.push(`entry row: ${probe}`);
+  if (arena !== '| `registry-probe:arena` | `stage` | `0x40` | `vanilla:arb_a` | empty value | no (hidden) | `registry-probe` | `content/stages/arena/stage.toml` |') p.push(`entry row: ${arena}`);
+  const ids = idRows(res.report);
+  if (!ids || ids.map((r) => r.join(' ')).join('; ') !== 'character registry-probe:probe 0x20 assigned; stage registry-probe:arena 0x40 assigned') p.push(`id map rows: ${JSON.stringify(ids)}`);
+  if (!res.report.includes('- File: `USA/ModSaves/ids.toml` (planned: --mods-check writes no map)')) p.push('the id map is not "planned: --mods-check writes no map"');
+  if (fs.existsSync(path.join(userData, ID_MAP)) || fs.existsSync(path.join(userData, 'USA'))) p.push('--mods-check wrote USA/ModSaves');
+  for (const line of ['[mods] registry character 0x20 = registry-probe:probe (assigned, base vanilla:luf, hidden)',
+    '[mods] registry stage 0x40 = registry-probe:arena (assigned, base vanilla:arb_a, hidden)',
+    '[mods] ids: USA/ModSaves/ids.toml planned: --mods-check writes no map (2 assigned, 0 kept, 0 reserved, 0 refused)']) {
+    if (!res.output.split(/\r?\n/).includes(line)) p.push(`no stderr line "${line}"`);
+  }
+  if (/\*\*(error|warning)\*\*/.test(res.report)) p.push('report has errors or warnings');
+  // Without a mod the section still lists the vanilla registries, no entries and no map.
+  const none = run(makeRoot('registries-none', [], null).userData);
+  common(none, 0, p);
+  if (!none.report.includes('\n| `character` | 24 | 0 | 0x18 | 0x20-0x3F, 0x60-0x7F |\n') || !none.report.includes('\n### Entries\n\nNo mod entries.\n') ||
+    !none.report.includes('- File: `USA/ModSaves/ids.toml` (none yet)')) p.push('the no-mod report has no vanilla Registries section with "No mod entries." and "none yet"');
+  return [p, res];
+});
+
+test('registries-map: the id map keeps ids, reports an unloaded mod\'s ids as reserved and does not hand them out; --mods-check leaves the map as it is', () => {
+  const p = [];
+  const { userData } = makeRoot('registries-map', ['registry-probe', 'registry-third'], ['registry-third', 'registry-probe']);
+  const map = '[format]\nversion = 1\n\n[character]\n"gone-mod:old" = 0x20\n"registry-probe:probe" = 0x22\n\n[stage]\n"registry-probe:arena" = 0x45\n';
+  fs.mkdirSync(path.join(userData, 'USA', 'ModSaves'), { recursive: true });
+  fs.writeFileSync(path.join(userData, ID_MAP), map);
+  const res = run(userData);
+  common(res, 0, p);
+  const ids = idRows(res.report)?.map((r) => r.join(' ')).join('; ');
+  // registry-third loads first: the lowest id the map does not hold is 0x21 (0x20 stays gone-mod's).
+  if (ids !== 'character gone-mod:old 0x20 reserved; character registry-third:third 0x21 assigned; character registry-probe:probe 0x22 kept; stage registry-probe:arena 0x45 kept') p.push(`id map rows: ${ids}`);
+  if (!noteLine(res.report, 'character id 0x20 stays reserved for gone-mod:old, which is not loaded')) p.push('no note for the reserved id');
+  if (fs.readFileSync(path.join(userData, ID_MAP), 'utf8') !== map) p.push('--mods-check changed ids.toml');
+  if (fs.readdirSync(path.join(userData, 'USA', 'ModSaves')).length !== 1) p.push('--mods-check wrote beside ids.toml');
+  return [p, res];
+});
+
+test('registries-bad: refused and warned declarations (unknown base, non-vanilla fallback, bad name, a name twice, a flat add, a mask-flag edit, an unknown edit, later-phase keys)', () => {
+  const p = [];
+  const { userData } = makeRoot('registries-bad', ['registry-bad'], ['registry-bad']);
+  const res = run(userData);
+  common(res, 0, p);
+  expectRow(res.report, 'registry-bad', 'on', p);
+  const mod = 'registry-bad';
+  for (const [level, part] of [
+    ['error', "registry-bad:nobase refused: base 'vanilla:xyz' is not a vanilla character"],
+    ['error', "save_fallback 'registry-bad:nobase' of registry-bad:fallback is not a vanilla character"],
+    ['error', "'Bad Name' is not a name"],
+    ['error', 'registry-bad:fallback refused: a second character of that name in the mod'],
+    ['error', 'a new character is content/characters/<name>/character.toml; this file needs edit'],
+    ['error', "edit 'vanilla:ghost' names no character entry"],
+    ['warning', "'default_hidden' of vanilla:enl cannot be edited: the game tests it as 1 << id"],
+    ['warning', "'no_such_flag' is not a character flag of tables.toml (ignored)"],
+    ['warning', "'duck_race_mount' is a value field (a number) (ignored)"],
+    ['warning', "'code' is read by phase 6 (ignored in phase 4)"],
+    ['warning', "'files' is read by phase 6 (ignored in phase 4)"],
+    ['warning', "'type' is read by phase 6 (ignored in phase 4)"],
+  ]) if (!reportLine(res.report, level, mod, part)) p.push(`no ${level} "${part}"`);
+  if (!noteLine(res.report, 'registry-bad:fallback stays hidden (visible = false) until phase 6')) p.push('no note for visible = true');
+  const fallback = entryRow(res.report, 'registry-bad:fallback'), helper = entryRow(res.report, 'registry-bad:helper');
+  if (!fallback?.startsWith('| `registry-bad:fallback` | `character` | `0x20` | `vanilla:crc` | empty value | no (hidden) |')) p.push(`entry row: ${fallback}`);
+  if (!helper?.startsWith('| `registry-bad:helper` | `support` | `0x40` | `vanilla:kjg` | empty value | no (hidden) |')) p.push(`entry row: ${helper}`);
+  if (entryRow(res.report, 'registry-bad:nobase')) p.push('the refused entry has a row');
+  for (const row of ['| `registry-bad:fallback` | `third_super` | true | the base\'s value false | `registry-bad` |',
+    '| `vanilla:enl` | `third_super` | true | the vanilla value false | `registry-bad` |']) {
+    if (!res.report.includes(`\n${row}\n`)) p.push(`report has no flag row ${row}`);
+  }
+  if (res.report.includes('| `vanilla:enl` | `default_hidden` |')) p.push('the refused mask-flag edit has a flag row');
+  return [p, res];
+});
+
+test('registries-capacity: the 65th character is refused, ids skip 0x40-0x5F', () => {
+  const p = [];
+  const { userData, mods } = makeRoot('registries-capacity', [], ['registry-many']);
+  const dir = path.join(mods, 'registry-many');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'mod.toml'), '[mod]\nid = "registry-many"\nname = "Registry many"\nversion = "1.0.0"\napi = "1"\n');
+  for (let i = 0; i < 65; i++) {
+    const name = `c${String(i).padStart(2, '0')}`;
+    fs.mkdirSync(path.join(dir, 'content', 'characters', name), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'content', 'characters', name, 'character.toml'), '[character]\n');
+  }
+  const res = run(userData);
+  common(res, 0, p);
+  const ids = idRows(res.report) ?? [];
+  if (ids.length !== 64) p.push(`${ids.length} ids, not 64`);
+  if (ids[0]?.[2] !== '0x20' || ids[31]?.[2] !== '0x3F' || ids[32]?.[2] !== '0x60' || ids[63]?.[2] !== '0x7F') p.push(`ids ${ids[0]?.[2]} ${ids[31]?.[2]} ${ids[32]?.[2]} ${ids[63]?.[2]}`);
+  if (ids.some((r) => { const n = parseInt(r[2], 16); return n >= 0x40 && n < 0x60; })) p.push('an id in 0x40-0x5F');
+  if (!reportLine(res.report, 'error', 'registry-many', 'registry-many:c64 refused: no free character id (0x20-0x3F, 0x60-0x7F: 64 ids, 0 reserved')) p.push('no error for the 65th character');
+  if (!res.report.includes('\n| `character` | 24 | 64 | 0x80 | 0x20-0x3F, 0x60-0x7F |\n')) p.push('the character registry row is not 24 + 64, size 0x80');
+  return [p, res];
+});
+
+test('registries-corrupt: a map that does not parse is refused with an error; --mods-check neither renames nor rewrites it', () => {
+  const p = [];
+  const { userData } = makeRoot('registries-corrupt', ['registry-probe'], ['registry-probe']);
+  fs.mkdirSync(path.join(userData, 'USA', 'ModSaves'), { recursive: true });
+  fs.writeFileSync(path.join(userData, ID_MAP), '[format\nversion = 1\n');
+  const res = run(userData);
+  common(res, 0, p);
+  if (!/- \*\*error\*\*: the id map is refused: USA\/ModSaves\/ids\.toml:\d+: not valid TOML: .*; it is kept as USA\/ModSaves\/ids\.toml\.bad and a new map is made/.test(res.report)) p.push('no error for the refused map');
+  const ids = idRows(res.report)?.map((r) => r.join(' ')).join('; ');
+  if (ids !== 'character registry-probe:probe 0x20 assigned; stage registry-probe:arena 0x40 assigned') p.push(`id map rows: ${ids}`);
+  if (fs.readFileSync(path.join(userData, ID_MAP), 'utf8') !== '[format\nversion = 1\n' || fs.existsSync(path.join(userData, `${ID_MAP}.bad`))) p.push('--mods-check touched the refused map');
   return [p, res];
 });
 
@@ -2498,6 +2651,99 @@ gameTest('table-relocated: table-relocated patches the copies of character.start
   if (track !== '0x80BF') p.push(`run 2: the stage's track is ${track ?? 'not probed'}, not 0x80BF from the copy`);
   if (!slots.some((s) => s.slot === 0 && s.file === '0x80BF')) p.push('run 2: no AX voice of slot 0 playing file 0x80BF');
   return [p, { ...res, seconds: res.seconds + battle.seconds }];
+});
+
+// ---- phase 4 step 3: registries and the installation id map ----
+
+// "[mods] table probe (<moment>) rows <table> row 0x<r> copy <hex> dol <hex>" (mods/boot.h ProbeTables rows:).
+const copyRows = (out, moment, table) => {
+  const rows = {};
+  for (const m of out.matchAll(new RegExp(`^\\[mods\\] table probe \\(${moment}\\) rows ${table.replace('.', '\\.')} row 0x([0-9A-F]+) copy ([0-9A-F]+|unreadable) dol ([0-9A-F]+|unreadable)$`, 'gm'))) {
+    rows[parseInt(m[1], 16)] = { copy: m[2], dol: m[3] };
+  }
+  return rows;
+};
+const registryLine = (kind, id, stringId, state) => new RegExp(`^\\[mods\\] registry ${kind} ${id} = ${stringId.replace(/[.-]/g, '\\$&')} \\(${state}[,)]`, 'm');
+const idMapOf = (userData) => { const f = path.join(userData, 'USA', 'ModSaves', 'ids.toml'); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; };
+const REGISTRY_PROBE = ['rows:character.attributes:0x00', 'rows:character.attributes:0x18-0x20', 'rows:stage.hooks:0x0A',
+  'rows:stage.hooks:0x21-0x23', 'rows:character.own_supports:0x00', 'rows:character.own_supports:0x17-0x19', 'copies'].join(',');
+
+gameTest('registry-probe: a hidden character and stage get 0x20 / 0x40 through USA/ModSaves/ids.toml, their rows from their bases, the golden fresh save; the ids stay across starts, a removed mod\'s ids stay reserved, re-adding it gives them back', async () => {
+  const p = [];
+  // Run 1: the fresh-save route with registry-probe.
+  const { res, gci } = await freshSaveRun('registry-probe', { fixture: 'registry-probe', enabled: ['registry-probe'], extraEnv: { OPGA_TEST_TABLE_PROBE: REGISTRY_PROBE } });
+  const userData = path.join(GAME_BASE, 'registry-probe', 'UserData');
+  const mods = path.join(GAME_BASE, 'registry-probe', 'mods');
+  gameCommon(res, p);
+  if (!res.seen) p.push('run 1: no "quick start: new save written"');
+  for (const [kind, id, sid] of [['character', '0x20', 'registry-probe:probe'], ['stage', '0x40', 'registry-probe:arena']]) {
+    if (!registryLine(kind, id, sid, 'assigned').test(res.output)) p.push(`run 1: no "[mods] registry ${kind} ${id} = ${sid} (assigned ..." line`);
+  }
+  const filled = res.output.match(TABLES_FILLED)?.[0] ?? '';
+  if (!/; \d+ row\(s\) of extended entries$/.test(filled)) p.push(`run 1: the fill line names no rows of extended entries: ${filled || '-'}`);
+  const map1 = idMapOf(userData);
+  if (!map1 || !map1.includes('\n[character]\n"registry-probe:probe" = 0x20\n') || !map1.includes('\n[stage]\n"registry-probe:arena" = 0x40\n')) p.push(`run 1: ids.toml is ${map1 === null ? 'missing' : JSON.stringify(map1)}`);
+  const attributes = copyRows(res.output, 'after the DOL load', 'character.attributes');
+  const hooks = copyRows(res.output, 'after the DOL load', 'stage.hooks');
+  const own = copyRows(res.output, 'after the DOL load', 'character.own_supports');
+  console.log(`      run 1: attributes row 0 ${attributes[0]?.copy ?? '-'}, row 0x20 ${attributes[0x20]?.copy ?? '-'}; hooks row 0x22 ${(hooks[0x22]?.copy ?? '-').slice(0, 24)}...; own_supports row 0x18 ${(own[0x18]?.copy ?? '-').slice(0, 16)}..., row 0x19 ${(own[0x19]?.copy ?? '-').slice(0, 8)}`);
+  if (!attributes[0] || attributes[0x20]?.copy !== attributes[0].copy) p.push('run 1: character.attributes row 0x20 is not Luffy\'s row');
+  for (let r = 0x18; r < 0x20; r++) if (!attributes[r] || attributes[r].copy !== attributes[r].dol) p.push(`run 1: character.attributes row 0x${r.toString(16)} is not the bytes past the table (${attributes[r]?.copy} / ${attributes[r]?.dol})`);
+  if (!hooks[0x0A] || !hooks[0x22] || !hooks[0x22].copy.startsWith('00000040') || hooks[0x22].copy.slice(8) !== hooks[0x0A].copy.slice(8)) p.push('run 1: stage.hooks has no 35th record with word 0 = 0x40 and arb_a\'s hooks');
+  if (!hooks[0x21] || hooks[0x21].copy !== hooks[0x21].dol) p.push('run 1: stage.hooks row 0x21 is not the vanilla record');
+  if (!hooks[0x23] || !/^0+$/.test(hooks[0x23].copy)) p.push('run 1: stage.hooks row 0x23 is not empty');
+  if (!own[0] || !own[0x18] || !own[0x18].copy.startsWith('00000020') || own[0x18].copy.slice(8) !== own[0].copy.slice(8)) p.push('run 1: character.own_supports has no record for 0x20 with Luffy\'s supports at row 24');
+  if (!own[0x19] || !own[0x19].copy.startsWith('FFFFFFFF') || own[0x19].copy !== own[0x18]?.dol) p.push('run 1: character.own_supports\' terminator did not move to row 25');
+  if (!own[0x17] || own[0x17].copy !== own[0x17].dol) p.push('run 1: character.own_supports row 23 changed');
+  // Only own_supports' row 24 (its terminator row) differs from the DOL's tables.
+  const differ = [...res.output.matchAll(/^\[mods\] table probe \(after the DOL load\) copy (\S+) differs from the vanilla table in (\d+) row\(s\): (.*)$/gm)].map((m) => `${m[1]}:${m[3]}`);
+  if (differ.join(' ') !== 'character.own_supports:24') p.push(`run 1: the copies that differ from their tables: ${differ.join(', ') || 'none'}`);
+  if (!gci) p.push(`run 1: no ${FRESH_SAVE_GCI}`);
+  else {
+    const { sha256 } = freshSaveHash(gci);
+    console.log(`      run 1: record sha256 ${sha256}`);
+    if (sha256 !== FRESH_SAVE_GOLDEN) p.push(`run 1: record hash ${sha256} is not the golden ${FRESH_SAVE_GOLDEN} (hidden entries must change no vanilla result)`);
+  }
+  if (!res.report.includes('\n| `registry-probe:probe` | `character` | `0x20` | `vanilla:luf` | `vanilla:luf` | no (hidden) |')) p.push('run 1: the report has no entry row for registry-probe:probe');
+  if (!res.report.includes('- File: `USA/ModSaves/ids.toml` (written)')) p.push('run 1: the report does not say the map was written');
+
+  const short = (label, enabled) => {
+    writeGameConfig(userData, enabled, { skipLogos: true, skipMovie: true });
+    return runGameTwice(userData, { headless: true, until: TABLES_FILLED, afterMs: 1000, pad: '', killMs: 60000 });
+  };
+  // Run 2: registry-other loads before registry-probe; the probe keeps its ids, the other takes the next ones.
+  fs.cpSync(path.join(FIXTURES, 'registry-other'), mods, { recursive: true });
+  const two = await short('run 2', ['registry-other', 'registry-probe']);
+  gameCommon(two, p);
+  if (!two.seen) p.push('run 2: the tables were not filled');
+  for (const [kind, id, sid, state] of [['character', '0x20', 'registry-probe:probe', 'kept'], ['stage', '0x40', 'registry-probe:arena', 'kept'],
+    ['character', '0x21', 'registry-other:other', 'assigned'], ['stage', '0x41', 'registry-other:field', 'assigned']]) {
+    if (!registryLine(kind, id, sid, state).test(two.output)) p.push(`run 2: no "[mods] registry ${kind} ${id} = ${sid} (${state}" line`);
+  }
+  // Run 3: registry-probe removed, registry-third added: the probe's ids stay reserved, the new entry gets 0x22.
+  fs.rmSync(path.join(mods, 'registry-probe'), { recursive: true, force: true });
+  fs.cpSync(path.join(FIXTURES, 'registry-third'), mods, { recursive: true });
+  const three = await short('run 3', ['registry-other', 'registry-third']);
+  gameCommon(three, p);
+  if (!three.seen) p.push('run 3: the tables were not filled');
+  if (!registryLine('character', '0x22', 'registry-third:third', 'assigned').test(three.output)) p.push('run 3: registry-third:third did not get 0x22');
+  for (const row of ['| `character` | `registry-probe:probe` | `0x20` | reserved |', '| `stage` | `registry-probe:arena` | `0x40` | reserved |']) {
+    if (!three.report.includes(`\n${row}\n`)) p.push(`run 3: the report has no id map row ${row}`);
+  }
+  const map3 = idMapOf(userData);
+  console.log(`      run 3: ids.toml ${map3 ? map3.split('\n').filter((l) => l.startsWith('"')).join(', ') : '-'}`);
+  if (!map3 || !map3.includes('"registry-probe:probe" = 0x20') || !map3.includes('"registry-third:third" = 0x22')) p.push('run 3: ids.toml lost the reserved ids or lacks the new one');
+  // Run 4: registry-probe back: its ids again, the map unchanged.
+  fs.cpSync(path.join(FIXTURES, 'registry-probe'), mods, { recursive: true });
+  const four = await short('run 4', ['registry-probe', 'registry-other', 'registry-third']);
+  gameCommon(four, p);
+  if (!four.seen) p.push('run 4: the tables were not filled');
+  for (const [kind, id, sid] of [['character', '0x20', 'registry-probe:probe'], ['stage', '0x40', 'registry-probe:arena'], ['character', '0x22', 'registry-third:third']]) {
+    if (!registryLine(kind, id, sid, 'kept').test(four.output)) p.push(`run 4: no "[mods] registry ${kind} ${id} = ${sid} (kept" line`);
+  }
+  if (idMapOf(userData) !== map3) p.push('run 4: ids.toml changed');
+  if (!four.report.includes('- File: `USA/ModSaves/ids.toml` (unchanged)')) p.push('run 4: the report does not say the map is unchanged');
+  return [p, { ...res, seconds: res.seconds + two.seconds + three.seconds + four.seconds }];
 });
 
 // The guard build (G17): every "[tables] guard: ..." line is a read or write of an original table the map missed.

@@ -332,6 +332,20 @@ std::string ModsPageCapabilities(const mods::Manifest& manifest) {
     return text;
 }
 
+// The ids of the installation id map whose entries belong to mod `id` ("<id>:<name>"), one line each.
+void DrawModIds(const std::string& id) {
+    const mods::BootResult& boot = mods::BootReport();
+    const std::string prefix = id + ":";
+    for (const mods::IdMapRow& row : boot.idMap) {
+        if (row.stringId.rfind(prefix, 0) != 0) continue;
+        // Added entries stay hidden until their system's phase (docs/mod-system-phase4.md G10).
+        const char* state = row.state == "reserved"   ? "reserved, not loaded"
+                            : row.state == "assigned" ? "assigned in this start, hidden"
+                                                      : "hidden";
+        ImGui::TextDisabled("%s %s: id 0x%02X (%s)", row.registry.c_str(), row.stringId.c_str(), row.id, state);
+    }
+}
+
 // One row of a user mod; `mod` is null for an id of [mods] enabled that names no mod of the folder.
 void DrawUserMod(ModsPageState& state, const std::string& id, const mods::PlannedMod* mod) {
     ImGui::PushID(id.c_str());
@@ -418,6 +432,9 @@ void DrawUserMod(ModsPageState& state, const std::string& id, const mods::Planne
         const std::string capabilities = ModsPageCapabilities(*manifest);
         if (!capabilities.empty()) ImGui::TextDisabled("capabilities: %s", capabilities.c_str());
     }
+    // Phase 4 step 3 (mods/registry.h): the mod's registry entries with their extended ids, or the ids the id map
+    // keeps for it while it is not loaded.
+    DrawModIds(id);
     // Phase 3 step 4 (F5): a mod whose scripts stopped stays on; its row says why.
     if (mod != nullptr && mod->state == mods::ModState::On) {
         const mods::scripts::Vm* vm = mods::scripts::Live().Find(id);
@@ -468,6 +485,19 @@ void DrawModsFooter(ModsPageState& state) {
     }
     settings_overlay::MarkTestItem("mods.open_folder");
     ImGui::Text("Set hash: %s", boot.setHash.empty() ? "none (no user mod is on)" : boot.setHash.c_str());
+    // Phase 4 step 3: the installation id map and the ids reserved for entries whose mod is not in the mods folder.
+    if (!boot.idMapFile.empty()) {
+        size_t reserved = 0;
+        for (const mods::IdMapRow& row : boot.idMap) reserved += row.state == "reserved" ? 1 : 0;
+        ImGui::Text("Extended ids: %zu in %s (%s), %zu reserved", boot.idMap.size(), boot.idMapFile.c_str(),
+                    boot.idMapState.c_str(), reserved);
+        for (const mods::IdMapRow& row : boot.idMap) {
+            const std::string mod = row.stringId.substr(0, row.stringId.find(':'));
+            if (row.state != "reserved" || boot.plan.Find(mod) != nullptr) continue;
+            ImGui::TextDisabled("  %s %s: id 0x%02X, reserved (the mod is not in the mods folder)", row.registry.c_str(),
+                                row.stringId.c_str(), row.id);
+        }
+    }
     if (boot.reportPath.empty()) {
         ImGui::TextDisabled("Report: not written");
     } else {

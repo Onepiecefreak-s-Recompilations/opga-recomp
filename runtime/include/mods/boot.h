@@ -36,6 +36,8 @@ struct BootOptions {
     // Config.toml, read for the user mods' option values [mods.<id>] (phase 3 step 6, mods/options.h). Empty, or a
     // file that does not exist: every option has its default.
     std::filesystem::path configFile;
+    // --mods-check (phase 4 step 3, G11): plan the extended ids from the id map, but write no map.
+    bool planOnly = false;
 };
 
 void Boot(const BootOptions& options);
@@ -84,10 +86,17 @@ void ApplyTablePatches();
 // the copies (tables::RelocatedView); the vanilla tables stay as the DOL loaded them. Without a linked layout it logs
 // "[tables] not relocated" and does nothing.
 void FillTableCopies();
+// Phase 4 step 3 (mods/registry.h): Boot builds the registries (the embedded vanilla entries, every mod's content/
+// characters, stages and supports in load order) with the ids of <user data>/USA/ModSaves/ids.toml, writes the map
+// when it assigned an id (not with planOnly), logs "[mods] registry <kind> 0x<id> = <mod>:<name> (...)" for each mod
+// entry and "[mods] ids: ..." for the map, and puts them in the report's "Registries" section. FillTableCopies gives
+// the extended entries their rows (tables::FillCopies).
 // Tests only: OPGA_TEST_TABLE_PROBE=<item>[,...] logs "[mods] table probe (<moment>) <item> row <r> <column> = <value>"
 // for every column of those rows. An item is <schema>[:<row>] or table:<schema>[:<row>] (the rows the game reads: a
 // relocated table's copy), vanilla:<schema>[:<row>] (the table as the DOL loaded it), or "copies" (one line per copy
-// whose vanilla rows differ from the table, then "copies: <n> of <n> equal to the vanilla rows"). ApplyTablePatches
+// whose vanilla rows differ from the table, then "copies: <n> of <n> equal to the vanilla rows"), or (phase 4 step 3)
+// rows:<table>:<first>[-<last>] (a relocated table's copy rows as hex: "[mods] table probe (<moment>) rows <table> row
+// 0x<r> copy <hex> dol <hex>", dol = the bytes at the vanilla row's address, past the table for rows from its end). ApplyTablePatches
 // probes "after the DOL load" (mods on or off) and the first GXCopyDisp "first frame" (hle/opga/milestones.cpp).
 void ProbeTables(const char* moment);
 

@@ -305,6 +305,10 @@ list(REMOVE_ITEM SOURCES ${MKW_BASE_PRODUCT_SOURCE} ${MKW_CPU_BASELINE_SOURCE} $
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/EmbeddedSchemas.cmake")
 mkw_embed_mod_schemas("${CMAKE_CURRENT_LIST_DIR}" MKW_MOD_SCHEMAS_SOURCE)
 list(APPEND SOURCES "${MKW_MOD_SCHEMAS_SOURCE}")
+# The mod system's registries (src/mods/registries/*.toml, phase 4 step 3), generated the same way.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/EmbeddedRegistries.cmake")
+mkw_embed_mod_registries("${CMAKE_CURRENT_LIST_DIR}" MKW_MOD_REGISTRIES_SOURCE)
+list(APPEND SOURCES "${MKW_MOD_REGISTRIES_SOURCE}")
 
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/PlatformTests.cmake")
 

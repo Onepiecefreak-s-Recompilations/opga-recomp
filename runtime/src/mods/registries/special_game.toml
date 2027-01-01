@@ -1,0 +1,20 @@
+# The special_game registry of the mod system (phase 4 step 3, runtime/include/mods/registry.h; design 8.1, 8.2): its vanilla
+# entries, "vanilla:<name>" = the game id. Embedded in the executable (runtime/cmake/EmbeddedRegistries.cmake) and
+# named after the games of the special-game screen (their titles; the game has no code names for them). Ids 0-7 are
+# the values of special_game.order (0x803174E0, the 8 ids in screen order). Mods add special games in a later phase.
+
+[registry]
+kind = "special_game"
+page = "entities/special-games"
+source = "the special-game screen: game ids 0-7 (vault entities/special-games)"
+extended = []
+
+[entries]
+duck_race = 0x00
+rumble_battle = 0x01
+snake_battle = 0x02
+customize_rules = 0x03
+battle_bowl = 0x04
+box_crusher = 0x05
+boat_race = 0x06
+snow_shovel = 0x07

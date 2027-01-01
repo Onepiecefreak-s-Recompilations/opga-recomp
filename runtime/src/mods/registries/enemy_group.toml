@@ -1,0 +1,13 @@
+# The enemy_group registry of the mod system (phase 4 step 3, runtime/include/mods/registry.h; design 8.1, 8.2): its vanilla
+# entries, "vanilla:<name>" = the game id. Embedded in the executable (runtime/cmake/EmbeddedRegistries.cmake) and
+# named by number: the 99 group rows of main.dol at 0x8032AB08 (0x10 bytes each; 0-50 Rumble Battles, 51-98 helpers).
+# New groups take ids 99-255 in a later phase.
+
+[registry]
+kind = "enemy_group"
+page = "entities/adventure-battles-and-rewards"
+source = "main.dol 0x8032AB08, rows 0-98"
+extended = []
+
+# Numeric names: "vanilla:0" ... "vanilla:98".
+numeric = 99

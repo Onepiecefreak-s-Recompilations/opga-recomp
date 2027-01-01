@@ -1,0 +1,3 @@
+# An add as a flat file: refused (a new character is a folder).
+[character]
+base = "vanilla:luf"

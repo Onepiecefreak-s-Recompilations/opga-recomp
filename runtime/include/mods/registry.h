@@ -1,0 +1,260 @@
+#pragma once
+
+// Content registries, namespaced string ids, extended ids and the installation id map (mod system phase 4 step 3,
+// docs/mod-system-phase4.md G10 / G11; design 8.1, 8.2). Pure C++ on strings and files; mods::Boot builds the live set
+// (mods/boot.h) before the game starts, and FillTableCopies gives the extended entries their rows (mods/tables_layout.h).
+//
+// Registries and their vanilla entries: runtime/src/mods/registries/<kind>.toml, embedded like the table schemas
+// (runtime/cmake/EmbeddedRegistries.cmake), each checked against main.dol by opga_registry_tests:
+//   character     24, the codes of character.code, main.dol 802EF490 ("vanilla:luf" = 0 ... "vanilla:zef" = 0x17)
+//   stage         42, the codes of stage.code, main.dol 802EF790 ("vanilla:fsm_a" = 0 ... "vanilla:db7" = 0x29)
+//   support       54, the codes of support.entry, main.dol 802EF508 ("vanilla:kjg" = 0 ... "vanilla:zmc" = 0x35)
+//   special_game  8, the games of the special-game screen ("vanilla:duck_race" = 0 ... "vanilla:snow_shovel" = 7)
+//   belonging     124, numeric names ("vanilla:0" ... "vanilla:123"; belonging.records, main.dol 80315174;
+//                 record 124 is the end mark)
+//   enemy_group   99, numeric names ("vanilla:0" ... "vanilla:98"; enemy_group.rows, main.dol 8032AB08)
+// A vanilla entry keeps its game id, is visible, is its own save fallback, and has the flags tables.toml's quirks give
+// its id (tables::LinkedFlags, design 8.1 "Quirk flags are registry fields").
+//
+// Mod content (G10). Mods add to character, stage and support and edit the flags of any entry of them:
+//   content/characters/<name>/character.toml   [character] id (default <name>), base, save_fallback, visible; [flags]
+//   content/characters/<name>.toml             [character] edit = "vanilla:<code>" (or "<mod>:<name>"); [flags]
+//   (the same with stages/ + [stage] and supports/ + [support])
+// The entry's string id is "<mod>:<name>", name [a-z0-9][a-z0-9_-]* (at most 48). `base` names a vanilla entry of the
+// same registry: its rows and flags are the entry's defaults (design 8.3 "A base is only default data"). `save_fallback`
+// names a vanilla entry the memory card gets instead (design 13); absent, a record field gets its empty value. An added
+// entry is hidden (visible = false) until its system's phase: visible = true is noted and overridden. Any other key is a
+// warning naming the phase that reads it (stages: 5; characters and supports: 6). [flags] sets fields of tables.toml's
+// quirks: a boolean, or a number for a value field (duck_race_mount); an unknown field is a warning, and so is a mask
+// field of a vanilla entry, which cannot be edited (G8: its test is 1 << id in the game's code). Edits merge in load
+// order; a later mod's value wins, and the report lists each value with what it replaces.
+//
+// Extended ids (design 8.2, G11): character 0x20-0x3F then 0x60-0x7F, stage and support 0x40-0x7F. They are fixed at
+// boot, before the tables are filled, by the installation id map USA/ModSaves/ids.toml under the user data folder:
+//
+//   [format]
+//   version = 1
+//   [character]
+//   "registry-probe:probe" = 0x20
+//
+// A string id the map holds keeps its id. A new one takes the lowest id of its range that no entry of the map holds, in
+// load order, and is written to the map. An id stays in the map for good: a removed mod's (or entry's) ids are reserved,
+// listed in the report, and never handed out again, so re-adding the mod gives its entries their ids back. A registry
+// whose range is used up refuses the entry with an error (deleting a reserved line of ids.toml frees its id). A map that
+// does not parse, or holds an id outside its range or twice, is refused with a report error: it is kept as ids.toml.bad
+// and a new map is made. --mods-check plans the ids the same way and writes nothing.
+
+#include "mods/report.h"
+#include "mods/tables.h"
+#include "mods/tables_layout.h"
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace mods::registry {
+
+enum class Kind : uint8_t { Character, Stage, Support, SpecialGame, Belonging, EnemyGroup };
+inline constexpr size_t kKindCount = 6;
+const char* KindName(Kind kind);                          // "character", "special_game"
+std::optional<Kind> KindFromName(std::string_view name);
+
+inline constexpr const char* kContentFolder = "content";
+inline constexpr const char* kModSavesFolder = "USA/ModSaves";
+inline constexpr const char* kIdMapFileName = "ids.toml";
+inline constexpr uint32_t kIdMapFormat = 1;
+inline constexpr size_t kMaxNameLength = 48;
+
+// What mods may do with a kind (G10).
+struct KindInfo {
+    Kind kind;
+    const char* name;      // "character"
+    const char* folder;    // content/<folder>: "characters"; nullptr: no mod content in phase 4
+    const char* phase;     // the phase that reads an added entry's other fields: "phase 6"
+};
+const KindInfo& Info(Kind kind);
+
+// An inclusive id range.
+struct Range {
+    uint32_t first = 0;
+    uint32_t last = 0;
+};
+
+struct Entry {
+    std::string stringId;      // "vanilla:luf", "registry-probe:probe"
+    std::string mod;           // "vanilla" or the mod's id
+    std::string name;          // "luf", "probe"
+    uint32_t id = 0;
+    int64_t base = -1;         // the vanilla id of `base`; -1: none
+    int64_t saveFallback = -1; // the vanilla id the memory card gets; -1: the field's empty value
+    bool visible = true;
+    std::map<std::string, uint32_t> flags;  // field -> value; a field the entry does not set is 0
+    std::string file;          // "content/characters/probe/character.toml"; the registry file for vanilla entries
+    int line = 0;
+
+    bool Vanilla() const { return mod == "vanilla"; }
+    uint32_t Flag(std::string_view field) const;
+};
+
+struct Registry {
+    Kind kind = Kind::Character;
+    std::string page;              // the vault page of the vanilla entries
+    std::string source;            // where in main.dol they come from
+    std::vector<Range> extended;   // the ids mods may take; empty: none
+    std::vector<Entry> entries;    // vanilla entries by id, then the added ones in load order
+
+    const Entry* Find(std::string_view stringId) const;
+    const Entry* FindId(uint32_t id) const;
+    Entry* FindMutable(std::string_view stringId);
+    uint32_t VanillaCount() const;
+    uint32_t AddedCount() const { return static_cast<uint32_t>(entries.size()) - VanillaCount(); }
+    // The highest id + 1 (design: Size(key)); every entry, hidden ones included.
+    uint32_t Size() const;
+    // Every entry (hidden ones included: a searched table holds a record for each).
+    uint32_t Count() const { return static_cast<uint32_t>(entries.size()); }
+    bool InExtendedRange(uint32_t id) const;
+    uint32_t ExtendedCapacity() const;
+};
+
+// G7: the word a [[bound]] row's instruction compares with (step 4 writes it). ids / read: Size() + delta; entries /
+// order and entries / read: Count() + delta; a write or fixed body, and split rows, keep the vanilla immediate.
+enum class Over : uint8_t { Ids, Entries, Split };
+enum class Body : uint8_t { Order, Read, Write, Fixed };
+uint32_t Limit(const Registry& registry, Over over, Body body, uint32_t vanilla, int32_t delta);
+
+// ---- the id map ----
+
+struct MapEntry {
+    Kind kind = Kind::Character;
+    std::string stringId;
+    uint32_t id = 0;
+};
+
+struct IdMap {
+    std::vector<MapEntry> entries;  // by kind, then id
+    std::optional<uint32_t> Find(Kind kind, std::string_view stringId) const;
+    bool Holds(Kind kind, uint32_t id) const;
+};
+
+struct MapParse {
+    IdMap map;
+    std::vector<std::string> errors;  // "<file>:<line>: <text>"; any error refuses the whole map
+    bool Ok() const { return errors.empty(); }
+};
+// `ranges(kind)` gives the ids the kind may hold (the registries' extended ranges).
+MapParse ParseIdMap(std::string_view text, const std::string& shown,
+                    const std::array<std::vector<Range>, kKindCount>& ranges);
+std::string RenderIdMap(const IdMap& map);
+
+// ---- mod content ----
+
+struct Declaration {
+    Kind kind = Kind::Character;
+    std::string mod;
+    std::string name;              // an added entry's name
+    std::string edit;              // an edit's target string id ("vanilla:zor"); empty: an added entry
+    std::string base;              // as written; empty: none
+    std::string saveFallback;      // as written; empty: none
+    std::optional<bool> visible;
+    std::map<std::string, std::pair<uint32_t, bool>> flags;  // field -> (value, written as a boolean)
+    std::map<std::string, int> flagLines;
+    std::string file;              // shown path, "content/characters/probe/character.toml"
+    int line = 0;
+};
+
+// One mod's content/characters, content/stages and content/supports, in kind then file-name order. Problems of a file's
+// shape (TOML, a flat file without `edit`, a folder file with one, a bad name, keys of later phases) are report lines of
+// `mod`; a file that cannot be read adds nothing.
+std::vector<Declaration> CollectContent(const std::filesystem::path& modFolder, const std::string& mod,
+                                        std::vector<ReportLine>& report);
+Declaration ParseDeclaration(std::string_view text, const std::string& shown, const std::string& mod, Kind kind,
+                             bool folderFile, const std::string& defaultName, std::vector<ReportLine>& report,
+                             bool* ok);
+bool IsValidName(std::string_view name);
+
+// ---- the set ----
+
+// An id of a mod entry and where it stands in this start.
+struct IdState {
+    Kind kind = Kind::Character;
+    std::string stringId;
+    uint32_t id = 0;
+    std::string state;   // "assigned" (new in this start), "kept" (from the map), "reserved" (in the map, not loaded)
+};
+
+// A flag an edit or an added entry sets, with what it replaces (the report's rows).
+struct FlagChange {
+    Kind kind = Kind::Character;
+    std::string stringId;
+    std::string field;
+    uint32_t value = 0;
+    uint32_t was = 0;      // the vanilla value (the base's for an added entry), or the earlier mod's
+    std::string mod;
+    std::string over;      // "vanilla", "base", or the earlier mod's id
+};
+
+// What tables.toml's quirk flags say about one field of a registry.
+struct Field {
+    bool value = false;  // a value field (a set with a value other than 1: duck_race_mount)
+    bool mask = false;   // named by a mask quirk: a vanilla entry's value cannot be edited (G8)
+};
+
+struct Set {
+    std::array<Registry, kKindCount> registries;
+    std::array<std::map<std::string, Field>, kKindCount> fields;  // the quirk fields of each registry
+    IdMap map;
+    std::vector<IdState> ids;            // every mod entry's id in the map or assigned now, by kind then id
+    std::vector<FlagChange> flagChanges;
+    bool flagsKnown = false;             // tables.toml's flag sets were linked (the fields are checked)
+
+    const Registry& Of(Kind kind) const { return registries[static_cast<size_t>(kind)]; }
+    // A flag value for the report: true / false, or 0x.. for a value field.
+    std::string FlagText(Kind kind, const std::string& field, uint32_t value) const;
+    Registry& Of(Kind kind) { return registries[static_cast<size_t>(kind)]; }
+};
+
+struct BuildOptions {
+    const tables::Flags* flags = nullptr;      // tables::LinkedFlags(); nullptr: no quirk fields (not checked)
+    std::optional<std::string> mapText;        // the id map file's text; nothing: no map yet
+    std::string mapShown = std::string(kModSavesFolder) + "/" + kIdMapFileName;
+};
+
+struct BuildResult {
+    Set set;
+    std::vector<ReportLine> report;
+    std::vector<std::string> log;      // "[mods] registry character 0x20 = registry-probe:probe (assigned)"
+    bool mapRefused = false;           // the map did not parse or held a bad id: refused, a new one made
+    bool mapChanged = false;           // ids were assigned (or the map was refused): the map needs writing
+    std::string mapText;               // RenderIdMap of the new map
+    size_t assigned = 0, kept = 0, reserved = 0, refused = 0;
+};
+
+// The vanilla registries from the embedded files (runtime/src/mods/registries), then the declarations in load order:
+// adds (ids from the map, then new ones), then edits.
+BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vector<Declaration>& declarations,
+                  const BuildOptions& options);
+
+// The embedded registry files (the generated embedded_registries.cpp).
+std::vector<tables::EmbeddedFile> EmbeddedRegistryFiles();
+
+// G8 mask_bits: 1 << id for an id below 0x20; for an extended id the OR of the mask rows at `at` whose field the entry
+// sets (0 for an id no entry has).
+uint32_t MaskBits(const Set& set, const tables::Flags* flags, Kind kind, uint32_t at, uint32_t id);
+
+// The entries FillCopies gives rows (every added entry of character, stage and support).
+std::vector<tables::ExtendedEntry> ExtendedEntries(const Set& set);
+
+// The set of this start (mods::Boot), read by FillTableCopies and the Mods page.
+const Set& Live();
+void SetLive(Set set);
+
+// Writes the map to `file` atomically (<file>.tmp, then a rename); a refused old map is first renamed to <file>.bad.
+// False with `error` when it cannot.
+bool WriteIdMap(const std::filesystem::path& file, const std::string& text, bool keepBad, std::string& error);
+
+}  // namespace mods::registry

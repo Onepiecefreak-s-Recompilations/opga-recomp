@@ -1,0 +1,4 @@
+# A hidden test fighter: Luffy's rows and flags as defaults (design 8.3 "A base is only default data").
+[character]
+base = "vanilla:luf"
+save_fallback = "vanilla:luf"

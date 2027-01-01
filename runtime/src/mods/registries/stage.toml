@@ -1,0 +1,55 @@
+# The stage registry of the mod system (phase 4 step 3, runtime/include/mods/registry.h; design 8.1, 8.2): its vanilla
+# entries, "vanilla:<name>" = the game id. Embedded in the executable (runtime/cmake/EmbeddedRegistries.cmake) and
+# checked against the code table of main.dol at 0x802EF790 (9 bytes per id, getter 80073710) by opga_registry_tests.
+# Ids 0-0x13 are the selectable stages, 0x14-0x21 the special-game stages, 0x22-0x29 debug codes. Mods add stages with
+# the extended ids 0x40-0x7F (design 8.2).
+
+[registry]
+kind = "stage"
+page = "references/character-ids (Stages); entities/stage-select"
+source = "main.dol 0x802EF790, the code of each id (9 bytes)"
+extended = [[0x40, 0x7F]]
+
+[entries]
+fsm_a = 0x00
+fsm_b = 0x01
+brt_a = 0x02
+brt_b = 0x03
+arp_a = 0x04
+arp_b = 0x05
+lgt_a = 0x06
+lgt_b = 0x07
+drm_a = 0x08
+drm_b = 0x09
+arb_a = 0x0A
+arb_b = 0x0B
+mrj_a = 0x0C
+mrj_b = 0x0D
+sky_a = 0x0E
+sky_b = 0x0F
+mxm_a = 0x10
+mxm_b = 0x11
+sfx_a = 0x12
+sfx_b = 0x13
+sp_sou = 0x14
+sp_dnt = 0x15
+sp_grk = 0x16
+sp_det_a = 0x17
+sp_det_b = 0x18
+sp_shp_a = 0x19
+sp_shp_b = 0x1A
+sp_twn_a = 0x1B
+sp_twn_b = 0x1C
+sp_mry_a = 0x1D
+sp_mry_b = 0x1E
+sp_mrf_a = 0x1F
+sp_mrf_b = 0x20
+sp_rac = 0x21
+db0 = 0x22
+db1 = 0x23
+db2 = 0x24
+db3 = 0x25
+db4 = 0x26
+db5 = 0x27
+db6 = 0x28
+db7 = 0x29

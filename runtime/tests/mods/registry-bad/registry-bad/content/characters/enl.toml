@@ -1,0 +1,7 @@
+# A mask flag of a vanilla fighter cannot be edited (G8); third_super can.
+[character]
+edit = "vanilla:enl"
+
+[flags]
+default_hidden = false
+third_super = true

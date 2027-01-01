@@ -1,0 +1,14 @@
+# The belonging registry of the mod system (phase 4 step 3, runtime/include/mods/registry.h; design 8.1, 8.2): its vanilla
+# entries, "vanilla:<name>" = the game id. Embedded in the executable (runtime/cmake/EmbeddedRegistries.cmake) and
+# named by number: the records of main.dol at 0x80315174 (0x40 bytes each; BelongingTable::Find 801786B8), whose names
+# repeat ("dummy"); record 124 is the end mark (+0x3C = -1), checked by opga_registry_tests. Mods add belongings in
+# a later phase.
+
+[registry]
+kind = "belonging"
+page = "references/character-ids (Belongings)"
+source = "main.dol 0x80315174, records 0-123 (record 124 the end mark)"
+extended = []
+
+# Numeric names: "vanilla:0" ... "vanilla:123".
+numeric = 124

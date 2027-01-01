@@ -1,0 +1,6 @@
+[mod]
+id = "registry-bad"
+name = "Registry bad"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 4 step 3): content declarations the registries refuse or warn about."

@@ -315,6 +315,33 @@ endif()
 add_test(NAME opga_tables_relocation_tests COMMAND opga_tables_relocation_tests)
 set_tests_properties(opga_tables_relocation_tests PROPERTIES TIMEOUT 60)
 
+# The registries (runtime/src/mods/registry.cpp, docs/mod-system-phase4.md step 3): the embedded vanilla entries against
+# main.dol (OPGA_TEST_DISC_DOL; skipped without it) and the phase 2 namespaces, content files, adds and edits with their
+# refusals, flags (from a base, edits, the mask-flag refusal), extended-id allocation through the id map (load order,
+# the 0x40-0x5F gap, the 65th character, reserved ids, a re-added mod), the map's round trip and a refused map, the
+# rows FillCopies gives extended entries, Limit and MaskBits.
+add_executable(opga_registry_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/registry_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/registry.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables_relocation.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/tables.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
+    "${MKW_MEMORY_TEST_MAPPING_SOURCE}"
+    "${MKW_MOD_SCHEMAS_SOURCE}"
+    "${MKW_MOD_REGISTRIES_SOURCE}")
+target_include_directories(opga_registry_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_registry_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_definitions(opga_registry_tests PRIVATE "OPGA_TEST_DISC_DOL=\"${MKW_TEST_DISC_DOL}\"")
+target_compile_features(opga_registry_tests PRIVATE cxx_std_20)
+if(MKW_PLATFORM_WINDOWS)
+    target_link_libraries(opga_registry_tests PRIVATE dbghelp)
+endif()
+add_test(NAME opga_registry_tests COMMAND opga_registry_tests)
+set_tests_properties(opga_registry_tests PROPERTIES TIMEOUT 60)
+
 # The text service (runtime/src/mods/text_service.cpp, docs/mod-system-phase3.md step 9): the label builder against the
 # cheats-menu builder it was moved from (tests/cheats_labels_v1.*), the layout, the font's letters and refusals, lang/
 # strings and their fallback, the key ranges, and the records it writes to mod RAM from a font in guest memory. With a

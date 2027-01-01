@@ -1,0 +1,14 @@
+# A save_fallback that is no vanilla character: an error, the entry stays with the field's empty value.
+[character]
+base = "vanilla:crc"
+save_fallback = "registry-bad:nobase"
+visible = true
+code = "fbk"
+
+[flags]
+third_super = true
+no_such_flag = true
+duck_race_mount = true
+
+[files]
+a = "chara/fbk_a.pac"

@@ -33,14 +33,23 @@ public sealed class TablesLayout
 
     private readonly Dictionary<string, TableCopy> _byName;
 
-    private TablesLayout(IReadOnlyList<TableCopy> copies, uint size)
+    private TablesLayout(IReadOnlyList<TableCopy> copies, uint size, IReadOnlyList<TableFlagSet> flags, IReadOnlyList<TableMaskRow> masks)
     {
         Copies = copies;
         Size = size;
+        Flags = flags;
+        Masks = masks;
         _byName = copies.ToDictionary(static copy => copy.Table.Name, StringComparer.Ordinal);
     }
 
     public IReadOnlyList<TableCopy> Copies { get; }
+
+    /// <summary>The vanilla sets of the registry fields the quirks name (phase 4 step 3, <see cref="TablesFlags"/>): the
+    /// runtime's registries give vanilla entries these values.</summary>
+    public IReadOnlyList<TableFlagSet> Flags { get; }
+
+    /// <summary>The <c>mask</c> quirk rows, for the OR words of extended ids (G8).</summary>
+    public IReadOnlyList<TableMaskRow> Masks { get; }
 
     /// <summary>The region's size from <see cref="Base"/>, a multiple of <see cref="Alignment"/>.</summary>
     public uint Size { get; }
@@ -70,7 +79,8 @@ public sealed class TablesLayout
             copies.Add(new TableCopy(table, (uint)cursor, (uint)size));
             cursor += size;
         }
-        return new TablesLayout(copies, (uint)(AlignUp(cursor) - Base));
+        var (flags, masks) = TablesFlags.Build(manifest);
+        return new TablesLayout(copies, (uint)(AlignUp(cursor) - Base), flags, masks);
     }
 
     private static ulong AlignUp(ulong value) => (value + Alignment - 1) / Alignment * Alignment;
@@ -279,7 +289,8 @@ public sealed record TablesLayoutFile(string RelativePath, string Content);
 /// <c>translate-recursive</c> next to the base metadata when it relocates the tables, and compiled by
 /// <c>emit-build-shards</c> into the product: the region, every copy (name, key, vanilla address, stride, rows,
 /// capacity, copy address and size, fill, writable, data refs) and the registration of the layout with the runtime
-/// (<c>runtime/include/mods/tables_layout.h</c>). Without relocation (<c>--no-tables</c>, or no <c>runtime.tables</c>)
+/// (<c>runtime/include/mods/tables_layout.h</c>); since phase 4 step 3 also the registry fields' vanilla sets and the
+/// mask rows (<see cref="TablesFlags"/>) with a registrar of their own. Without relocation (<c>--no-tables</c>, or no <c>runtime.tables</c>)
 /// the files are absent and the runtime keeps every table in place.
 /// </summary>
 public static class TablesLayoutEmitter
@@ -332,7 +343,27 @@ public static class TablesLayoutEmitter
         table.Append(Invariant(
             $"const ::mods::tables::Layout kOpgaTablesLayout{{1u, 0x{TablesLayout.Base:X8}u, 0x{layout.Size:X}u, kOpgaTableCopies, {layout.Copies.Count}u, ") + Invariant(
             $"{relocation.SiteCount}u, {(guard ? "true" : "false")}, \"{digest}\"}};\n"));
-        table.Append("const ::mods::tables::LayoutRegistrar kOpgaTablesLayoutRegistrar(&kOpgaTablesLayout);\n\n}  // namespace\n");
+        table.Append("const ::mods::tables::LayoutRegistrar kOpgaTablesLayoutRegistrar(&kOpgaTablesLayout);\n\n");
+        // Phase 4 step 3: the vanilla sets of the registry fields the quirks name, and the mask rows (G8).
+        for (var i = 0; i < layout.Flags.Count; i++)
+            table.Append(Invariant($"const uint32_t kFlagIds{i}[] = {{{string.Join(", ", layout.Flags[i].Ids.Select(static id => $"0x{id:X}u"))}}};\n"));
+        table.Append(Invariant($"const ::mods::tables::FlagSet kOpgaFlagSets[{Math.Max(layout.Flags.Count, 1)}] = {{\n"));
+        for (var i = 0; i < layout.Flags.Count; i++)
+        {
+            var set = layout.Flags[i];
+            table.Append(Invariant($"    {{\"{set.Key}\", \"{set.Field}\", 0x{set.Value:X}u, {(set.Mask ? "true" : "false")}, kFlagIds{i}, {set.Ids.Count}u}},\n"));
+        }
+        if (layout.Flags.Count == 0)
+            table.Append("    {},\n");
+        table.Append("};\n");
+        table.Append(Invariant($"const ::mods::tables::MaskRow kOpgaMaskRows[{Math.Max(layout.Masks.Count, 1)}] = {{\n"));
+        foreach (var mask in layout.Masks)
+            table.Append(Invariant($"    {{0x{mask.At:X8}u, \"{mask.Key}\", \"{mask.Field}\", 0x{mask.Mask:X}u}},\n"));
+        if (layout.Masks.Count == 0)
+            table.Append("    {},\n");
+        table.Append("};\n");
+        table.Append(Invariant($"const ::mods::tables::Flags kOpgaFlags{{kOpgaFlagSets, {layout.Flags.Count}u, kOpgaMaskRows, {layout.Masks.Count}u}};\n"));
+        table.Append("const ::mods::tables::FlagsRegistrar kOpgaFlagsRegistrar(&kOpgaFlags);\n\n}  // namespace\n");
         return [new TablesLayoutFile(HeaderPath, header.ToString()), new TablesLayoutFile(TablePath, table.ToString())];
     }
 

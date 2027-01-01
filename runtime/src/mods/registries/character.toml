@@ -1,0 +1,37 @@
+# The character registry of the mod system (phase 4 step 3, runtime/include/mods/registry.h; design 8.1, 8.2): its vanilla
+# entries, "vanilla:<name>" = the game id. Embedded in the executable (runtime/cmake/EmbeddedRegistries.cmake) and
+# checked against the code table of main.dol at 0x802EF490 (4 bytes per id, getter 80073784) by opga_registry_tests.
+# Mods add characters with the extended ids 0x20-0x3F, then 0x60-0x7F (design 8.2: 0x40-0x5F would read a vanilla
+# fighter's bit at a missed 1 << id test).
+
+[registry]
+kind = "character"
+page = "references/character-ids (Characters)"
+source = "main.dol 0x802EF490, the code of each id (4 bytes)"
+extended = [[0x20, 0x3F], [0x60, 0x7F]]
+
+[entries]
+luf = 0x00
+zor = 0x01
+nam = 0x02
+uso = 0x03
+snj = 0x04
+cho = 0x05
+smk = 0x06
+syn = 0x07
+bon = 0x08
+crc = 0x09
+nic = 0x0A
+bgy = 0x0B
+kro = 0x0C
+krk = 0x0D
+mhk = 0x0E
+arn = 0x0F
+enl = 0x10
+ace = 0x11
+orm = 0x12
+wpo = 0x13
+bib = 0x14
+tsg = 0x15
+kui = 0x16
+zef = 0x17

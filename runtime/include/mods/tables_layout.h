@@ -73,6 +73,39 @@ struct LayoutRegistrar {
     explicit LayoutRegistrar(const Layout* layout);
 };
 
+// The vanilla set of a registry field that tables.toml's quirks name (phase 4 step 3; design 8.1 "Quirk flags are
+// registry fields", docs/mod-system-phase4.md G8): the ids whose vanilla code takes the flag's exit and the value the
+// field holds for them (1 for a boolean flag, the number of a value flag such as duck_race_mount:4). `mask`: a mask quirk
+// names the field, so a vanilla entry's value cannot be edited. Written by the translator next to the layout
+// (translator TablesFlags.cs), registered by its own FlagsRegistrar.
+struct FlagSet {
+    const char* key;            // "character"
+    const char* field;          // "third_super", "duck_race_mount", "as:0x21"
+    uint32_t value;
+    bool mask;
+    const uint32_t* ids;
+    uint32_t count;
+};
+// A mask quirk row (G8 mask_bits): an extended id's OR word at `at` gets `mask` when its entry sets `field`.
+struct MaskRow {
+    uint32_t at;
+    const char* key;
+    const char* field;
+    uint32_t mask;
+};
+struct Flags {
+    const FlagSet* sets;
+    uint32_t setCount;
+    const MaskRow* masks;
+    uint32_t maskCount;
+};
+struct FlagsRegistrar {
+    explicit FlagsRegistrar(const Flags* flags);
+};
+// The registered flag sets, or nullptr (a --no-tables product, the unit tests); SetFlagsForTests replaces them.
+const Flags* LinkedFlags();
+void SetFlagsForTests(const Flags* flags);
+
 // The registered layout, or nullptr (no relocation).
 const Layout* LinkedLayout();
 bool Relocated();
@@ -100,15 +133,35 @@ uint32_t TexManSlot(uint32_t group);
 // table's capacity (no extended range yet: every row past the vanilla ones holds the bytes past the table).
 uint32_t FirstExtendedId(std::string_view key, uint32_t capacity);
 
+// An entry of a registry with an extended id (phase 4 step 3, mods/registry.h): the rows FillCopies gives it.
+struct ExtendedEntry {
+    std::string key;             // the registry: "character", "stage", "support"
+    uint32_t id = 0;             // its extended id (at or above the key's first extended id)
+    int64_t base = -1;           // the vanilla id of its `base`; -1: none
+};
+
 struct FillResult {
     size_t copies = 0;
     size_t bytes = 0;            // bytes written into copies
     size_t dataRefs = 0;         // data words rewritten
+    size_t extendedRows = 0;     // id rows and searched records of extended entries
     std::vector<std::string> problems;  // a copy or a data word that could not be written
 };
 // Fills every copy of `layout` from `memory` (the vanilla tables as the DOL loaded them) by its fill kind, then
 // rewrites the data refs (a word inside a relocated table becomes the copy's address).
-FillResult FillCopies(const Layout& layout, GuestMemory& memory);
+//
+// Phase 4 step 3 (design 8.3 "A base is only default data"): each extended entry of a table's key gets its rows. In an
+// `id` table its row is a copy of its base's row; without a base it is zero, except a pointer column, which holds row
+// 0's word (PointerColumns). In a `searched` table (the game finds a row by its word 0, the id) it gets a record after
+// the vanilla records: its base's record (the vanilla row whose word 0 is the base id), else the zero / pointer record
+// of row 0, with word 0 = its id; a terminator (a last vanilla row whose word 0 is negative) moves behind them. `order`
+// and `zero` tables get nothing (their system's hook appends). Ids without an entry keep the gap rules above.
+FillResult FillCopies(const Layout& layout, GuestMemory& memory, const std::vector<ExtendedEntry>& extended = {});
+
+// The pointer columns of a table, from its vanilla rows `bytes` (rows x stride, big-endian): the 4-aligned word offsets
+// at which every vanilla row (a searched table's terminator row left out) holds an address of the DOL or MEM1,
+// 0x80003100-0x817FFFFF (^inferred: a code, data or string pointer; no vanilla id, count, flag word or float lies there).
+std::vector<uint32_t> PointerColumns(const TableCopy& table, const std::vector<uint8_t>& bytes);
 
 // A view of guest memory in which the vanilla rows of every relocated table are their copy's rows: the phase 2
 // schemas (mods/tables.h) read and write the copies through it, so a patch reaches the game and the vanilla table

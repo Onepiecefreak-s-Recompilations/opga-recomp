@@ -344,6 +344,56 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    if (!result.registries.empty()) {
+        // Phase 4 step 3 (mods/registry.h): the registries, the mod entries with their extended ids, the flags they
+        // set, and the installation id map.
+        out << "\n## Registries\n\n| Registry | Vanilla | Added | Size | Extended ids |\n| --- | --- | --- | --- | --- |\n";
+        for (const RegistryRow& row : result.registries) {
+            char size[16];
+            std::snprintf(size, sizeof(size), "0x%X", row.size);
+            out << "| " << ReportCode(row.registry) << " | " << row.vanilla << " | " << row.added << " | " << size << " | "
+                << row.extended << " |\n";
+        }
+        out << "\n### Entries\n\n";
+        if (result.registryEntries.empty()) {
+            out << "No mod entries.\n";
+        } else {
+            out << "| Entry | Registry | Id | Base | Save fallback | Visible | Mod | File |\n"
+                   "| --- | --- | --- | --- | --- | --- | --- | --- |\n";
+            for (const RegistryEntryRow& row : result.registryEntries) {
+                char id[16];
+                std::snprintf(id, sizeof(id), "0x%02X", row.id);
+                out << "| " << ReportCode(row.stringId) << " | " << ReportCode(row.registry) << " | " << ReportCode(id)
+                    << " | " << (row.base.empty() ? std::string("-") : ReportCode(row.base)) << " | "
+                    << (row.fallback.empty() ? std::string("empty value") : ReportCode(row.fallback)) << " | "
+                    << (row.visible ? "yes" : "no (hidden)") << " | " << ReportCode(row.mod) << " | " << ReportCode(row.file)
+                    << " |\n";
+            }
+        }
+        if (!result.registryFlags.empty()) {
+            out << "\n### Flags\n\n| Entry | Flag | Value | Replaces | Mod |\n| --- | --- | --- | --- | --- |\n";
+            for (const RegistryFlagRow& row : result.registryFlags) {
+                const std::string over = row.over == "vanilla" ? "the vanilla value " + row.was
+                                         : row.over == "base"  ? "the base's value " + row.was
+                                                               : ReportCode(row.over) + "'s " + row.was;
+                out << "| " << ReportCode(row.stringId) << " | " << ReportCode(row.field) << " | " << row.value << " | "
+                    << over << " | " << ReportCode(row.mod) << " |\n";
+            }
+        }
+        out << "\n### Id map\n\n- File: "
+            << (result.idMapFile.empty() ? std::string("none (no user data folder)") : ReportCode(result.idMapFile)) << " ("
+            << result.idMapState << ")\n";
+        if (!result.idMap.empty()) {
+            out << "\n| Registry | Entry | Id | State |\n| --- | --- | --- | --- |\n";
+            for (const IdMapRow& row : result.idMap) {
+                char id[16];
+                std::snprintf(id, sizeof(id), "0x%02X", row.id);
+                out << "| " << ReportCode(row.registry) << " | " << ReportCode(row.stringId) << " | " << ReportCode(id)
+                    << " | " << row.state << " |\n";
+            }
+        }
+    }
+
     if (!result.tableCopies.empty()) {
         // Phase 4 step 2 (mods/tables_layout.h): the relocated tables' copies in mod RAM, which the game reads and the
         // table patches below write; the DOL's tables stay vanilla. Absent in a --no-tables build.

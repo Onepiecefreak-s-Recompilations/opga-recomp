@@ -1,0 +1,602 @@
+// The registries of the mod system (runtime/include/mods/registry.h; docs/mod-system-phase4.md step 3): the embedded
+// vanilla entries against main.dol and the phase 2 namespaces, content files (adds, edits, their refusals), flags from
+// a base and from edits (the mask-flag refusal), extended-id allocation through the id map (load order, the 0x40-0x5F
+// gap, the 65th character, reserved ids never handed out, a re-added mod keeping its ids), the map's round trip and a
+// refused map, FillCopies with extended entries (a base's row, the default row with its pointer column, a searched
+// table's record before its terminator), Limit and MaskBits. With the workspace's main.dol (OPGA_TEST_DISC_DOL) the
+// vanilla names and the searched tables' word-0 rule are checked against it; without it those checks are skipped.
+#include "gx_guest_write.h"
+#include "hle/audio/ax_internal.h"
+#include "memory.h"
+#include "mods/registry.h"
+#include "mods/tables.h"
+#include "mods/tables_layout.h"
+#include "system_bridge.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+void SystemBridge::DumpCpuState(const CpuContext*) {}
+void ShowRuntimeFatalPopup(std::string_view, std::string_view) noexcept { std::abort(); }
+extern "C" void GX_HLE_FIFO_WriteFloat(float) { std::abort(); }
+extern "C" void GX_HLE_FIFO_Write32(uint32_t) { std::abort(); }
+extern "C" void GX_HLE_FIFO_Write16(uint16_t) { std::abort(); }
+extern "C" void GX_HLE_FIFO_Write8(uint8_t) { std::abort(); }
+
+namespace AxDspHle {
+std::atomic<uint8_t*> g_mixMem1{nullptr};
+std::atomic<uint32_t> g_mixRamSize{0};
+}  // namespace AxDspHle
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace mods;
+using namespace mods::registry;
+
+int g_failures = 0;
+
+void Check(bool condition, const std::string& what) {
+    if (!condition) {
+        ++g_failures;
+        std::cerr << "FAIL: " << what << "\n";
+    }
+}
+
+std::string Dump(const std::vector<ReportLine>& report) {
+    std::string text;
+    for (const ReportLine& line : report) {
+        const char* level = line.level == ReportLine::Level::Error ? "error" : line.level == ReportLine::Level::Warning ? "warning" : "note";
+        text += std::string("\n    ") + level + " [" + line.mod + "] " + line.text;
+    }
+    return text;
+}
+
+bool Has(const std::vector<ReportLine>& report, std::string_view part, ReportLine::Level level) {
+    for (const ReportLine& line : report) {
+        if (line.level == level && line.text.find(part) != std::string::npos) return true;
+    }
+    return false;
+}
+
+// tables.toml's flags, a few of them: third_super (tree), duck_race_mount (a value field), default_hidden (mask) and a
+// stage "as:" flag.
+const uint32_t kThirdSuper[] = {0, 1, 2, 3, 4, 5, 10};
+const uint32_t kMountNami[] = {2};
+const uint32_t kMountAce[] = {0x11};
+const uint32_t kHidden[] = {16, 18, 22, 23};
+const uint32_t kAsArb[] = {0xA};
+const uint32_t kActor[] = {0x2000};
+const tables::FlagSet kSets[] = {
+    {"character", "default_hidden", 1, true, kHidden, 4},
+    {"character", "duck_race_mount", 4, false, kMountNami, 1},
+    {"character", "duck_race_mount", 0x23, false, kMountAce, 1},
+    {"character", "third_super", 1, false, kThirdSuper, 7},
+    {"object_type", "support_actor", 1, false, kActor, 1},
+    {"stage", "as:0xA", 1, false, kAsArb, 1},
+};
+const tables::MaskRow kMasks[] = {
+    {0x8007665Cu, "character", "default_hidden", 0xC50000u},
+    {0x8007665Cu, "character", "default_locked", 0x245C0u},
+};
+const tables::Flags kFlags{kSets, 6, kMasks, 2};
+
+Declaration Add(Kind kind, const std::string& mod, const std::string& name, const std::string& base = "") {
+    Declaration declaration;
+    declaration.kind = kind;
+    declaration.mod = mod;
+    declaration.name = name;
+    declaration.base = base;
+    const char* folder = Info(kind).folder != nullptr ? Info(kind).folder : KindName(kind);
+    declaration.file = std::string("content/") + folder + "/" + name + "/" + KindName(kind) + ".toml";
+    declaration.line = 1;
+    return declaration;
+}
+
+Declaration Edit(Kind kind, const std::string& mod, const std::string& target) {
+    Declaration declaration;
+    declaration.kind = kind;
+    declaration.mod = mod;
+    declaration.edit = target;
+    declaration.file = std::string("content/") + Info(kind).folder + "/x.toml";
+    declaration.line = 1;
+    return declaration;
+}
+
+BuildResult Run(const std::vector<Declaration>& declarations, std::optional<std::string> map = std::nullopt,
+                const tables::Flags* flags = &kFlags) {
+    BuildOptions options;
+    options.flags = flags;
+    options.mapText = std::move(map);
+    return Build(EmbeddedRegistryFiles(), declarations, options);
+}
+
+const Entry* Find(const BuildResult& result, Kind kind, std::string_view id) { return result.set.Of(kind).Find(id); }
+
+std::vector<uint8_t> ReadFile(const fs::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return std::vector<uint8_t>((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+}
+
+void WriteText(const fs::path& path, const std::string& text) {
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+// ---- vanilla ----
+
+void TestVanilla() {
+    const BuildResult result = Run({});
+    Check(result.report.empty(), "vanilla: the embedded registries load without a report line" + Dump(result.report));
+    const uint32_t counts[kKindCount] = {24, 42, 54, 8, 124, 99};
+    for (size_t k = 0; k < kKindCount; ++k) {
+        const Registry& registry = result.set.registries[k];
+        Check(registry.VanillaCount() == counts[k] && registry.AddedCount() == 0 && registry.Size() == counts[k],
+              std::string("vanilla: ") + KindName(registry.kind) + " has " + std::to_string(counts[k]) + " entries");
+        for (const Entry& entry : registry.entries) {
+            Check(entry.Vanilla() && entry.visible && entry.saveFallback == entry.id && entry.stringId == "vanilla:" + entry.name,
+                  "vanilla: " + entry.stringId + " is visible and its own fallback");
+        }
+    }
+    Check(Find(result, Kind::Character, "vanilla:luf")->id == 0 && Find(result, Kind::Character, "vanilla:zef")->id == 0x17,
+          "vanilla: luf 0, zef 0x17");
+    Check(Find(result, Kind::Stage, "vanilla:arb_a")->id == 0xA && Find(result, Kind::Stage, "vanilla:db7")->id == 0x29,
+          "vanilla: arb_a 0xA, db7 0x29");
+    Check(Find(result, Kind::Support, "vanilla:kjg")->id == 0 && Find(result, Kind::Support, "vanilla:zmc")->id == 0x35,
+          "vanilla: kjg 0, zmc 0x35");
+    Check(Find(result, Kind::SpecialGame, "vanilla:box_crusher")->id == 5, "vanilla: box_crusher 5");
+    Check(Find(result, Kind::Belonging, "vanilla:123")->id == 123 && Find(result, Kind::EnemyGroup, "vanilla:98")->id == 98,
+          "vanilla: numeric names");
+    // Flags from tables.toml's sets.
+    const Entry* luffy = Find(result, Kind::Character, "vanilla:luf");
+    const Entry* nami = Find(result, Kind::Character, "vanilla:nam");
+    Check(luffy->Flag("third_super") == 1 && luffy->Flag("duck_race_mount") == 0 && nami->Flag("duck_race_mount") == 4 &&
+              Find(result, Kind::Character, "vanilla:ace")->Flag("duck_race_mount") == 0x23 &&
+              Find(result, Kind::Character, "vanilla:enl")->Flag("default_hidden") == 1,
+          "vanilla: the flags of tables.toml's sets");
+    Check(Find(result, Kind::Stage, "vanilla:arb_a")->Flag("as:0xA") == 1, "vanilla: a stage's as: flag");
+    Check(result.set.fields[0].at("duck_race_mount").value && result.set.fields[0].at("default_hidden").mask &&
+              !result.set.fields[0].at("third_super").value,
+          "vanilla: the field kinds");
+    Check(result.set.ids.empty() && !result.mapChanged && result.assigned == 0, "vanilla: no ids, nothing to write");
+
+    // The phase 2 namespaces (schemas/ids.toml) name the same character and stage ids.
+    const tables::Catalog& catalog = tables::EmbeddedCatalog();
+    for (const auto& [ns, kind] : {std::pair{"character", Kind::Character}, std::pair{"stage", Kind::Stage}}) {
+        const tables::Namespace* names = catalog.FindNamespace(ns);
+        Check(names != nullptr && names->names.size() == result.set.Of(kind).Count(),
+              std::string("vanilla: ids.toml's ") + ns + " namespace has as many names");
+        if (names == nullptr) continue;
+        for (const auto& [name, id] : names->names) {
+            const Entry* entry = Find(result, kind, "vanilla:" + name);
+            Check(entry != nullptr && entry->id == id, std::string("vanilla: ") + ns + " " + name + " is the same id");
+        }
+    }
+}
+
+uint32_t Be32(const uint8_t* p) { return uint32_t{p[0]} << 24 | uint32_t{p[1]} << 16 | uint32_t{p[2]} << 8 | p[3]; }
+
+void TestAgainstDol() {
+    const std::vector<uint8_t> dol = ReadFile(OPGA_TEST_DISC_DOL);
+    if (dol.size() < 0x100) {
+        std::printf("registry: no main.dol at %s; the DOL checks are skipped\n", OPGA_TEST_DISC_DOL);
+        return;
+    }
+    const auto at = [&](uint32_t address, uint32_t size) -> const uint8_t* {
+        for (uint32_t i = 0; i < 18; ++i) {
+            const uint32_t offset = Be32(&dol[4 * i]), start = Be32(&dol[0x48 + 4 * i]), length = Be32(&dol[0x90 + 4 * i]);
+            if (length != 0 && address >= start && uint64_t{address} + size <= uint64_t{start} + length) {
+                return dol.data() + offset + (address - start);
+            }
+        }
+        return nullptr;
+    };
+    const auto code = [&](uint32_t address, uint32_t size) {
+        const uint8_t* p = at(address, size);
+        if (p == nullptr) return std::string("?");
+        std::string text(reinterpret_cast<const char*>(p), size);
+        return text.substr(0, text.find('\0'));
+    };
+    const BuildResult result = Run({});
+    for (const Entry& entry : result.set.Of(Kind::Character).entries) {
+        Check(code(0x802EF490u + 4 * entry.id, 4) == entry.name, "dol: character " + std::to_string(entry.id) + " is " + entry.name);
+    }
+    for (const Entry& entry : result.set.Of(Kind::Stage).entries) {
+        Check(code(0x802EF790u + 9 * entry.id, 9) == entry.name, "dol: stage " + std::to_string(entry.id) + " is " + entry.name);
+    }
+    for (const Entry& entry : result.set.Of(Kind::Support).entries) {
+        Check(code(0x802EF508u + 12 * entry.id, 4) == entry.name, "dol: support " + std::to_string(entry.id) + " is " + entry.name);
+    }
+    // Belongings: records 0-123, record 124 the end mark (+0x3C = -1).
+    const uint8_t* belongings = at(0x80315174u, 125 * 0x40);
+    bool marks = belongings != nullptr && Be32(belongings + 124 * 0x40 + 0x3C) == 0xFFFFFFFFu;
+    for (uint32_t i = 0; belongings != nullptr && i < 124; ++i) marks &= Be32(belongings + i * 0x40 + 0x3C) != 0xFFFFFFFFu;
+    Check(marks, "dol: 124 belonging records, then the end mark");
+    // The searched tables keyed by a registry: word 0 of each vanilla record is a distinct id below the vanilla count,
+    // and a terminator row has a negative word 0 (FillCopies' rule for the records of extended entries).
+    struct Searched {
+        const char* name;
+        uint32_t address, stride, rows, count;
+        bool terminator;
+    };
+    for (const Searched& table : {Searched{"character.own_supports", 0x802EF140u, 0x20, 25, 24, true},
+                                  Searched{"stage.hooks", 0x8032A0F0u, 0x4C, 34, 34, false},
+                                  Searched{"support.enemy_health", 0x8033B308u, 8, 55, 54, true},
+                                  Searched{"support.object_type", 0x8030E6B8u, 8, 54, 54, false}}) {
+        const uint8_t* rows = at(table.address, table.rows * table.stride);
+        std::vector<bool> seen(table.count, false);
+        bool ok = rows != nullptr;
+        for (uint32_t row = 0; ok && row < table.count; ++row) {
+            const uint32_t id = Be32(rows + row * table.stride);
+            ok = id < table.count && !seen[id];
+            if (ok) seen[id] = true;
+        }
+        if (ok && table.terminator) ok = (Be32(rows + table.count * table.stride) & 0x80000000u) != 0;
+        Check(ok, std::string("dol: ") + table.name + " holds each id once in word 0" + (table.terminator ? ", then a terminator" : ""));
+    }
+}
+
+// ---- content ----
+
+void TestContentFiles() {
+    const fs::path root = fs::temp_directory_path() / "opga_registry_tests" / "content";
+    fs::remove_all(root);
+    WriteText(root / "content/characters/probe/character.toml",
+              "[character]\nbase = \"vanilla:luf\"\nsave_fallback = \"vanilla:luf\"\nvisible = true\ncode = \"prb\"\n\n"
+              "[flags]\nthird_super = false\nduck_race_mount = 4\n\n[stats]\nlevel = 5\n");
+    WriteText(root / "content/characters/zor.toml", "[character]\nedit = \"vanilla:zor\"\n[flags]\nthird_super = false\n");
+    WriteText(root / "content/characters/flat.toml", "[character]\nbase = \"vanilla:luf\"\n");
+    WriteText(root / "content/characters/folder-edit/character.toml", "[character]\nedit = \"vanilla:nam\"\n");
+    WriteText(root / "content/characters/Bad Name/character.toml", "[character]\n");
+    WriteText(root / "content/characters/renamed/character.toml", "[character]\nid = \"gear-luffy\"\n");
+    WriteText(root / "content/characters/empty/readme.txt", "no character.toml");
+    WriteText(root / "content/characters/notes.txt", "x");
+    WriteText(root / "content/characters/broken.toml", "[character\n");
+    WriteText(root / "content/stages/arena/stage.toml", "[stage]\nbase = \"vanilla:arb_a\"\nmusic = \"x\"\n\n[logic]\nupdate = \"script\"\n");
+    WriteText(root / "content/supports/helper/support.toml", "[support]\ntype = 0x2040\n");
+    std::vector<ReportLine> report;
+    const std::vector<Declaration> declarations = CollectContent(root, "mod-a", report);
+    std::string names;
+    for (const Declaration& d : declarations) names += std::string(KindName(d.kind)) + ":" + (d.edit.empty() ? d.name : "edit " + d.edit) + " ";
+    Check(names == "character:probe character:gear-luffy character:edit vanilla:zor stage:arena support:helper ",
+          "content: the declarations in kind and file order: " + names + Dump(report));
+    const Declaration* probe = nullptr;
+    for (const Declaration& d : declarations) if (d.name == "probe") probe = &d;
+    Check(probe != nullptr && probe->base == "vanilla:luf" && probe->saveFallback == "vanilla:luf" && probe->visible == true &&
+              probe->flags.at("third_super") == std::pair<uint32_t, bool>{0, true} &&
+              probe->flags.at("duck_race_mount") == std::pair<uint32_t, bool>{4, false} &&
+              probe->file == "content/characters/probe/character.toml",
+          "content: the fields of an add");
+    Check(Has(report, "content/characters/probe/character.toml:5: 'code' is read by phase 6", ReportLine::Level::Warning) &&
+              Has(report, "'stats' is read by phase 6", ReportLine::Level::Warning) &&
+              Has(report, "'music' is read by phase 5", ReportLine::Level::Warning) &&
+              Has(report, "'logic' is read by phase 5", ReportLine::Level::Warning) &&
+              Has(report, "'type' is read by phase 6", ReportLine::Level::Warning),
+          "content: the keys of later phases are warnings naming the phase" + Dump(report));
+    Check(Has(report, "a new character is content/characters/<name>/character.toml; this file needs edit", ReportLine::Level::Error) &&
+              Has(report, "an edit is content/characters/<name>.toml", ReportLine::Level::Error) &&
+              Has(report, "'Bad Name' is not a name", ReportLine::Level::Error) &&
+              Has(report, "not valid TOML", ReportLine::Level::Error) &&
+              Has(report, "content/characters/empty/: no character.toml", ReportLine::Level::Warning) &&
+              Has(report, "content/characters/notes.txt: not a .toml file", ReportLine::Level::Warning) &&
+              Has(report, "the entry is 'mod-a:gear-luffy' (its id), not the folder name 'renamed'", ReportLine::Level::Note),
+          "content: the refusals of the file shapes" + Dump(report));
+    fs::remove_all(root);
+}
+
+// ---- adds, edits, flags ----
+
+void TestAddAndEdit() {
+    Declaration probe = Add(Kind::Character, "mod-a", "probe", "vanilla:luf");
+    probe.saveFallback = "vanilla:luf";
+    probe.visible = true;
+    probe.flags["third_super"] = {0, true};
+    probe.flags["duck_race_mount"] = {0x23, false};
+    probe.flags["no_such_flag"] = {1, true};
+    probe.flags["default_hidden"] = {1, true};     // a mask field of an added entry: allowed
+    Declaration arena = Add(Kind::Stage, "mod-a", "arena", "vanilla:arb_a");
+    Declaration wrongBase = Add(Kind::Character, "mod-a", "nobase", "vanilla:xyz");
+    Declaration modBase = Add(Kind::Character, "mod-b", "child", "mod-a:probe");
+    Declaration badFallback = Add(Kind::Character, "mod-b", "fallback");
+    badFallback.saveFallback = "mod-a:probe";
+    Declaration twice = Add(Kind::Character, "mod-a", "probe");
+    Declaration edit1 = Edit(Kind::Character, "mod-a", "vanilla:zor");
+    edit1.flags["third_super"] = {0, true};
+    Declaration edit2 = Edit(Kind::Character, "mod-b", "vanilla:zor");
+    edit2.flags["third_super"] = {1, true};
+    edit2.flags["duck_race_mount"] = {1, true};    // a value field written as a boolean
+    Declaration maskEdit = Edit(Kind::Character, "mod-b", "vanilla:enl");
+    maskEdit.flags["default_hidden"] = {0, true};
+    Declaration modEdit = Edit(Kind::Character, "mod-b", "mod-a:probe");
+    modEdit.flags["third_super"] = {1, true};
+    Declaration unknownEdit = Edit(Kind::Stage, "mod-b", "vanilla:nowhere");
+    Declaration special = Add(Kind::SpecialGame, "mod-b", "game");
+    const BuildResult result = Run({probe, arena, wrongBase, modBase, badFallback, twice, edit1, edit2, maskEdit, modEdit,
+                                    unknownEdit, special});
+    const Entry* added = Find(result, Kind::Character, "mod-a:probe");
+    Check(added != nullptr && added->id == 0x20 && added->base == 0 && added->saveFallback == 0 && !added->visible,
+          "add: mod-a:probe is 0x20, base luf, fallback luf, hidden");
+    Check(added != nullptr && added->Flag("third_super") == 1 && added->Flag("duck_race_mount") == 0x23 &&
+              added->Flag("default_hidden") == 1 && added->flags.count("no_such_flag") == 0,
+          "add: its flags: the base's, then its own (third_super set again by mod-b's edit)");
+    const Entry* stage = Find(result, Kind::Stage, "mod-a:arena");
+    Check(stage != nullptr && stage->id == 0x40 && stage->Flag("as:0xA") == 1, "add: mod-a:arena is 0x40 with its base's as:0xA");
+    Check(Find(result, Kind::Character, "mod-a:nobase") == nullptr &&
+              Has(result.report, "mod-a:nobase refused: base 'vanilla:xyz' is not a vanilla character", ReportLine::Level::Error),
+          "add: an unknown base refuses the entry" + Dump(result.report));
+    Check(Find(result, Kind::Character, "mod-b:child") == nullptr &&
+              Has(result.report, "(a base is a vanilla entry)", ReportLine::Level::Error),
+          "add: a mod entry is no base");
+    const Entry* fallback = Find(result, Kind::Character, "mod-b:fallback");
+    Check(fallback != nullptr && fallback->saveFallback == -1 &&
+              Has(result.report, "save_fallback 'mod-a:probe' of mod-b:fallback is not a vanilla character", ReportLine::Level::Error),
+          "add: a non-vanilla save_fallback is an error, the entry keeps the empty value");
+    Check(Has(result.report, "mod-a:probe refused: a second character of that name", ReportLine::Level::Error),
+          "add: a second entry of one name is refused");
+    Check(Has(result.report, "stays hidden (visible = false) until phase 6", ReportLine::Level::Note),
+          "add: visible = true is noted and overridden");
+    Check(Has(result.report, "'no_such_flag' is not a character flag of tables.toml", ReportLine::Level::Warning),
+          "flags: an unknown field is a warning");
+    Check(Has(result.report, "'duck_race_mount' is a value field (a number)", ReportLine::Level::Warning),
+          "flags: a value field written as a boolean is a warning");
+    Check(Has(result.report, "'default_hidden' of vanilla:enl cannot be edited", ReportLine::Level::Warning) &&
+              Find(result, Kind::Character, "vanilla:enl")->Flag("default_hidden") == 1,
+          "flags: a mask field of a vanilla entry cannot be edited");
+    Check(Find(result, Kind::Character, "vanilla:zor")->Flag("third_super") == 1, "edit: the later mod's value wins");
+    Check(Has(result.report, "edit 'vanilla:nowhere' names no stage entry", ReportLine::Level::Error), "edit: an unknown target");
+    Check(Has(result.report, "mod-b:game refused: mods add no special_game entries in phase 4", ReportLine::Level::Error),
+          "add: special games take no entries in phase 4");
+    // The flag rows with what they replace.
+    std::string rows;
+    for (const FlagChange& c : result.set.flagChanges) {
+        rows += c.stringId + " " + c.field + "=" + std::to_string(c.value) + " was " + std::to_string(c.was) + " over " + c.over +
+                " by " + c.mod + "; ";
+    }
+    Check(rows == "mod-a:probe default_hidden=1 was 0 over base by mod-a; mod-a:probe duck_race_mount=35 was 0 over base by mod-a; "
+                  "mod-a:probe third_super=0 was 1 over base by mod-a; vanilla:zor third_super=0 was 1 over vanilla by mod-a; "
+                  "vanilla:zor third_super=1 was 0 over mod-a by mod-b; mod-a:probe third_super=1 was 0 over mod-a by mod-b; ",
+          "flags: the rows: " + rows);
+    Check(result.set.FlagText(Kind::Character, "duck_race_mount", 0x23) == "0x23" &&
+              result.set.FlagText(Kind::Character, "third_super", 1) == "true",
+          "flags: the report's value text");
+    // Without tables.toml's flags, fields are not checked.
+    Declaration loose = Add(Kind::Character, "mod-a", "loose");
+    loose.flags["anything"] = {1, true};
+    const BuildResult unchecked = Run({loose}, std::nullopt, nullptr);
+    Check(Find(unchecked, Kind::Character, "mod-a:loose")->Flag("anything") == 1 &&
+              Has(unchecked.report, "are not checked (no tables layout is linked", ReportLine::Level::Note),
+          "flags: without a layout they are taken as written, with a note");
+}
+
+// ---- ids ----
+
+void TestAllocation() {
+    // Load order gives the ids; characters skip 0x40-0x5F.
+    std::vector<Declaration> many;
+    for (int i = 0; i < 65; ++i) many.push_back(Add(Kind::Character, "many", "c" + std::to_string(i)));
+    const BuildResult result = Run(many);
+    Check(Find(result, Kind::Character, "many:c0")->id == 0x20 && Find(result, Kind::Character, "many:c31")->id == 0x3F &&
+              Find(result, Kind::Character, "many:c32")->id == 0x60 && Find(result, Kind::Character, "many:c63")->id == 0x7F,
+          "ids: 0x20-0x3F, then 0x60-0x7F in load order");
+    bool gap = true;
+    for (const Entry& entry : result.set.Of(Kind::Character).entries) gap &= entry.id < 0x40 || entry.id >= 0x60;
+    Check(gap, "ids: no character takes 0x40-0x5F");
+    Check(Find(result, Kind::Character, "many:c64") == nullptr && result.assigned == 64 && result.refused == 1 &&
+              Has(result.report, "many:c64 refused: no free character id (0x20-0x3F, 0x60-0x7F: 64 ids, 0 reserved",
+                  ReportLine::Level::Error),
+          "ids: the 65th character is refused" + Dump(result.report));
+    Check(result.set.Of(Kind::Character).Size() == 0x80, "ids: Size is the highest id + 1");
+    Check(result.mapChanged && result.set.ids.size() == 64 && result.set.ids.front().state == "assigned",
+          "ids: every assignment goes into the map");
+
+    // Two starts: the map keeps the ids; another mod loaded before keeps nothing from them.
+    const BuildResult first = Run({Add(Kind::Character, "registry-probe", "probe", "vanilla:luf"),
+                                   Add(Kind::Stage, "registry-probe", "arena", "vanilla:arb_a")});
+    Check(Find(first, Kind::Character, "registry-probe:probe")->id == 0x20 && Find(first, Kind::Stage, "registry-probe:arena")->id == 0x40,
+          "ids: the first start assigns 0x20 and 0x40");
+    const BuildResult second = Run({Add(Kind::Character, "registry-other", "other"), Add(Kind::Stage, "registry-other", "field"),
+                                    Add(Kind::Character, "registry-probe", "probe", "vanilla:luf"),
+                                    Add(Kind::Stage, "registry-probe", "arena", "vanilla:arb_a")},
+                                   first.mapText);
+    Check(Find(second, Kind::Character, "registry-probe:probe")->id == 0x20 &&
+              Find(second, Kind::Stage, "registry-probe:arena")->id == 0x40 &&
+              Find(second, Kind::Character, "registry-other:other")->id == 0x21 &&
+              Find(second, Kind::Stage, "registry-other:field")->id == 0x41 && second.kept == 2 && second.assigned == 2,
+          "ids: a mod loaded before keeps nobody's id");
+    // The probe removed: its ids stay reserved and a new entry does not get them.
+    const BuildResult third = Run({Add(Kind::Character, "registry-other", "other"), Add(Kind::Character, "registry-third", "new")},
+                                  second.mapText);
+    Check(Find(third, Kind::Character, "registry-third:new")->id == 0x22 && third.reserved == 3,
+          "ids: a removed mod's ids are reserved, a new entry takes the next free id");
+    bool reservedRows = false;
+    for (const IdState& id : third.set.ids) reservedRows |= id.stringId == "registry-probe:probe" && id.id == 0x20 && id.state == "reserved";
+    Check(reservedRows && Has(third.report, "character id 0x20 stays reserved for registry-probe:probe", ReportLine::Level::Note),
+          "ids: the reserved ids are reported");
+    // Re-added: the same ids again.
+    const BuildResult fourth = Run({Add(Kind::Character, "registry-probe", "probe", "vanilla:luf"),
+                                    Add(Kind::Stage, "registry-probe", "arena", "vanilla:arb_a")},
+                                   third.mapText);
+    Check(Find(fourth, Kind::Character, "registry-probe:probe")->id == 0x20 && Find(fourth, Kind::Stage, "registry-probe:arena")->id == 0x40 &&
+              !fourth.mapChanged && fourth.kept == 2,
+          "ids: a re-added mod gets its ids back and the map is unchanged");
+    // A range used up by reserved ids: the new entry is refused, the reserved ids are not handed out.
+    const BuildResult full = Run(many);
+    std::vector<Declaration> late = {Add(Kind::Character, "late", "one")};
+    const BuildResult refused = Run(late, full.mapText);
+    Check(Find(refused, Kind::Character, "late:one") == nullptr && refused.reserved == 64 &&
+              Has(refused.report, "late:one refused: no free character id (0x20-0x3F, 0x60-0x7F: 64 ids, 64 reserved",
+                  ReportLine::Level::Error),
+          "ids: reserved ids are never handed out" + Dump(refused.report));
+}
+
+void TestMap() {
+    const BuildResult built = Run({Add(Kind::Character, "a", "x"), Add(Kind::Stage, "a", "y"), Add(Kind::Support, "b", "z")});
+    std::array<std::vector<Range>, kKindCount> ranges;
+    for (size_t k = 0; k < kKindCount; ++k) ranges[k] = built.set.registries[k].extended;
+    const MapParse parsed = ParseIdMap(built.mapText, "ids.toml", ranges);
+    Check(parsed.Ok() && parsed.map.entries.size() == 3 && parsed.map.Find(Kind::Character, "a:x") == 0x20u &&
+              parsed.map.Find(Kind::Stage, "a:y") == 0x40u && parsed.map.Find(Kind::Support, "b:z") == 0x40u,
+          "map: the round trip");
+    Check(RenderIdMap(parsed.map) == built.mapText, "map: rendering the parsed map gives the same text");
+    Check(built.mapText.find("[character]\n\"a:x\" = 0x20\n") != std::string::npos && built.mapText.find("[format]\nversion = 1\n") != std::string::npos,
+          "map: the text:\n" + built.mapText);
+    const auto refused = [&](const std::string& text, std::string_view why) {
+        const MapParse bad = ParseIdMap(text, "ids.toml", ranges);
+        bool found = false;
+        for (const std::string& error : bad.errors) found |= error.find(why) != std::string::npos;
+        Check(!bad.Ok() && found, "map: refused (" + std::string(why) + "): " + (bad.errors.empty() ? "" : bad.errors.front()));
+    };
+    refused("[format\n", "not valid TOML");
+    refused("[character]\n\"a:x\" = 0x20\n", "no [format] version = 1");
+    refused("[format]\nversion = 2\n", "format version 2 is newer");
+    refused("[format]\nversion = 1\n[character]\n\"a:x\" = 0x40\n", "outside the extended ids");
+    refused("[format]\nversion = 1\n[character]\n\"a:x\" = 0x20\n\"a:y\" = 0x20\n", "held twice");
+    refused("[format]\nversion = 1\n[character]\n\"vanilla:luf\" = 0x20\n", "is not <mod>:<name>");
+    refused("[format]\nversion = 1\n[fighters]\n\"a:x\" = 0x20\n", "is not a registry table");
+    refused("[format]\nversion = 1\n[special_game]\n\"a:x\" = 0x20\n", "outside the extended ids (none)");
+
+    // A refused map: every entry gets a new id, the start says so, and the old file is kept as .bad.
+    const BuildResult rebuilt = Run({Add(Kind::Character, "a", "x")}, std::string("[format]\nversion = 1\n[character]\n\"a:x\" = 0x7F\n\"b:y\" = 0x7F\n"));
+    Check(rebuilt.mapRefused && rebuilt.mapChanged && Find(rebuilt, Kind::Character, "a:x")->id == 0x20 &&
+              Has(rebuilt.report, "the id map is refused: USA/ModSaves/ids.toml:", ReportLine::Level::Error),
+          "map: a refused map is rebuilt with a report error" + Dump(rebuilt.report));
+    const fs::path dir = fs::temp_directory_path() / "opga_registry_tests" / "map";
+    fs::remove_all(dir);
+    const fs::path file = dir / "USA" / "ModSaves" / "ids.toml";
+    std::string error;
+    WriteText(file, "[broken\n");
+    Check(WriteIdMap(file, rebuilt.mapText, true, error), "map: written: " + error);
+    const std::vector<uint8_t> written = ReadFile(file), bad = ReadFile(fs::path(file).concat(".bad"));
+    Check(std::string(written.begin(), written.end()) == rebuilt.mapText && std::string(bad.begin(), bad.end()) == "[broken\n" &&
+              !fs::exists(fs::path(file).concat(".tmp")),
+          "map: the new map is in place, the refused one kept as ids.toml.bad, no .tmp left");
+    Check(WriteIdMap(file, built.mapText, false, error) && ReadFile(fs::path(file).concat(".bad")).size() == 8,
+          "map: a second write replaces the map and leaves the .bad alone");
+    fs::remove_all(dir);
+}
+
+// ---- the tables ----
+
+constexpr uint32_t kGuestBase = 0x80000000u;
+constexpr uint32_t kIdTable = 0x80010000u;        // 24 rows of 8: a value word and a pointer word
+constexpr uint32_t kSearched = 0x80010200u;       // 4 rows of 8: ids 0-2 in word 0, then a terminator (-1)
+constexpr uint32_t kHooks = 0x80010300u;          // 3 rows of 8: ids 0-2, no terminator
+
+void TestFill() {
+    const tables::TableCopy copies[] = {
+        {"character.test", "character", kIdTable, 8, 24, 0x40, 0x80020000u, 0x200, tables::Fill::Id, false, nullptr, 0},
+        {"character.own_supports", "character", kSearched, 8, 4, 16, 0x80020200u, 0x80, tables::Fill::Searched, false, nullptr, 0},
+        {"stage.hooks", "stage", kHooks, 8, 3, 0x48, 0x80020300u, 0x240, tables::Fill::Searched, false, nullptr, 0},
+    };
+    const tables::Layout layout{1u, 0x80020000u, 0x600u, copies, 3u, 0u, false, "test"};
+    tables::BufferMemory memory(kGuestBase, 0x40000);
+    auto put = [&](uint32_t address, uint32_t value) {
+        const uint8_t raw[4] = {static_cast<uint8_t>(value >> 24), static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 8),
+                                static_cast<uint8_t>(value)};
+        memory.Write(address, raw, 4);
+    };
+    auto word = [&](uint32_t address) {
+        uint8_t raw[4] = {};
+        memory.Read(address, raw, 4);
+        return Be32(raw);
+    };
+    for (uint32_t row = 0; row < 24; ++row) {
+        put(kIdTable + 8 * row, 0x100 + row);             // a value
+        put(kIdTable + 8 * row + 4, 0x80300000u + row);   // a pointer
+    }
+    for (uint32_t row = 0; row < 3; ++row) {
+        put(kSearched + 8 * row, row);
+        put(kSearched + 8 * row + 4, 0x500 + row);
+        put(kHooks + 8 * row, row);
+        put(kHooks + 8 * row + 4, 0x80400000u + row);
+    }
+    put(kSearched + 24, 0xFFFFFFFFu);
+    put(kSearched + 28, 0x77);
+    const std::vector<tables::ExtendedEntry> extended = {{"character", 0x20, 1}, {"character", 0x21, -1}, {"stage", 0x40, 2}};
+    const tables::FillResult result = tables::FillCopies(layout, memory, extended);
+    Check(result.problems.empty() && result.extendedRows == 5, "fill: five rows of extended entries (2 + 2 records + 1)");
+    Check(word(0x80020000u + 8 * 0x20) == 0x101 && word(0x80020000u + 8 * 0x20 + 4) == 0x80300001u,
+          "fill id: 0x20 holds its base's row (1)");
+    Check(word(0x80020000u + 8 * 0x21) == 0 && word(0x80020000u + 8 * 0x21 + 4) == 0x80300000u,
+          "fill id: 0x21 without a base: zero, with row 0's pointer column");
+    Check(word(0x80020000u + 8 * 0x22) == 0x100 && word(0x80020000u + 8 * 0x22 + 4) == 0x80300000u,
+          "fill id: an id without an entry keeps row 0");
+    Check(word(0x80020200u + 24) == 0x20 && word(0x80020200u + 28) == 0x501 && word(0x80020200u + 32) == 0x21 &&
+              word(0x80020200u + 36) == 0 && word(0x80020200u + 40) == 0xFFFFFFFFu && word(0x80020200u + 44) == 0x77,
+          "fill searched: records of 0x20 (base 1) and 0x21 (zero), then the terminator moved behind them");
+    Check(word(0x80020300u + 24) == 0x40 && word(0x80020300u + 28) == 0x80400002u && word(0x80020300u + 32) == 0,
+          "fill searched: stage.hooks gets a 4th record, word 0 = 0x40, its base's hooks");
+    const std::vector<uint8_t> bytes = [&] {
+        std::vector<uint8_t> out(24 * 8);
+        memory.Read(kIdTable, out.data(), out.size());
+        return out;
+    }();
+    Check(tables::PointerColumns(copies[0], bytes) == std::vector<uint32_t>{4}, "fill: the pointer column of the id table");
+    // No extended entries: every copy as before step 3.
+    tables::BufferMemory plain(kGuestBase, 0x40000);
+    std::vector<uint8_t> source(0x40000);
+    memory.Read(kGuestBase, source.data(), 0x20000);
+    plain.Write(kGuestBase, source.data(), 0x20000);
+    tables::FillCopies(layout, plain, {});
+    std::vector<uint8_t> a(0x80), b(0x80);
+    plain.Read(0x80020200u, a.data(), a.size());
+    Check(Be32(a.data() + 24) == 0xFFFFFFFFu && Be32(a.data() + 32) == 0, "fill searched without entries: the terminator stays in place");
+}
+
+void TestLimitAndMask() {
+    const BuildResult result = Run({Add(Kind::Character, "a", "x", "vanilla:enl"), Add(Kind::Character, "a", "y", "vanilla:luf")});
+    const Registry& characters = result.set.Of(Kind::Character);
+    Check(Limit(characters, Over::Ids, Body::Read, 0x18, 0) == 0x22 && Limit(characters, Over::Ids, Body::Read, 0x17, -1) == 0x21,
+          "limit: ids / read widens to the highest id + 1");
+    Check(Limit(characters, Over::Entries, Body::Order, 0x18, 0) == 26 && Limit(characters, Over::Entries, Body::Read, 0x19, 1) == 27,
+          "limit: entries widens to the entry count");
+    Check(Limit(characters, Over::Ids, Body::Write, 0x18, 0) == 0x18 && Limit(characters, Over::Entries, Body::Fixed, 0x18, 0) == 0x18 &&
+              Limit(characters, Over::Split, Body::Read, 0x18, 0) == 0x18,
+          "limit: write, fixed and split keep the vanilla value");
+    const BuildResult none = Run({});
+    Check(Limit(none.set.Of(Kind::Character), Over::Ids, Body::Read, 0x18, 0) == 0x18 &&
+              Limit(none.set.Of(Kind::Support), Over::Entries, Body::Order, 0x37, 1) == 0x37,
+          "limit: without mod entries every word is the vanilla immediate");
+    Check(MaskBits(result.set, &kFlags, Kind::Character, 0x8007665Cu, 0x10) == 0x10000u, "mask: a vanilla id is 1 << id");
+    Check(MaskBits(result.set, &kFlags, Kind::Character, 0x8007665Cu, 0x20) == 0xC50000u,
+          "mask: an extended id based on Eneru has default_hidden's mask");
+    Check(MaskBits(result.set, &kFlags, Kind::Character, 0x8007665Cu, 0x21) == 0 &&
+              MaskBits(result.set, &kFlags, Kind::Character, 0x8007665Cu, 0x30) == 0,
+          "mask: an extended id without the flag, and an id no entry has, give 0");
+    const std::vector<tables::ExtendedEntry> entries = ExtendedEntries(result.set);
+    Check(entries.size() == 2 && entries[0].key == "character" && entries[0].id == 0x20 && entries[0].base == 0x10 &&
+              entries[1].id == 0x21 && entries[1].base == 0,
+          "extended entries for FillCopies");
+}
+
+}  // namespace
+
+int main() {
+    try {
+        TestVanilla();
+        TestAgainstDol();
+        TestContentFiles();
+        TestAddAndEdit();
+        TestAllocation();
+        TestMap();
+        TestFill();
+        TestLimitAndMask();
+    } catch (const std::exception& error) {
+        std::cerr << "FAIL: threw " << error.what() << "\n";
+        return 1;
+    }
+    if (g_failures != 0) {
+        std::cerr << g_failures << " check(s) failed\n";
+        return 1;
+    }
+    std::cout << "opga_registry_tests: pass\n";
+    return 0;
+}

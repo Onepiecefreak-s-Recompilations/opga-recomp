@@ -1,0 +1,3 @@
+# A hidden test stage: Alabasta A's hook record and its as:0xA flag as defaults.
+[stage]
+base = "vanilla:arb_a"

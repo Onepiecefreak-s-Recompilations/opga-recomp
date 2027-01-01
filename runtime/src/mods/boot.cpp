@@ -19,6 +19,7 @@
 #include "mods/points/menu.h"
 #include "mods/points/points.h"
 #include "mods/points/stage.h"
+#include "mods/registry.h"
 #include "mods/script_api.h"
 #include "mods/script_host.h"
 #include "mods/sites.h"
@@ -99,6 +100,84 @@ void PlanTablePatches(BootResult& result) {
         for (tables::PatchRow& row : modRows) rows.push_back(std::move(row));
     }
     result.tablePatches = tables::Merge(rows, nullptr).patches;
+}
+
+// Phase 4 step 3 (mods/registry.h): the registries with the mods' content and the extended ids of the id map.
+void PlanRegistries(BootResult& result, const BootOptions& options) {
+    std::vector<registry::Declaration> declarations;
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind != FoundMod::Kind::Folder) continue;
+        for (registry::Declaration& declaration : registry::CollectContent(mod->path, mod->id, result.plan.report)) {
+            declarations.push_back(std::move(declaration));
+        }
+    }
+    registry::BuildOptions build;
+    build.flags = tables::LinkedFlags();
+    std::filesystem::path mapFile;
+    if (!options.userDataDirectory.empty()) {
+        mapFile = options.userDataDirectory / "USA" / "ModSaves" / registry::kIdMapFileName;
+        std::ifstream file(mapFile, std::ios::binary);
+        if (file) {
+            std::ostringstream text;
+            text << file.rdbuf();
+            build.mapText = text.str();
+        }
+    }
+    registry::BuildResult built = registry::Build(registry::EmbeddedRegistryFiles(), declarations, build);
+    for (ReportLine& line : built.report) result.plan.report.push_back(std::move(line));
+    for (const std::string& line : built.log) std::fprintf(stderr, "%s\n", line.c_str());
+
+    result.idMapFile = mapFile.empty() ? std::string() : build.mapShown;
+    if (mapFile.empty()) {
+        result.idMapState = "not kept: no user data folder";
+    } else if (!built.mapChanged) {
+        result.idMapState = build.mapText ? "unchanged" : "none yet";
+    } else if (options.planOnly) {
+        result.idMapState = "planned: --mods-check writes no map";
+    } else {
+        std::string error;
+        if (registry::WriteIdMap(mapFile, built.mapText, built.mapRefused, error)) {
+            result.idMapState = built.mapRefused ? "written; the refused map is kept as ids.toml.bad" : "written";
+        } else {
+            result.idMapState = "not written: " + error;
+            result.plan.report.push_back({ReportLine::Level::Error, "", "the id map: " + error});
+        }
+    }
+    std::fprintf(stderr, "[mods] ids: %s %s (%zu assigned, %zu kept, %zu reserved, %zu refused)\n",
+                 result.idMapFile.empty() ? "no map" : result.idMapFile.c_str(), result.idMapState.c_str(), built.assigned,
+                 built.kept, built.reserved, built.refused);
+
+    const registry::Set& set = built.set;
+    result.registries.clear();
+    result.registryEntries.clear();
+    result.registryFlags.clear();
+    result.idMap.clear();
+    for (const registry::Registry& kind : set.registries) {
+        std::string extended;
+        for (const registry::Range& range : kind.extended) {
+            char text[32];
+            std::snprintf(text, sizeof(text), "%s0x%02X-0x%02X", extended.empty() ? "" : ", ", range.first, range.last);
+            extended += text;
+        }
+        result.registries.push_back({registry::KindName(kind.kind), kind.VanillaCount(), kind.AddedCount(), kind.Size(),
+                                     extended.empty() ? "none" : extended});
+        for (const registry::Entry& entry : kind.entries) {
+            if (entry.Vanilla()) continue;
+            const std::string base = entry.base >= 0 ? kind.entries[static_cast<size_t>(entry.base)].stringId : "";
+            const std::string fallback = entry.saveFallback >= 0 ? kind.entries[static_cast<size_t>(entry.saveFallback)].stringId : "";
+            result.registryEntries.push_back({registry::KindName(kind.kind), entry.stringId, entry.id, base, fallback,
+                                              entry.visible, entry.mod, entry.file});
+        }
+    }
+    for (const registry::FlagChange& change : set.flagChanges) {
+        result.registryFlags.push_back({registry::KindName(change.kind), change.stringId, change.field,
+                                        set.FlagText(change.kind, change.field, change.value),
+                                        set.FlagText(change.kind, change.field, change.was), change.mod, change.over});
+    }
+    for (const registry::IdState& id : set.ids) {
+        result.idMap.push_back({registry::KindName(id.kind), id.stringId, id.id, id.state});
+    }
+    registry::SetLive(std::move(built.set));
 }
 
 // Phase 3 step 6 (mods/options.h): the options.toml of each user mod that is on, with the values of Config.toml
@@ -276,6 +355,7 @@ void Boot(const BootOptions& options) {
     ReadModRam(result);
 
     PlanTablePatches(result);
+    PlanRegistries(result, options);
 
     if (!options.userDataDirectory.empty()) {
         const SetCacheResult cache = UpdateSetCache(options.userDataDirectory / "Cache" / "mods", result.plan,
@@ -385,7 +465,8 @@ void FillTableCopies() {
         return;
     }
     RuntimeGuestMemory memory;
-    const tables::FillResult fill = tables::FillCopies(*layout, memory);
+    // Phase 4 step 3: the extended entries of the registries get their rows (their base's, or the default row).
+    const tables::FillResult fill = tables::FillCopies(*layout, memory, registry::ExtendedEntries(registry::Live()));
     uint32_t byFill[4] = {};
     result.tableCopies.clear();
     for (uint32_t i = 0; i < layout->count; ++i) {
@@ -400,9 +481,10 @@ void FillTableCopies() {
     result.tablesGuard = layout->guard;
     std::fprintf(stderr,
                  "[tables] %zu of %u copies filled at 0x%08X +0x%X (%u id, %u searched, %u order, %u zero; %zu data "
-                 "ref(s)); %u site(s) point at them%s\n",
+                 "ref(s)); %u site(s) point at them%s%s\n",
                  fill.copies, layout->count, layout->base, layout->size, byFill[0], byFill[1], byFill[2], byFill[3],
-                 fill.dataRefs, layout->sites, layout->guard ? "; table guard on" : "");
+                 fill.dataRefs, layout->sites, layout->guard ? "; table guard on" : "",
+                 fill.extendedRows ? ("; " + std::to_string(fill.extendedRows) + " row(s) of extended entries").c_str() : "");
     std::vector<ReportLine> lines;
     for (const std::string& problem : fill.problems) {
         std::fprintf(stderr, "[tables] %s\n", problem.c_str());
@@ -480,6 +562,40 @@ void ProbeTables(const char* moment) {
             }
             std::fprintf(stderr, "[mods] table probe (%s) copies: %u of %u equal to the vanilla rows\n", moment, equal,
                          layout->count);
+            continue;
+        }
+        if (item.rfind("rows:", 0) == 0) {
+            // Phase 4 step 3: raw rows of a copy, with the bytes at the vanilla row's address beside them.
+            const std::string rest = item.substr(5);
+            const size_t colon = rest.rfind(':');
+            const tables::TableCopy* table = colon == std::string::npos ? nullptr : tables::FindCopy(rest.substr(0, colon));
+            char* end = nullptr;
+            const std::string range = colon == std::string::npos ? std::string() : rest.substr(colon + 1);
+            const unsigned long first = std::strtoul(range.c_str(), &end, 0);
+            unsigned long last = first;
+            if (end != nullptr && *end == '-') last = std::strtoul(end + 1, &end, 0);
+            if (table == nullptr || range.empty() || end == nullptr || *end != '\0' || last < first || last >= table->capacity) {
+                std::fprintf(stderr, "[mods] table probe (%s): '%s' is not rows:<relocated table>:<first>[-<last>]\n", moment,
+                             item.c_str());
+                continue;
+            }
+            for (unsigned long row = first; row <= last; ++row) {
+                std::vector<uint8_t> copy(table->stride), dol(table->stride);
+                const bool copyOk = guest.Read(table->copy + static_cast<uint32_t>(row) * table->stride, copy.data(), copy.size());
+                const bool dolOk = guest.Read(table->address + static_cast<uint32_t>(row) * table->stride, dol.data(), dol.size());
+                const auto hex = [](const std::vector<uint8_t>& bytes, bool ok) {
+                    if (!ok) return std::string("unreadable");
+                    std::string text;
+                    char digits[4];
+                    for (const uint8_t byte : bytes) {
+                        std::snprintf(digits, sizeof(digits), "%02X", byte);
+                        text += digits;
+                    }
+                    return text;
+                };
+                std::fprintf(stderr, "[mods] table probe (%s) rows %s row 0x%02lX copy %s dol %s\n", moment, table->name, row,
+                             hex(copy, copyOk).c_str(), hex(dol, dolOk).c_str());
+            }
             continue;
         }
         std::string prefix;

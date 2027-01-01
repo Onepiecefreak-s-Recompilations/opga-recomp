@@ -1,0 +1,6 @@
+[mod]
+id = "registry-third"
+name = "Registry third"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 4 step 3): a new entry while registry-probe is removed; it must not get registry-probe's reserved id."

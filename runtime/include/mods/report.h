@@ -20,7 +20,8 @@
 // the user mods with state, version and reason, the load order, the file overrides, the archive entries and pack edits
 // (phase 2) and the texture layers (a game run fills them; --mods-check starts neither the DVD layer nor aurora), the
 // table patches (phase 2 step 5: planned by every start, with the game's values once they apply), the hidden content
-// (phase 2 step 6), the sound cues with their archive entries (phase 3 step 10), the options of the user mods that are
+// (phase 2 step 6), the sound cues with their archive entries (phase 3 step 10), the registries with the mod entries,
+// their flags and the installation id map (phase 4 step 3), the options of the user mods that are
 // on with their values at the start (phase 3 step 6), the script VMs with their modules, memory, subscriptions, errors and calls (phase 3 step 4, mods/script_host.h), the mod
 // RAM arena's blocks and their use per owner (phase 3 step 1) with the thunks taken and their count per owner (phase 3
 // step 2), the errors and warnings, and the notes. It holds no time stamp, so the same mods and Config.toml give the
@@ -126,6 +127,47 @@ struct TableCopyRow {
     std::string owner;      // who fills its rows: "runtime:tables" (vanilla rows) in phase 4 step 2
 };
 
+// A registry (phase 4 step 3, mods/registry.h): its vanilla and added entries.
+struct RegistryRow {
+    std::string registry;   // "character"
+    uint32_t vanilla = 0;   // vanilla entries
+    uint32_t added = 0;     // mod entries
+    uint32_t size = 0;      // highest id + 1
+    std::string extended;   // the ids mods may take: "0x20-0x3F, 0x60-0x7F", or "none"
+};
+
+// A mod entry of a registry with its extended id.
+struct RegistryEntryRow {
+    std::string registry;
+    std::string stringId;   // "registry-probe:probe"
+    uint32_t id = 0;
+    std::string base;       // "vanilla:luf", or ""
+    std::string fallback;   // "vanilla:luf", or "" (the field's empty value)
+    bool visible = false;
+    std::string mod;
+    std::string file;       // "content/characters/probe/character.toml"
+};
+
+// A flag an added entry or an edit sets, with what it replaces.
+struct RegistryFlagRow {
+    std::string registry;
+    std::string stringId;
+    std::string field;
+    std::string value;      // "true", "0x23"
+    std::string was;
+    std::string mod;
+    std::string over;       // "vanilla", "base" or the earlier mod's id
+};
+
+// An id of the installation id map and its state in this start: "assigned", "kept", "reserved" (its entry is not
+// loaded; the id is not handed out).
+struct IdMapRow {
+    std::string registry;
+    std::string stringId;
+    uint32_t id = 0;
+    std::string state;
+};
+
 // A thunk of the callback pool someone holds (phase 3 step 2, mods/thunks.h).
 struct ThunkRow {
     uint32_t index = 0;
@@ -184,6 +226,12 @@ struct BootResult {
     uint32_t tablesBase = 0, tablesSize = 0;     // the tables region
     uint32_t tablesSites = 0;                    // the instructions the translator rewrote
     bool tablesGuard = false;                    // a --table-guard build
+    std::vector<RegistryRow> registries;         // phase 4 step 3: the registries (Boot)
+    std::vector<RegistryEntryRow> registryEntries;
+    std::vector<RegistryFlagRow> registryFlags;
+    std::vector<IdMapRow> idMap;
+    std::string idMapFile;                       // "USA/ModSaves/ids.toml" under the user data folder, or ""
+    std::string idMapState;                      // "written", "unchanged", "planned (--mods-check writes no map)", ...
 
     // The user mods that are on, in load order.
     std::vector<const PlannedMod*> Ordered() const { return plan.Ordered(); }

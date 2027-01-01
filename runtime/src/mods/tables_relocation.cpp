@@ -26,6 +26,37 @@ const Layout*& Registered() {
     return layout;
 }
 
+const Flags*& RegisteredFlags() {
+    static const Flags* flags = nullptr;
+    return flags;
+}
+
+uint32_t Word(const uint8_t* bytes) {
+    return (uint32_t{bytes[0]} << 24) | (uint32_t{bytes[1]} << 16) | (uint32_t{bytes[2]} << 8) | bytes[3];
+}
+
+void PutWord(uint8_t* bytes, uint32_t value) {
+    bytes[0] = static_cast<uint8_t>(value >> 24);
+    bytes[1] = static_cast<uint8_t>(value >> 16);
+    bytes[2] = static_cast<uint8_t>(value >> 8);
+    bytes[3] = static_cast<uint8_t>(value);
+}
+
+// A searched table's terminator: its last vanilla row, when that row's word 0 is negative (character.own_supports,
+// support.enemy_health: word 0 = -1).
+bool HasTerminator(const TableCopy& table, const std::vector<uint8_t>& bytes) {
+    if (table.rows == 0 || table.stride < 4) return false;
+    const size_t offset = size_t{table.rows - 1} * table.stride;
+    return offset + 4 <= bytes.size() && (Word(bytes.data() + offset) & 0x80000000u) != 0;
+}
+
+// The row an extended entry without a base gets: zero, with row 0's word at every pointer column.
+std::vector<uint8_t> DefaultRow(const TableCopy& table, const std::vector<uint8_t>& bytes, const std::vector<uint32_t>& pointers) {
+    std::vector<uint8_t> row(table.stride, 0);
+    for (const uint32_t offset : pointers) std::memcpy(row.data() + offset, bytes.data() + offset, 4);
+    return row;
+}
+
 std::string Hex(uint32_t value) {
     char text[16];
     std::snprintf(text, sizeof(text), "0x%08X", value);
@@ -85,6 +116,14 @@ LayoutRegistrar::LayoutRegistrar(const Layout* layout) {
     ArmGuard(layout);
 }
 
+FlagsRegistrar::FlagsRegistrar(const Flags* flags) {
+    if (flags != nullptr && RegisteredFlags() == nullptr) RegisteredFlags() = flags;
+}
+
+const Flags* LinkedFlags() { return RegisteredFlags(); }
+
+void SetFlagsForTests(const Flags* flags) { RegisteredFlags() = flags; }
+
 const Layout* LinkedLayout() { return Registered(); }
 
 bool Relocated() { return Registered() != nullptr && Registered()->count != 0; }
@@ -134,7 +173,22 @@ uint32_t FirstExtendedId(std::string_view key, uint32_t capacity) {
     return capacity;
 }
 
-FillResult FillCopies(const Layout& layout, GuestMemory& memory) {
+std::vector<uint32_t> PointerColumns(const TableCopy& table, const std::vector<uint8_t>& bytes) {
+    std::vector<uint32_t> columns;
+    const uint32_t rows = table.fill == Fill::Searched && HasTerminator(table, bytes) ? table.rows - 1 : table.rows;
+    if (rows == 0 || size_t{table.rows} * table.stride > bytes.size()) return columns;
+    for (uint32_t offset = 0; offset + 4 <= table.stride; offset += 4) {
+        bool pointer = true;
+        for (uint32_t row = 0; row < rows && pointer; ++row) {
+            const uint32_t value = Word(bytes.data() + size_t{row} * table.stride + offset);
+            pointer = value >= 0x80003100u && value < 0x81800000u;
+        }
+        if (pointer) columns.push_back(offset);
+    }
+    return columns;
+}
+
+FillResult FillCopies(const Layout& layout, GuestMemory& memory, const std::vector<ExtendedEntry>& extended) {
     FillResult result;
     std::vector<uint8_t> bytes;
     for (uint32_t i = 0; i < layout.count; ++i) {
@@ -162,6 +216,51 @@ FillResult FillCopies(const Layout& layout, GuestMemory& memory) {
             for (uint32_t offset = pastEnd; offset + table.stride <= rowBytes; offset += table.stride) {
                 std::memcpy(bytes.data() + offset, bytes.data(), table.stride);
             }
+            // Phase 4 step 3: an extended entry's row is its base's row, or the default row.
+            const std::vector<uint32_t> pointers = PointerColumns(table, bytes);
+            for (const ExtendedEntry& entry : extended) {
+                if (entry.key != table.key || entry.id < firstExtended || entry.id >= table.capacity) continue;
+                uint8_t* row = bytes.data() + size_t{entry.id} * table.stride;
+                if (entry.base >= 0 && static_cast<uint64_t>(entry.base) < firstExtended) {
+                    std::memcpy(row, bytes.data() + static_cast<size_t>(entry.base) * table.stride, table.stride);
+                } else {
+                    const std::vector<uint8_t> fallback = DefaultRow(table, bytes, pointers);
+                    std::memcpy(row, fallback.data(), table.stride);
+                }
+                ++result.extendedRows;
+            }
+        }
+        if (ok && table.fill == Fill::Searched && table.stride >= 4) {
+            // Phase 4 step 3: a record per extended entry behind the vanilla records, word 0 = its id, then the
+            // terminator (if the table has one).
+            const bool terminator = HasTerminator(table, bytes);
+            uint32_t next = terminator ? table.rows - 1 : table.rows;
+            std::vector<uint8_t> end;
+            if (terminator) end.assign(bytes.begin() + size_t{next} * table.stride, bytes.begin() + size_t{next + 1} * table.stride);
+            const std::vector<uint32_t> pointers = PointerColumns(table, bytes);
+            const std::vector<uint8_t> vanilla(bytes.begin(), bytes.begin() + std::min<size_t>(bytes.size(), vanillaBytes));
+            for (const ExtendedEntry& entry : extended) {
+                if (entry.key != table.key) continue;
+                if (size_t{next + (terminator ? 2u : 1u)} * table.stride > rowBytes) {
+                    result.problems.push_back(std::string("tables: ") + table.name + " has no room for the record of " +
+                                              table.key + " id " + Hex(entry.id) + " (capacity " +
+                                              std::to_string(table.capacity) + ")");
+                    break;
+                }
+                std::vector<uint8_t> record;
+                for (uint32_t row = 0; entry.base >= 0 && row < (terminator ? table.rows - 1 : table.rows); ++row) {
+                    if (Word(vanilla.data() + size_t{row} * table.stride) == static_cast<uint32_t>(entry.base)) {
+                        record.assign(vanilla.begin() + size_t{row} * table.stride, vanilla.begin() + size_t{row + 1} * table.stride);
+                        break;
+                    }
+                }
+                if (record.empty()) record = DefaultRow(table, vanilla, pointers);
+                PutWord(record.data(), entry.id);
+                std::memcpy(bytes.data() + size_t{next} * table.stride, record.data(), table.stride);
+                ++next;
+                ++result.extendedRows;
+            }
+            if (terminator) std::memcpy(bytes.data() + size_t{next} * table.stride, end.data(), table.stride);
         }
         if (!memory.Write(table.copy, bytes.data(), bytes.size())) {
             result.problems.push_back(std::string("tables: the copy of ") + table.name + " at " + Hex(table.copy) +

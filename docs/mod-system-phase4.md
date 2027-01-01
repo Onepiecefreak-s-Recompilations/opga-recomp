@@ -409,6 +409,8 @@ and `FunctionTranslator.BuildLinearIr`; `CxxLinearCodeGenerator` guard emission;
   `mods-check all` 55/55 (the new `table-relocated`; `pause-item` counted its text blocks by a `0x8180` address prefix,
   now any mod RAM address); `mods-check guard` 3/3; credits 25/25; cli 9/9; controls 3837/3885 (the 48 prompt lines).
 
+### Step 3: registries and extended ids
+
 - `mods/registry.{h,cpp}`:
   - registries of G10, with vanilla entries from `runtime/src/mods/registries/*.toml` (embedded like the schemas);
   - entries (string id, numeric id, base, `save_fallback`, visible, flags), lookups both ways, `Size(key)` = highest
@@ -440,6 +442,94 @@ and `FunctionTranslator.BuildLinearIr`; `CxxLinearCodeGenerator` guard emission;
       `stage.hooks` copy holds a 35th record with word 0 = 0x40;
     - a second run with another fixture loaded before it keeps both ids;
     - the golden hash still matches (hidden entries change no vanilla result).
+
+As built (`runtime/include/mods/registry.h`, `runtime/src/mods/registry.cpp`, `runtime/src/mods/registries/*.toml`,
+`runtime/cmake/EmbeddedRegistries.cmake`; `tables::FlagSet` / `MaskRow` / `FlagsRegistrar`, `tables::ExtendedEntry`
+and `PointerColumns` in `mods/tables_layout.h`; `PlanRegistries` and the `rows:` probe in `mods/boot.cpp`,
+`BootOptions::planOnly`; the report's "Registries" section; the Mods page's id lines; translator
+`Tables/TablesFlags.cs` and the flag rows of `TablesLayoutEmitter`; tests `opga_registry_tests`, `TablesFlagsTests`;
+fixtures `runtime/tests/mods/registry-{probe,other,third,bad}`; the headless `registries*` cases and the game case
+`registry-probe` of `tools/mods-check.mjs`):
+
+- **Registries.** Six, each an embedded TOML file (`[registry]` kind, page, source, `extended` ranges and, for
+  numeric names, `numeric = <n>`; else `[entries]` `<name> = <id>`): `character` 24 (the codes of `character.code`), `stage` 42 (`stage.code`),
+  `support` 54 (word 0 of the 12-byte rows of `support.entry`), `special_game` 8 (named after the games' titles:
+  `duck_race` 0 ... `snow_shovel` 7, vault entities/special-games), `belonging` 124 and `enemy_group` 99 (numeric
+  names: the belonging records' own names repeat, "dummy"). `opga_registry_tests` checks the codes against `main.dol`,
+  the belonging end mark (record 124, +0x3C = -1), and that `schemas/ids.toml`'s `character` / `stage` namespaces name
+  the same ids (step 7 removes `ids.toml`). A vanilla entry is visible, its own `save_fallback`, and carries the quirk
+  fields of its id. `Size()` = highest id + 1, `Count()` = every entry (hidden ones too: a searched table has a record
+  for each), `Limit(registry, over, body, vanilla, delta)` gives G7's word (ids / read: `Size() + delta`; entries /
+  order and entries / read: `Count() + delta`; write, fixed and split: the vanilla immediate). Step 4 writes the
+  words; whether an `entries` row over an `order` table counts hidden entries is step 4's to settle, since phase 4's
+  hidden entries are never appended to an order table.
+- **Quirk fields come from the translator (G8, "via the layout").** `TablesFlags.Build` derives each field's vanilla id
+  set from the `eq` / `tree` / `mask` / `arith` quirks (`split`, `range` and `encoding` are encodings and give no
+  field): `as:<id>` / `as:<a>-<b>` from the name (checked against `vanilla_id`), a single flag from the row's
+  `vanilla_id`, one of `a|b` from the id at its position (the two non-`as:` multi-flag trees,
+  `ai_attack8_motion_gate|ai_attack1_motion_gate` `[0xE, 1]` and `ai_low_hp_target_mode_2|ai_item_8000_seeker`
+  `[9, 3]`, agree with their `eq` rows and design 8.1), a value flag `name:v` as field `name` with value `v`; the union
+  over a field's rows. A map that leaves a flag without ids or gives an id two values of a field fails the translation.
+  `tables_layout.cpp` gets `kOpgaFlagSets` and `kOpgaMaskRows` with their own `FlagsRegistrar` (the `Layout` struct is
+  unchanged; a `--no-tables` product has no flags, and content flags are then taken unchecked with a note). The
+  registries read only their own keys (`object_type`'s `support_actor` is phase 6's). `MaskBits(at, id)` = `1 << id`
+  below 0x20, else the OR of the mask rows at `at` whose field the entry sets (0 for an id no entry has). The flag byte
+  tables in mod RAM come with step 4.
+- **Content (G10).** `content/<characters|stages|supports>/<name>/<kind>.toml` adds `<mod>:<name>` (`[<kind>] id`
+  overrides the folder name, with a note); `content/<folder>/<name>.toml` with `[<kind>] edit = "vanilla:<code>"` (or
+  an entry of a mod that is on) edits `[flags]`. Names are `[a-z0-9][a-z0-9_-]*`, at most 48. Refused with an error: a
+  file that is not TOML, an add as a flat file, an edit in a folder, a bad name, a second entry of one name, a base that
+  is not a vanilla entry of the registry (a mod entry is no base), an add to a registry that takes no content in phase
+  4, a used-up range. An error that keeps the entry: a `save_fallback` that is not vanilla (the field's empty value
+  instead). Warnings: every other key or table, naming the phase that reads it (stages 5, characters and supports 6),
+  an unknown field, a field written as the wrong kind (a value field needs a number), a mask field of a vanilla entry
+  (G8; not applied). `visible = true` is a note and stays false. An added entry copies its base's fields, then its
+  own; edits apply after all adds, in load order, the later value winning. Each value set is a report row with what it
+  replaces (the vanilla value, the base's, or the earlier mod's).
+- **The id map (G11).** `<user data>/USA/ModSaves/ids.toml`: `[format] version = 1` and one table per registry
+  (`"<mod>:<name>" = 0x20`, written in hex). A string id the map holds keeps its id; a new one takes the lowest id of
+  its ranges that the map does not hold, in load order. **Ids are never reused** (the rule given for this step,
+  narrower than G11's "oldest tombstone reused when a range is exhausted"): an entry whose mod is off or removed keeps
+  its line, the report lists it as reserved with a note, and a used-up range refuses a new entry with an error that
+  counts the reserved ids and says that deleting a line of the map frees its id. A map that does not parse, lacks
+  `[format]`, has a newer format, an unknown table, a bad string id, an id outside the registry's ranges or an id twice
+  is refused whole: a report error, a new map (every entry gets a new id), the old file renamed to `ids.toml.bad` when
+  the new one is written. The map is written only when an id was assigned or the map was refused, atomically (`.tmp`,
+  then a rename); the report says `written`, `unchanged`, `none yet` or, under `--mods-check`
+  (`BootOptions::planOnly`), `planned: --mods-check writes no map`.
+- **Rows (8.3 "A base is only default data").** `FillCopies(layout, memory, extended)`: in an `id` table an extended
+  entry's row is its base's row; without a base it is zero except the pointer columns, which hold row 0's word
+  (`PointerColumns`: the 4-aligned words at which every vanilla row holds `0x80003100`-`0x817FFFFF` ^[inferred]). Ids
+  without an entry keep step 2's copy of row 0. In a `searched` table the entry gets a record after the vanilla
+  records (its base's record, found by word 0 = the base id, else the default record) with word 0 = its id, and a
+  terminator (a last vanilla row whose word 0 is negative) moves behind the new records. The rule "word 0 is the id"
+  holds for the four registry-keyed searched tables of `main.dol` (checked by the test: `character.own_supports` ids
+  0-0x17 then -1, `stage.hooks` 0-0x21, `support.enemy_health` each of 0-0x35 once then -1, `support.object_type` each
+  of 0-0x35 once). `order` and `zero` tables get nothing. The fill line adds "; <n> row(s) of extended entries".
+- **Report and page.** "Registries": one row per registry (vanilla, added, size, extended ids), "Entries" (string id,
+  registry, id, base, save fallback, visible, mod, file), "Flags", and "Id map" (file and state, one row per map line:
+  assigned, kept, reserved). Boot logs `[mods] registry <kind> 0x<id> = <mod>:<name> (<state>[, base ...], hidden)` and
+  `[mods] ids: <file> <state> (<n> assigned, <n> kept, <n> reserved, <n> refused)`. The F10 Mods page shows each mod's
+  ids under its row (also for a mod that is off) and, in the footer, the map with the ids reserved for mods no longer
+  in the folder. `OPGA_TEST_TABLE_PROBE` takes `rows:<table>:<first>[-<last>]` (a copy's bytes beside the bytes at the
+  vanilla row's address).
+- **Checks.** `opga_registry_tests` pass (vanilla entries against `main.dol`, content files, adds and edits with every
+  refusal, flags, allocation, the 65th character, reserved ids, the map round trip and refusals, the fill of extended
+  rows, `Limit`, `MaskBits`); `TablesFlagsTests` (4, with the project's map). Headless: `registries`,
+  `registries-map`, `registries-bad`, `registries-capacity`, `registries-corrupt` (no `USA/ModSaves` written by
+  `--mods-check`). Game `registry-probe` (roots under `build/mods-check-tmp`): run 1 assigns 0x20 / 0x40 and writes
+  `ids.toml`; `character.attributes` row 0x20 = Luffy's row (`0500`), rows 0x18-0x1F = the bytes past the DOL's table;
+  `stage.hooks` row 0x22 = word 0 0x40 and arb_a's 18 hooks; `character.own_supports` row 24 = 0x20 with Luffy's
+  supports, the terminator at row 25, the only copy row that differs from the DOL's tables; the quick-start save's
+  record hash is the golden `ed95981b...`. Run 2 (registry-other loaded first): the probe keeps 0x20 / 0x40, the other
+  takes 0x21 / 0x41; run 3 (probe removed, registry-third added): 0x20 / 0x40 reserved in the report, the new entry
+  0x22; run 4 (probe back): 0x20 / 0x40 kept, `ids.toml` unchanged. The translation adds the flag rows to
+  `generated/tables/tables_layout.cpp` (67 flag sets, 4 mask rows). The Mods page's id lines are built but were not
+  looked at in a screenshot (no page case opens a mod with entries).
+- **Regressions.** `dotnet test` 910/910; ctest 314/328 (the new `opga_registry_tests`; the 14 NOT_BUILT placeholders
+  as before); check-tables 425/425 + region (runtime literals 6: 5 vanilla, 1 moved, 0 open); check-sites 297/297;
+  m1 / m3 / m10 gates FINISHED; `mods-check all` 61/61 (5 headless and 1 game case new); credits 25/25; cli 9/9;
+  controls 3837/3885 (the 48 prompt lines).
 
 ### Step 4: widened bounds and quirk flags
 

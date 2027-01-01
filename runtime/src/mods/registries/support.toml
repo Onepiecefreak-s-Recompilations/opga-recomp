@@ -1,0 +1,67 @@
+# The support registry of the mod system (phase 4 step 3, runtime/include/mods/registry.h; design 8.1, 8.2): its vanilla
+# entries, "vanilla:<name>" = the game id. Embedded in the executable (runtime/cmake/EmbeddedRegistries.cmake) and
+# checked against the support entries of main.dol at 0x802EF508 (12 bytes per id: code, group, flag word; getter
+# 80073770) by opga_registry_tests. 0x36 and 0x37 (nobody) are sentinels, not entries. Mods add supports with the
+# extended ids 0x40-0x7F (design 8.2).
+
+[registry]
+kind = "support"
+page = "references/character-ids (Supports)"
+source = "main.dol 0x802EF508, the code of each id (word 0 of 12 bytes)"
+extended = [[0x40, 0x7F]]
+
+[entries]
+kjg = 0x00
+jon = 0x01
+ysk = 0x02
+gen = 0x03
+wbr = 0x04
+pmn = 0x05
+tng = 0x06
+njn = 0x07
+xzf = 0x08
+drk = 0x09
+gnf = 0x0A
+xtg = 0x0B
+rkl = 0x0C
+bbk = 0x0D
+ysp = 0x0E
+for = 0x0F
+rsu = 0x10
+mmc = 0x11
+one = 0x12
+mdf = 0x13
+ude = 0x14
+thr = 0x15
+mgw = 0x16
+rcy = 0x17
+kbj = 0x18
+jng = 0x19
+shm = 0x1A
+bch = 0x1B
+gin = 0x1C
+prl = 0x1D
+xmk = 0x1E
+thu = 0x1F
+hch = 0x20
+kob = 0x21
+jam = 0x22
+abt = 0x23
+syr = 0x24
+gdt = 0x25
+str = 0x26
+csm = 0x27
+kal = 0x28
+xpl = 0x29
+xck = 0x2A
+xma = 0x2B
+xmb = 0x2C
+zrc = 0x2D
+xpy = 0x2E
+xcs = 0x2F
+xpa = 0x30
+xpb = 0x31
+wip = 0x32
+zma = 0x33
+zmb = 0x34
+zmc = 0x35
