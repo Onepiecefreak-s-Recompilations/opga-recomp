@@ -41,7 +41,9 @@ is; the registry fills its table rows, hook record and quirk flags from its base
 no entry logs a line and the key's default is used. The side's +0x18 (the value `KSTopMenu::SetSecretAttackValues`
 801CF758 leaves: 1 Gum Gum Cannon) is 1 for Luffy and for a fighter with the `gum_gum_storm` flag, else 0. The settings
 block's character word reaches the fighter's +0xC unchecked, and the registry fills the fighter's table rows and quirk
-flags from its base (docs/mod-system-phase6.md step 1).
+flags from its base (docs/mod-system-phase6.md step 1). Since phase 6 step 2 the fighter's code rows hold its canonical
+code `x<id>`, so it loads `chara/x20_1p_c.pac` and every other code-formed file under that code (`mods/chara_content.h`:
+its own files by role, the base's bytes under the canonical name otherwise).
 
 `OPGA_TEST_FORCE=<action>@<condition>[;...]`: `ko:p1` / `ko:p2` calls `CharaParam::ChangeHp` 80092F88(cp, -max HP, 0, 0,
 0) for that fighter, so `battle.damage` sees the hit, `BattleMain::CheckKnockout` 800A2958 ends the round and
@@ -95,6 +97,8 @@ subscribes only its own part.
 | stage-pages, stage-pages-pick, stage-pages-locked | `stage_select:stage=0` (the cursor on cell 0) with the fixture `stage-pages`: `+0.5:R:0.1` opens the runtime page, `+2:L:0.1` the vanilla page again, captures at 1.5 / 3 s, windowed; one pointer run with `OPGA_PAD_ISOLATE=0` and `OPGA_INPUT_SCRIPT=+1:MOVE_1216_874;+1.4:MOUSE_LEFT:0.15` (the indicator's "> R"); headless `+1.5:A:0.2` on cell 0 (`ko:p2@frames=300`, `OPGA_TEST_STAGE_PROBE`) and `+1:DOWN:0.1;+1.8:A:0.2` on the locked cell 1 | (new in phase 5 step 9) | about 9 s a windowed run, 38 s / 13 s headless |
 | stage-base, stage-base-drm | `versus:stage=0x40` / `0xA` / `0x41`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s a run |
 | chara-base, chara-base-cpu | `versus:p1=chara-base:luf,p2=0` (and `,p1costume=1`), `versus:p1=0,p2=chara-base:uso,p2cpu=1`, `ko:p2@frames=600`, `OPGA_TEST_CHARA_PROBE=180`, headless | (new in phase 6 step 1) | about 36 s a run |
+| chara-files | `versus:p1=chara-files:red,p2=0`, `ko:p2@frames=600`, `OPGA_TEST_CHARA_PROBE=180`, headless; then the same entry with `DIRECT_CHART_PAD` (`+2:START:0.2;+4.5:A:0.2`) until `battle/pause/cmd_x20.pac_eng` is read | (new in phase 6 step 2) | about 37 s and 18 s |
+| chara-look | `versus:p1=chara-files:red,p2=1,p2cpu=0,stage=0xA` (three runs) and `versus:p1=0,...`, a capture 2 s after the round runs, windowed | (new in phase 6 step 2) | about 15 s a run |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, a capture 3 s after the round runs, windowed | (new in phase 5) | about 17 s a run |
 | stage-random, stage-various, stage-training, stage-pool-identity | `versus:stage_mode=2` / `versus:stage_mode=3,wins=2` (fixture `stage-random`), `training` (fixture `stage-training`) and both without a mod, `ko:p2@frames=300` (Training: until the KO line), `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5 step 10) | 33 s, 46 s, 19 s, 50 s |

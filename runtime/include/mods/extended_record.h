@@ -131,6 +131,7 @@ struct EntryInfo {
     int64_t base = -1;     // vanilla id, -1 none
     bool visible = false;
     int64_t saveFallback = -1;  // the vanilla id the card gets in a record field (mods/sanitiser.h); -1: the field's empty value
+    int64_t defaultState = -1;  // phase 6 step 2: a fighter's [unlock] default (0 open, 2 locked, 3 hidden) while visible; -1: the rule above
 };
 
 struct Config {

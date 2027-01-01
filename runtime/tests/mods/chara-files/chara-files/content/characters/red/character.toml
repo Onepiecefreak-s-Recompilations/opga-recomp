@@ -1,0 +1,27 @@
+# A hidden test fighter (0x20 on a fresh map; docs/mod-system-phase6.md step 2): Luffy's rows and flags under the
+# canonical code x20. Pack a is Luffy's costume-0 pack with the body model's textures painted magenta (red.pack.toml),
+# pack b a whole pack (red_b.pac, a copy of chara/luf_1p_b.pac that tools/mods-check.mjs writes), pack c a plain copy of
+# Luffy's; d, the menu files and the other costumes are Luffy's bytes under x20 names.
+[character]
+base = "vanilla:luf"
+save_fallback = "vanilla:luf"
+name = "@lang:char.red"
+code = "red"
+supports = ["vanilla:kjg", "vanilla:jon"]
+
+[files]
+a = { from = "vanilla:luf", edits = "red.pack.toml" }
+b = "red_b.pac"
+c = { from = "vanilla:luf" }
+
+[files.menu]
+new_skill = "nskill.pac"
+
+[stats]
+level = 7
+hp = 3
+atk = 4
+exp = 1234
+
+[unlock]
+default = "locked"

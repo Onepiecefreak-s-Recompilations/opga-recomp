@@ -1,0 +1,6 @@
+[mod]
+id = "chara-bad"
+name = "Character refusals"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 6 step 2): the refusals of character.toml: no base and no pack a, no base and no costume, a path outside the mod, keys with the wrong values."

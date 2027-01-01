@@ -409,7 +409,75 @@ base is accepted with every role given and refused without.
 - Fast tier, no translate (unless RQ1 added a table); game cases `chara-files`, `chara-look`, `chara-base`, `archive`,
   `archive-many`, `fresh-save`.
 
-As built: (to be filled when committed)
+As built (`runtime/include/mods/chara_content.h`, `runtime/src/mods/chara_content.cpp`; `PlanCharacters`, the stats rows of
+`PlanTablePatches`, `characters::FillEntries` / `WriteRows` in `FillTableCopies` and `ConfirmCharacterFiles` in `mods/boot.cpp`;
+the fighter files of `ComposeModArchives` in `hle/storage/dvd.cpp`; `ApfSource::charaFiles` / `aliases`, `ApfAliasRule` and step
+3e of `ComposeApf` in `mods/archive_compose.{h,cpp}`; the character rules of `registry::ParseDeclaration` / `CollectContent` /
+`Build` (`Declaration::roles` / `costumes`); `EntryInfo::defaultState` in `mods/extended_record*`; the report's "Characters"
+section; tests `opga_chara_tests` (new), `opga_registry_tests`; fixtures `runtime/tests/mods/chara-files`, `chara-bad`; the
+headless case `characters` and the game cases `chara-files`, `chara-look` of `tools/mods-check.mjs`; `docs/test-entry.md`):
+
+- **RQ2** (Ghidra `opga`, read-only, decompiled 2027-01-01). `CharaUnpac::UnpackUserBin` 800438CC and `UnpackUserHit`
+  80043834 load the entry (`FsmArchive::LoadEntryData`) and store it by the entry's key word (+0x10: 0-4 to fighter
+  +0x150-+0x160, 0-0xB to +0x164 + 4 x key); `UnpackSoundWave` 80043AE8 takes the bank from `GetCharaTableEntry(fighter
+  +0x88, key)`. None reads an entry's or the pack's name. Seen in runs: packs named `x20_*` whose entries are named
+  `luf_*` load and play (chara-files, chara-base), the chart pack `cmd_x20.pac_eng` opens, the versus picture
+  `eng_x20_1p.pac` loads.
+- **Canonical code** (I2). `WriteRows` writes `x<id>` into the fighter's `character.code` and `character.code_copy` rows
+  after the fill, for every added fighter (`[mods] character 0x20 chara-files:red: character.code = character.code_copy =
+  x20`). The content's `code` is shown in the report only.
+- **Roles, each always served** (I3). `[files]` `a` / `b` / `c` / `d` name costume 0's packs (`chara/x20_1p_<lod>.pac`;
+  costume 0's model number is 1 for every vanilla fighter, checked against main.dol), `[files.menu]` `select_portrait`,
+  `menu_portrait`, `vs` (`battle/vs/eng_x20_1p.pac`), `command_chart`, `secret_model` (`esoteric/x20_1p.pac`); each a
+  whole pack, `{ from, edits }` or nothing; `vanilla:<code>` as `from` names that fighter's file of the role.
+  `new_skill`, `party_portrait`, `unlock_notice` are kept with a note ("read in phase 7"). Everything else the base has
+  under a code-formed name is served under the canonical name by **alias rules** (`ApfAliasRule`, step 3e after the
+  stage and fighter files): `chara/<base>(_w|s|_e)?_<n>p_<lod>.pac`, `battle/vs/eng_<base>_<n>p.pac`,
+  `battle/pause/cmd_<base>.pac_*`, `buff/char/char_sel_<base>.pac`, `buff/char/<base>/sp_<base>.pac`,
+  `buff/nskill/<base>_nskill.pac` (and with `secret_model` `esoteric/<secret name>(_<n>p)?.pac`). An alias is a new entry
+  whose range reads the archive's own data (no copy; or the same host file or rebuilt bytes when a layer above changed
+  the source); its first read is logged as the mod's. A role that is a plain copy of an archive file (`from` without
+  `edits`) is an alias too, ordered before the base's rules so it wins the name. A role whose composition fails
+  (zbroken's pack edit on a missing entry) is served by the base's alias with a report error; when oga2.apf is not
+  composed at all, `ConfirmFiles` writes the base's code back into both code rows before any fighter loads.
+  Luffy's 39 code-formed files (32 chara packs with the `_e` set, 5 versus pictures, chart, select portraits, menu
+  portrait, nskill; less the roles) are served under `x20` for chara-files:red.
+- **secret_model**: the nonzero words of the fighter's `character.secret_attack_files` row point at a runtime string
+  `esoteric/x20` (mod RAM, owner `runtime:characters`); the variants of the base (Storm / Cannon) then share one name.
+  Without the role the row keeps the base's pointers. No fixture sets it in a game run (no route reaches a Secret Attack).
+- **No base** (I1). `registry::Build` refuses a fighter without a base that lacks `files.a` / `b` / `c` or a costume
+  file (`content/costumes/*.toml` with `character` naming it, or `content/characters/<name>/costumes/*.toml`; step 3's
+  registry reads them, step 2 only counts them). A taken one is filled from the template `vanilla:luf`
+  (`FillEntries` gives FillCopies the template as base), then `character.attributes` 0 0, `character.special_hooks` 0 0 0
+  and an empty own-support record; no quirk flag (the registry gives it none). The report lists the 27 template rows;
+  roles left out are the template's files (aliases). The phase 4 fixtures that added fighters without a base
+  (`registry-third`, the generated `registry-many`) now name `base = "vanilla:luf"`; `opga_registry_tests` gives its
+  base-less adds the three roles and a costume.
+- **Stats, supports, default state** (I13). `[stats]` (`level`, `hp`, `atk`, `def`, `spr`, `spt`, `itm`, `exp`) become
+  `character.start_stats` / `start_exp` patch rows keyed by the string id (`PatchText`, before the mod's `patches/`, as
+  stage music); `supports` (at most 6 vanilla supports) rewrite the fighter's record of `character.own_supports` (id,
+  ids, -1); `[unlock] default` (`open` 0, `locked` 2, `hidden` 3) is `EntryInfo::defaultState`, applied to the progress
+  row while the fighter is visible (characters stay hidden until step 7). `[unlock] condition` is kept with a note.
+- **Fixtures.** `chara-files`: `red` 0x20 (base luf; a derived with `luf_1p.gmf`'s nine textures painted magenta:
+  CMPR 0x18200-0x26A80 and 0x2AA80-0x2B480, RGB5A3 0x26A80-0x2AA80; b `red_b.pac` written by mods-check from the disc;
+  c a plain copy; stats, supports `vanilla:kjg` / `vanilla:jon`, default `locked`), `tmpl` 0x21 (no base; a / b / c from
+  zor; one costume file), `zbroken` 0x22 (a pack edit on a missing entry). `chara-bad`: the refusals and problems. A first
+  try painted 0x200 bytes past texture 8 (0x2B480-0x2B680) and `LMHier::LoadModelPack` read 0xF81FF81F as a pointer.
+- **Checks** (2027-01-01, in `programs/Recomp-p5`; no codegen or translator change, so no translate in the loop and no
+  `dotnet test`; translate 8 s once after the branch switch):
+  - build 52 s (first, CMake reconfigured) / 4-30 s incremental; ctest `^opga_` 47/47 (5 s; `opga_chara_tests` new);
+    check-tables 482/482, 0 unlisted, 0 open runtime literals (1.4 s, with phase 6's 186bbb3 marker fix); check-sites
+    342/342 (1.0 s); m1 gate FINISHED (1.1 s); `mods-check` headless 44/44 (6 s; `characters` new).
+  - game `chara-files` (54 s: 36 s + 18 s, headless): P1 +0xC 0x20, code `x20`, requests `chara/x20_1p_c.pac`, `_a`, `_b`,
+    each logged `[mods] oga2.apf:/chara/x20_1p_*.pac from chara-files`; a 713,612 bytes (luf_1p_a.pac 480,140 packed;
+    FNV-1a 64 A29D68DBE3F67034, 1 entry operation), b 552,039 bytes, c an alias of luf_1p_c.pac; 39 aliases; zbroken's a
+    served with luf_1p_a.pac's bytes; `ko:p2@frames=600`, `battle.end`; the chart run reads
+    `battle/pause/cmd_x20.pac_eng`.
+  - game `chara-look` (62 s, windowed, four runs of 15-16 s, under the build lock): 9,887 / 9,967 / 9,967 magenta pixels
+    in the fighter box on the three runs, 0 with vanilla:luf.
+  - routes: `chara-base` 73 s (now `x20_1p_c` / `_a` / `_b`, `x20_2p_a` / `_2p_b` with costume 1, `x22_1p_b` for zflat;
+    every row but the two code rows equals Luffy's), `chara-base-cpu` 36 s, `archive` 30 s, `archive-many` 17 s,
+    `fresh-save` 11 s (golden hash).
 
 ### Step 3: the costume registry and its list points
 

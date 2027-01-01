@@ -11,6 +11,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <regex>
 #include <set>
 #include <sstream>
 
@@ -206,7 +207,9 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
         }
     }
     bool stageFiles = false;  // phase 5 step 2: the canonical files of extended stages
-    for (const ApfSource& source : input.sources) stageFiles = stageFiles || !source.stageFiles.empty();
+    for (const ApfSource& source : input.sources) {
+        stageFiles = stageFiles || !source.stageFiles.empty() || !source.charaFiles.empty() || !source.aliases.empty();
+    }
     if (modFiles.empty() && packLayers.empty() && !stageFiles) return result;
 
     // 2. The archive's header and node table.
@@ -250,6 +253,7 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
         fs::path baseHost;
         uint64_t baseOffset = 0;
         size_t baseLayer = 0;
+        int64_t aliasOffset = -1;  // phase 6 step 2: an alias of the archive's own data at this offset in its data area
     };
     std::map<std::string, std::string> owner;  // key -> "vanilla" (the base) or the mod id; only for touched keys
     std::map<std::string, Change> changes;
@@ -563,7 +567,12 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
     std::set<std::string> stageKeys;
     for (size_t layer = 0; layer < input.sources.size(); ++layer) {
         const ApfSource& source = input.sources[layer];
-        for (const ApfStageFile& stage : source.stageFiles) {
+        // Phase 6 step 2: the role files of its fighters after its stage files (mods/chara_content.h).
+        std::vector<const ApfStageFile*> contentFiles;
+        for (const ApfStageFile& stage : source.stageFiles) contentFiles.push_back(&stage);
+        for (const ApfStageFile& stage : source.charaFiles) contentFiles.push_back(&stage);
+        for (const ApfStageFile* stagePointer : contentFiles) {
+            const ApfStageFile& stage = *stagePointer;
             ApfStageResult done{stage.path, stage.stage, stage.key, source.id};
             const std::string key = fsm::GameLower(stage.path);
             const auto fail = [&](const std::string& why) {
@@ -725,6 +734,79 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
             result.stageFiles.push_back(done);
         }
     }
+    // 3e. Phase 6 step 2 (mods/chara_content.h I3): the alias rules. Every archive path a rule matches is served under
+    // its replacement too, over the same data; a path a file above already added is left to it.
+    for (size_t layer = 0; layer < input.sources.size(); ++layer) {
+        const ApfSource& source = input.sources[layer];
+        for (const ApfAliasRule& rule : source.aliases) {
+            std::regex pattern;
+            try {
+                pattern = std::regex(rule.pattern, std::regex::ECMAScript);
+            } catch (const std::regex_error&) {
+                result.report.push_back({ReportLine::Level::Error, source.id, rule.owner + ": alias rule " + rule.pattern + " is no regex"});
+                continue;
+            }
+            std::vector<std::pair<std::string, std::string>> matched;  // (source key, target key)
+            for (const auto& [fromKey, ref] : files) {
+                std::smatch match;
+                if (!std::regex_match(fromKey, match, pattern)) continue;
+                matched.emplace_back(fromKey, fsm::GameLower(match.format(rule.replace)));
+            }
+            for (const auto& [fromKey, key] : matched) {
+                if (changes.count(key) != 0) continue;  // a role (or another alias) is served there
+                ApfStageResult done{key, rule.owner, rule.key, source.id};
+                done.alias = true;
+                done.aliasOf = fromKey;
+                const auto fail = [&](const std::string& why) {
+                    done.why = why;
+                    result.report.push_back({ReportLine::Level::Error, source.id,
+                                             rule.owner + ": /" + key + " (the base's /" + fromKey + ") is not served: " + why});
+                    result.stageFiles.push_back(done);
+                };
+                if (key.size() > input.limits.maxPathLength) {
+                    fail("the path has more than " + std::to_string(input.limits.maxPathLength) + " characters");
+                    continue;
+                }
+                if (dirs.count(key) != 0) {
+                    fail(name + " has a folder /" + key);
+                    continue;
+                }
+                Change change;
+                const auto earlier = changes.find(fromKey);
+                if (earlier != changes.end()) {
+                    if (!earlier->second.parts.empty()) {
+                        fail("/" + fromKey + " is a bank of packs, not a pack");
+                        continue;
+                    }
+                    change = earlier->second;  // the same host file or rebuilt bytes
+                    change.added = false;
+                } else {
+                    const ApfFileRef ref = files[fromKey];
+                    const fsm::FileNode& node = ref.dir->files[ref.index];
+                    change.aliasOffset = static_cast<int64_t>(uint64_t{node.block} * header->align);
+                    change.size = node.size;
+                }
+                change.layer = layer;
+                stageKeys.insert(key);
+                std::string over = "new";
+                if (files.find(key) == files.end()) {
+                    addEntry(key, key);
+                    change.added = true;
+                } else {
+                    const auto known = owner.find(key);
+                    over = known == owner.end() ? input.baseOwner : known->second;
+                    change.added = changes.count(key) != 0 && changes[key].added;
+                }
+                owner[key] = source.id;
+                if (changes.count(key) == 0) changeOrder.push_back(key);
+                done.ok = true;
+                done.size = change.size;
+                changes[key] = std::move(change);
+                keyedEntries.push_back({key, {name, "/" + key, source.id, over == "new" ? std::string() : over}});
+                result.stageFiles.push_back(done);
+            }
+        }
+    }
     if (changes.empty()) return result;
 
     // 4. Blocks: the vanilla data keeps its blocks; new and changed data follows it, each entry on a block.
@@ -867,6 +949,13 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
                 }
                 composed->ranges.push_back(std::move(range));
             }
+            continue;
+        }
+        if (change.aliasOffset >= 0) {
+            // Phase 6 step 2: an alias of the archive's own data (no copy); the owning mod is logged at the first read.
+            composed->ranges.push_back({dataStart + uint64_t{node.block} * align, change.size, RangeSource::Vanilla, 0,
+                                        baseDataStart + static_cast<uint64_t>(change.aliasOffset),
+                                        static_cast<int32_t>(change.layer), "/" + key});
             continue;
         }
         RangeSource source = RangeSource::Mod;

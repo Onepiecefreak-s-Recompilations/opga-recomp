@@ -1,0 +1,16 @@
+# Values of the wrong shape: each an error or a warning, the base's rows stay.
+[character]
+base = "vanilla:nam"
+supports = ["vanilla:no_such_support"]
+
+[files]
+e = "e.pac"
+
+[files.menu]
+vs = { from = "vanilla:nobody" }
+
+[stats]
+speed = 3
+
+[unlock]
+default = "maybe"

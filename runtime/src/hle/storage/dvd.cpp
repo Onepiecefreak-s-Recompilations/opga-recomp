@@ -15,6 +15,7 @@
 #include "mods/pack_edit.h"
 #include "mods/sound_service.h"
 #include "mods/stage_content.h"
+#include "mods/chara_content.h"
 
 // Defined in hle/gx/gx_objects.cpp. DVD reads are DMA-class writes to guest
 // RAM: the game brackets them with DCInvalidateRange (not a flush), so the GX
@@ -580,9 +581,11 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
     const std::vector<std::string> soundArchives = mods::sound::Live().Archives();
     // Phase 5 step 2 (mods/stage_content.h): the canonical files of the extended stages, composed into oga2.apf.
     const auto stageFiles = mods::stages::ArchiveFiles(mods::stages::Live());
+    // Phase 6 step 2 (mods/chara_content.h): the role files and canonical aliases of the added fighters.
+    const auto charaFiles = mods::characters::ArchiveFiles(mods::characters::Live());
     std::set<std::string> stageComposed;
     std::vector<mods::ApfStageResult> stageResults;
-    if (folders.empty() && packFolders.empty() && soundArchives.empty() && stageFiles.empty()) {
+    if (folders.empty() && packFolders.empty() && soundArchives.empty() && stageFiles.empty() && charaFiles.empty()) {
         if (!lines.empty()) {
             mods::RecordArchiveEntries({}, std::move(lines));
         }
@@ -591,7 +594,7 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
     std::map<std::string, std::vector<const mods::ArchiveFolder*>> byArchive;
     for (const mods::ArchiveFolder& folder : folders) byArchive[NormalizePath(folder.dvdPath)].push_back(&folder);
     const std::string apfKey = NormalizePath(std::string("/") + mods::kApfName);
-    if (!packFolders.empty() || !stageFiles.empty()) {
+    if (!packFolders.empty() || !stageFiles.empty() || !charaFiles.empty()) {
         byArchive[apfKey];
     }
     for (const std::string& archive : soundArchives) byArchive[NormalizePath("/" + archive)];
@@ -627,6 +630,14 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
                     byLayer[layer].stageFiles = files;
                 }
             }
+            for (const auto& [mod, files] : charaFiles) {
+                for (size_t layer = 0; layer < sources.size(); ++layer) {
+                    if (sources[layer].id != mod) continue;
+                    byLayer[layer].id = mod;
+                    byLayer[layer].charaFiles = files.files;
+                    byLayer[layer].aliases = files.aliases;
+                }
+            }
         }
         std::string archiveKey = input.name;  // the sound service's archive names: "oga_bgm.afs", "eventeng.afs"
         std::transform(archiveKey.begin(), archiveKey.end(), archiveKey.begin(),
@@ -639,6 +650,7 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
                 const std::string what = !source.directory.empty()       ? "files/" + input.name + "/ is"
                                          : !source.packsDirectory.empty() ? "packs/" + input.name + "/ is"
                                          : !source.stageFiles.empty()     ? "the stage files of content/stages/ are"
+                                         : !source.charaFiles.empty() || !source.aliases.empty() ? "the fighter files of content/characters/ are"
                                                                           : "the sound cues of " + std::string(mods::sound::kSoundsFolder) + "/ are";
                 lines.push_back({mods::ReportLine::Level::Warning, source.id,
                                  what + " not applied: mod '" + input.baseOwner +
@@ -727,6 +739,7 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
     mods::RecordSounds(mods::sound::Live().Rows());
     mods::RecordArchiveEntries(std::move(entries), std::move(lines), std::move(packEdits));
     if (!stageFiles.empty()) mods::ConfirmStageFiles(stageComposed, stageResults);
+    if (!charaFiles.empty()) mods::ConfirmCharacterFiles(stageComposed, stageResults);
 }
 
 // The user mods' files/ layers (mod system phase 1 step 3, mods/file_layers.h), registered after the disc's files/

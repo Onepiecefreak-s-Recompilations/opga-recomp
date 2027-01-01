@@ -10,6 +10,7 @@
 #include "hle/opga/guest_call.h"
 #include "memory.h"
 #include "mods/boot.h"
+#include "mods/chara_content.h"
 #include "mods/hook_hub.h"
 #include "mods/mod_ram.h"
 #include "mods/registry.h"
@@ -365,6 +366,9 @@ void ConfigureForBoot(const std::filesystem::path& userData, const std::vector<s
             if (entry.Vanilla()) continue;
             config.routed[static_cast<size_t>(kind.key)] = true;
             config.entries.push_back({kind.key, entry.id, entry.stringId, entry.mod, entry.base, entry.visible, entry.saveFallback});
+            if (kind.key == Key::Character) {  // phase 6 step 2: [unlock] default (mods/chara_content.h I13)
+                if (const auto state = characters::DefaultState(entry.id)) config.entries.back().defaultState = *state;
+            }
         }
     }
     std::string routed;

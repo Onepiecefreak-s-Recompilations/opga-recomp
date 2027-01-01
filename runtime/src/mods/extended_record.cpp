@@ -188,6 +188,7 @@ std::vector<uint8_t> EntryDefault(const EntryInfo& entry, Array array, uint32_t 
     case Array::Results: break;
     case Array::Progress:
         Put32(row, 0, entry.id);
+        if (entry.visible && entry.defaultState >= 0) Put32(row, kProgressState, static_cast<uint32_t>(entry.defaultState));
         if (!entry.visible) Put32(row, kProgressState, kStateHidden);
         break;
     case Array::Support:

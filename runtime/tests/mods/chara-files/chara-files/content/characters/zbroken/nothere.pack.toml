@@ -1,0 +1,5 @@
+# An entry chara/luf_1p_a.pac does not have: the derived pack is not composed.
+[[entry]]
+name = "nothere.gmf"
+op = "patch"
+patch = [{ offset = 0x0, bytes = "00" }]

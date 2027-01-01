@@ -94,6 +94,19 @@ struct ApfStageResult {
     uint64_t fnv = 0;                     // FNV-1a 64 of the served bytes
     size_t operations = 0;                // entry operations of a derived pack
     std::string why;                      // !ok: the reason
+    bool alias = false;                   // phase 6 step 2: an alias of another entry's data (ApfAliasRule)
+    std::string aliasOf;                  // ... that entry: "chara/luf_2p_a.pac"
+};
+
+// Phase 6 step 2 (mods/chara_content.h I3): every archive path that matches `pattern` (an ECMAScript regex over the
+// lower-case path, whole match) is also served as `replace` (with $1 ... from the match), after the stage and character
+// files of all sources, as an alias: a new entry over the same data (the archive's bytes, or the mod file or rebuilt
+// pack an earlier layer put there), no copy. A target another file already added is skipped (a role wins).
+struct ApfAliasRule {
+    std::string pattern;                  // R"(chara/luf((?:_w|s|_e)?_[0-9]+p_[a-d])\.pac)"
+    std::string replace;                  // "chara/x20$1.pac"
+    std::string owner;                    // "chara-files:red"
+    std::string key;                      // "files" (for messages)
 };
 
 struct ApfSource {
@@ -101,6 +114,8 @@ struct ApfSource {
     std::filesystem::path directory;       // <mod>/files/oga2.apf; empty: none
     std::filesystem::path packsDirectory;  // <mod>/packs/oga2.apf; empty: none (step 3)
     std::vector<ApfStageFile> stageFiles;  // phase 5 step 2: the files of its extended stages
+    std::vector<ApfStageFile> charaFiles;  // phase 6 step 2: the role files of its fighters (after the stage files)
+    std::vector<ApfAliasRule> aliases;     // phase 6 step 2: the base files of its fighters under canonical names
 };
 
 // A pack the composition rebuilt from pack edits (step 3).

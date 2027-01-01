@@ -431,6 +431,23 @@ std::string RenderReport(const BootResult& result) {
         }
     }
 
+    if (!result.characters.empty()) {
+        // Phase 6 step 2 (mods/chara_content.h): each added fighter's canonical code, files by role (or its base's),
+        // stats, own supports and default state.
+        out << "\n## Characters\n\n| Fighter | Id | Code | Base | Name | Files | Menu files | Stats | Supports | Unlock | Mod |\n"
+               "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n";
+        for (const CharacterRow& row : result.characters) {
+            char id[16];
+            std::snprintf(id, sizeof(id), "0x%02X", row.id);
+            out << "| " << ReportCode(row.stringId) << " | " << ReportCode(id) << " | " << ReportCell(row.code) << " | "
+                << ReportCell(row.base) << " | " << (row.name.empty() ? std::string("-") : ReportCode(row.name)) << " | "
+                << ReportCell(row.files) << " | " << ReportCell(row.menu) << " | "
+                << (row.stats.empty() ? std::string("the base's") : ReportCell(row.stats)) << " | "
+                << (row.supports.empty() ? std::string("the base's") : ReportCell(row.supports)) << " | "
+                << (row.unlock.empty() ? std::string("-") : ReportCode(row.unlock)) << " | " << ReportCode(row.mod) << " |\n";
+        }
+    }
+
     if (!result.tableCopies.empty()) {
         // Phase 4 step 2 (mods/tables_layout.h): the relocated tables' copies in mod RAM, which the game reads and the
         // table patches below write; the DOL's tables stay vanilla. Absent in a --no-tables build.

@@ -1,0 +1,10 @@
+# A hidden test fighter without a base (0x21 on a fresh map; docs/mod-system-phase6.md I1): the body rows of the
+# template vanilla:luf, no CharaSpecial word, attribute count 0, no own support; its battle packs a, b and c are
+# Zolo's, its other files the template's. costumes/default.toml is its one costume.
+[character]
+name = "@lang:char.tmpl"
+
+[files]
+a = { from = "vanilla:zor" }
+b = { from = "vanilla:zor" }
+c = { from = "vanilla:zor" }

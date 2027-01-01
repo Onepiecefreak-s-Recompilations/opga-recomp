@@ -1,0 +1,6 @@
+# A pack path that leaves the mod: an error, the base's file stays.
+[character]
+base = "vanilla:zor"
+
+[files]
+a = "../../../../outside.pac"

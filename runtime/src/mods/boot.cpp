@@ -30,6 +30,7 @@
 #include "mods/tables.h"
 #include "mods/tables_layout.h"
 #include "mods/stage_content.h"
+#include "mods/chara_content.h"
 #include "mods/stage_gimmicks.h"
 #include "mods/stage_pages.h"
 #include "mods/stage_probe.h"
@@ -161,6 +162,17 @@ void PlanTablePatches(BootResult& result) {
                 rows.push_back(std::move(row));
             }
         }
+        // Phase 6 step 2 (mods/chara_content.h I13): a fighter's [stats] are character.start_stats / start_exp rows keyed
+        // by its string id, before the mod's own patches/ files.
+        for (const characters::Fighter& fighter : characters::Live().fighters) {
+            if (fighter.content.mod != mod->id) continue;
+            const std::string text = characters::PatchText(fighter.content);
+            if (text.empty()) continue;
+            for (tables::PatchRow& row : tables::ParsePatchFile(text, fighter.content.shown, mod->id, catalog,
+                                                                result.plan.report, &ids)) {
+                rows.push_back(std::move(row));
+            }
+        }
         std::vector<tables::PatchRow> modRows =
             tables::CollectPatches(mod->path / kModPatchesFolder, mod->id, catalog, result.plan.report, &ids);
         for (tables::PatchRow& row : modRows) rows.push_back(std::move(row));
@@ -254,6 +266,32 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
         result.idMap.push_back({registry::KindName(id.kind), id.stringId, id.id, id.state});
     }
     registry::SetLive(std::move(built.set));
+}
+
+// Phase 6 step 2 (mods/chara_content.h): the character.toml keys of every added fighter of the live registries.
+void PlanCharacters(BootResult& result) {
+    std::vector<std::pair<std::string, std::filesystem::path>> folders;
+    for (const PlannedMod* mod : result.Ordered()) {
+        if (mod->kind == FoundMod::Kind::Folder) folders.emplace_back(mod->id, mod->path);
+    }
+    characters::Live() = characters::BuildPlan(registry::Live(), folders, result.plan.report);
+    result.characters = characters::Rows(characters::Live());
+    for (const characters::Fighter& fighter : characters::Live().fighters) {
+        if (fighter.content.name.rfind("@lang:", 0) == 0 && !text::Get(fighter.content.mod, fighter.content.name.substr(6))) {
+            result.plan.report.push_back({ReportLine::Level::Warning, fighter.content.mod,
+                                          fighter.content.shown + ": " + fighter.content.name + " is in no lang/ file of the mod"});
+        }
+        std::string files;
+        for (size_t r = 0; r < characters::kRoles; ++r) {
+            if (!fighter.files[r].set) continue;
+            files += std::string(files.empty() ? "" : ", ") + characters::RoleName(static_cast<characters::Role>(r)) + " " +
+                     fighter.files[r].path;
+        }
+        std::fprintf(stderr, "[mods] character 0x%02X %s: code %s; base %s; files %s\n", fighter.content.id,
+                     fighter.content.stringId.c_str(), characters::CanonicalCode(fighter.content.id).c_str(),
+                     fighter.content.base >= 0 ? fighter.content.baseStringId.c_str() : "none (template vanilla:luf)",
+                     files.empty() ? "the base's" : files.c_str());
+    }
 }
 
 // Phase 5 step 2 (mods/stage_content.h): the stage.toml keys of every added stage of the live registries.
@@ -523,6 +561,7 @@ void Boot(const BootOptions& options) {
     PlanRegistries(result, options);
     // Phase 5 step 2: the stage keys of the added stages (their music is a table patch row).
     PlanStages(result);
+    PlanCharacters(result);  // phase 6 step 2: the fighters' keys (their stats are table patch rows)
     PlanStageSlots(result);
     PlanGimmicks(result);
     PlanTablePatches(result);
@@ -616,6 +655,20 @@ void ConfirmStageFiles(const std::set<std::string>& composed, const std::vector<
     if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
 }
 
+void ConfirmCharacterFiles(const std::set<std::string>& composed, const std::vector<ApfStageResult>& results) {
+    BootResult& result = BootState();
+    if (characters::Live().fighters.empty()) return;
+    RuntimeGuestMemory memory;
+    std::vector<ReportLine> lines;
+    for (const std::string& line :
+         characters::ConfirmFiles(characters::Live(), composed, results, tables::LinkedLayout(), &memory, lines)) {
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
+    result.characters = characters::Rows(characters::Live());
+    AddBootLines(result, std::move(lines));
+    if (!BootLogsDirectory().empty()) WriteReport(result, BootLogsDirectory());
+}
+
 void RecordModRam() {
     BootResult& result = BootState();
     ReadModRam(result);
@@ -678,7 +731,9 @@ void FillTableCopies() {
     }
     RuntimeGuestMemory memory;
     // Phase 4 step 3: the extended entries of the registries get their rows (their base's, or the default row).
-    const tables::FillResult fill = tables::FillCopies(*layout, memory, registry::ExtendedEntries(registry::Live()));
+    std::vector<tables::ExtendedEntry> extendedEntries = registry::ExtendedEntries(registry::Live());
+    characters::FillEntries(extendedEntries, registry::Live());  // phase 6 step 2: a fighter without a base fills from the template
+    const tables::FillResult fill = tables::FillCopies(*layout, memory, extendedEntries);
     uint32_t byFill[4] = {};
     result.tableCopies.clear();
     for (uint32_t i = 0; i < layout->count; ++i) {
@@ -730,6 +785,14 @@ void FillTableCopies() {
     for (const std::string& line : stages::WriteRows(stages::Live(), *layout, memory, lines)) {
         std::fprintf(stderr, "%s\n", line.c_str());
     }
+    // Phase 6 step 2 (mods/chara_content.h I1, I2, I13): the canonical codes, the template's cleared rows, own supports
+    // and secret names of the added fighters.
+    const auto allocateString = [](uint32_t size, const std::string& what) {
+        return modram::Allocate(size, "runtime:characters", what, 4);
+    };
+    const std::vector<std::string> characterLines = characters::WriteRows(characters::Live(), *layout, memory, allocateString, lines);
+    for (const std::string& line : characterLines) std::fprintf(stderr, "%s\n", line.c_str());
+    if (!characters::Live().fighters.empty()) result.characters = characters::Rows(characters::Live());
     // Phase 5 step 3 (mods/stage_slots.h, docs/mod-system-phase5.md H7): a thunk in each provided slot of the stage.hooks
     // copy, before the first guest instruction. No provider: nothing is written.
     if (const tables::TableCopy* hooks = tables::FindCopy("stage.hooks"); hooks != nullptr) {

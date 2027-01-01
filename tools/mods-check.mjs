@@ -392,6 +392,16 @@
 //     0x40, the base's stage/fsm_a_0.pac, ko:p2@frames=300;
 //   - stage-pages-locked (headless): R, DOWN, A on cell 1 (the locked 0x41): refused, no battle within 4 s.
 //
+// Phase 6 step 2 (docs/mod-system-phase6.md I1-I3, I13; fixtures chara-files, chara-bad):
+//   - headless characters: the Characters rows (canonical code x20, roles with their sources, the template of a fighter
+//     without a base, stats, supports, default state), the stats as character.start_stats / start_exp patch rows, the
+//     refusals (no base and no pack a, no base and no costume) and the errors of chara-bad;
+//   - chara-files (headless, versus:p1=chara-files:red): the code x20, requests chara/x20_1p_c / _a / _b read from the
+//     composed oga2.apf as chara-files', a derived, b whole, c an alias of luf_1p_c, zbroken's a served with Luffy's
+//     bytes; a second run opens the Command Chart (DIRECT_CHART_PAD) and reads battle/pause/cmd_x20.pac_eng;
+//   - chara-look (windowed, three runs and one with vanilla:luf): the magenta body 2 s after the round runs.
+// chara-base / chara-base-cpu (step 1) now expect the canonical code and names (chara/x20_1p_c.pac, ...).
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -415,6 +425,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { checkGci, readRecordFields, RECORD, CARD_COPY } from './gci-check.mjs';
 import * as hsdc from './hsdc.mjs';
+import * as fsm from './fsm.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ARGS = process.argv.slice(2);
@@ -1183,8 +1194,8 @@ test('registries-bad: refused and warned declarations (unknown base, non-vanilla
     ['warning', "'default_hidden' of vanilla:enl cannot be edited: the game tests it as 1 << id"],
     ['warning', "'no_such_flag' is not a character flag of tables.toml (ignored)"],
     ['warning', "'duck_race_mount' is a value field (a number) (ignored)"],
-    ['warning', "'code' is read by phase 6 (ignored in phase 4)"],
-    ['warning', "'files' is read by phase 6 (ignored in phase 4)"],
+    // Phase 6 step 2 reads code and [files] (mods/chara_content.h): the fixture's pack a is not in the mod.
+    ['error', "files.a: 'chara/fbk_a.pac' is missing (ignored; the base's file stays)"],
     ['warning', "'type' is read by phase 6 (ignored in phase 4)"],
   ]) if (!reportLine(res.report, level, mod, part)) p.push(`no ${level} "${part}"`);
   if (!noteLine(res.report, 'registry-bad:fallback stays hidden (visible = false) until phase 6')) p.push('no note for visible = true');
@@ -1209,7 +1220,8 @@ test('registries-capacity: the 65th character is refused, ids skip 0x40-0x5F', (
   for (let i = 0; i < 65; i++) {
     const name = `c${String(i).padStart(2, '0')}`;
     fs.mkdirSync(path.join(dir, 'content', 'characters', name), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'content', 'characters', name, 'character.toml'), '[character]\n');
+    // Phase 6 step 2: a fighter without a base needs its own packs and a costume, so these have one.
+    fs.writeFileSync(path.join(dir, 'content', 'characters', name, 'character.toml'), '[character]\nbase = "vanilla:luf"\n');
   }
   const res = run(userData);
   common(res, 0, p);
@@ -1306,6 +1318,62 @@ test('stages (phase 5 step 2): the Stages rows with canonical names, the music a
     if (!reportLine(res.report, level, 'stage-bad', part)) p.push(`no ${level} of stage-bad: ${part}`);
   }
   if (/\*\*(error|warning)\*\* `stage-reskin`/.test(res.report)) p.push('stage-reskin has errors or warnings');
+  if (fs.existsSync(path.join(userData, 'USA'))) p.push('--mods-check wrote USA/');
+  return [p, res];
+});
+
+// ---- phase 6 step 2: canonical code and file roles (docs/mod-system-phase6.md I1-I3, I13; fixtures chara-files,
+// chara-bad) ----
+// chara-files:red (0x20, base luf): a derived pack a, a whole pack b (red_b.pac, written here from the disc's
+// chara/luf_1p_b.pac), c a plain copy, stats, own supports, default state; chara-files:tmpl (0x21, no base, a / b / c
+// from zor, one costume file); chara-files:zbroken (0x22, a pack edit on a missing entry: the DVD layer refuses it, so
+// the game case checks it). chara-bad: the refusals and problems.
+function writeCharaFiles(mods) {
+  const apf = path.join(ROOT, 'data', 'extract', 'files', 'oga2.apf');
+  const listing = fsm.apfListing(apf);
+  fs.writeFileSync(path.join(mods, 'chara-files', 'content', 'characters', 'red', 'red_b.pac'), fsm.readApfFile(apf, 'chara/luf_1p_b.pac', listing));
+}
+const characterRow = (report, stringId) => {
+  const at = report.indexOf('\n## Characters\n');
+  if (at < 0) return null;
+  const end = report.indexOf('\n## ', at + 1);
+  const line = report.slice(at, end < 0 ? undefined : end).split('\n').find((l) => l.startsWith(`| \`${stringId}\` | `));
+  return line ? line.slice(2, -2).split(' | ') : null;
+};
+
+test('characters (phase 6 step 2): the Characters rows with the canonical code and roles, the stats as table patch rows, and the refusals of chara-bad', () => {
+  const p = [];
+  const { userData, mods } = makeRoot('characters', ['chara-files', 'chara-bad'], ['chara-files', 'chara-bad']);
+  writeCharaFiles(mods);
+  const res = run(userData);
+  common(res, 0, p);
+  const red = characterRow(res.report, 'chara-files:red');
+  const tmpl = characterRow(res.report, 'chara-files:tmpl');
+  if (!red) p.push('no Characters row of chara-files:red');
+  else {
+    if (red[1] !== '`0x20`' || red[2] !== 'x20 (written `red`)' || red[3] !== '`vanilla:luf`' || red[4] !== '`@lang:char.red`') p.push(`red cells 1-4: ${red.slice(1, 5).join(' | ')}`);
+    for (const part of ['a `chara/x20_1p_a.pac` from `vanilla:luf` + `red.pack.toml`, planned', 'b `chara/x20_1p_b.pac` from `red_b.pac`, planned',
+      'c `chara/x20_1p_c.pac` from `vanilla:luf`, planned', "d `chara/x20_1p_d.pac` the base's"]) if (!red[5].includes(part)) p.push(`red files: no "${part}" in ${red[5]}`);
+    for (const part of ["command_chart `battle/pause/cmd_x20.pac_eng` the base's", "select_portrait `buff/char/char_sel_x20.pac` the base's",
+      "menu_portrait `buff/char/x20/sp_x20.pac` the base's", "vs `battle/vs/eng_x20_1p.pac` the base's", 'new_skill (read in phase 7)']) if (!red[6].includes(part)) p.push(`red menu: no "${part}" in ${red[6]}`);
+    if (red[7] !== 'atk 4, exp 1234, hp 3, level 7' || red[8] !== 'vanilla:kjg, vanilla:jon' || red[9] !== '`locked`') p.push(`red stats / supports / unlock: ${red.slice(7, 10).join(' | ')}`);
+  }
+  if (!tmpl || tmpl[1] !== '`0x21`' || !tmpl[3].startsWith('template `vanilla:luf`') || !tmpl[5].includes('a `chara/x21_1p_a.pac` from `vanilla:zor`, planned') ||
+    !tmpl[5].includes("d `chara/x21_1p_d.pac` the template's") || tmpl[8] !== 'none') p.push(`tmpl row: ${tmpl?.join(' | ')}`);
+  const line = res.output.split(/\r?\n/).find((l) => l.startsWith('[mods] character 0x20 chara-files:red: '));
+  if (line !== '[mods] character 0x20 chara-files:red: code x20; base vanilla:luf; files a chara/x20_1p_a.pac, b chara/x20_1p_b.pac, c chara/x20_1p_c.pac') p.push(`stderr line: ${line}`);
+  for (const [column, value] of [['level', '7'], ['hp', '3'], ['atk', '4']]) {
+    if (!res.report.split('\n').some((l) => l.startsWith('| `character.start_stats` |') && l.includes('chara-files:red') && l.includes(`| \`${column}\` | ${value} |`))) p.push(`no character.start_stats ${column} = ${value} row`);
+  }
+  if (!res.report.split('\n').some((l) => l.startsWith('| `character.start_exp` |') && l.includes('chara-files:red') && l.includes('| 1234 |'))) p.push('no character.start_exp row 1234');
+  for (const [level, part] of [['error', 'chara-bad:nofiles refused: no base and no files.a'], ['error', 'chara-bad:nocostume refused: no base and no costume'],
+    ['error', "files.a: '../../../../outside.pac' leaves the mod's folder"], ['error', "'vanilla:no_such_support' is no vanilla support"],
+    ['warning', 'files.e is not a file role'], ['error', "files.menu.vs: 'vanilla:nobody' is no vanilla fighter"], ['warning', 'stats.speed is not a stat'],
+    ['error', 'unlock.default must be']]) {
+    if (!reportLine(res.report, level, 'chara-bad', part)) p.push(`no ${level} of chara-bad: ${part}`);
+  }
+  if (characterRow(res.report, 'chara-bad:nofiles') || characterRow(res.report, 'chara-bad:nocostume')) p.push('a refused fighter has a Characters row');
+  if (/\*\*(error|warning)\*\* `chara-files`/.test(res.report)) p.push('chara-files has errors or warnings');
   if (fs.existsSync(path.join(userData, 'USA'))) p.push('--mods-check wrote USA/');
   return [p, res];
 });
@@ -3454,8 +3522,8 @@ gameTest('stage-base-drm: versus:stage=0x41 (stage-base:drum, base drm_a) has fa
 // docs/mod-system-phase6.md I4, I16, step 1 (fixture chara-base: chara-base:luf 0x20, base vanilla:luf, and
 // chara-base:uso 0x21, base vanilla:uso). Direct entry versus:p1=<string id>, OPGA_TEST_CHARA_PROBE (mods/chara_probe.h)
 // at fight frame 180, the round ended by ko:p2@frames=600, headless.
-//   - chara-base: P1 chara-base:luf against the CPU vanilla:luf (p2=0): P1 +0xC 0x20, code "luf", the pack requests
-//     chara/luf_1p_c.pac, _1p_a, _1p_b in that order, model variant, sound offset, table entry, the rows of the
+//   - chara-base: P1 chara-base:luf against the CPU vanilla:luf (p2=0): P1 +0xC 0x20, code "x20" (step 2: the canonical
+//     code; before it "luf"), the pack requests chara/x20_1p_c.pac, _1p_a, _1p_b in that order, model variant, sound offset, table entry, the rows of the
 //     relocated tables and the character flags equal P2's (id 0) and every id-filled table's row equals vanilla row 0;
 //     a second run with p1costume=1 asks for chara/luf_2p_b.pac (the pack_b_per_costume rows: 0x20 asked _1p_b before),
 //     and its P2 chara-base:zflat (0x22, base luf, [flags] pack_b_per_costume = false) with p2costume=1 asks for
@@ -3463,6 +3531,8 @@ gameTest('stage-base-drm: versus:stage=0x41 (stage-base:drum, base drm_a) has fa
 //   - chara-base-cpu: P2 chara-base:uso as the CPU (level 1): the round runs 600 frames without a fault, P2 +0xC 0x21,
 //     code "uso", uso_1p_c / _a / _b, firearm_own_slot and pack_b_per_costume set for 0x21.
 const CHARA_PROBE_FRAMES = 180;
+// Phase 6 step 2 (I2): the code rows hold the canonical x<id>, not the base's code.
+const CANONICAL_CODE_ROWS = ['code', 'code_copy'];
 function charaProbe(out) {
   const fighter = (n) => {
     const head = out.match(new RegExp(`^\\[chara-probe\\] P${n}: \\+0xC (0x[0-9A-F]+) \\+0x10 (0x[0-9A-F]+) \\+0x1C (0x[0-9A-F]+) code "([^"]*)" model variant (0x[0-9A-F]+) sound offset (0x[0-9A-F]+) table entry (0x[0-9A-F]+)$`, 'm'));
@@ -3504,24 +3574,24 @@ function charaCommon(label, { res, probe }, p) {
 // of the same run, or a vanilla row), and every id-filled character table's row equals vanilla row `base`.
 function charaAsBase(label, f, base, baseId, p) {
   for (const k of ['model', 'sound', 'entry']) if (f[k] === null || f[k] !== base[k]) p.push(`${label}: ${k} ${f[k]} (base ${base[k]})`);
-  for (const [name, row] of Object.entries(base.rows)) if (f.rows[name] !== row) p.push(`${label}: row ${name} ${f.rows[name]} (base ${row})`);
+  for (const [name, row] of Object.entries(base.rows)) if (name !== 'character.code' && f.rows[name] !== row) p.push(`${label}: row ${name} ${f.rows[name]} (base ${row})`);
   if (!Object.keys(f.rows).length) p.push(`${label}: no row lines`);
   if (f.flags === null || f.flags !== base.flags) p.push(`${label}: flags ${f.flags} (base ${base.flags})`);
   const tables = Object.keys(f.same);
   if (tables.length < 20) p.push(`${label}: ${tables.length} id-filled character tables in the probe`);
-  const off = tables.filter((t) => !f.same[t].includes(baseId));
+  const off = tables.filter((t) => !CANONICAL_CODE_ROWS.includes(t) && !f.same[t].includes(baseId));
   if (off.length) p.push(`${label}: rows not equal to vanilla ${baseId}: ${off.map((t) => `${t}=${f.same[t].join('|')}`).join(' ')}`);
 }
 
-gameTest('chara-base: versus:p1=chara-base:luf (0x20, base luf) loads luf_1p_c / _a / _b and holds Luffy\'s rows and flags; with p1costume=1 it asks for luf_2p_b.pac (pack_b_per_costume)', async () => {
+gameTest('chara-base: versus:p1=chara-base:luf (0x20, base luf) loads x20_1p_c / _a / _b (Luffy\'s bytes under the canonical code) and holds Luffy\'s rows and flags; with p1costume=1 it asks for x20_2p_b.pac (pack_b_per_costume)', async () => {
   const p = [];
   const run = await charaRun('chara-base', 'versus:p1=chara-base:luf,p2=0');
   charaCommon('costume 0', run, p);
   const a = run.probe.p1, b = run.probe.p2;
   if (!registryLine('character', '0x20', 'chara-base:luf', 'assigned').test(run.res.output)) p.push('no "[mods] registry character 0x20 = chara-base:luf (assigned" line');
   if (!/^\[test-entry\] p1 chara-base:luf = 0x20$/m.test(run.res.output)) p.push('no "[test-entry] p1 chara-base:luf = 0x20" line');
-  if (a.id !== '0x20' || a.code !== 'luf' || b.id !== '0x0') p.push(`P1 +0xC ${a.id} code ${a.code}, P2 +0xC ${b.id} (0x20 "luf" / 0x0 expected)`);
-  const want = ['0x20 chara/luf_1p_c.pac', '0x20 chara/luf_1p_a.pac', '0x20 chara/luf_1p_b.pac'];
+  if (a.id !== '0x20' || a.code !== 'x20' || b.id !== '0x0') p.push(`P1 +0xC ${a.id} code ${a.code}, P2 +0xC ${b.id} (0x20 "x20" / 0x0 expected)`);
+  const want = ['0x20 chara/x20_1p_c.pac', '0x20 chara/x20_1p_a.pac', '0x20 chara/x20_1p_b.pac'];
   if (a.requests.slice(0, 3).join(', ') !== want.join(', ')) p.push(`P1 requests ${a.requests.join(', ') || 'none'} (${want.join(', ')} expected, in that order)`);
   charaAsBase('P1 0x20', a, b, '0x0', p);
   const flags = (a.flags ?? '').split(' ');
@@ -3530,10 +3600,10 @@ gameTest('chara-base: versus:p1=chara-base:luf (0x20, base luf) loads luf_1p_c /
   charaCommon('costume 1', two, p);
   const c = two.probe.p1;
   if (c.id !== '0x20' || c.costume !== '0x1') p.push(`costume 1: P1 +0xC ${c.id} +0x10 ${c.costume}`);
-  const want1 = ['0x20 chara/luf_1p_c.pac', '0x20 chara/luf_2p_a.pac', '0x20 chara/luf_2p_b.pac'];
+  const want1 = ['0x20 chara/x20_1p_c.pac', '0x20 chara/x20_2p_a.pac', '0x20 chara/x20_2p_b.pac'];
   if (c.requests.slice(0, 3).join(', ') !== want1.join(', ')) p.push(`costume 1: P1 requests ${c.requests.join(', ') || 'none'} (${want1.join(', ')} expected)`);
   const z = two.probe.p2;
-  const wantZ = ['0x22 chara/luf_1p_c.pac', '0x22 chara/luf_2p_a.pac', '0x22 chara/luf_1p_b.pac'];
+  const wantZ = ['0x22 chara/x22_1p_c.pac', '0x22 chara/x22_2p_a.pac', '0x22 chara/x22_1p_b.pac'];
   if (z.id !== '0x22' || z.requests.slice(0, 3).join(', ') !== wantZ.join(', ')) p.push(`costume 1: P2 (zflat) +0xC ${z.id} requests ${z.requests.join(', ') || 'none'} (${wantZ.join(', ')} expected)`);
   if ((z.flags ?? '').split(' ').includes('pack_b_per_costume=1')) p.push(`P2 (zflat) flags ${z.flags}: pack_b_per_costume not cleared`);
   return [p, { ...run.res, seconds: run.res.seconds + two.res.seconds }];
@@ -3545,15 +3615,110 @@ gameTest('chara-base-cpu: versus:p2=chara-base:uso (0x21, base uso) as the CPU r
   charaCommon('chara-base-cpu', run, p);
   const u = run.probe.p2;
   if (!registryLine('character', '0x21', 'chara-base:uso', 'assigned').test(run.res.output)) p.push('no "[mods] registry character 0x21 = chara-base:uso (assigned" line');
-  if (u.id !== '0x21' || u.code !== 'uso') p.push(`P2 +0xC ${u.id} code ${u.code} (0x21 "uso" expected)`);
-  const want = ['0x21 chara/uso_1p_c.pac', '0x21 chara/uso_1p_a.pac', '0x21 chara/uso_1p_b.pac'];
+  if (u.id !== '0x21' || u.code !== 'x21') p.push(`P2 +0xC ${u.id} code ${u.code} (0x21 "x21" expected)`);
+  const want = ['0x21 chara/x21_1p_c.pac', '0x21 chara/x21_1p_a.pac', '0x21 chara/x21_1p_b.pac'];
   if (u.requests.slice(0, 3).join(', ') !== want.join(', ')) p.push(`P2 requests ${u.requests.join(', ') || 'none'} (${want.join(', ')} expected)`);
   const flags = (u.flags ?? '').split(' ');
   for (const f of ['firearm_own_slot=1', 'pack_b_per_costume=1']) if (!flags.includes(f)) p.push(`P2 flags ${u.flags}: no ${f}`);
   if (flags.includes('gum_gum_storm=1')) p.push(`P2 flags ${u.flags}: gum_gum_storm set for Usopp's fighter`);
-  const off = Object.keys(u.same).filter((t) => !u.same[t].includes('0x3'));
+  const off = Object.keys(u.same).filter((t) => !CANONICAL_CODE_ROWS.includes(t) && !u.same[t].includes('0x3'));
   if (Object.keys(u.same).length < 20 || off.length) p.push(`P2 rows not equal to vanilla 0x3: ${off.join(' ') || `(${Object.keys(u.same).length} tables)`}`);
   return [p, run.res];
+});
+
+// ---- phase 6 step 2: a fighter on its own files (docs/mod-system-phase6.md I2, I3, step 2; fixture chara-files) ----
+//   - chara-files (headless): versus:p1=chara-files:red (0x20, base luf): P1 +0xC 0x20 with the code "x20", requests
+//     chara/x20_1p_c.pac, _a, _b, each read from the composed oga2.apf as chara-files' ("[mods] oga2.apf:/chara/x20_1p_a.pac
+//     from chara-files"), a the derived pack (one entry operation), b the whole pack, c an alias of luf_1p_c; zbroken's a
+//     not composed and served with luf_1p_a's bytes; ko:p2@frames=600, battle.end. A second run pauses and opens the
+//     Command Chart (DIRECT_CHART_PAD): battle/pause/cmd_x20.pac_eng is read, served with Luffy's bytes.
+//   - chara-look (windowed, three runs and one with vanilla:luf; stage 0xA, p2cpu=0, both fighters idle): the body of
+//     pack a is painted magenta, so magenta pixels fill part of the fighter box 2 s after the round runs on the three
+//     runs (agreeing) and none with Luffy.
+function charaFilesRoot(name) {
+  const root = makeGameRoot(name, 'chara-files', ['chara-files'], { skipLogos: true, skipMovie: true });
+  writeCharaFiles(root.mods);
+  writeDirectConfig(root.userData, ['chara-files']);
+  return root;
+}
+
+gameTest('chara-files: versus:p1=chara-files:red loads chara/x20_1p_c / _a / _b from the mod under the canonical code; the Command Chart reads cmd_x20.pac_eng (Luffy\'s bytes)', async () => {
+  const p = [];
+  const { userData } = charaFilesRoot('chara-files');
+  const env = { OPGA_TEST_ENTER: 'versus:p1=chara-files:red,p2=0', OPGA_TEST_FORCE: 'ko:p2@frames=600', OPGA_TEST_CHARA_PROBE: String(CHARA_PROBE_FRAMES),
+    OPGA_TEST_BATTLE_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 120000, extraEnv: env });
+  const probe = charaProbe(res.output);
+  charaCommon('chara-files', { res, probe }, p);
+  const a = probe.p1;
+  if (!/^\[test-entry\] p1 chara-files:red = 0x20$/m.test(res.output)) p.push('no "[test-entry] p1 chara-files:red = 0x20" line');
+  if (a.id !== '0x20' || a.code !== 'x20') p.push(`P1 +0xC ${a.id} code ${a.code} (0x20 "x20" expected)`);
+  const want = ['0x20 chara/x20_1p_c.pac', '0x20 chara/x20_1p_a.pac', '0x20 chara/x20_1p_b.pac'];
+  if (a.requests.slice(0, 3).join(', ') !== want.join(', ')) p.push(`P1 requests ${a.requests.join(', ') || 'none'} (${want.join(', ')} expected)`);
+  for (const text of ['[mods] character 0x20 chara-files:red: character.code = character.code_copy = x20',
+    '[mods] character 0x20 chara-files:red: character.own_supports = vanilla:kjg vanilla:jon',
+    '[mods] oga2.apf:/chara/x20_1p_c.pac from chara-files', '[mods] oga2.apf:/chara/x20_1p_a.pac from chara-files', '[mods] oga2.apf:/chara/x20_1p_b.pac from chara-files',
+    '[mods] character 0x21 chara-files:tmpl: character.code = character.code_copy = x21',
+    '[mods] character 0x22 chara-files:zbroken: files.a not composed; served with /chara/luf_1p_a.pac']) {
+    if (!res.output.includes(text)) p.push(`no "${text}" line`);
+  }
+  const derived = res.output.match(/^\[mods\] character 0x20 chara-files:red: files\.a \/chara\/x20_1p_a\.pac composed from `vanilla:luf` \+ `red\.pack\.toml`, (\d+) bytes, FNV-1a 64 ([0-9A-F]{16}), 1 entry operation\(s\)$/m);
+  if (!derived) p.push('no composed line of the derived pack a (1 entry operation)');
+  if (!/^\[mods\] character 0x20 chara-files:red: files\.c \/chara\/x20_1p_c\.pac composed from `vanilla:luf`, \d+ bytes, an alias of \/chara\/luf_1p_c\.pac$/m.test(res.output)) p.push('no alias line of c');
+  const aliases = res.output.match(/^\[mods\] character 0x20 chara-files:red: (\d+) file\(s\) of luf served under x20$/m);
+  if (!aliases || Number(aliases[1]) < 35) p.push(`aliases of luf: ${aliases?.[1] ?? 'none'}`);
+  if (!reportLine(res.report, 'error', 'chara-files', 'files.a /chara/x22_1p_a.pac is not served from the mod')) p.push('no report error for zbroken\'s a');
+  // The Command Chart: the pause menu, A on its first entry.
+  const chartLine = /^\[mods\] oga2\.apf:\/battle\/pause\/cmd_x20\.pac_eng from chara-files$/m;
+  const chart = await runGameTwice(userData, { headless: true, until: chartLine, afterMs: 2500, pad: DIRECT_CHART_PAD, killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: 'versus:p1=chara-files:red,p2=0' } });
+  gameCommon(chart, p);
+  if (!chart.seen) p.push('chart run: battle/pause/cmd_x20.pac_eng was not read');
+  console.log(`      chara-files: P1 ${a.id} "${a.code}", requests ${a.requests.join(', ')}; derived a ${derived?.[1] ?? '-'} bytes FNV ${derived?.[2] ?? '-'}; ${aliases?.[1] ?? '-'} aliases; chart ${chart.seen ? 'read' : 'not read'}; ${res.seconds.toFixed(1)} + ${chart.seconds.toFixed(1)} s`);
+  return [p, { ...res, seconds: res.seconds + chart.seconds }];
+});
+
+// Magenta pixels (red.pack.toml paints luf_1p.gmf's textures RGB565 0xF81F / RGB5A3 0xFC1F) in the fighters' box.
+const FIGHTER_BOX = [0.05, 0.15, 0.95, 0.9];
+function boxMagenta(file, [fx0, fy0, fx1, fy1]) {
+  const { width, height, channels, pixels } = readPng(file);
+  const x0 = Math.floor(width * fx0), x1 = Math.ceil(width * fx1), y0 = Math.floor(height * fy0), y1 = Math.ceil(height * fy1);
+  let magenta = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * width + x) * channels, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      if (r >= g + 80 && b >= g + 80) magenta++;
+    }
+  }
+  return { magenta, size: (x1 - x0) * (y1 - y0) };
+}
+
+gameTest('chara-look: chara-files:red draws its magenta body 2 s after the round runs on three runs, and vanilla:luf draws none', async () => {
+  const p = [];
+  const { userData } = charaFilesRoot('chara-look');
+  const options = (prefix, p1) => ({ headless: false, until: ROUND_RUNS, shots: { prefix, times: [2] }, pad: '', killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: `versus:p1=${p1},p2=1,p2cpu=0,stage=0xA` } });
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(userData, options(`chara_look_${i}_`, 'chara-files:red')));
+  const base = await runGameTwice(userData, options('chara_look_base_', '0'));
+  const counts = [];
+  for (const [label, res, prefix] of [...runs.map((r, i) => [`run ${i + 1}`, r, `chara_look_${i}_`]), ['vanilla:luf', base, 'chara_look_base_']]) {
+    gameCommon(res, p);
+    const file = res.captured.find((f) => f.endsWith(`${prefix}2.png`));
+    if (!res.seen || !file) { p.push(`${label}: no capture 2 s after the round runs`); counts.push(null); continue; }
+    const c = boxMagenta(file, FIGHTER_BOX);
+    counts.push(c.magenta);
+    console.log(`      ${label}: ${c.magenta} magenta of ${c.size} pixels in the fighter box; ${file}; ${res.seconds.toFixed(1)} s`);
+  }
+  const [r1, r2, r3, b] = counts;
+  const own = [r1, r2, r3].filter((c) => c !== null);
+  if (b === null || b > 100) p.push(`vanilla:luf: ${b} magenta pixels in the fighter box`);
+  for (const [i, c] of [r1, r2, r3].entries()) if (c !== null && c < 1000) p.push(`run ${i + 1}: only ${c} magenta pixels in the fighter box`);
+  if (own.length === 3) {
+    const lo = Math.min(...own), hi = Math.max(...own);
+    if (hi - lo > 0.15 * hi) p.push(`the three runs disagree: ${own.join(', ')} magenta pixels`);
+  }
+  return [p, { ...runs[0], seconds: [...runs, base].reduce((s, r) => s + r.seconds, 0) }];
 });
 
 // ---- phase 5 step 2: the reskinned stage in the game ----
