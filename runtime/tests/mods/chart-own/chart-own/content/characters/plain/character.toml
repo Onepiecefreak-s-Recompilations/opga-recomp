@@ -1,0 +1,4 @@
+# A hidden test fighter (0x22 on a fresh map): Luffy-based, with neither a command_chart file nor lang/ names, so its
+# chart is its base's (cmd_x22.pac_eng served with cmd_luf.pac_eng's bytes).
+[character]
+base = "vanilla:luf"

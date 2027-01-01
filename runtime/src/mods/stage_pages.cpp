@@ -10,6 +10,7 @@
 #include "mods/sites.h"
 #include "mods/stage_content.h"
 #include "mods/tables_layout.h"
+#include "mods/texman_runtime.h"
 #include "mods/text_service.h"
 
 #include <../lib/gfx/png_io.hpp>
@@ -27,7 +28,6 @@
 OPGA_SITE(game_KSStageSelect__BuildStageList)  // 801C95CC
 OPGA_SITE(game_KSStageSelect__StateInput)      // 801C9CCC
 OPGA_SITE(game_KSMenuObj__HelpSetText)         // 801C4C90
-OPGA_SITE(game_TexMan__Get)                    // 802CC200
 
 namespace mods::stage_pages {
 namespace {
@@ -341,31 +341,16 @@ void HelpSetTextEntry(CpuContext* cpu) {
     next(cpu);
 }
 
-void TexManGetEntry(CpuContext* cpu) {
-    const SiteEntry next = HookHub::Next(site::game_TexMan__Get);
-    if (!g_active.load(std::memory_order_acquire)) {
-        next(cpu);
-        return;
-    }
-    const int32_t group = static_cast<int16_t>(cpu->gpr[3]), index = static_cast<int16_t>(cpu->gpr[4]);
-    if (group != kGroup || index < NameIndex(kFirstExtended) || index > IconIndex(kLastExtended)) {
-        next(cpu);
-        return;
-    }
+// The runtime tier of TexMan::Get (mods/texman_runtime.h): a picture of the pages, or 0 for the layers under it.
+uint32_t TexManPicture(int32_t group, int32_t index, uint32_t /*caller*/) {
+    if (!g_active.load(std::memory_order_acquire)) return 0;
+    if (group != kGroup || index < NameIndex(kFirstExtended) || index > IconIndex(kLastExtended)) return 0;
     State& s = Live();
     const bool icon = index >= kIconBase;
     const uint32_t id = icon ? kFirstExtended + static_cast<uint32_t>(index - kIconBase) : static_cast<uint32_t>(index - kNameBase);
     const StageInfo* stage = Find(s, id);
-    if (stage == nullptr || !Alive(s)) {
-        next(cpu);
-        return;
-    }
-    const uint32_t record = icon ? IconRecord(s, *stage) : NameRecord(s, *stage);
-    if (record == 0) {
-        next(cpu);
-        return;
-    }
-    cpu->gpr[3] = record;
+    if (stage == nullptr || !Alive(s)) return 0;
+    return icon ? IconRecord(s, *stage) : NameRecord(s, *stage);
 }
 
 }  // namespace
@@ -376,7 +361,7 @@ void Attach() {
     HookHub::AttachRuntime(site::game_KSStageSelect__BuildStageList, &BuildStageListEntry, "runtime:stage-pages build");
     HookHub::AttachRuntime(site::game_KSStageSelect__StateInput, &StateInputEntry, "runtime:stage-pages input");
     HookHub::AttachRuntime(site::game_KSMenuObj__HelpSetText, &HelpSetTextEntry, "runtime:stage-pages help");
-    HookHub::AttachRuntime(site::game_TexMan__Get, &TexManGetEntry, "runtime:stage-pages pictures");
+    texman_runtime::Add(&TexManPicture, "runtime:stage-pages pictures");  // TexMan::Get 802CC200 (phase 6 step 8)
 }
 
 std::string Configure() {

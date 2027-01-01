@@ -784,6 +784,31 @@ thread    = "game"
 users     = ["bundled:mouse-menus"]
 vault     = "entities/battle-pause-menu-and-cheats"
 
+# Phase 6 step 8 (mods/command_chart.h): the Command Chart's group and fighter while a pause lives.
+[[site]]
+address   = 0x80160B7C
+name      = "game.PauseMenu::Destroy"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/command_chart.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:command-chart"]
+vault     = "entities/battle-pause-menu-and-cheats"
+
+[[site]]
+address   = 0x80161F6C
+name      = "game.CommandListLoad::Init"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/command_chart.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:command-chart"]
+vault     = "references/command-charts"
+
 [[site]]
 address   = 0x8016E938
 name      = "game.KSAutoLoad::StateFinish"
@@ -4563,7 +4588,7 @@ source    = "mods/points/menu.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["bundled:cheats-menu", "runtime:stage-pages"]
+users     = ["bundled:cheats-menu", "runtime:stage-pages", "runtime:command-chart"]
 vault     = "entities/battle-pause-menu-and-cheats"
 
 [[site]]
