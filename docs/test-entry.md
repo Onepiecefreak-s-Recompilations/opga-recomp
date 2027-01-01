@@ -50,6 +50,11 @@ hook record), the vanilla records with the same 18 slots, the five `stage.files`
 (`Battle::GetStageLightColor` 8004BEA8), `StageObjType::GetSideValue` 80124774(4), the words `HitStage::SetSetupTable`
 80131BE0 and `SetFaceHitCallback` 80131BD0 stored (0x80347E58 / 0x80347E60) and the stage quirk flags set for the id.
 
+`OPGA_TEST_FIGHTER_PROBE=<frames>[,<frames>...]` (the same file, phase 5 step 4) logs `[stage-probe] fighters at fight frame
+N: P1 x y z, P2 x y z` at each of the fight frames (the same anchor): the world position of fighter 1 and 2's body
+(Chara `*(0x803F7E18 + 4i)`, body `*(Chara +0x1F0 +0x10)`, position +0x178 / +0x17C / +0x180). Either switch alone
+subscribes only its own part.
+
 ## What mods-check uses
 
 | Case | Entry | Before (pad route) | After |
@@ -61,6 +66,7 @@ hook record), the vanilla records with the same 18 slots, the five `stage.files`
 | stage-base, stage-base-drm | `versus:stage=0x40` / `0xA` / `0x41`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s a run |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, a capture 3 s after the round runs, windowed | (new in phase 5) | about 17 s a run |
+| stage-collision | `versus:stage=0xA,p2cpu=0` and `versus:stage=0x40,p2cpu=0` (fixture `stage-collision`, base arb_a, a collision built by `tools/hsdc.mjs`), `ko:p2@frames=600`, `OPGA_TEST_FIGHTER_PROBE` every 20 fight frames, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5 step 7) | about 37 s a run |
 | stage-script, stage-script-vanilla, stage-slots-identity | `versus:stage=0x40` with `ko:p2@frames=600` until the stage's Exit (`[stage-slots] exit of ...`, which follows `battle.end` without a pad press); `versus:stage=0` / `1` with `ko:p2@frames=120`; the identity run ends at the `OPGA_TEST_TABLE_PROBE=rows:stage.hooks:0-0x22` lines after the DOL load; headless | (new in phase 5 step 3) | 38 s, 29 s a run, 0.4 s |
 
 The guard cases (`guard-registry`, `guard-battle`) keep the full route on purpose: they look for table reads the map

@@ -1,0 +1,6 @@
+# The generated collision (type 0x2A, StageUnpac::UnpackHitStageData 8012B0B8) in place of arb_a's own; the file is
+# written by tools/mods-check.mjs (case stage-collision) from the disc's arb_a_hit.hsd through tools/hsdc.mjs.
+[[entry]]
+name = "arb_a_hit.hsd"
+op = "replace"
+file = "arb_a_hit.hsd"
