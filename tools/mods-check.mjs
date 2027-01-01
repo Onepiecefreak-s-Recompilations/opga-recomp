@@ -125,8 +125,9 @@
 //     (-((-amount) // 2)), "[AI] P2 cpu level 3", the script's stage.music call and an AX voice of slot 0 playing file
 //     0x80BF, battle.start / battle.end once (round_start at least once, the first round 0; ko at most once a round),
 //     battle-script's lines once each, its Scripts row running. Off: no script line, no hit changed, the game's CPU
-//     level (not 3) and stage track (not 0x80BF, played). About 7 minutes.
-//   - pause-item (phase 3 step 9): runtime/tests/mods/pause-item (pause-item) on the battle route, windowed,
+//     level (not 3) and stage track (not 0x80BF, played). Since P157 on the direct Versus entry (below), headless.
+//   - pause-item (phase 3 step 9): runtime/tests/mods/pause-item (pause-item) on the battle route (since P157 the direct
+//     Versus entry, the presses below from 2 s after the round runs: DIRECT_PAUSE_PAD), windowed,
 //     OPGA_TEST_BATTLE_PROBE=1, OPGA_TRACE_BATTLE=1 and OPGA_TEST_TEXT_DUMP=<root>/text-dump-<on|off>.txt. START at 128 s
 //     opens the pause menu (Versus: Command Chart, Fighter Select, Main Menu, Cheats, then the script's Mod item); UP at
 //     130.5 s puts the cursor on the last row (Mod item; Cheats without the mod), A at 132 s selects it, UP at 134 s goes
@@ -149,7 +150,7 @@
 //     0xA581) from sound-script", an AX voice of that slot playing file 0xA581 in the effects category, the report's
 //     Sounds rows with 1409 / 0xA581 and 878 / 0x836E. Off: no script line, nothing composed, no 0xA581, the title
 //     music 0x80BD on slot 0.
-//   - sound-battle (phase 3 step 10): sound-script on the battle route (quick-start off, windowed,
+//   - sound-battle (phase 3 step 10): sound-script on the battle route (since P157 the direct Versus entry, headless;
 //     OPGA_TEST_BATTLE_PROBE=1, OPGA_TRACE_BATTLE=1, OPGA_TRACE_SOUND_GROUPS=1; the run ends 8 s after battle.end):
 //     the script's stage.music returns its theme cue: the line "... -> theme (0x836E)", an AX voice of slot 0 playing
 //     file 0x836E (oga_bgm.afs entry 878), the read line "[mods] oga_bgm.afs:#878 theme.adx (stream 0x836E) from
@@ -237,7 +238,7 @@
 // site 80076648), the probe shows the copy's row 0 level 9 and the DOL's table (vanilla:) level 1 at both moments, the
 // stage.music copy's row 0 0x80BF at the first frame, and the report's Tables section lists both copies. Since phase 4
 // step 7 the battle route with the fixture (slot 0 plays 0x80BF) is its own case, `table-relocated-battle` (a Versus
-// battle, about 200 s), which the phase-end runs take; the table assertions come from the probe.
+// battle through the direct entry since P157, about 45 s), which the phase-end runs take; the table assertions come from the probe.
 //
 // `guard` (phase 4 step 2, docs/mod-system-phase4.md G17; only in the guard mode, exe build/guard/native by default,
 // tools/build.ps1 -TableGuard): the guard build over the fresh-save route (boot, title, the quick-start save) and the
@@ -269,11 +270,11 @@
 //     answers 1 for {0x0, 0xC} (the eq quirk at 80093A14 reads Luffy's flag byte), the flag bytes show the edit, every
 //     bound word is the vanilla immediate but texman's steps (3 -> 11), and the record hash is the golden one; a no-mod
 //     run answers {0xC} with every table vanilla.
-//   - quirk-chart: the battle route to the pause menu, A on Command Chart, captured 4.5 and 5.5 s after the first pause
+//   - quirk-chart: the battle route to the pause menu (since P157 the direct Versus entry, DIRECT_CHART_PAD), A on Command Chart, captured 4.5 and 5.5 s after the first pause
 //     menu, with quirk-edit and without. Each capture on its own (the random stage differs between the runs): the box
 //     of Luffy's third Super row (Gum Gum Hammer, the tree at 80162E98) looks like the second row's without the mod
 //     and like the background with it; the second row against the first is the control.
-//   - hidden-select: registry-probe on the battle route to the fighter select (captured 3 and 3.6 s after Proceed!)
+//   - hidden-select: registry-probe on the direct fighter_select entry (captured 4 and 4.6 s after the scene change)
 //     and without: the "[mods] bounds:" line widens the character ids / read rows to 0x21 and the stage hooks search
 //     to 0x23, no write or order-table row; the report's Bounds rows; the character grid (SELECT_GRID) equals the
 //     no-mod one at both captures (mean difference at most 1, no grid row over 3). The fire and the scrolling help line
@@ -294,7 +295,8 @@
 //     leaves registry-probe.toml byte for byte. Run 5 (registry-probe on again, probe "read"): 1234 again.
 //   - record-fail: the fresh-save route with registry-probe, the probe and OPGA_TEST_CARD_WRITE_FAIL=1 (every write
 //     of slot A fails with IOERROR): the snapshot is dropped and no USA/ModSaves/Card A folder is written.
-//   - record-crew: registry-probe on the captain select (A on RESET, KSCapSel::HandleInput 801915CC) with
+//   - record-crew: registry-probe on the direct captain_select entry (A on Grand Adventure, then the runtime's decide on
+//     RESET, KSCapSel::HandleInput 801915CC), headless, with
 //     OPGA_TRACE_RECORD=1: HasJoinedCrew's routed calls from HandleInput (return address 0x80191980) cover ids 0x18-0x20,
 //     each on a row of the extended record (the widened loop at 80191990 no longer reads the record past its 24 crew
 //     rows), and no record function runs off the game fiber.
@@ -326,6 +328,15 @@
 //     shows copy row 0x20 of character.start_stats level 9 and of start_exp 4321 after the DOL load, Luffy's row 0 at 1 /
 //     300, the copies' vanilla rows equal to the DOL's (only own_supports' moved terminator differs), and "after the music
 //     cues" stage.music row 64 = the file cue's stream id (0x836E, oga_bgm.afs entry 878).
+// Direct test entry (P157, docs/test-entry.md): battle, pause-item, sound-battle, table-relocated-battle, quirk-chart,
+// hidden-select and record-crew no longer walk the menus. writeDirectConfig turns the bundled quick start on (a new save
+// on the fresh card: no card question; logos and movie skipped) and OPGA_TEST_ENTER (mods/test_entry.h) turns the
+// autoload's end into the case's scene through the game's scene router: versus (the old route's settings block, which
+// the menus wrote; recorded with OPGA_TEST_ENTER=dump), fighter_select, captain_select. DIRECT_VERSUS adds
+// OPGA_TEST_FORCE=ko:p2@p1hits=5;ko:p2@frames=3000: player 2 is knocked out through CharaParam::ChangeHp once player 1
+// took five hits, so battle.ko / battle.end fire as after a lethal hit. Pad presses "+s" count from the moment the
+// scene is up (versus: the round runs). The guard cases keep BATTLE_ROUTE: the menus are part of what they read.
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -2433,6 +2444,20 @@ function writeBattleConfig(userData, enabled) {
     '[video]\nwindow_width = 1280\nwindow_height = 960\n');
 }
 
+// The direct test entry (docs/test-entry.md, mods/test_entry.h) in place of the pad route: the bundled quick start
+// writes the fresh card's save (no card question; logos and movie skipped), OPGA_TEST_ENTER turns the autoload's end
+// into the scene of the case through the game's scene router (versus: the route's settings, Luffy against the CPU's
+// Crocodile at CPU level 1, one win, 60 s, random stage), and pad presses written "+seconds" count from the moment the
+// scene is up (versus: the round runs). DIRECT_VERSUS also knocks player 2 out through CharaParam::ChangeHp after five
+// hits on player 1 (or 3000 fight frames), so battle.ko and battle.end fire as after a lethal hit.
+const DIRECT_VERSUS = { OPGA_TEST_ENTER: 'versus', OPGA_TEST_FORCE: 'ko:p2@p1hits=5;ko:p2@frames=3000' };
+function writeDirectConfig(userData, enabled) {
+  fs.writeFileSync(path.join(userData, 'Config.toml'),
+    `# Written by tools/mods-check.mjs (direct test entry: quick start on, a new save)\n[paths]\ndvd_root = "${DISC.replaceAll('\\', '/')}"\nmods_root = "../mods"\n\n` +
+    `[mods]\ndisabled = []\nenabled = [${enabled.map((id) => JSON.stringify(id)).join(', ')}]\n\n` +
+    '[mods.quick-start]\nauto_load_save = true\nskip_logos = true\nskip_opening_movie = true\n\n[video]\nwindow_width = 1280\nwindow_height = 960\n');
+}
+
 // The probe's lines (OPGA_TEST_BATTLE_PROBE, mods/points/battle.h) and the game's own.
 const probeDamage = (out) => [...out.matchAll(/^\[mods\] battle probe damage P(\d) amount (-?\d+) applied (-?\d+) hp_taken (-?\d+)\/(-?\d+)$/gm)]
   .map((m) => ({ player: Number(m[1]), amount: Number(m[2]), applied: Number(m[3]), taken: Number(m[4]), max: Number(m[5]) }));
@@ -2445,9 +2470,9 @@ const BATTLE_OVER = /^\[mods\] battle probe battle\.end /m;
 gameTest('battle: battle-script halves P1\'s damage, sets the CPU level to 3 and plays bgm_tours; battle events once each; off: vanilla', async () => {
   const p = [];
   const { userData } = makeGameRoot('battle', 'battle-script', ['battle-script'], { skipLogos: false, skipMovie: false });
-  writeBattleConfig(userData, ['battle-script']);
-  const env = { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_BATTLE: '1', OPGA_TRACE_AI: '1' };
-  const options = { headless: false, until: BATTLE_OVER, afterMs: 3000, pad: BATTLE_ROUTE, killMs: 260000, extraEnv: env };
+  writeDirectConfig(userData, ['battle-script']);
+  const env = { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_BATTLE: '1', OPGA_TRACE_AI: '1', ...DIRECT_VERSUS };
+  const options = { headless: true, until: BATTLE_OVER, afterMs: 3000, pad: '', killMs: 120000, extraEnv: env };
   const lines = (out) => out.split(/\r?\n/);
 
   // A battle summary of one run.
@@ -2498,8 +2523,8 @@ gameTest('battle: battle-script halves P1\'s damage, sets the CPU level to 3 and
   const row = scriptRow(on.report, 'battle-script');
   if (!row || row[5] !== 'running') p.push('mod on: the Scripts row of battle-script is not running');
 
-  // Off: the same route without the script; the probe's own values are the game's.
-  writeBattleConfig(userData, []);
+  // Off: the same entry without the script; the probe's own values are the game's.
+  writeDirectConfig(userData, []);
   const off = await runGameTwice(userData, options);
   gameCommon(off, p);
   if (!off.seen) p.push('mod off: the battle did not end (no battle.end)');
@@ -2524,6 +2549,8 @@ gameTest('battle: battle-script halves P1\'s damage, sets the CPU level to 3 and
 // The battle route to the fight, then the pause menu (times from the first PADRead; the header's pause-item item).
 const PAUSE_ROUTE = [BATTLE_ROUTE, '128:START:0.2', '130.5:UP:0.15', '132:A:0.2', '134:UP:0.15', '135.5:A:0.2',
   '137:A:0.2', '138.5:B:0.2', '140:START:0.2'].join(';');
+// The same presses on the direct entry, counted from the moment the round runs (the route's fight starts about 122 s).
+const DIRECT_PAUSE_PAD = '+2:START:0.2;+4.5:UP:0.15;+6:A:0.2;+8:UP:0.15;+9.5:A:0.2;+11:A:0.2;+12.5:B:0.2;+14:START:0.2';
 const CHEATS_READY = /cheats_menu: \d+ labels made from \d+ words/m;
 // The rows of the pause list on the 1280x960 capture (fractions): row i of n has its centre at
 // y = 0.5 + 0.0814 (i + 1) - 0.0407 (n + 1) and starts at x = 0.3 (vault entities/battle-pause-menu-and-cheats).
@@ -2536,12 +2563,12 @@ const TEXT_TESTS = path.join(path.dirname(EXE), process.platform === 'win32' ? '
 gameTest('pause-item: the scripted pause item shows under the game\'s items and Cheats, A runs its on_select, the cheats still toggle, the labels are the old builder\'s bytes; off: the game\'s items and Cheats', async () => {
   const p = [];
   const { root, userData } = makeGameRoot('pause-item', 'pause-item', ['pause-item'], { skipLogos: false, skipMovie: false });
-  writeBattleConfig(userData, ['pause-item']);
+  writeDirectConfig(userData, ['pause-item']);
   const shots = (prefix) => ({ prefix, times: [1.5, 3.5, 13, 20] });
   const dumpOn = path.join(root, 'text-dump-on.txt'), dumpOff = path.join(root, 'text-dump-off.txt');
   for (const f of [dumpOn, dumpOff]) fs.rmSync(f, { force: true });
-  const options = (dump, prefix) => ({ headless: false, until: CHEATS_READY, shots: shots(prefix), pad: PAUSE_ROUTE, killMs: 260000,
-    extraEnv: { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_BATTLE: '1', OPGA_TEST_TEXT_DUMP: dump } });
+  const options = (dump, prefix) => ({ headless: false, until: CHEATS_READY, shots: shots(prefix), pad: DIRECT_PAUSE_PAD, killMs: 120000,
+    extraEnv: { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_BATTLE: '1', OPGA_TEST_TEXT_DUMP: dump, OPGA_TEST_ENTER: 'versus' } });
   const lines = (out) => out.split(/\r?\n/);
   const compareDump = (label, dump) => {
     if (!fs.existsSync(TEXT_TESTS)) { p.push(`${label}: ${TEXT_TESTS} does not exist`); return; }
@@ -2601,7 +2628,7 @@ gameTest('pause-item: the scripted pause item shows under the game\'s items and 
   }
   compareDump('mod on', dumpOn);
 
-  writeBattleConfig(userData, []);
+  writeDirectConfig(userData, []);
   const off = await runGameTwice(userData, options(dumpOff, 'pause_off_'));
   gameCommon(off, p);
   if (!off.seen) p.push('mod off: no pause menu');
@@ -2669,9 +2696,9 @@ gameTest('sound-battle: stage.music returns sound-script\'s theme cue and oga_bg
   const p = [];
   const { userData, mods } = makeGameRoot('sound-battle', 'sound-script', ['sound-script'], { skipLogos: false, skipMovie: false });
   writeSoundWavs(mods);
-  writeBattleConfig(userData, ['sound-script']);
-  const env = { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_BATTLE: '1', OPGA_TRACE_SOUND_GROUPS: '1' };
-  const res = await runGameTwice(userData, { headless: false, until: BATTLE_OVER, afterMs: 8000, pad: BATTLE_ROUTE, killMs: 270000, extraEnv: env });
+  writeDirectConfig(userData, ['sound-script']);
+  const env = { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_BATTLE: '1', OPGA_TRACE_SOUND_GROUPS: '1', ...DIRECT_VERSUS };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 8000, pad: '', killMs: 120000, extraEnv: env });
   gameCommon(res, p);
   if (!res.seen) p.push('the battle did not end (no battle.end)');
   const music = res.output.match(/^\[mod:sound-script\] stage\.music: type \d+ stage \d+ track (0x[0-9A-F]+) -> theme \(0x836E\)$/m);
@@ -2838,11 +2865,11 @@ gameTest('table-relocated: table-relocated patches the copies of character.start
 
 gameTest('table-relocated-battle: with table-relocated the battle\'s stage music comes from the relocated stage.music copy (slot 0 plays 0x80BF)', async () => {
   const p = [];
-  // The battle route; the stage's music comes from the relocated stage.music copy.
-  const { userData } = makeGameRoot('table-relocated-battle', 'game-table-relocated', ['table-relocated'], { skipLogos: false, skipMovie: false });
-  writeBattleConfig(userData, ['table-relocated']);
-  const battle = await runGameTwice(userData, { headless: false, until: BATTLE_OVER, afterMs: 3000, pad: BATTLE_ROUTE, killMs: 260000,
-    extraEnv: { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_BATTLE: '1' } });
+  // A Versus battle (the direct entry); the stage's music comes from the relocated stage.music copy.
+  const { userData } = makeGameRoot('table-relocated-battle', 'game-table-relocated', ['table-relocated'], { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, ['table-relocated']);
+  const battle = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 3000, pad: '', killMs: 120000,
+    extraEnv: { OPGA_TEST_BATTLE_PROBE: '1', OPGA_TRACE_BATTLE: '1', ...DIRECT_VERSUS } });
   gameCommon(battle, p);
   if (!battle.seen) p.push('run 2: the battle did not end (no battle.end)');
   const track = (battle.output.match(/^\[mods\] battle probe stage\.music track (0x[0-9A-F]+)/m) ?? [])[1];
@@ -3039,8 +3066,9 @@ gameTest('quirk-edit: quirk-edit sets flag_200 for Luffy (IsChara12Flag200 answe
   return [p, { ...on.res, seconds: on.res.seconds + off.res.seconds }];
 });
 
-// The battle route to the pause menu, then A on its first row (Command Chart) (times from the first PADRead).
-const CHART_ROUTE = [BATTLE_ROUTE, '128:START:0.2', '130.5:A:0.2'].join(';');
+// The battle route's pause presses (START at 128 s, A on its first row, Command Chart, at 130.5 s) on the direct entry,
+// counted from the moment the round runs.
+const DIRECT_CHART_PAD = '+2:START:0.2;+4.5:A:0.2';
 // Mean absolute difference between two boxes of one capture (box b = box a moved by the offset of b's corner).
 function boxPairDifference(file, a, b) {
   const p = readPng(file);
@@ -3073,11 +3101,11 @@ const differingBands = (a, b, bands = 25, min = 4) => {
 gameTest('quirk-chart: with quirk-edit (third_super = false for Luffy) the Command Chart lacks the third Super row the vanilla chart shows (the tree at 80162E98)', async () => {
   const p = [];
   const { userData } = makeGameRoot('quirk-chart', 'quirk-edit', ['quirk-edit'], { skipLogos: false, skipMovie: false });
-  const options = (prefix) => ({ headless: false, until: CHEATS_READY, shots: { prefix, times: [4.5, 5.5] }, pad: CHART_ROUTE, killMs: 260000,
-    extraEnv: { OPGA_TEST_TABLE_PROBE: 'flag:character:third_super:0x0-0x0' } });
-  writeBattleConfig(userData, ['quirk-edit']);
+  const options = (prefix) => ({ headless: false, until: CHEATS_READY, shots: { prefix, times: [4.5, 5.5] }, pad: DIRECT_CHART_PAD, killMs: 120000,
+    extraEnv: { OPGA_TEST_TABLE_PROBE: 'flag:character:third_super:0x0-0x0', OPGA_TEST_ENTER: 'versus' } });
+  writeDirectConfig(userData, ['quirk-edit']);
   const on = await runGameTwice(userData, options('chart_on_'));
-  writeBattleConfig(userData, []);
+  writeDirectConfig(userData, []);
   const off = await runGameTwice(userData, options('chart_off_'));
   const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
   for (const [label, res, luffy] of [['mod on', on, 0], ['mod off', off, 1]]) {
@@ -3102,9 +3130,10 @@ gameTest('quirk-chart: with quirk-edit (third_super = false for Luffy) the Comma
   return [p, { ...on, seconds: on.seconds + off.seconds }];
 });
 
-// The battle route to the fighter select (times from the first PADRead): Proceed! at 78 s, the select from about 80 s.
-const SELECT_ROUTE = BATTLE_ROUTE.split(';').filter((step) => Number(step.split(':')[0]) <= 78).join(';');
-const SELECT_SHOWN = /PAD: script buttons 0x0000 at 78\.\d+ s/;
+// The direct entry (in place of the battle route to Proceed!): the autoload's end queues the Versus character select
+// (3, 8) with the route's settings block; the select is up about 3 s after the scene change.
+const SELECT_TIMES = [4, 4.6];
+const DIRECT_SELECT = /^\[test-entry\] scene \(3, 0x8\) queued$/m;
 
 // The Versus fighter select's character grid (the six rows of portraits and DATA1-4 between the two strips), as a fraction
 // of the capture: everything around it animates (the fire) or scrolls (the help line).
@@ -3113,10 +3142,11 @@ const SELECT_GRID = [0.32, 0.15, 0.68, 0.85];
 gameTest('hidden-select: registry-probe\'s hidden fighter and stage draw nothing: the Versus fighter select equals the no-mod one; the bounds log the widened rows (character ids / read 0x21)', async () => {
   const p = [];
   const { userData } = makeGameRoot('hidden-select', 'registry-probe', ['registry-probe'], { skipLogos: false, skipMovie: false });
-  const options = (prefix) => ({ headless: false, until: SELECT_SHOWN, shots: { prefix, times: [3, 3.6] }, pad: SELECT_ROUTE, killMs: 200000 });
-  writeBattleConfig(userData, ['registry-probe']);
+  const options = (prefix) => ({ headless: false, until: DIRECT_SELECT, shots: { prefix, times: SELECT_TIMES }, pad: '', killMs: 90000,
+    extraEnv: { OPGA_TEST_ENTER: 'fighter_select' } });
+  writeDirectConfig(userData, ['registry-probe']);
   const on = await runGameTwice(userData, options('select_on_'));
-  writeBattleConfig(userData, []);
+  writeDirectConfig(userData, []);
   const off = await runGameTwice(userData, options('select_off_'));
   for (const [label, res] of [['mod on', on], ['mod off', off]]) {
     gameCommon(res, p);
@@ -3136,7 +3166,8 @@ gameTest('hidden-select: registry-probe\'s hidden fighter and stage draw nothing
   if (!offBounds || offBounds[4] !== '1') p.push(`mod off: ${offBounds?.[0] ?? 'no bounds line'} (only texman's steps widen)`);
   if (!on.report.includes('\n### Bounds\n\n') || !on.report.includes('| `0x8018F740` | `character` | ids/read | 0x18 | 0x21 |')) p.push('mod on: the report has no Bounds row for 0x8018F740');
   const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
-  const a = shot(on, 'select_on_', 3), b = shot(off, 'select_off_', 3), a2 = shot(on, 'select_on_', 3.6), b2 = shot(off, 'select_off_', 3.6);
+  const [t1, t2] = SELECT_TIMES;
+  const a = shot(on, 'select_on_', t1), b = shot(off, 'select_off_', t1), a2 = shot(on, 'select_on_', t2), b2 = shot(off, 'select_off_', t2);
   if (!a || !b || !a2 || !b2) p.push('no pair of fighter select captures');
   else {
     // Only the character grid is compared: the fire at the sides animates and the help line at the bottom scrolls, so
@@ -3149,7 +3180,7 @@ gameTest('hidden-select: registry-probe\'s hidden fighter and stage draw nothing
       const d = boxDifference(a, b, [gx0, gy0 + (gy1 - gy0) * i / 14, gx1, gy0 + (gy1 - gy0) * (i + 1) / 14]);
       if (d !== null && d >= 3) rows.push([i, d]);
     }
-    console.log(`      fighter select on / off, character grid: mean difference ${grid?.toFixed(2)} at 3 s, ${grid2?.toFixed(2)} at 3.6 s; grid rows over 3: ${rows.map(([i, d]) => `${i} (${d.toFixed(1)})`).join(', ') || 'none'} (whole frame ${whole?.toFixed(2)}, not compared); ${a}, ${b}`);
+    console.log(`      fighter select on / off, character grid: mean difference ${grid?.toFixed(2)} at ${t1} s, ${grid2?.toFixed(2)} at ${t2} s; grid rows over 3: ${rows.map(([i, d]) => `${i} (${d.toFixed(1)})`).join(', ') || 'none'} (whole frame ${whole?.toFixed(2)}, not compared); ${a}, ${b}`);
     if (grid === null || grid2 === null || grid > 1 || grid2 > 1 || rows.length) p.push(`the character grid with registry-probe differs from the no-mod one (${grid?.toFixed(2)} / ${grid2?.toFixed(2)}, ${rows.length} row(s) over 3)`);
   }
   return [p, { ...on, seconds: on.seconds + off.seconds }];
@@ -3422,18 +3453,19 @@ gameTest('card-dropin: extended ids never reach the card (gci-check passes, the 
   return [p, { ...b, seconds }];
 });
 
-// The captain select's RESET item: after the card question, START on the title, A on the main menu's first screen, A on
-// Grand Adventure, RIGHT five times (Luffy -> RESET at position 5, vault entities/adventure-captain-select), A on RESET:
-// KSCapSel::HandleInput 801915CC asks HasJoinedCrew for every id (the loop 80191978-80191994) before it opens the list.
-const CAPSEL_RESET_ROUTE = `${CARD_ROUTE};15:START:0.2;18:A:0.2;21:A:0.2;25:RIGHT:0.15;25.6:RIGHT:0.15;26.2:RIGHT:0.15;26.8:RIGHT:0.15;` +
-  '27.4:RIGHT:0.15;28.5:A:0.2';
-const CAPSEL_RESET_DONE = /PAD: script buttons 0x0000 at 28\.\d+ s/;
+// The captain select's RESET item (vault entities/adventure-captain-select): KSCapSel::HandleInput 801915CC asks
+// HasJoinedCrew for every id (the loop 80191978-80191994) before it opens the list. The direct entry: the autoload's end
+// queues the main menu (3, 6); A on Grand Adventure (the cursor's first entry) once the menu takes input, then the
+// runtime decides on RESET (KSCapSel work +0x53C = 5, the item of value 5, and the latched A) when the list stopped.
+const DIRECT_CAPSEL_PAD = '+0.3:A:0.2';
+const DIRECT_CAPSEL_DONE = /^\[test-entry\] captain_select: decide on RESET /m;
 
 gameTest('record-crew: the widened HasJoinedCrew loop of KSCapSel::HandleInput (80191990) reads the extended record for ids 0x18-0x20', async () => {
   const p = [];
   const { userData } = makeGameRoot('record-crew', 'registry-probe', ['registry-probe'], { skipLogos: true, skipMovie: true });
-  const res = await runGameTwice(userData, { headless: false, until: CAPSEL_RESET_DONE, afterMs: 2500, pad: CAPSEL_RESET_ROUTE, killMs: 60000,
-    extraEnv: { OPGA_TRACE_RECORD: '1' } });
+  writeDirectConfig(userData, ['registry-probe']);
+  const res = await runGameTwice(userData, { headless: true, until: DIRECT_CAPSEL_DONE, afterMs: 2500, pad: DIRECT_CAPSEL_PAD, killMs: 60000,
+    extraEnv: { OPGA_TRACE_RECORD: '1', OPGA_TEST_ENTER: 'captain_select:reset=1' } });
   gameCommon(res, p);
   if (!res.seen) p.push('the route did not run through');
   const calls = [...res.output.matchAll(/^\[mods\] extended record: HasJoinedCrew (0x[0-9A-F]{2}) from (0x[0-9A-F]{8}) -> record (0x[0-9A-F]{8}) row (0x[0-9A-F]{8})/gm)];

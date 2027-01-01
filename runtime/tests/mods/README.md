@@ -5,6 +5,9 @@ case and holds the mods of that case as a mods folder holds them (`<id>/mod.toml
 one or more cases into a temporary mods root, writes a temporary `Config.toml` (`[paths] mods_root`,
 `[mods] enabled`) and runs the runtime with `--mods-check`.
 
+The game cases that need a battle, a menu or the captain select start there directly (`OPGA_TEST_ENTER`,
+`OPGA_TEST_FORCE`): `docs/test-entry.md` lists the entry points and how to add one.
+
 | Case | Mods | Expected with all of them enabled |
 | --- | --- | --- |
 | `good` | `good-mod` | on |
