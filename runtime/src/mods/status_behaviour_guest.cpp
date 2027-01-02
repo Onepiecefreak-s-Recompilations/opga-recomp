@@ -6,7 +6,8 @@
 //
 // Game facts (Ghidra opga, read-only, 2027-01-02; vault entities/status-effects):
 // - GetMoveSpeedRate 8002FE40(fighter) -> f1, callers RunMain 80030128 and AirMoveMain 8002FAA0: 1.0 x the facing
-//   factor (0.95 / 0.9 past 1.178 / 1.96 rad) x the distance factor (0.9 within 2.0, a ramp to 1.0 at 5.0), x 1.5 for
+//   factor (0.95 / 0.9 past 1.178 / 1.96 rad) x the distance factor (0.9 within 2.0, a ramp to 1.0 at 5.0), both only
+//   when BattleParam::GetFighterCount 800599A0 answers 2 and both towards the other slot's fighter, x 1.5 for
 //   item-effect slot 2 or 8 or CHARAPARAM +0x130 >= 3, x 0.8 for slot 1 or status 5 or 6, x fighter +0x64C4 x +0x1FD0,
 //   clamped to 0.75-1.5 (0x803F93F0 / 0x803F9460).
 // - RemapInput 80034844(fighter, float* x, float* z, u32* buttons): nothing when fighter +0x24 & 1; +0x228 & 0x84: the
@@ -17,12 +18,14 @@
 //   80083BB0 / 80083BEC), with no end path.
 // - ResolveHitResult 800543A0(defender hit object, info): info +0 the attack record (word 0 the class), +4 the hitter's
 //   hit object; the result is stored at defender +0x80 (stw 80054814); results 0, 1, 5, 6 reach the burning tail
-//   80054994 (hitter +0x3C & 0x2000000 and class 9 / 10: defender +0x44 |= 0x20000000, hitter +0x44 |= 0x40000000).
+//   80054994 (hitter +0x3C & 0x2000000 and class 9 / 10: defender +0x44 |= 0x20000000, hitter +0x44 |= 0x40000000),
+//   results 2 and 3 only from hitter types (+8) 6-8 with +0x34 & 0x800000 clear (80054574, 80054918).
 //   A fighter's hit object is fighter +0x1F0 (hit object +8 == 1).
-// - UpdatePreAction's water test: Stage::HasWater 8005FE34() (r3), Stage::GetWaterHeight 8005FE00() (f1),
-//   Hit::GetPosition 8006C6C8(fighter +0x280) +4 the y, y <= height clears status 0 (80035094).
-// - CharaStateFx::Update: while fighter +0x64D8 (s16) != 0 (80082E28) it clears 1, 6, 2, 0xE, 0xF, 0x10
-//   (80082FF4-80083030) and then counts it down by 1 (80083034-80083044).
+// - UpdatePreAction's water test: Stage::HasWater 8005FE34() (r3, the bool height != -10000.0), Stage::GetWaterHeight
+//   8005FE00() (f1; the height is StageTable::GetFloat08 8012999C, r13-0x77F0 only a null check), Hit::GetPosition
+//   8006C6C8(fighter +0x280) +4 the y, y <= height clears status 0 (80035094).
+// - CharaStateFx::Update, a per-frame if: on a frame fighter +0x64D8 (s16) != 0 (80082E28) it clears 1, 6, 2, 0xE, 0xF,
+//   0x10 (80082FF4-80083030) and then counts it down by 1 only while it is above 0 (ble 8008303C).
 #include "mods/status_behaviour.h"
 
 #include "guest_abi/cpu_context.h"

@@ -1089,21 +1089,32 @@ As built (2027-01-02, branch `mod-p9-s10`, on the merge of steps 4 / 7 and 5):
   `input.rotate` is bit 4 plus the angle, written by the runtime on the first frame the status is on while no vanilla 2 /
   7 / 0xE is (a runtime counter picks -pi/2, +pi/2, pi in turn: the game's rand sequence stays untouched); `shuffle` is
   bit 0x80 plus a table built as the game builds it (8 swaps, the fixed order when the first three stay).
-- **RQ10b.** `Stage::HasWater` 8005FE34() -> r3 (the stage pointer r13-0x77F0, the height at stage data +8 != -10000.0,
-  0x803F98F4), `Stage::GetWaterHeight` 8005FE00() -> f1; `UpdatePreAction` tests them at 80035060 / 8003506C with
-  `Hit::GetPosition` 8006C6C8(fighter +0x280) +4 as y (`fcmpo` 80035080) and clears burning at 80035094, steam
+- **RQ10b.** `Stage::HasWater` 8005FE34() -> r3 and `Stage::GetWaterHeight` 8005FE00() -> f1 use the stage manager
+  word at r13-0x77F0 only as a null check. The height comes from `StageTable::GetFloat08` 8012999C (`lwz r3,-0x7660(r13)`;
+  `lfs f1,0x8(r3)`: the float at +8 of the record `StageTable::SetData` 80129AA8 stored, 0.0 without one). HasWater
+  returns a bool, height != -10000.0 (0x803F98F4; 0 without the stage manager); GetWaterHeight returns 0.0 (0x803F98EC)
+  without the stage manager. `UpdatePreAction` tests them at 80035060 / 8003506C with `Hit::GetPosition`
+  8006C6C8(fighter +0x280) +4 as y (`fcmpo` 80035080) and clears burning at 80035094, steam
   `CreateParticle(fighter +0x2F40, 0x65, 0x3A)` 800350CC. The runtime asks the same three functions.
 - **Where each field runs.** Speed: a runtime-tier handler of `GetMoveSpeedRate` (the product, then `status.speed`).
   Input: the mirror bits on `status.fx_after`; `status.input` is an adapter of its own site (linked only with a
   subscriber). Contact: the runtime-tier handler of `ResolveHitResult` (after the game's body and its `battle.hit_result`
   adapter): results 0, 1, 5, 6 with class 9 / 10 from a fighter to a fighter pass each active `contact` status
-  (`CharaStatus::Set` with its duration on the defender, `Clear` on the attacker). Water, cleanse and ai: on
+  (`CharaStatus::Set` with its duration on the defender, `Clear` on the attacker). Those four always reach the game's
+  burning tail 80054994; results 2 and 3 reach it too when the hitter hit object's type (+8) is 6-8 and its +0x34 &
+  0x800000 is clear (r27 = 0 at 80054574, the tail branch at 80054918; a type 5 hitter returns at 80054544 before any
+  result). A fighter's hit object has type 1, so from a fighter only 0, 1, 5, 6 reach it, which is what the runtime
+  passes. Water, cleanse and ai: on
   `status.fx_after` (inside `UpdatePreAction` at 80035A9C, after the game's water test), not a wrap of `UpdatePreAction`
   as the plan said, which saves a site; the bits added there come out on `status.fx_before`, so the game never meets a
   bit it did not set (as step 5's item-effect bits). Step 11 runs `item_effect.guard_break` in the same
   `ResolveHitResult` handler (`SetHitAround`, one handler per site).
 - **Speed is a factor of the rate, not of the distance.** `speed` multiplies what `GetMoveSpeedRate` returns, as the
-  game's own factors do (the shoes' 1.5, the shield's 0.8), after the game's clamp to 0.75-1.5. The distance does not
+  game's own factors do (the shoes' 1.5, the shield's 0.8), after the game's clamp to 0.75-1.5. The game's facing and
+  distance factors apply only when `BattleParam::GetFighterCount` 800599A0 answers 2 (8002FE70), both measured towards
+  the other slot's fighter (`GetOriginPosition` 800974A4 of 1 - fighter +0x8): the angle off it x0.95 past 1.178 rad,
+  x0.9 past 1.963 (both branches past 1.963, up to 2.749 and above it, load 0.9 from 0x803F9444), the distance x0.9
+  within 2.0 and a ramp to 1.0 at 5.0; then x1.5, x0.8, x fighter +0x64C4 x +0x1FD0, the clamp. The distance does not
   follow the rate: `HitMove::IntegrateVelocity` 8006A4D8 drags the velocity and zeroes a small one. Seen (Luffy walking
   away from an idle P2 on arb_a, the game's rate 0.9 there): a factor 0.8 gave 0.55 of the distance, 0.6 gave 0.10, 0.5
   none. So `status-speed` checks the rate on every call (x 0.5 while the status is on) and that the slowed P1 covers
@@ -1112,6 +1123,15 @@ As built (2027-01-02, branch `mod-p9-s10`, on the merge of steps 4 / 7 and 5):
   game's 15 + rand % ((8 - level) x 6)) and stayed on until the bit went off: after the first on `AiStatus::Update`
   compares its counter with the off period +0x138 again (equal: on, counter 0), so its toggle branch is not reached. A
   fighting CPU's status outlived 300 frames (bit 4 61-424 in one run, 61-361 in another): hit stop, as step 5 saw.
+  Ghidra agrees (P232): `AiStatus::Update` tests +0xF0 & 4 or & 0x80 (80007520-80007548); with neither it zeroes the
+  counter +0x134, writes +0x138 = 0xF + rand % ((8 - level) x 6) and +0x140 = 0 (800075FC-8000762C); with either, a
+  counter equal to +0x138 sets +0x140 = 1 and the counter to 0 (8000754C-80007590), a smaller one counts up. The toggle
+  at 8000759C-800075B8 needs a counter above +0x138, and +0x138 is written only where the counter is zeroed, so it is
+  never reached: the header's earlier "toggled at 80007520-800075B8" was wrong.
+- **The cleanse counter** (Ghidra, P232): `CharaStateFx::Update`'s test of fighter +0x64D8 is a per-frame if, not a loop.
+  On each frame the counter is non-zero (`beq` on 0 at 80082E30, so a negative counter clears too) the game clears 1, 6,
+  2, 0xE, 0xF, 0x10 (80082FF4-80083030) and then counts the counter down by 1 only while it is above 0 (`ble` 8008303C,
+  `subi` / `sth` 80083040-80083044). The runtime's list runs on the same frames (`cleanseBefore` != 0).
 - **Seen in the runs** (`versus:p1=0,p2=0,p2cpu=0,stage=0xA`): the keyboard reaches the game headless with
   `OPGA_PAD_ISOLATE=0`; KEY_A (the stick's left) moves P1 to +x on arb_a's camera (3.0 to 9.3, the wall, in 85 frames);
   the stick moves relative to the camera (`MoveByStick` 80040B38 turns it by `BattleCamera::GetViewYaw`). dizzy_spin
