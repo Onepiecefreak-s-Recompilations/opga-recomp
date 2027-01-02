@@ -1108,8 +1108,9 @@ row now `yes`); `docs/test-entry.md`):
     keeps RANDOM.
   - Not reached in a run: a page switch with two human pickers, the Tournament (its entrant faces), a Restart back from the
     stage select onto a runtime page, a second extended fighter's pack in the same select; the `ReleaseResources` close line
-    is not checked by a case (the character select may be suspended, not destroyed, for the stage select:
-    `SuspendForStageSelect` 801C138C).
+    is not checked by a case (the character select is always suspended, not destroyed, when the stage select opens:
+    801AE330 calls `SuspendForStageSelect` 801C1218; whether the pages' groups 0x48 + i are closed or kept across that
+    suspend is open).
 
 Note (P219, 2027-01-01): **the portrait follows the picked costume.** When the costume picker takes an extended fighter's
 list (more or other costumes than its owned slots), the cursor's item +0xB4 is a row of the picker's window, so

@@ -4208,9 +4208,10 @@ left, with the phase that takes it):
   type 0x10); its wrap is unit-tested, no run reaches it until the Duck Race has a direct entry (phase 8).
 - **`ReleaseFighter` timing**: `fighter.special.release` did not run within 1.5 s of `battle.end` in a Versus case
   (every vanilla Release word is 0); when the game releases a fighter after the battle is unread.
-- **`SuspendForStageSelect`** (`801C138C`): the character select may be suspended, not destroyed, for the stage select,
-  so the character pages' close in `ReleaseResources` is not checked by a case, and a Restart back from the stage select
-  onto a runtime page was not run.
+- **`SuspendForStageSelect`** (`801C1218`): the character select is always suspended, not destroyed, when the stage
+  select opens (801AE330 calls `SuspendForStageSelect`; docs/mod-system-phase5.md RQ8, `mods/test_entry.cpp`). Open is whether the
+  runtime character pages' texture groups 0x48 + i are closed or kept across that suspend: their close in
+  `ReleaseResources` is not checked by a case, and a Restart back from the stage select onto a runtime page was not run.
 
 ### 18.2 Reverse-engineering tasks (Ghidra project `opga`, results filed in the vault)
 
