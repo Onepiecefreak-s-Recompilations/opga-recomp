@@ -8,7 +8,7 @@
 //   [order]         after = ["<id>", ...], before = [...]   (soft: used only when both mods are on)
 //   [conflicts]     "<id>" = "<reason>"
 //   [scripts]       entry = "scripts/main.luau"
-//   [capabilities]  scripts, memory_raw, save, input_host, settings_write, card_errors, status (bools, default false)
+//   [capabilities]  scripts, memory_raw, save, input_host, settings_write, card_errors, status, item (bools, default false)
 //
 // A key of the wrong type, a missing required key, a version or requirement that does not parse, or a file that is
 // not TOML is an error naming the file and the key. An unknown section, key or capability is a warning. The parse
@@ -47,6 +47,7 @@ struct ManifestCapabilities {
     bool settingsWrite = false;  // settings_write
     bool cardErrors = false;     // card_errors
     bool status = false;         // status (phase 9 step 7: opga.status.set / clear change a fighter's statuses)
+    bool item = false;           // item (phase 9 step 12: opga.item.release makes a fighter let go of its item)
 };
 
 struct Manifest {

@@ -34,6 +34,9 @@
 //   status     A.10  status.from_hit, status.applying, status.applied, status.ended, status.tick (phase 9 step 7,
 //                    mods/points/status.h): fired by the status side block's runtime wraps, no site of their own;
 //                    bound for scripts by points::BindStatus (mods::Boot), not by BindAll
+//   item       A.11  item.callback.*, item.event, item.touch, item.use, item.pickup / picked_up, item.release, item.damage,
+//                    item.break, item.ai (phase 9 step 12, mods/points/item.h: no adapters, the always-attached wraps of
+//                    mods/item_behaviour_guest.cpp fire them; points::BindItem from mods::Boot, not BindAll)
 
 namespace mods::points {
 

@@ -326,7 +326,7 @@ std::string ModsPageCapabilities(const mods::Manifest& manifest) {
     const std::pair<bool, const char*> names[] = {{c.scripts, "scripts"},        {c.memoryRaw, "memory_raw"},
                                                   {c.save, "save"},              {c.inputHost, "input_host"},
                                                   {c.settingsWrite, "settings_write"}, {c.cardErrors, "card_errors"},
-                                                  {c.status, "status"}};
+                                                  {c.status, "status"}, {c.item, "item"}};
     for (const auto& [declared, name] : names) {
         if (declared) text += (text.empty() ? "" : ", ") + std::string(name);
     }

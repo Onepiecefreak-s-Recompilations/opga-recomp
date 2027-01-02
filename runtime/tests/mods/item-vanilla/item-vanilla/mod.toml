@@ -1,0 +1,12 @@
+[mod]
+id = "item-vanilla"
+name = "Item vanilla"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 12): every item provider of the meat, the sword and the barrel returns vanilla(), every filter passes, the events count; a run with it equals a run without it."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

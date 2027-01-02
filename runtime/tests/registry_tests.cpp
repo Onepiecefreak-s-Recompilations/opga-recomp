@@ -11,6 +11,7 @@
 #include "mods/item_content.h"
 #include "mods/item_types.h"
 #include "mods/object_remap.h"
+#include "mods/item_behaviour.h"  // phase 9 step 12
 #include "mods/registry.h"
 #include "mods/status_content.h"
 #include "mods/tables.h"
@@ -1350,6 +1351,46 @@ void TestPhase9Content() {
     Check(chained.size() == 2 && chained[0] == std::pair<uint32_t, uint32_t>{0x1400, 0x1013} && chained[1] == std::pair<uint32_t, uint32_t>{0x1401, 0x1013} &&
               chainProblems.size() == 2,
           "phase 9 step 8: a chain of bases ends at the vanilla one, a loop is a problem");
+
+    // Phase 9 step 12 (mods/item_behaviour.h): the touch and ai data the wraps read, by id and by string id.
+    const fs::path more = test::RunTempDir("opga_registry_tests") / "phase9-step12";
+    test::RemoveTree(more);
+    WriteText(more / "item-behaviour/content/items/items.toml",
+              "[[item]]\nid = \"charm\"\ncategory = \"touch\"\ntouch = { gauge = 100, coins = 3, item_effect = \"vanilla:shoes\", support = true }\n"
+              "ai = { kind = 4, flags = 0x88 }\n\n"
+              "[[item]]\nid = \"odd\"\ncategory = \"carried\"\nai = { kind = 9, level = 2 }\n\n"
+              "[[item]]\nedit = \"vanilla:meat\"\ntouch = { heal = 0.5 }\n");
+    const Phase9 behaviourRun = RunPhase9(more, {"item-behaviour"});
+    Check(Has(behaviourRun.report, "ai.kind must be 0-8", ReportLine::Level::Error) &&
+              Has(behaviourRun.report, "'ai.level' is not a key of ai", ReportLine::Level::Warning),
+          "phase 9 step 12: ai.kind 9 is an error, ai.level a warning" + Dump(behaviourRun.report));
+    const item_behaviour::Plan behaviour = item_behaviour::BuildPlan(behaviourRun.itemPlan, behaviourRun.statusPlan);
+    const item_behaviour::TypeInfo* charm = behaviour.Find("item-behaviour:charm");
+    const item_behaviour::TypeInfo* odd = behaviour.Find("item-behaviour:odd");
+    const item_behaviour::TypeInfo* meat = behaviour.Find(0x1013);
+    const item_behaviour::TypeInfo* barrel = behaviour.Find(0x1000);
+    Check(charm != nullptr && charm->added && charm->base == 0x1013 && charm->touch && charm->touch->gauge == 100 &&
+              charm->touch->coins == 3 && charm->touch->itemEffect == 2u && charm->touch->itemEffectFrames == 900 &&
+              charm->touch->support && !charm->touch->heal && charm->ai && charm->ai->kind == 4u && charm->ai->flags == 0x88,
+          "phase 9 step 12: charm's touch (gauge, coins, the shoes for 900 frames, support) and ai (kind 4, flags 0x88)");
+    Check(odd != nullptr && !odd->ai && !odd->touch, "phase 9 step 12: a refused ai kind gives no ai data");
+    Check(meat != nullptr && !meat->added && meat->stringId == "vanilla:meat" && meat->touch && meat->touch->heal == 0.5 &&
+              barrel != nullptr && !barrel->touch && !barrel->ai && behaviour.HasData(),
+          "phase 9 step 12: an edit of vanilla:meat gives it touch data, the barrel has none");
+    Check(behaviour.Find(0x1100) != nullptr && behaviour.Find(0x1100)->stringId == "vanilla:blast" && behaviour.Find(0x1025) == nullptr,
+          "phase 9 step 12: hazards are keyed too; 0x1025 has no entry");
+    Check(item_behaviour::HealAmount(2600, 0.2) == 520 && item_behaviour::HealAmount(2600, 0.05) == 130 &&
+              item_behaviour::HealAmount(999, 0.5) == 499,
+          "phase 9 step 12: the heal amount truncates as fctiwz");
+    Check(item_behaviour::Describe(*charm->touch, 2600) == "gauge 100, item_effect 0x2 900 frames, support, coins 3" &&
+              item_behaviour::Describe(*meat->touch, 2600) == "heal 0.5 (1300)",
+          "phase 9 step 12: the touch log text: " + item_behaviour::Describe(*charm->touch, 2600));
+    const items::Entry* tonicEntry = run.itemPlan.Find(Kind::Item, "item-add:tonic");
+    const item_behaviour::Plan fixturePlan = item_behaviour::BuildPlan(run.itemPlan, run.statusPlan);
+    const item_behaviour::TypeInfo* tonicInfo = fixturePlan.Find(0x1301);
+    Check(tonicEntry != nullptr && tonicInfo != nullptr && tonicInfo->touch && tonicInfo->touch->status == 0x20u &&
+              tonicInfo->touch->statusFrames == 300 && tonicInfo->touch->heal == 0.2,
+          "phase 9 step 12: the tonic gives soaked 0x20 for its 300 frames and heals 0.2");
 }
 
 int main() {

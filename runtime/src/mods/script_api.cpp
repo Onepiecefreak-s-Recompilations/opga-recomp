@@ -903,7 +903,8 @@ const char* const kApiServices[] = {"log", "api", "hook", "options", "actions", 
                                     "text.label", "sound", "sound.play", "sound.cue",
                                     "costume",   // phase 6 step 3: script_costume.cpp
                                     "status", "status.get",  // phase 9 step 7: script_status.cpp
-                                    "status.effect_get"};  // phase 9 step 11
+                                    "status.effect_get",  // phase 9 step 11
+                                    "item", "item.get", "item.held"};  // phase 9 step 12: script_item.cpp
 
 int ApiHas(lua_State* L) {
     Vm& vm = Vm::Of(L);
@@ -916,7 +917,8 @@ int ApiHas(lua_State* L) {
     bool has = (name == "mem" && vm.HasCapability(Capability::MemoryRaw)) ||
                (name == "save" && vm.HasCapability(Capability::Save)) ||
                ((name == "status.set" || name == "status.clear" || name == "status.effect_set" || name == "status.effect_clear") &&
-                vm.HasCapability(Capability::Status));
+                vm.HasCapability(Capability::Status)) ||
+               (name == "item.release" && vm.HasCapability(Capability::Item));
     for (const char* service : kApiServices) has = has || name == service;
     lua_pushboolean(L, has);
     return 1;

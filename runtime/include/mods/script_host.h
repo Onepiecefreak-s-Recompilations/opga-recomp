@@ -77,7 +77,7 @@ struct Limits {
 
 double NowMs();  // the budget's clock (below)
 
-enum class Capability { MemoryRaw, Save, InputHost, SettingsWrite, CardErrors, Status /* phase 9 step 7 */ };
+enum class Capability { MemoryRaw, Save, InputHost, SettingsWrite, CardErrors, Status /* phase 9 step 7 */, Item /* phase 9 step 12 */ };
 const char* CapabilityName(Capability capability);  // "memory_raw", "save", "input_host", ...
 
 // What Load needs of one mod.

@@ -112,6 +112,10 @@ void InstallCostumeApi();
 // frames]) and clear(player, status); set and clear need capabilities.status. opga.api.has: "status", "status.get";
 // "status.set" / "status.clear" only with the capability.
 void InstallStatusApi();
+// opga.item (script_item.cpp; phase 9 step 12), registered by mods::Boot after Install (it reads the item plan,
+// mods/item_behaviour.h): get(object), held(player), release(player, mode); release needs capabilities.item.
+// opga.api.has: "item", "item.get", "item.held"; "item.release" only with the capability.
+void InstallItemApi();
 
 // After Host::Load, before HookHub::Freeze: subscribes "runtime:scripts" to `frame` when a VM of `host` runs.
 void Arm(Host& host);
