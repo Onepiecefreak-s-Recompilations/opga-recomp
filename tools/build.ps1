@@ -3,7 +3,8 @@
 # Stages (each one reruns the ones after it with -Stage all):
 #   map        projects/<Project>/MAP.txt from Ghidra names + Dolphin SDK signatures (tools/build-function-map.mjs)
 #   rebind     re-point the vendored runtime's HLE bindings at the project's addresses (tools/rebind-runtime.mjs)
-#   translate  translator: translate-recursive, generate-data-init, emit-build-shards -> generated/
+#   translate  translator: translate-recursive, generate-data-init, emit-build-shards -> generated/ (the Release
+#              translator is built first when it is missing or older than a source under translator/src)
 #   configure  product icon from the dump's banner (tools/make-icon.mjs -> build/icon), then CMake + Ninja with LLVM-MinGW clang -> build/native
 #   compile    ninja -> build/native/opga-recomp.exe (product target name comes from runtime/CMakeLists.txt)
 # Inputs come from data/ at the repo root (a folder or a directory link, never committed): data/extract is the
@@ -70,6 +71,29 @@ function Invoke-Step([string] $name, [scriptblock] $body) {
     if ($code -ne 0) { Get-Content $log -Tail 30; exit $code }
 }
 
+# The newest translator source (.cs, .csproj, .props, .targets under translator/src, bin/ and obj/ skipped), as UTC
+# ticks; the same rule as tools/check-tables.mjs newestSource().
+function Get-NewestTranslatorSource([string] $dir) {
+    $newest = 0L
+    foreach ($e in [IO.Directory]::EnumerateFileSystemEntries($dir)) {
+        $name = [IO.Path]::GetFileName($e)
+        if ([IO.Directory]::Exists($e)) {
+            if ($name -eq 'bin' -or $name -eq 'obj') { continue }
+            $newest = [Math]::Max($newest, (Get-NewestTranslatorSource $e))
+        } elseif ($name -match '\.(cs|csproj|props|targets)$') {
+            $newest = [Math]::Max($newest, [IO.File]::GetLastWriteTimeUtc($e).Ticks)
+        }
+    }
+    return $newest
+}
+
+# The Release translator is rebuilt when it is missing or older than any of its sources (a worktree that switched to
+# a branch with translator changes must not translate with the old dll).
+function Test-TranslatorStale {
+    if (-not (Test-Path $translator)) { return $true }
+    return (Get-NewestTranslatorSource "$root/translator/src") -gt [IO.File]::GetLastWriteTimeUtc($translator).Ticks
+}
+
 $stages = @('map', 'rebind', 'translate', 'configure', 'compile')
 $from = if ($Stage -eq 'all') { 0 } else { [array]::IndexOf($stages, $Stage) }
 $run = if ($Stage -eq 'all') { $stages } else { @($Stage) }
@@ -82,7 +106,12 @@ foreach ($s in $run) {
         }
         'rebind' { Invoke-Step 'rebind' { node "$root/tools/rebind-runtime.mjs" $root --project $Project } }
         'translate' {
-            if (-not (Test-Path $translator)) { Invoke-Step 'translator-build' { dotnet build "$root/translator/src/Translator.Cli/Translator.Cli.csproj" -c Release } }
+            if (Test-TranslatorStale) {
+                Invoke-Step 'translator-build' { dotnet build "$root/translator/src/Translator.Cli/Translator.Cli.csproj" -c Release }
+                # msbuild leaves Translator.Cli.dll alone when only Translator.Core's implementation changed (the Cli is not
+                # recompiled), so mark the build as current or every later translate would rebuild again.
+                [IO.File]::SetLastWriteTimeUtc($translator, [DateTime]::UtcNow)
+            }
             Push-Location $root
             try {
                 if ($TableGuard) { New-Item -ItemType Directory -Force "$root/$gen/functions" | Out-Null }
