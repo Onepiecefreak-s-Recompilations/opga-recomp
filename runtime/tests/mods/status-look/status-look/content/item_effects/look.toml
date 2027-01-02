@@ -1,0 +1,6 @@
+# An added item effect (0x10) with the shoes' particle (bank 0x65, index 0x2F on part 0x10) and no other behaviour.
+
+[item_effect]
+id = "shine"
+duration = 300
+look = { particles = [{ bank = 0x65, index = 0x2F, part = 0x10 }] }

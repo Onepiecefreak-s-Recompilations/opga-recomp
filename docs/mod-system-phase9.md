@@ -1258,6 +1258,82 @@ Goal: a status or item effect shows its tint, particles, attached model and soun
 - Fast tier with translate; game cases `status-look`, `status-look-lines`, `status-look-identity`, `sound-battle`,
   `chara-look`.
 
+As built (2027-01-02, branch `mod-p9-s13`, on `mod-p9-s10` 83e4418: steps 4, 5, 7, 10, 11 and P225):
+
+- **Files.** `runtime/include/mods/status_look.h`, `runtime/src/mods/status_look.cpp` (the rules, the tint priority, the
+  model parts, the mod models' numbers and battle.pac rows; `opga_status_look_tests` links it alone),
+  `runtime/src/mods/status_look_guest.cpp` (the UpdateTint handler, the `status.fx_after` and `fighter.param_reset`
+  subscribers, the slot records, the probe lines, the points `status.tint` / `status.look`); in `mods/status_content.*`
+  the `look` / `sound` parsing (`Look`, `LookTint`, `LookParticle`, `CommonModelNumber` / `Name`, `LookText`; an edit's
+  parts replace the entry's part by part), `mods/boot.cpp` (`status_look::Attach()` after `points::BindItemEffect()`,
+  `status_look::Plan` right after `status_behaviour::Plan`, before the report rows), `mods/archive_compose.*`
+  (`ApfSource::packEdits`: rows the runtime makes for a mod, applied after its `packs/oga2.apf/` edits),
+  `hle/storage/dvd.cpp` (the look models' rows and `ConfirmComposed`), one `[[site]]` row (UpdateTint 800822DC, users
+  `runtime:status-look`), the fixture folder `status-look` (`status-look`, `status-look-bad`), the headless case
+  `status-look-report` and the game cases `status-look-lines`, `status-look`, `status-look-identity`; the registry
+  test's `slow` now has a valid look (`tint = { colour = [1, 2, 3] }`; the step 2 form `tint = [1, 2, 3]` is refused).
+- **Content.** `look = { tint = { colour, fade, flicker, flicker_frames, priority }, particles = [{ bank, index, part }],
+  model, motion, model_parts, icon }` and `sound = { start, end }` on `[status]` and `[item_effect]`, adds and edits
+  (`mods/status_content.h`). Banks are the vanilla ones of L5 (100, 0x65, 0x66 = the fighter's own, 0x6A-0x6D, 0x6E,
+  0x6F), parts 0-0x4F, a model `vanilla:<name>` / its number / a `.gmf` in the mod folder, `model_parts` a list of up to
+  20 parts or `"frozen"`. A bad part is one report error and that part is dropped; `look.icon` is accepted and left to
+  step 14's own reader (the report says `look icon`). The report row shows the look (`look tint (80, 140, 255) fade 30
+  priority order particle 0x64/0x19 on part 0x10 model 0x0D com_e_ice on parts 0x10 0x11 (step 13)`).
+- **RQ13a (Ghidra `opga`, read-only, this step; facts in `mods/status_look.h`).** UpdatePreAction calls
+  `CharaStateFx::Update` at 80035A9C and `UpdateTint` at 80035AA4 every frame. UpdateTint keeps its mode in fighter
+  +0x64DD (counter +0x64DA, hit-flash latch +0x64DC) and calls `Battle::FadeFighterTint(player = *(fighter +8), u8 rgba[4]*,
+  int frames)` at 80082650 only when the mode changed; the colour, steps, frames left, TevMode and an enabled byte live per
+  player in the Battle work *(0x803F8590) +0x7E4 / +0x7EC / +0x7FC / +0x7B4 / +0x804; Battle::UpdateMain steps the fade.
+  BattleEffect slots are 0xDC-byte records the caller owns; CreateParticle 8009E124(slot, bank, index, pos, 0, 0),
+  CreateModelDefault 8009DB3C(slot, model, -1, pos, rot, scale), IsActive 8009C73C, SetSrt 8009C4A8(slot, pos, 0, 0),
+  SetPaused 8009C620, Release 8009C8CC, GetPartPosition 8009440C(fighter, part, pos); nothing is attached (the game moves
+  its slots every frame); BattleEffect::ReleaseAll 8009EA58 / Destroy 800A0BCC release every linked slot at the battle's
+  end, caller-owned ones included.
+- **The tint** is a runtime-tier handler of UpdateTint, not a phased filter: the game picks its mode inside the body, so a
+  before half has nothing to act on. After the game's body the active looks' tints compete with the game's mode by
+  priority (`none` < `order` < `burning` < `burst` < `flash`, ranks 0-4; the game's modes 0 / 5-7 / 3-4 / 2 / 1; a tie keeps
+  the game's tint except at rank 0 and a newer order byte at rank 1); the winner goes through FadeFighterTint with its fade
+  when it starts and with frames 0 for a flicker step or right after the game sent its own colour. When it ends +0x64DD
+  becomes 0xFF, so the game sends its mode again on the next frame with its own fade (30 frames back to the stage light:
+  0xFF is not 1, 2 or 8). `status.tint` is a filter of the chosen tint (apply, colour, fade, string id; context the
+  player, the game's mode and its order). With no look on and nothing held the handler is the game's body alone.
+- **Particles and models** run on `status.fx_after`, as the game runs its own: made when the slot is not in use, moved to
+  the part with SetSrt otherwise (not while fighter +0x3C bit 0 for particles), paused with SetPaused as the game pauses
+  (fighter +0x28 & 0x600, +0x2C without 0x4000000, +0x22C & 0x200000; inferred from the three forms the game uses),
+  released when the status goes off. Slot records are in mod RAM per fighter and look (zeroed when `CharaParam::Create`
+  makes a new battle's fighter; the game's ReleaseAll / Destroy have released them by then). A model's rotation comes from
+  the runtime's own sequence (the game's rand 80226D54 is untouched), scale 1; `"frozen"` skips the character's parts at
+  *(cp) +0x2C as the game does. `status.look` (provider keyed by string id) is asked once per activation; `vanilla()` is
+  the content's look. The points have no Luau binding (step 14's icons neither; step 17 lists both).
+- **Sounds.** The start cue on the first frame a look is on, the end cue on the frame it goes off, through the sound
+  service (`sound::Registry::Play`, the cue named from the mod that gave the sound) on the game fiber.
+- **Mod models.** `look.model = "models/<file>.gmf"` takes the free common numbers 4, 8, 9, 0x2D, 0x2E in the plan's order
+  (one number per file of a mod; a sixth file is a report error and its look has no model). The runtime gives the
+  composer rows `add mod_e_<nn>.gmf`, type 0x21, key words `[0x21, nn, 0, 0]` (and `mod_em_<nn>.gaf`, type 0x22) for
+  `battle/battle.pac` (the disc's entries carry key words `[0x21, number, 0, 0]`, read with `tools/fsm.mjs`); a mod model is
+  made only after the composition reported its entry added.
+- **`item_effect.mirror`'s particle and part** (the plan's words) are the extended slot's `look.particles`: the filter stays
+  a filter of the bits (step 11), the look is data and `status.look`. Step 5's decision stands: the vanilla slot an extended
+  effect acts as shows no particle, icon or end puff; the extended effect shows its own look.
+- **Seen in the runs** (`versus:p1=0,p2=1,p2cpu=0,stage=0xA`, `status-look`): the glow forced on P2 at fight frame 30
+  (the force's 300 frames) went on at 31 with the poison particle 0x64/0x19 on part 0x10, `com_e_ice` on parts 0x10 and
+  0x11 (3 creates in 300 frames: the particle loops, nothing was made again), the start cue `status-look:glint` on LsStream
+  slot 2, the tint over the game's mode 0 with fade 30, and at 331 the release and the game's tint again; P1's shell made the
+  mod model 4 (`mod_e_04.gmf`, added to `battle/battle.pac` by the composer) on part 0x12 and played the end cue at 331;
+  P1's shine (an item effect) made 0x65/0x2F. Windowed, Zolo under the glow is blue with the purple particles and the ice
+  shells (3,486-3,703 blue pixels in his box on six runs, 0 without the force; mean b - r -52 to -54 against -75).
+  Burning captures of two direct runs differ by up to 5.3 in the box's mean b - r (one run alone moves by 9 between its
+  captures: the flames are animated and modes 3 / 4 alternate every 2 frames), so the identity case compares within 10 and
+  asserts no blue pixel and no look line.
+- **Checks** (this worktree; the translator had to be rebuilt first: `build.ps1` builds it only when missing, and the
+  worktree's binary came from d14ea48 with step 8's remap, 15 s): translate 7-9 s (one new wrap); build 25-89 s;
+  check-tables 482 / 482 (1 s); check-sites 402 / 402 (1 s); m1 gate FINISHED (1 s); `ctest -R '^opga_'` 55 / 55 (4.6 s,
+  `opga_status_look_tests` new); `mods-check` headless 50 / 50 (10 s, `status-look-report` new); game `status-look-lines`
+  41 s (its first run 41 s expected the glow's 600 frames, not the force's 300), `sound-battle` 37 s, windowed
+  `status-look` 62 s (four runs of 15-17 s; the first form over the P2 half of the fighter box failed: too diluted),
+  `status-look-identity` 34 s (the margins 1.5 and 5 failed on the flames, see above), `chara-look` 68 s. No `dotnet test`
+  (no translator change), no other game case.
+
 ### Step 14: the runtime HUD layer for icons
 
 Goal: status and item-effect icons beside the fighter windows (L6).

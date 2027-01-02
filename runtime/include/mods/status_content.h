@@ -90,6 +90,54 @@ struct Tick {
     std::string Describe() const;   // "1% every 30, can_ko"
 };
 
+// Phase 9 step 13 (mods/status_look.h): the look of a status or item effect (docs/mod-system-phase9.md L5).
+//
+//   look = { tint = { colour = [80, 140, 255], fade = 30, flicker = [255, 255, 255], flicker_frames = 2,
+//                     priority = "order" },                  # "none" | "order" | "burning" | "burst" | "flash"
+//            particles = [{ bank = 100, index = 0x19, part = 0x10 }],   # vanilla banks only (L5); bank 0x66 = the
+//                                                             #   fighter's own bank
+//            model = "vanilla:com_e_ice",                     # a common model (name or number) or "models/x.gmf"
+//            motion = "models/x.gaf",                         # a mod model's animation (type 0x22)
+//            model_parts = [0x10, 0x11],                      # or "frozen": the frozen shell's 20 parts
+//            icon = "icons/x.png" }                           # read by phase 9 step 14 (mods/status_hud.h), not here
+//   sound = { start = "<cue>", end = "<cue>" }                # sound-service cues (mods/sound_service.h)
+struct LookParticle {
+    uint32_t bank = 100;
+    uint32_t index = 0;
+    uint32_t part = 0x10;
+};
+struct LookTint {
+    uint8_t colour[3] = {0, 0, 0};
+    int32_t fade = 30;
+    bool flicker = false;
+    uint8_t flickerColour[3] = {255, 255, 255};
+    int32_t flickerFrames = 2;
+    int32_t priority = 1;   // 0 none, 1 order, 2 burning, 3 burst, 4 flash (mods/status_look.h)
+};
+struct Look {
+    std::optional<LookTint> tint;
+    std::vector<LookParticle> particles;
+    std::optional<uint32_t> model;          // a common model number (vanilla, or the one assigned to a mod model)
+    std::string modelFile, motionFile;      // a mod model: relative to the mod folder ("models/glow.gmf")
+    std::vector<uint32_t> modelParts;       // default {0x11}
+    bool frozenParts = false;               // model_parts = "frozen"
+    std::string startCue, endCue;
+    bool icon = false;                      // look.icon was given (read by step 14)
+    bool Any() const {
+        return tint || !particles.empty() || model || !modelFile.empty() || !startCue.empty() || !endCue.empty();
+    }
+};
+
+// The common effect models of battle/battle.pac (type 0x21, key word 2 the number; vault entities/status-effects
+// "Common models"): "com_e_ice" -> 0xD; nothing for an unknown name. The numbers a mod model may take are the unused
+// kFreeCommonModels, in load order (L5).
+std::optional<uint32_t> CommonModelNumber(std::string_view name);
+std::string CommonModelName(uint32_t number);   // "com_e_ice", or "" for a number without a vanilla model
+inline constexpr uint32_t kFreeCommonModels[] = {0x04, 0x08, 0x09, 0x2D, 0x2E};
+// The report's text of a look (`look` true) or of its sound: " tint (80, 140, 255) fade 30 priority order particle
+// 0x64/0x19 on part 0x10 model 0xD com_e_ice on parts 0x10 0x11", " start status-look:glint".
+std::string LookText(const Look& look, bool lookPart);
+
 // One [status] / [item_effect] table as read.
 struct Declaration {
     registry::Kind kind = registry::Kind::Status;   // Status or ItemEffect
@@ -109,6 +157,10 @@ struct Declaration {
     // Phase 9 step 10: the behaviour keys of a status.
     std::optional<bool> rotate, shuffle, contact, cleansed;
     std::optional<uint32_t> aiMirror, aiMirror22c;
+    // Phase 9 step 13: look and sound (an edit's parts replace the entry's part by part: tint, particles, model, cues).
+    Look look;
+    bool lookGiven = false, soundGiven = false;
+    std::filesystem::path folder;     // the mod's folder (CollectContent), for a look.model file
     std::vector<std::string> given;   // the keys given, in file order (hidden and the data keys)
     std::string file;                 // shown: "content/statuses/soaked.toml"
     int line = 0;
@@ -147,6 +199,11 @@ struct Entry {
     // Phase 9 step 10 (mods/status_behaviour.h): input, contact, cleansed and ai of a status.
     bool rotate = false, shuffle = false, contact = false, cleansed = false;
     uint32_t aiMirror = 0, aiMirror22c = 0;   // ai.mirror (fighter +0x228), ai.mirror_22c (+0x22C)
+    // Phase 9 step 13 (mods/status_look.h): the look; lookMod / lookFolder the mod whose look.model file it is,
+    // soundMod the mod whose sound names the cues.
+    Look look;
+    std::string lookMod, soundMod;
+    std::filesystem::path lookFolder;
     bool timed = true;
     std::vector<std::string> given;         // keys given by the mods (an added entry's, then the edits')
     std::vector<std::string> editedBy;      // the mods whose edits changed it, in load order

@@ -1,0 +1,26 @@
+# Five added statuses (0x22-0x26 after status-look's two), each with one look error (docs/mod-system-phase9.md L5).
+
+[[status]]
+id = "badbank"
+duration = 60
+look = { particles = [{ bank = 0x67, index = 1 }] }
+
+[[status]]
+id = "badmodel"
+duration = 60
+look = { model = "vanilla:nothing" }
+
+[[status]]
+id = "nofile"
+duration = 60
+look = { model = "models/missing.gmf" }
+
+[[status]]
+id = "notint"
+duration = 60
+look = { tint = { fade = 10 } }
+
+[[status]]
+id = "badprio"
+duration = 60
+look = { tint = { colour = [1, 2, 3], priority = "top" } }

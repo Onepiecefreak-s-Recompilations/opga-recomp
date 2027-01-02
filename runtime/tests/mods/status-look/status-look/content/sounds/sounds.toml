@@ -1,0 +1,7 @@
+# The cue of status-look (runtime/include/mods/sound_service.h). The WAV file is not in the repository:
+# tools/mods-check.mjs writes glint.wav (0.5 s, mono, 22,050 Hz) here.
+
+[[cue]]
+id = "glint"
+kind = "effect"
+file = "glint.wav"

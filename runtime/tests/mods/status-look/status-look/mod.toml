@@ -1,0 +1,6 @@
+[mod]
+id = "status-look"
+name = "Status look"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 13): the look of an added status and an added item effect. glow: a blue tint, the poison particle, the frozen shell's model on two parts and a start sound; shell: a mod model (models/shell.gmf) on the head and an end sound; shine: an item effect with the shoes' particle. tools/mods-check.mjs writes glint.wav and models/shell.gmf (a copy of the disc's com_e_ice.gmf)."
