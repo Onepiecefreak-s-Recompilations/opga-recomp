@@ -60,6 +60,8 @@
 #include "mods/points/hud.h"      // phase 9 step 14
 #include "mods/points/status.h"   // phase 9 step 7
 #include "mods/item_content.h"    // phase 9 step 2
+#include "mods/item_types.h"      // phase 9 step 6
+#include "mods/object_remap.h"    // phase 9 step 8
 #include "fiber_manager.h"
 #include "memory.h"
 #include "runtime_config.h"
@@ -293,16 +295,6 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
                                               entry.visible, entry.mod, entry.file});
         }
     }
-    // Phase 4 step 4 (G7): the words the bounds of tables.toml read, as the runtime will write them (FillTableCopies).
-    result.boundWords.clear();
-    result.boundWordCount = 0;
-    if (const tables::Words* words = tables::LinkedWords()) {
-        const registry::WordsResult planned = registry::PlanWords(*words, set);
-        result.boundWordCount = static_cast<uint32_t>(planned.bounds + planned.ends);
-        for (const registry::WordValue& value : planned.widened) {
-            result.boundWords.push_back({value.at, value.key, value.what, value.vanilla, value.value});
-        }
-    }
     for (const registry::FlagChange& change : set.flagChanges) {
         result.registryFlags.push_back({registry::KindName(change.kind), change.stringId, change.field,
                                         set.FlagText(change.kind, change.field, change.value),
@@ -328,6 +320,20 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
         std::fprintf(stderr, "[mods] %s 0x%02X %s: %s%s%s%s%s\n", row.registry.c_str(), row.id, row.stringId.c_str(),
                      row.state.c_str(), row.hitType.empty() ? "" : ", hit type ", row.hitType.c_str(),
                      row.base.empty() ? "" : ", base ", row.base.c_str());
+    }
+    // Phase 9 step 6 (mods/item_types.h): the appended types with their model keys; records and rows by FillTableCopies.
+    item_types::Live() = item_types::BuildPlan(items::Live(), result.plan.report);
+    result.itemTypes = item_types::Rows(item_types::Live());
+    // Phase 4 step 4 (G7): the words the bounds of tables.toml read, as the runtime will write them (FillTableCopies);
+    // phase 9 step 6: with the item count space (the hit-type rows are counted when FillTableCopies appends them).
+    result.boundWords.clear();
+    result.boundWordCount = 0;
+    if (const tables::Words* words = tables::LinkedWords()) {
+        const registry::WordsResult planned = registry::PlanWords(*words, registry::Live(), item_types::Live().Spaces());
+        result.boundWordCount = static_cast<uint32_t>(planned.bounds + planned.ends);
+        for (const registry::WordValue& value : planned.widened) {
+            result.boundWords.push_back({value.at, value.key, value.what, value.vanilla, value.value});
+        }
     }
 }
 
@@ -728,6 +734,7 @@ void Boot(const BootOptions& options) {
     // Phase 9 step 14 (mods/points/hud.h): the runtime HUD layer's reader on battle.tick (reads nothing without an icon).
     points::hud::Attach();
     points::BindStatus();  // phase 9 step 7: status.from_hit / applying / applied / ended / tick (mods/points/status.h)
+    item_types::Attach();      // phase 9 step 6: item.find_hit_type on FindInfo (mods/item_types.h; base body without items)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -1061,10 +1068,37 @@ void FillTableCopies() {
         std::fprintf(stderr, "[tables] %s\n", problem.c_str());
         lines.push_back({ReportLine::Level::Error, "", problem});
     }
+    // Phase 9 step 6 (mods/item_types.h L7): the type records and hit-type rows of the added items and hazards behind the
+    // vanilla rows of the two copies (before the words, which count them).
+    if (!item_types::Live().types.empty()) {
+        const tables::TableCopy* records = tables::FindCopy("item.type_records");
+        const tables::TableCopy* rows = tables::FindCopy("item.hit_types");
+        if (records != nullptr && rows != nullptr) {
+            const auto allocateAttacks = [](uint32_t size, const std::string& what) {
+                return modram::Allocate(size, "runtime:item-types", what, 4);
+            };
+            for (const std::string& line : item_types::Write(item_types::Live(), memory, records->copy, records->capacity,
+                                                             rows->copy, rows->capacity, allocateAttacks, lines)) {
+                std::fprintf(stderr, "%s\n", line.c_str());
+            }
+        } else {
+            lines.push_back({ReportLine::Level::Error, "", "added items and hazards need the relocated item.type_records and "
+                                                            "item.hit_types (this build keeps the tables in place); none is appended"});
+        }
+        result.itemTypes = item_types::Rows(item_types::Live());
+        ReadModRam(result);  // the attack copies' blocks
+    }
     // Phase 4 step 4 (G7, G8): the bound and end words and the flag tables, from the live registries, before the first
     // guest instruction.
     if (const tables::Words* words = tables::LinkedWords()) {
-        const registry::WordsResult written = registry::WriteWords(*words, registry::Live(), tables::LinkedFlags(), memory);
+        const registry::WordsResult written =
+            registry::WriteWords(*words, registry::Live(), tables::LinkedFlags(), memory, item_types::Live().Spaces());
+        if (!item_types::Live().types.empty()) {
+            result.boundWords.clear();
+            for (const registry::WordValue& value : written.widened) {
+                result.boundWords.push_back({value.at, value.key, value.what, value.vanilla, value.value});
+            }
+        }
         std::string widened;
         for (const registry::WordValue& value : written.widened) {
             char text[128];
@@ -1081,6 +1115,16 @@ void FillTableCopies() {
                      written.flagTables, written.splitTables, written.maskTables, words->quirks, words->keptQuirks,
                      words->instructions, written.flagBytes);
         for (const std::string& problem : written.problems) {
+            std::fprintf(stderr, "[tables] %s\n", problem.c_str());
+            lines.push_back({ReportLine::Level::Error, "", problem});
+        }
+    }
+    // Phase 9 step 8 (mods/object_remap.h L8): the object_type remap table the remap quirks read, the identity and each
+    // added item's and hazard's base.
+    {
+        const object_remap::WriteResult remap = object_remap::WriteLinked(item_types::Live(), memory);
+        if (remap.table != 0) std::fprintf(stderr, "%s\n", object_remap::Describe(remap).c_str());
+        for (const std::string& problem : remap.problems) {
             std::fprintf(stderr, "[tables] %s\n", problem.c_str());
             lines.push_back({ReportLine::Level::Error, "", problem});
         }

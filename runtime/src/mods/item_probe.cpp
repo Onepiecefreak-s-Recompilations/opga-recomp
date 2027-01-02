@@ -19,6 +19,7 @@
 
 #include "memory.h"
 #include "mods/hook_hub.h"
+#include "mods/item_types.h"
 #include "mods/points/battle.h"
 #include "mods/sites.h"
 #include "mods/tables_layout.h"
@@ -32,6 +33,7 @@
 
 OPGA_SITE(game_StageObj__Create)               // 800D1F70
 OPGA_SITE(game_CharaDamage__ApplyItemEffect)  // 8003BD20
+OPGA_SITE(game_StageObj__Destroy)              // 800CE3B4 (phase 9 step 8)
 
 namespace mods::item_probe {
 
@@ -43,6 +45,7 @@ constexpr uint32_t kFighterTable = 0x803F7E18;
 constexpr uint32_t kHeld = 0x10D4, kHeldObject = 0x60, kCoins = 0x64B8;
 constexpr uint32_t kTypeTable = 0x7678, kTypeCount = 0x7674;  // r13 - ...
 constexpr uint32_t kCountSite = 0x80126040, kTypeCountSite = 0x80124800, kEndSite = 0x801260A0;
+constexpr uint32_t kDataBank = 0x803E2F48;  // phase 9 step 6: DataBank's bank pointers (bank 0: the model slots)
 
 std::set<int64_t> g_snapshots;
 bool g_fight = false;
@@ -126,6 +129,36 @@ void Anchor(const CpuContext& cpu) {
             Line(std::string("copy: ") + name + " none");
         }
     }
+    // Phase 9 step 6 (mods/item_types.h): each appended type, its record in the heap type table and its model slot.
+    // DataBank (RQ6a, Ghidra opga read-only): a static block at 0x803E2F48 whose word b points at bank b's slots of 0x14
+    // bytes (Initialize 802C3568, 802C3638); bank 0 = models; a slot holds the model at +8 (Register 802C2F9C, 802C3008)
+    // and +0 = 0 unless it waits in the release queue (Release 802C2E18, 802C2EC0). Stage-pack item models go to slot
+    // 0x176 + key 2 (UnpackStageModel 8012B054-8012B068).
+    const uint32_t bankSlots = Word(kDataBank);
+    for (const item_types::Type& type : item_types::Live().types) {
+        uint32_t inTable = 0;
+        for (uint32_t r = 0; table != 0 && r < count && r < 0x400; ++r) {
+            if (Word(table + r * item_types::kRecordStride + 8) == type.id) {
+                inTable = table + r * item_types::kRecordStride;
+                break;
+            }
+        }
+        std::string model = "model key the base's";
+        const uint32_t key = inTable ? Word(inTable + 0x1C) : 0;
+        if (type.modelKey >= 0) model = "model key " + Hex(static_cast<uint32_t>(type.modelKey));
+        if (inTable != 0 && bankSlots != 0 && static_cast<int32_t>(key) >= 0) {
+            // RebaseResourceIndices made record +0x1C the slot (0x176 + key) in the heap table.
+            const uint32_t slot = bankSlots + key * 0x14;
+            const uint32_t data = Word(slot + 8), queued = Word(slot);
+            model += " slot " + Hex(key) + (data != 0 && queued == 0 ? " registered (model " + Hex(data) + ")"
+                                            : data != 0               ? " queued for release"
+                                                                      : " empty");
+        }
+        Line("item type: " + Hex(type.id) + " " + type.stringId + " record " + Hex(type.record) + " in the type table " +
+             (inTable ? Hex(inTable) : std::string("missing")) + " category " + Hex(inTable ? Word(inTable + 0xC) : 0) +
+             " hit rows " + std::to_string(type.rows.size()) + (type.rows.empty() ? "" : " from" + HitRow(type.rows.front())) +
+             " " + model);
+    }
 }
 
 void OnTick(battle::Tick& tick) {
@@ -182,6 +215,14 @@ void TouchEntry(CpuContext* cpu) {
     HookHub::Next(site::game_CharaDamage__ApplyItemEffect)(cpu);
 }
 
+// Phase 9 step 8: an item or hazard object (type 0x1000-0x1FFF) leaving play, e.g. at the end of its pick-up timer.
+void DestroyEntry(CpuContext* cpu) {
+    const uint32_t obj = cpu->gpr[3];
+    const uint32_t type = obj != 0 && Memory::Contains(obj + 0x18, 4) ? Memory::Read32(obj + 0x18) : 0;
+    if (type >= 0x1000u && type < 0x2000u) Line("destroy: type " + Hex(type) + " object " + Hex(obj) + At());
+    HookHub::Next(site::game_StageObj__Destroy)(cpu);
+}
+
 }  // namespace
 
 void Arm() {
@@ -200,6 +241,7 @@ void Arm() {
     battle::tick.Subscribe(owner, &OnTick);
     HookHub::AttachRuntime(site::game_StageObj__Create, &CreateEntry, "runtime:item-probe create");
     HookHub::AttachRuntime(site::game_CharaDamage__ApplyItemEffect, &TouchEntry, "runtime:item-probe touch");
+    HookHub::AttachRuntime(site::game_StageObj__Destroy, &DestroyEntry, "runtime:item-probe destroy");
     Line("armed: OPGA_TEST_ITEM_PROBE=" + text);
 }
 

@@ -394,7 +394,8 @@ int RunTranslateRecursive(string? firstCommandArgument)
                     $"{tableRelocation.CodeRewriteCount()} bound / quirk instruction(s) rewritten " +
                     $"({tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.BoundCompare)} compare, {tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.BoundLi)} li, " +
                     $"{tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.BoundAddi)} addi, {tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.QuirkCompare)} quirk compare, " +
-                    $"{tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.QuirkChain)} arith, {tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.Mask)} mask); " +
+                    $"{tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.QuirkChain)} arith, {tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.Mask)} mask, " +
+                    $"{tableRelocation.CodeRewriteCount(Translator.Core.Tables.TableCodeForm.Remap)} remap into {words.RemapTables.Count} remap table(s)); " +
                     $"{words.RewrittenQuirks.Count} quirk row(s) rewritten, {words.Kept.Count(static kept => kept.Kind == "quirk")} kept");
                 foreach (var file in Translator.Core.Tables.TablesLayoutEmitter.Render(layout, tableRelocation, tableGuard, tablesText))
                 {

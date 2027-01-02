@@ -1424,8 +1424,11 @@ test('registries-status (phase 9 step 2): statuses 0x20-0x22 with their hit type
     '[mods] ids: USA/ModSaves/ids.toml planned: --mods-check writes no map (9 assigned, 0 kept, 0 reserved, 0 refused)']) {
     if (!res.output.split(/\r?\n/).includes(line)) p.push(`no stderr line "${line}"`);
   }
-  // Step 6 widens the item count (80126040); until then the words stay vanilla.
-  if (/\| `0x80126040` \|/.test(res.report)) p.push('the item count 80126040 differs from the vanilla immediate');
+  // Phase 9 step 6: the item count (80126040) counts the 3 appended records; the hit-type words are counted when the game
+  // starts (FillTableCopies reads the base's rows), so --mods-check lists only the count.
+  if (!res.report.includes('\n| `0x80126040` | `item` | entries/read | 0x75 | 0x78 |\n')) p.push('the report has no bound word row 0x80126040 item 0x75 -> 0x78');
+  if (/\| `0x801260A0` \|/.test(res.report)) p.push('the report lists the end word 801260A0 under --mods-check');
+  if (!res.report.includes('| `item-add:firepot` | `item` | `0x1302` | `vanilla:kagari` | carried | 0x29 `models/firepot.gmf` as x1302.gmf | at the game\'s start | `item-add` |')) p.push('the report has no Items row of the firepot (model key 0x29, rows at the game\'s start)');
   if (fs.existsSync(path.join(userData, 'USA'))) p.push('--mods-check wrote USA/ModSaves');
   return [p, res];
 });
@@ -4549,11 +4552,14 @@ gameTest('esoteric-identity: without a mod, vanilla Luffy\'s forced Secret Attac
 // No mod; two idle Luffys on arb_a. The probes read at the start of each battle.tick, before the forces of that tick, so
 // a force at fight frame N shows "at N + 1" (docs/test-entry.md).
 const FORCE_ENTER = 'versus:p1=0,p2=0,p2cpu=0,stage=0xA';
-async function forceRun(name, force, probes, fixture = null, enter = FORCE_ENTER) {
-  const enabled = fixture ? [fixture] : [];
-  const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+// Phase 9 step 6: `extra` = { fixtures: more fixture folders (enabled after `fixture`), prepare(mods), enter }.
+async function forceRun(name, force, probes, fixture = null, extra = {}) {
+  const enabled = fixture ? [fixture, ...(extra.fixtures ?? [])] : [];
+  const { userData, mods } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+  for (const more of extra.fixtures ?? []) fs.cpSync(path.join(FIXTURES, more), mods, { recursive: true });
+  if (extra.prepare) extra.prepare(mods);
   writeDirectConfig(userData, enabled);
-  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', ...probes };
+  const env = { OPGA_TEST_ENTER: extra.enter ?? FORCE_ENTER, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', ...probes };
   const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 150000, extraEnv: env });
   fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
   console.log(`      ${name}: ${res.seconds.toFixed(1)} s`);
@@ -4956,7 +4962,7 @@ gameTest('effect-side: effect-add\'s haste on P1 and edge on P2 at fight frame 6
   // frame (hit stop), and the side slot must end with the vanilla slot.
   if (acts.some((a) => a.who === 'P1' && a.name === 'effect-add:haste' && a.caller === 'CharaStateFx::Update')) p.push('haste answered CharaStateFx::Update\'s loop');
   const moving = await forceRun('effect-side-cpu', 'item_effect:effect-add:haste:p1@frames=60;item_effect:0:p1:600@frames=60;ko:p2@frames=700', { OPGA_TEST_STATUS_PROBE: '300' }, 'effect-add',
-    'versus:p1=0,p1cpu=4,p2=0,p2cpu=0,stage=0xA');
+    { enter: 'versus:p1=0,p1cpu=4,p2=0,p2cpu=0,stage=0xA' });
   forceCommon('effect-side-cpu', moving, p);
   res.seconds += moving.seconds;
   const answered = probeLines(moving.output, SIDE_ACTS).filter((a) => a.who === 'P1' && a.name === 'effect-add:haste');
@@ -5167,6 +5173,154 @@ gameTest('status-icons: soaked on P2 and haste on P1 at fight frame 30 (status-a
     }
   }
   return [p, { ...runs[0][1], seconds: runs.reduce((t, r) => t + r[1].seconds, 0) }];
+});
+
+// ---- phase 9 step 6: appended item and hazard types (fixtures item-add + status-add; docs/mod-system-phase9.md step 6) ----
+
+const ITEM_CREATE = /^\[item-probe\] create: type (?<type>0x[0-9A-F]+) category (?<cat>0x[0-9A-F]+) at (?<pos>\([^)]*\)) object (?<obj>0x[0-9A-F]+) hit row (?<row>0x[0-9A-F]+)(?: \(row (?<rowIndex>\d+) of item\.hit_types\))?[^\n]* at (?<at>\d+|setup)$/gm;
+const ITEM_HELD = /^\[item-probe\] held: (?<who>P\d) (?<what>none|object (?<obj>0x[0-9A-F]+) type (?<type>0x[0-9A-F]+)[^\n]*) at (?<at>\d+)$/gm;
+const ITEM_TYPE = /^\[item-probe\] item type: (?<id>0x[0-9A-F]+) (?<sid>\S+) record (?<record>0x[0-9A-F]+) in the type table (?<inTable>0x[0-9A-F]+|missing) category (?<cat>0x[0-9A-F]+) hit rows (?<rows>\d+)(?: from \(row (?<first>\d+) of item\.hit_types\))? model key (?<key>0x[0-9A-F]+|the base's)(?: slot (?<slot>0x[0-9A-F]+) (?<state>registered \(model 0x[0-9A-F]+\)|queued for release|empty))?$/gm;
+const ITEM_WORDS = /^\[item-probe\] words: 80126040 (?<count>\S+) 80124800 (?<typeCount>\S+) 801260A0 (?<end>\S+)$/m;
+
+gameTest('item-type: item-add:crate (a container on the box) and item-add:firepot (the brazier with its own model key 0x29 and a venom attack of 120) spawned on P1, picked up and swung at P2 (release mode 3; fixtures item-add + status-add): the count 80126040 = 0x75 + 3, the hit-type words 225 + 5, each type in the heap type table with its hit rows behind the 225, the firepot model registered in DataBank slot 0x19F; the crate hits P2 and breaks into its contents, the firepot hits for 120', async () => {
+  const p = [];
+  const force = 'item:item-add:crate:p1:1.5@frames=60;pickup:p1@frames=80;release:p1:3@frames=120;' +
+    'item:item-add:firepot:p1:1.5@frames=300;pickup:p1@frames=320;release:p1:3@frames=360;ko:p2@frames=900';
+  const res = await forceRun('item-type', force, { OPGA_TEST_STATUS_PROBE: '600', OPGA_TEST_ITEM_PROBE: '100,340' }, 'item-add',
+    { fixtures: ['status-add'], prepare: writeItemAddModel });
+  forceCommon('item-type', res, p);
+  const out = res.output;
+  const words = out.match(ITEM_WORDS)?.groups;
+  if (!words || words.count !== '0x78' || words.typeCount !== '0xE6' || words.end !== '0xE6') p.push(`words: ${words ? `80126040 ${words.count} 80124800 ${words.typeCount} 801260A0 ${words.end}` : 'no words line'} (0x78, 0xE6, 0xE6 expected)`);
+  const types = probeLines(out, ITEM_TYPE);
+  const typeOf = (id) => types.find((t) => t.id === id);
+  const crate = typeOf('0x1300'), tonic = typeOf('0x1301'), firepot = typeOf('0x1302');
+  if (!crate || crate.inTable === 'missing' || crate.cat !== '0x2' || crate.rows !== '2' || crate.first !== '225') p.push(`crate type line: ${crate ? JSON.stringify(crate) : 'none'} (in the table, category 0x2, 2 rows from row 225 expected)`);
+  if (!tonic || tonic.inTable === 'missing' || tonic.cat !== '0x3' || tonic.rows !== '1' || tonic.first !== '227') p.push(`tonic type line: ${tonic ? JSON.stringify(tonic) : 'none'} (category 0x3, 1 row from 227 expected)`);
+  if (!firepot || firepot.inTable === 'missing' || firepot.cat !== '0x5' || firepot.rows !== '2' || firepot.first !== '228' || firepot.key !== '0x29' ||
+    firepot.slot !== '0x19F' || !/^registered/.test(firepot.state ?? '')) p.push(`firepot type line: ${firepot ? JSON.stringify(firepot) : 'none'} (category 0x5, 2 rows from 228, model key 0x29, slot 0x19F registered expected)`);
+  if (!/^\[mods\] item type 0x1302 item-add:firepot: record 0x[0-9A-F]+ \(row 119 of item\.type_records\), base vanilla:kagari, category 5, hit rows 228, 229, attacks in mod RAM, model key 0x29$/m.test(out)) p.push('no "[mods] item type 0x1302 item-add:firepot: ... row 119 ... hit rows 228, 229, attacks in mod RAM, model key 0x29" line');
+  if (!/^\[mods\] bounds: .*0x80126040 item entries\/read 0x75 -> 0x78/m.test(out)) p.push('no bounds line with 0x80126040 item 0x75 -> 0x78');
+  {
+    const report = res.report ?? '';
+    if (!/1 item model entry \(item-add:firepot\) added to 62 stage pack\(s\); 2 without the vanilla item set left as they are/.test(report)) p.push('the report has no "1 item model entry (item-add:firepot) added to 62 stage pack(s)" note');
+    if (!report.includes('\n## Items\n')) p.push('the report has no "## Items" section');
+    for (const row of ['| `item-add:crate` | `item` | `0x1300` | `vanilla:box` | container | the key of vanilla:box | 2 (the base\'s) | `item-add` |',
+      '| `item-add:firepot` | `item` | `0x1302` | `vanilla:kagari` | carried | 0x29 `models/firepot.gmf` as x1302.gmf | 2 (the base\'s), attacks edited | `item-add` |']) {
+      if (!report.includes(`\n${row}\n`)) p.push(`the report has no Items row ${row}`);
+    }
+  }
+  const creates = probeLines(out, ITEM_CREATE), held = probeLines(out, ITEM_HELD);
+  const crateObj = creates.find((c) => c.type === '0x1300' && c.at === 60);
+  const firepotObj = creates.find((c) => c.type === '0x1302' && c.at === 300);
+  if (!crateObj || crateObj.cat !== '0x2' || !(Number(crateObj.rowIndex) >= 225 && Number(crateObj.rowIndex) <= 226)) p.push(`crate create: ${crateObj ? `category ${crateObj.cat} row ${crateObj.rowIndex}` : 'no create line of 0x1300 at 60'} (category 0x2, row 225 or 226 expected)`);
+  if (!firepotObj || firepotObj.cat !== '0x5' || !(Number(firepotObj.rowIndex) >= 228 && Number(firepotObj.rowIndex) <= 229)) p.push(`firepot create: ${firepotObj ? `category ${firepotObj.cat} row ${firepotObj.rowIndex}` : 'no create line of 0x1302 at 300'} (category 0x5, row 228 or 229 expected)`);
+  const pickCrate = held.find((h) => h.who === 'P1' && crateObj && h.obj === crateObj.obj);
+  const pickPot = held.find((h) => h.who === 'P1' && firepotObj && h.obj === firepotObj.obj);
+  if (!pickCrate || !near(pickCrate.at, 81, 1)) p.push(`P1 held the crate: ${pickCrate ? `at ${pickCrate.at}` : 'no held line'} (at 81 expected)`);
+  if (!pickPot || !near(pickPot.at, 321, 1)) p.push(`P1 held the firepot: ${pickPot ? `at ${pickPot.at}` : 'no held line'} (at 321 expected)`);
+  for (const [what, at] of [['crate', 120], ['firepot', 360]]) {
+    if (!new RegExp(`^\\[test-entry\\] force: release:p1:3 P1 \\(frames ${at}, [^)]*\\): ReleaseHeldItem\\(0x[0-9A-F]+, 3\\) = 1;`, 'm').test(out)) p.push(`no "force: release:p1:3 ... = 1" line for the ${what} at ${at}`);
+  }
+  // The crate hits P2 and breaks: its contents (the box's hit row: break flag bit 0) appear where it broke, before 300.
+  const hp2 = probeLines(out, HP_LINE).filter((h) => h.who === 'P2');
+  const crateHit = hp2.find((h) => h.at > 120 && h.at < 300);
+  const contents = creates.filter((c) => c.at !== 'setup' && c.at > 120 && c.at < 300);
+  if (!crateHit) p.push('P2 takes no damage from the swung crate (120-300)');
+  if (!contents.length) p.push('no create line after the crate was swung (its contents when it breaks)');
+  // The firepot's attack set 0 does the content's 120 (Item rule x 1.0 at the default); its hit type 0x21 gives no status
+  // before step 4 (ApplyStatusEffect 8003B240: above 0x12 is no status).
+  const potHit = hp2.find((h) => h.at > 360);
+  if (!potHit || Number(potHit.to) - Number(potHit.from) !== 120) p.push(`the firepot's hit on P2: ${potHit ? `${potHit.from} -> ${potHit.to} at ${potHit.at}` : 'no hp line after 360'} (120 expected)`);
+  const after = contents.map((c) => `${c.type}@${c.at}`);
+  const hits = hp2.filter((h) => h.at > 120).slice(0, 3).map((h) => `${h.from}->${h.to}@${h.at}`);
+  console.log(`      words ${words?.count} ${words?.typeCount} ${words?.end}; crate ${crateObj?.obj} row ${crateObj?.rowIndex} held ${pickCrate?.at}; after the throw: ${after.join(' ') || 'no create'}; ` +
+    `firepot ${firepotObj?.obj} row ${firepotObj?.rowIndex} held ${pickPot?.at} slot ${firepot?.slot} ${firepot?.state}; P2 hp: ${hits.join(' ') || 'none'}`);
+  return [p, res];
+});
+
+// The drops of a fight are random between runs (two no-mod runs spawned a barrel and a box, then a chest and a box, at
+// different spawn points), so the fight-time creates are compared by count, type range and hit row, not by type and place.
+gameTest('item-types-identity: versus with both fighters idle and items at the default for 1500 frames, with item-add loaded (nothing of it spawned) and without: equal setup create lines (types, positions, hit rows), as many fight-time creates, all of vanilla types with the vanilla hit row of their type, and the type-table words but for the widened counts', async () => {
+  const p = [];
+  const enter = 'versus:p1=0,p2=0,p1cpu=0,p2cpu=0,stage=0xA';
+  const probes = { OPGA_TEST_ITEM_PROBE: '1500' };
+  const vanilla = await forceRun('item-types-identity-off', 'ko:p2@frames=1500', probes, null, { enter });
+  const modded = await forceRun('item-types-identity-on', 'ko:p2@frames=1500', probes, 'item-add', { enter, fixtures: ['status-add'], prepare: writeItemAddModel });
+  for (const [label, res] of [['off', vanilla], ['on', modded]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: no battle.end`);
+  }
+  const text = (c) => `${c.type} ${c.cat} ${c.pos} row ${c.rowIndex ?? c.row} at ${c.at}`;
+  const all = (out) => [...out.matchAll(ITEM_CREATE)].map((m) => ({ ...m.groups }));
+  const ca = all(vanilla.output), cb = all(modded.output);
+  const a = ca.filter((c) => c.at === 'setup').map(text), b = cb.filter((c) => c.at === 'setup').map(text);
+  if (a.length === 0) p.push('no setup create line in the run without the mod');
+  if (a.join('\n') !== b.join('\n')) {
+    const i = a.findIndex((x, k) => x !== b[k]);
+    p.push(`setup create lines differ (${a.length} / ${b.length}), first at ${i}: "${a[i]}" / "${b[i]}"`);
+  }
+  const fa = ca.filter((c) => c.at !== 'setup'), fb = cb.filter((c) => c.at !== 'setup');
+  if (fa.length === 0 || fa.length !== fb.length) p.push(`fight-time creates: ${fa.length} / ${fb.length} (as many, at least one, expected)`);
+  const rowOf = {};
+  for (const [label, list] of [['off', fa], ['on', fb]]) {
+    for (const c of list) {
+      if (parseInt(c.type, 16) >= 0x1300) p.push(`${label}: a create of the mod's type ${c.type}`);
+      if (c.rowIndex == null || Number(c.rowIndex) >= 225) p.push(`${label}: ${c.type} got hit row ${c.rowIndex ?? c.row} (a vanilla row below 225 expected)`);
+      if (rowOf[c.type] != null && rowOf[c.type] !== c.rowIndex) p.push(`${label}: ${c.type} got row ${c.rowIndex}, the other create row ${rowOf[c.type]}`);
+      rowOf[c.type] = c.rowIndex;
+    }
+  }
+  const wa = vanilla.output.match(ITEM_WORDS)?.groups, wb = modded.output.match(ITEM_WORDS)?.groups;
+  if (!wa || wa.count !== '0x75' || wa.typeCount !== '0xE1' || wa.end !== '0xE1') p.push(`off words: ${JSON.stringify(wa)} (vanilla 0x75 / 0xE1 / 0xE1 expected)`);
+  if (!wb || wb.count !== '0x78' || wb.typeCount !== '0xE6' || wb.end !== '0xE6') p.push(`on words: ${JSON.stringify(wb)} (0x78 / 0xE6 / 0xE6 expected)`);
+  const table = (out) => out.match(/^\[item-probe\] type table (0x[0-9A-F]+) count (\d+)/m);
+  const ta = table(vanilla.output), tb = table(modded.output);
+  if (!ta || !tb || Number(tb[2]) !== Number(ta[2]) + 3) p.push(`type table counts ${ta?.[2]} / ${tb?.[2]} (the mod's 3 more expected)`);
+  console.log(`      ${a.length} setup create line(s) each; fight-time off: ${fa.map(text).join('; ')}; on: ${fb.map(text).join('; ')}; type table ${ta?.[2]} / ${tb?.[2]}`);
+  vanilla.seconds += modded.seconds;
+  return [p, vanilla];
+});
+
+// ---- phase 9 step 8: based items through the remap quirk (fixture item-add; docs/mod-system-phase9.md step 8, L8) ----
+
+const ITEM_TOUCH = /^\[item-probe\] touch: (?<who>P\d) type (?<type>0x[0-9A-F]+) object (?<obj>0x[0-9A-F]+) via (?<via>\S+) at (?<at>\d+)$/gm;
+const ITEM_DESTROY = /^\[item-probe\] destroy: type (?<type>0x[0-9A-F]+) object (?<obj>0x[0-9A-F]+) at (?<at>\d+)$/gm;
+const REMAP_LINE = /^\[mods\] object remap: (?<count>\d+) based type\(s\) in the object_type table (?<table>0x[0-9A-F]+)(?<rest>[^\n]*)$/m;
+
+gameTest('item-based: item-add:tonic (a touch item on vanilla:meat) spawned on burning P1 at 300 reaches the meat case of ApplyItemEffect through the remap (HP taken down by 5 % of max HP); a second tonic and a vanilla meat spawned beside P1 at 320 get the meat\'s pick-up timer (InitPickupItemTimer) and vanish at the same frame; the object_type remap table holds 0x1300 -> 0x1007, 0x1301 -> 0x1013, 0x1302 -> 0x1011', async () => {
+  const p = [];
+  const force = 'status:0:p1@frames=1;item:item-add:tonic:p1@frames=300;item:item-add:tonic:p1:-2@frames=320;item:0x1013:p1:-3.5@frames=320;ko:p2@frames=1500';
+  const res = await forceRun('item-based', force, { OPGA_TEST_STATUS_PROBE: '600', OPGA_TEST_ITEM_PROBE: '1300' }, 'item-add',
+    { fixtures: ['status-add'], prepare: writeItemAddModel });
+  forceCommon('item-based', res, p);
+  const out = res.output;
+  const remap = out.match(REMAP_LINE)?.groups;
+  if (!remap || remap.count !== '3' || !/0x1300 -> 0x1007, 0x1301 -> 0x1013, 0x1302 -> 0x1011/.test(remap.rest)) {
+    p.push(`remap line: ${remap ? remap.count + remap.rest : 'none'} (3 based types 0x1300 -> 0x1007, 0x1301 -> 0x1013, 0x1302 -> 0x1011 expected)`);
+  }
+  const creates = probeLines(out, ITEM_CREATE), touches = probeLines(out, ITEM_TOUCH), destroys = probeLines(out, ITEM_DESTROY);
+  const first = creates.find((c) => c.type === '0x1301' && c.at === 300);
+  const second = creates.find((c) => c.type === '0x1301' && c.at === 320);
+  const meat = creates.find((c) => c.type === '0x1013' && c.at === 320);
+  if (!first || !second || !meat) p.push(`creates: tonic at 300 ${!!first}, tonic at 320 ${!!second}, meat at 320 ${!!meat} (all three expected)`);
+  const touch = touches.find((t) => t.who === 'P1' && t.type === '0x1301');
+  if (!touch || touch.at < 300 || touch.at > 302) p.push(`touch: ${touch ? `${touch.type} at ${touch.at} via ${touch.via}` : 'no "touch: P1 type 0x1301" line'} (at 300-302 expected)`);
+  const later = touches.filter((t) => t.at > 305);
+  if (later.length) p.push(`a later touch (${later.map((t) => `${t.who} ${t.type}@${t.at}`).join(', ')}): the items beside P1 must not be touched`);
+  const max = Number(probeLines(out, FIGHTER_LINE).find((f) => f.who === 'P1')?.max ?? 0);
+  const heal = probeLines(out, HP_LINE).find((h) => h.who === 'P1' && touch && h.at > touch.at && h.at <= touch.at + 2 && Number(h.to) < Number(h.from));
+  if (!heal || Number(heal.from) - Number(heal.to) !== Math.min(Number(heal.from), Math.trunc(max * 0.05))) {
+    p.push(`P1 heal after the tonic: ${heal ? `${heal.from} -> ${heal.to}` : 'no hp line'} (the meat's 5 % of ${max} expected)`);
+  }
+  const gone = (obj) => (obj ? destroys.find((d) => d.obj === obj && d.at > 320) : undefined);
+  const dTonic = gone(second?.obj), dMeat = gone(meat?.obj);
+  if (!dMeat) p.push('no destroy line of the vanilla meat spawned at 320 (its pick-up timer)');
+  if (!dTonic) p.push('no destroy line of the tonic spawned at 320: it did not get the meat\'s pick-up timer');
+  if (dTonic && dMeat && !near(dTonic.at, dMeat.at, 1)) p.push(`the tonic vanished at ${dTonic.at}, the meat at ${dMeat.at} (the same frame expected)`);
+  console.log(`      remap ${remap?.table}${remap?.rest ?? ''}; touch ${touch?.type} via ${touch?.via} at ${touch?.at}, heal ${heal?.from}->${heal?.to} (max ${max}); ` +
+    `tonic 320 gone at ${dTonic?.at}, meat 320 gone at ${dMeat?.at}`);
+  return [p, res];
 });
 
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----

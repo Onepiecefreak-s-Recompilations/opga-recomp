@@ -157,6 +157,14 @@ struct MaskTable {
     const char* key;
     uint32_t address;         // 256 words
 };
+// Phase 9 step 8 (docs/mod-system-phase9.md L8; tables.toml `test = "remap"`): the halfword table of one remap key. Every
+// rewritten remap compare or subi reads base_of(id) = entry id when it is not 0, else the id itself (ids at or above
+// `entries` are the id); mods::object_remap fills it (the identity, then each added item's and hazard's base).
+struct RemapTable {
+    const char* key;          // "object_type"
+    uint32_t address;         // entries x 2 bytes, big-endian
+    uint32_t entries;         // 0x10000
+};
 struct Words {
     uint32_t format;          // 1
     uint32_t start, end;      // the words' part of the region
@@ -172,7 +180,9 @@ struct Words {
     uint32_t maskCount;
     uint32_t instructions;    // bound and quirk instructions the translator rewrote
     uint32_t quirks;          // quirk rows rewritten
-    uint32_t keptQuirks;      // quirk rows checked only (encoding, paired tests, object types)
+    uint32_t keptQuirks;      // quirk rows checked only (encoding, paired tests, object types, kept remap census lines)
+    const RemapTable* remaps = nullptr;  // phase 9 step 8 (absent in a product translated before it: nullptr, 0)
+    uint32_t remapCount = 0;
 };
 struct WordsRegistrar {
     explicit WordsRegistrar(const Words* words);
@@ -181,6 +191,8 @@ struct WordsRegistrar {
 const Words* LinkedWords();
 void SetWordsForTests(const Words* words);
 const FlagTable* FindFlagTable(std::string_view key, std::string_view field);
+// The remap table of `key` in the linked words, or nullptr (phase 9 step 8).
+const RemapTable* FindRemapTable(std::string_view key);
 
 // The registered layout, or nullptr (no relocation).
 const Layout* LinkedLayout();

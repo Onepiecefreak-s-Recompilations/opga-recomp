@@ -1244,6 +1244,19 @@ thread    = "game"
 users     = ["runtime:scripts"]
 vault     = "entities/battle-flow-and-hud"
 
+# Phase 9 step 8: the item probe's destroy line (mods/item_probe.h): an item's pick-up timer ends in Destroy (r3 = object).
+[[site]]
+address   = 0x800CE3B4
+name      = "game.StageObj::Destroy"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_probe.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-probe"]
+vault     = "entities/battle-items"
+
 # Phase 9 step 1: the item probe's create line (mods/item_probe.h).
 [[site]]
 address   = 0x800D1F70
@@ -1268,6 +1281,20 @@ effects   = "full"
 thread    = "game"
 users     = ["runtime:stage-base", "runtime:scripts"]
 vault     = "entities/stage-select"
+
+# Phase 9 step 6 (docs/mod-system-phase9.md L7, RQ1; mods/item_types.h): the provider item.find_hit_type (internal in
+# this step): the appended rows of the added items and hazards, the base body for every other type.
+[[site]]
+address   = 0x801248EC
+name      = "game.StageObjType::FindInfo"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_types_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-types"]
+vault     = "entities/battle-items"
 
 [[site]]
 address   = 0x8012ACCC

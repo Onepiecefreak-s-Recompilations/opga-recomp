@@ -19,6 +19,7 @@
 //   base = "vanilla:box"               # a vanilla item or hazard whose record, rows and type-keyed code it shares
 //                                      #   (L8); default by category: box, meat, coin_00, bat; fire_patch (hazards)
 //   model = "models/crate.gmf"         # a .gmf in the mod, or "vanilla:<item>" (that item's model)   (step 6)
+//   motion = "models/crate_00.gaf"     # a .gaf in the mod for the model (default: the base's motion) (step 6)
 //   attacks = [{ set = 0, damage = 120, type = 8, status = "status-add:venom", reaction = 1 }]      (step 6)
 //   touch = { heal = 0.2, gauge = 100, item_effect = "vanilla:sword", status = "status-add:soaked",
 //             support = true, coins = 5 }                                                         (step 12)
@@ -89,6 +90,8 @@ struct Declaration {
     std::string base;              // as written
     std::string model;             // as written: "models/crate.gmf" or "vanilla:<item>"
     std::filesystem::path modelHost;   // the file in the mod; empty: none or a vanilla model
+    std::string motion;            // phase 9 step 6: as written, "models/crate_00.gaf"; empty: the base's
+    std::filesystem::path motionHost;
     std::vector<Attack> attacks;
     Touch touch;
     std::vector<std::string> given;
@@ -121,6 +124,8 @@ struct Entry {
     std::string baseStringId;
     std::string model;                  // as written; "" = the base's
     std::filesystem::path modelHost;
+    std::string motion;                 // phase 9 step 6: as written; "" = the base's
+    std::filesystem::path motionHost;
     std::vector<Attack> attacks;
     std::vector<std::optional<uint32_t>> attackHitTypes;   // each attack's hit type (its status's, or its own)
     Touch touch;

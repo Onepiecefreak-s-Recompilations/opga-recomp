@@ -9,6 +9,8 @@
 #include "hle/audio/ax_internal.h"
 #include "memory.h"
 #include "mods/item_content.h"
+#include "mods/item_types.h"
+#include "mods/object_remap.h"
 #include "mods/registry.h"
 #include "mods/status_content.h"
 #include "mods/tables.h"
@@ -1204,17 +1206,150 @@ void TestPhase9Content() {
     Check(!twice.Ok() && twice.errors.front().find("hazard id 0x1300 of 'b:y' is held twice") != std::string::npos,
           "phase 9: one id as an item and a hazard is refused");
 
-    // The bound word of `item` (80126040) and the rows of FillCopies stay vanilla in this step.
-    const tables::BoundWord bounds[] = {{0x80126040u, "item", 0x75, 0, tables::BoundOver::Entries, tables::BoundBody::Read, -1, 0, 0, 0, 0x80030000u}};
+    // The bound word of `item` (80126040), GetTypeCount (80124800) and the end word 801260A0: the registries leave them
+    // vanilla; phase 9 step 6's count spaces widen them (docs/mod-system-phase9.md TQ1).
+    const tables::BoundWord bounds[] = {{0x80126040u, "item", 0x75, 0, tables::BoundOver::Entries, tables::BoundBody::Read, 1, 0, 0, 0, 0x80030000u},
+                                        {0x80124800u, "hit_type", 0xE1, 0, tables::BoundOver::Entries, tables::BoundBody::Order, -1, 0, 0, 0, 0x80030008u}};
     const tables::EndWord ends[] = {{0x801260A0u, "item.hit_types", "hit_type", 225, 0x80030004u}};
-    const tables::Words words{1u, 0x80030000u, 0x80031000u, bounds, 1, ends, 1, nullptr, 0, nullptr, 0, nullptr, 0, 0, 0, 0};
+    const tables::Words words{1u, 0x80030000u, 0x80031000u, bounds, 2, ends, 1, nullptr, 0, nullptr, 0, nullptr, 0, 0, 0, 0};
     const WordsResult planned = PlanWords(words, run.built.set);
-    Check(planned.widened.empty(), "phase 9: added items widen no word yet (step 6)");
+    Check(planned.widened.empty(), "phase 9: without count spaces the registries widen no item word");
+    const WordsResult spaced = PlanWords(words, run.built.set, {{"item", 4}, {"hit_type", 7}});
+    const auto widened = [&](uint32_t at) -> int64_t {
+        for (const WordValue& value : spaced.widened) {
+            if (value.at == at) return value.value;
+        }
+        return -1;
+    };
+    Check(widened(0x80126040u) == 0x75 + 4 && widened(0x80124800u) == 0xE1 + 7 && widened(0x801260A0u) == 225 + 7,
+          "phase 9 step 6: the count spaces widen 80126040, 80124800 and 801260A0");
+    Check(PlanWords(words, run.built.set, {{"item", 0}}).widened.empty(), "phase 9 step 6: an empty count space widens nothing");
+
+    // Phase 9 step 6 (mods/item_types.h): the appended types of the plan, their keys, records, rows and attacks.
+    std::vector<ReportLine> typeReport;
+    item_types::Plan types = item_types::BuildPlan(run.itemPlan, typeReport);
+    Check(typeReport.empty(), "phase 9 step 6: the plan of the fixture has no report line" + Dump(typeReport));
+    std::string order;
+    for (const item_types::Type& t : types.types) order += t.stringId + " ";
+    Check(order == "item-add:crate item-add:tonic item-add:firepot item-add:puddle ", "phase 9 step 6: the types in id order: " + order);
+    const item_types::Type* crateType = types.Find(0x1300);
+    const item_types::Type* firepotType = types.Find(0x1302);
+    Check(crateType != nullptr && crateType->modelKey == -1 && crateType->modelFrom == 0x1007u && firepotType != nullptr &&
+              firepotType->modelKey == 0x29 && firepotType->motionKey == -1 && types.Find(0x1303)->modelKey == -1,
+          "phase 9 step 6: the firepot takes model key 0x29, the crateType the box's, the puddle its base's");
+    Check(item_types::ArchiveModels(types).size() == 1 && item_types::ArchiveModels(types).at("item-add").size() == 1 &&
+              item_types::ArchiveModels(types).at("item-add")[0].name == "x1302.gmf" &&
+              item_types::ArchiveModels(types).at("item-add")[0].key == 0x29,
+          "phase 9 step 6: one stage-pack entry x1302.gmf, key 2 = 0x29");
+    // Guest memory: records at 0x80100000 (box 0x1007, meat 0x1013, kagari 0x1011, fire patch 0x1107 and fillers), rows
+    // at 0x80120000 (kagari rows 14 and 15 with 5 and 1 attack records at 0x80150000), mod RAM from 0x80160000.
+    tables::BufferMemory memory(0x80000000u, 0x200000);
+    const auto put = [&](uint32_t address, uint32_t value) {
+        const uint8_t b[4] = {static_cast<uint8_t>(value >> 24), static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 8),
+                              static_cast<uint8_t>(value)};
+        memory.Write(address, b, 4);
+    };
+    const auto get = [&](uint32_t address) {
+        uint8_t b[4] = {};
+        memory.Read(address, b, 4);
+        return (uint32_t{b[0]} << 24) | (uint32_t{b[1]} << 16) | (uint32_t{b[2]} << 8) | b[3];
+    };
+    const uint32_t recordsAt = 0x80100000u, rowsAt = 0x80120000u, attacksAt = 0x80150000u;
+    const uint32_t ids[] = {0x1000, 0x1007, 0x1011, 0x1013, 0x1107};
+    for (uint32_t r = 0; r < 117; ++r) {
+        const uint32_t id = r < 5 ? ids[r] : 0x1200 + r;
+        put(recordsAt + r * 0xD0 + 8, id);
+        put(recordsAt + r * 0xD0 + 0xC, id == 0x1011 ? 5 : 2);
+        put(recordsAt + r * 0xD0 + 0x14, 0x80408049u);   // with 0x400000, to see it cleared
+        put(recordsAt + r * 0xD0 + 0x18, 1);
+        put(recordsAt + r * 0xD0 + 0x1C, id & 0xFF);
+        put(recordsAt + r * 0xD0 + 0x3C, id == 0x1011 ? 0xFFFFFFFFu : 4);
+        put(recordsAt + r * 0xD0 + 0x50, 0x80103408u);
+    }
+    for (uint32_t r = 0; r < 225; ++r) put(rowsAt + r * 0x8C, r == 14 || r == 15 ? 0x1011 : r == 3 ? 0x1007 : r == 9 ? 0x1013 : 0xFFFF);
+    put(rowsAt + 14 * 0x8C + 0x14, 5);
+    put(rowsAt + 14 * 0x8C + 0x18, attacksAt);
+    put(rowsAt + 15 * 0x8C + 0x14, 1);
+    put(rowsAt + 15 * 0x8C + 0x18, attacksAt + 5 * 0x50);
+    for (uint32_t a = 0; a < 6; ++a) {
+        put(attacksAt + a * 0x50, 8);
+        put(attacksAt + a * 0x50 + 8, 1);
+        put(attacksAt + a * 0x50 + 0x10, 0x012CFF00u);
+    }
+    uint32_t nextRam = 0x80160000u;
+    std::vector<ReportLine> writeLines;
+    const std::vector<std::string> log = item_types::Write(types, memory, recordsAt, 512, rowsAt, 1024,
+        [&](uint32_t size, const std::string&) { const uint32_t at = nextRam; nextRam += (size + 3) & ~3u; return at; }, writeLines);
+    Check(writeLines.empty() && log.size() == 4, "phase 9 step 6: four types written" + Dump(writeLines));
+    const uint32_t firepotRecord = recordsAt + 119 * 0xD0;
+    Check(firepotType->record == firepotRecord && get(firepotRecord + 8) == 0x1302 && get(firepotRecord + 0xC) == 5 &&
+              get(firepotRecord + 0x1C) == 0x29 && get(firepotRecord + 0x3C) == 0xFFFFFFFFu && get(firepotRecord + 0x14) == 0x80008049u &&
+              get(firepotRecord + 0x50) == 0x80103408u && get(firepotRecord) == 0,
+          "phase 9 step 6: the firepot's record: id, category, model key 0x29, no motion, 0x400000 clear, the base's callbacks");
+    Check(crateType->record == recordsAt + 117 * 0xD0 && get(crateType->record + 0x1C) == 0x07 && get(crateType->record + 0x3C) == 4,
+          "phase 9 step 6: the crateType's record keeps the box's model and motion keys");
+    Check(crateType->rows.size() == 1 && firepotType->rows.size() == 2 && types.Find(0x1301)->rows.size() == 1 &&
+              types.Find(0x1303)->rows.empty() && types.rows == 4 && crateType->rows[0] == rowsAt + 225 * 0x8C &&
+              get(firepotType->rows[0]) == 0x1302 && get(firepotType->rows[1]) == 0x1302,
+          "phase 9 step 6: each type gets its base's rows behind the 225 (the fire patch has none here)");
+    const uint32_t attacks0 = get(firepotType->rows[0] + 0x18), attacks1 = get(firepotType->rows[1] + 0x18);
+    Check(attacks0 >= 0x80160000u && attacks1 >= 0x80160000u && get(attacks0 + 8) == 0x21 && (get(attacks0 + 0x10) >> 16) == 120 &&
+              (get(attacks0 + 0x10) & 0xFFFF) == 0xFF00 && get(attacks0 + 0x50 + 8) == 1 && get(attacks1 + 8) == 0x21 &&
+              get(attacksAt + 8) == 1 && firepotType->attackCopies == 2,
+          "phase 9 step 6: attack set 0 of each firepot row gets damage 120 and hit type 0x21 in a mod RAM copy; the base's stay");
+    Check(item_types::FindRow(types, 0x1302, 0) == firepotType->rows[0] && item_types::FindRow(types, 0x1302, 1) == firepotType->rows[1] &&
+              item_types::FindRow(types, 0x1302, 5) == firepotType->rows[0] && !item_types::FindRow(types, 0x1303, 0) &&
+              !item_types::FindRow(types, 0x1011, 0),
+          "phase 9 step 6: find_hit_type answers the n-th row (past the rows: the first), nothing for a type without rows");
+    const registry::CountSpaces spaces = types.Spaces();
+    Check(spaces.size() == 2 && spaces[0].key == "item" && spaces[0].added == 4 && spaces[1].key == "hit_type" && spaces[1].added == 4,
+          "phase 9 step 6: the count spaces after the write: 4 records, 4 rows");
+    const std::vector<ItemTypeRow> typeRows = item_types::Rows(types);
+    Check(typeRows.size() == 4 && typeRows[2].model == "0x29 `models/firepot.gmf` as x1302.gmf" &&
+              typeRows[2].rows == "2 (the base's), attacks edited" && typeRows[0].model == "the key of vanilla:box",
+          "phase 9 step 6: the report's Items rows: " + (typeRows.size() > 2 ? typeRows[2].model + " / " + typeRows[2].rows : std::string()));
     bool rows9 = false;
     for (const tables::ExtendedEntry& entry : ExtendedEntries(run.built.set)) {
         rows9 = rows9 || entry.key == "item" || entry.key == "status";
     }
     Check(!rows9, "phase 9: FillCopies gets no rows for the phase 9 registries");
+
+    // Phase 9 step 8 (mods/object_remap.h): each added type's base in the object_type remap table, the identity elsewhere.
+    std::vector<std::string> remapProblems;
+    const std::vector<std::pair<uint32_t, uint32_t>> based = object_remap::Entries(types, 0x10000, remapProblems);
+    Check(remapProblems.empty() && based.size() == 4 && based[0] == std::pair<uint32_t, uint32_t>{0x1300, 0x1007} &&
+              based[1] == std::pair<uint32_t, uint32_t>{0x1301, 0x1013} && based[2] == std::pair<uint32_t, uint32_t>{0x1302, 0x1011} &&
+              based[3].first == 0x1303 && based[3].second == types.Find(0x1303)->base,
+          "phase 9 step 8: the remap entries are the bases of crate, tonic, firepot and puddle");
+    const auto half = [&](uint32_t address) {
+        uint8_t b[2] = {};
+        memory.Read(address, b, 2);
+        return static_cast<uint32_t>((b[0] << 8) | b[1]);
+    };
+    const tables::RemapTable remapTable{"object_type", 0x80180000u, 0x10000};
+    const object_remap::WriteResult remapped = object_remap::Write(remapTable, types, memory);
+    Check(remapped.problems.empty() && remapped.based.size() == 4 && half(0x80180000u + 2 * 0x1301) == 0x1013 &&
+              half(0x80180000u + 2 * 0x1300) == 0x1007 && half(0x80180000u + 2 * 0x1013) == 0x1013 &&
+              half(0x80180000u + 2 * 0x2025) == 0x2025 && half(0x80180000u + 2 * 0xFFFF) == 0xFFFF && half(0x80180000u) == 0,
+          "phase 9 step 8: the table holds the identity and the four bases");
+    Check(object_remap::Describe(remapped) == "[mods] object remap: 4 based type(s) in the object_type table 0x80180000 (0x10000 halfwords): "
+                                              "0x1300 -> 0x1007, 0x1301 -> 0x1013, 0x1302 -> 0x1011, 0x1303 -> 0x" +
+                                                  [&] { char b[8]; std::snprintf(b, sizeof(b), "%X", types.Find(0x1303)->base); return std::string(b); }(),
+          "phase 9 step 8: the log line: " + object_remap::Describe(remapped));
+    // A base that is an added type is followed to its vanilla base; a loop is refused.
+    item_types::Plan chain;
+    for (const auto& [id, base] : std::vector<std::pair<uint32_t, uint32_t>>{{0x1400, 0x1401}, {0x1401, 0x1013}, {0x1500, 0x1501}, {0x1501, 0x1500}}) {
+        item_types::Type t;
+        t.id = id;
+        t.base = base;
+        t.stringId = "chain:" + std::to_string(id);
+        chain.types.push_back(t);
+    }
+    std::vector<std::string> chainProblems;
+    const auto chained = object_remap::Entries(chain, 0x10000, chainProblems);
+    Check(chained.size() == 2 && chained[0] == std::pair<uint32_t, uint32_t>{0x1400, 0x1013} && chained[1] == std::pair<uint32_t, uint32_t>{0x1401, 0x1013} &&
+              chainProblems.size() == 2,
+          "phase 9 step 8: a chain of bases ends at the vanilla one, a loop is a problem");
 }
 
 int main() {

@@ -874,6 +874,78 @@ spawned, picked up, thrown and broken as its base.
 - Fast tier, no translate (the bound and end words exist); game cases `item-type`, `item-types-identity`, `archive`,
   `archive-many`, `pack`, `stage-base`, `stage-reskin`, `registry-probe`.
 
+As built (2027-01-01, branch `mod-p9-s6`):
+
+- **`mods/item_types.{h,cpp}`** (pure: plan, keys, records, rows, attacks on byte buffers; unit-tested) and
+  **`mods/item_types_guest.cpp`** (the provider). `BuildPlan` (in `PlanRegistries`, after `items::Live()`) takes every
+  added item and hazard in id order; model keys 0x29-0x2F go to items with a model file of their own, motion keys 9-0x1F
+  to those with a motion file (an eighth model / 24th motion is a report error, the item keeps its base's; a motion
+  without an own model is a warning). `model = "vanilla:<item>"` copies that type's record +0x18 / +0x1C / +0x3C. An
+  edit of a vanilla entry's `model`, `motion` or `attacks` is a warning: this step appends added types only.
+- **Content `motion`** (`item_content`, key read in step 6): a `.gaf` of the mod, the stage packs' 0x22 entry. With an own
+  model and no motion file, record +0x3C is set to -1 (a new model does not play its base's motion).
+- **Records** (`Write`, in `FillTableCopies` after `FillCopies` and before the words): the base's record from the
+  copy's rows 0-116 (first match of +8), +0/+4 cleared, +8 the id, +0xC the category, +0x1C / +0x3C the keys, +0x14 bit
+  0x400000 cleared; at copy rows 117, 118, ... . **Hit rows**: every row of the base (word 0 = base id, table order) at
+  225, 226, ... with word 0 the new id; with `attacks`, the row's attack array (+0x14 count x 0x50 from +0x18) copied to
+  mod RAM (`runtime:item-types`), record `set` given `type` (word 0), `reaction` (word 1), the hit type (word 2) and
+  `damage` (s16 +0x10), +0x18 repointed; `set` past the count is a warning. Stderr `[mods] item type 0x1302
+  item-add:firepot: record ... (row 119 of item.type_records), base vanilla:kagari, category 5, hit rows 228, 229,
+  attacks in mod RAM, model key 0x29`.
+- **TQ1 count spaces** (`registry::CountSpace`, `PlanWords` / `WriteWords` take `CountSpaces`): for a key no registry
+  sizes, an entries row (order or read; not write, step_bytes or an order-table walk) = vanilla + added, an end word =
+  rows + added. `item` = the appended records (at boot: every planned type), `hit_type` = the appended rows, known only
+  after `Write` read the base's rows from guest memory: `--mods-check` and the boot report list `0x80126040 item 0x75 ->
+  0x78` and the Items rows "at the game's start"; `FillTableCopies` rewrites the report's bound words and Items rows.
+  Seen: `80126040 0x78 80124800 0xE6 801260A0 0xE6` with item-add (3 records; crate 2 rows, tonic 1, firepot 2).
+- **`item.find_hit_type`** (`[[site]]` `game.StageObjType::FindInfo` 801248EC, runtime tier `runtime:item-types`, attached
+  in `mods::Boot` before the freeze, so it is there without mods and runs the base body): for 0x1300-0x1FFF a type of
+  the plan with rows gets its n-th row (n from 0; n past the rows: the first, as the game's pass 2), any other type the
+  base body (a planned type without rows too: the game's miss, row 224 of the copy). RQ1 confirmed (Ghidra, read-only):
+  pass 1 decrements n on each match (`8012494C`) and returns the match with n == 0 (`80124934`-`80124944`); only
+  FindInfo calls GetTable / GetTypeCount (`80124EBC`, `80124F50` / `80124F0C`, `80124F44`).
+- **Models** (`ComposeApf` 3f, `ApfSource::itemModels` from `item_types::ArchiveModels` in `dvd.cpp`): after every other
+  layer, each `stage/<name>_0.pac` whose pack has a 0x21 entry with key 3 = 0x1000 (62 of 64: not `db5_a`, `dbg5_0`) is
+  rebuilt with one entry per model / motion (`x1302.gmf`, keys [0x21, key, id, 0]; `x1302_00.gaf`, [0x22, ...]) after its
+  last file entry (so after `obj_typ`, always the pack's first entry), through `BuildPack`'s add rows, cached as
+  `Cache/mods/<set>/packs/items/<pack>`; an extended stage's derived pack (3d) gets them too (it is a `stage/x40_0.pac`
+  key by then). One report note (`oga2.apf: 1 item model entry (item-add:firepot) added to 62 stage pack(s); 2 without
+  the vanilla item set left as they are`), no per-pack entry rows.
+- **RQ6a** (Ghidra, read-only): DataBank is a static block at `0x803E2F48` (Initialize `802C3568`); word b points at
+  bank b's slots (0x14 bytes: +0 / +4 release-queue links, +8 the data, +0xC the release callback; bank 0 models, 1
+  motions; `802C3628`-`802C3644`); `Register` `802C2F9C` stores the data at +8 (`802C3008`) and clears the links;
+  `Release` `802C2E18` queues bank 0 / 1 / 5 / 9 slots (+0 != 0) and `UpdateReleaseQueue` `802C3174` frees them later.
+  UnpackStageModel calls `DataBank::UnpacModel` `802C39AC`(entry, &slot), which calls Register(model, 0, slot,
+  `0x802C3978`). The item probe reads it: `item type: 0x1302 item-add:firepot record ... category 0x5 hit rows 2 from
+  (row 228 of item.hit_types) model key 0x29 slot 0x19F registered (model 0x8135E880)` (seen).
+- **Report** "## Items" (`ItemTypeRow`): entry, registry, id, base, category, model (``0x29 `models/firepot.gmf` as
+  x1302.gmf`` / `the key of vanilla:box`), hit rows (`2 (the base's), attacks edited`), mod.
+- **Seen in `item-type`** (`versus:p1=0,p2=0,p2cpu=0,stage=0xA`, item-add + status-add): the crate 0x1300 (category 2)
+  uses row 225, is held from 81; swung at P2 with release mode 3 at 120 it hits P2 (100 HP at 144) and breaks into its
+  base's contents (three coins 0x101F and a toadstool 0x1019 at 142: the box's break flags and list B). The firepot
+  0x1302 (category 5) uses row 228, model slot 0x19F registered, held from 321; swung at 360 it hits P2 for exactly 120
+  (the content's damage on attack set 0; Item rule x 1.0), then breaks into its base's blast 0x1100 at 436 (P2 burns from 453, inferred from the blast; a spore cloud of the crate's toadstool poisons P2 at 440);
+  its hit type 0x21 gives no status before step 4 (RQ8). Release mode 1 (the plan's "thrown") dropped both items without
+  a hit in this entry, so the case uses mode 3 (the strong swing of `ItemAttackStrongMain`).
+- **`item-types-identity` changed from the plan**: the fight's drops are random between runs (two runs without a mod
+  spawned a barrel and a box, then a chest 0x101A and a box, at other spawn points), so equal create lines cannot be
+  asserted. The case asserts equal setup create lines (31 stage objects: types, positions, hit rows), as many fight-time
+  creates, all of vanilla types with one hit row per type below 225, the words vanilla without the mod and 0x78 / 0xE6
+  / 0xE6 with it, and a type table of 3 more records (156 / 159).
+- **Tests**: `opga_registry_tests` (`item_types.cpp` added): the count spaces widen 80126040 / 80124800 / 801260A0 (an
+  empty one nothing), the plan's order and keys, the records, rows, attack copies and `FindRow` on a buffer, the Items
+  rows; headless `registries-status` now expects the bound row `0x80126040 item 0x75 -> 0x78` and the firepot's Items row
+  (rows "at the game's start"), no end word.
+- **Checks** (2027-01-01, worktree `programs/Recomp-bug`): translate 10 s (one new site); build 72 s (the new files) /
+  101 s (the branch's first); check-tables 482/482 (1.3 s); check-sites 382/382 (0.9 s); ctest `^opga_` 51/51 (4.4 s); m1
+  gate FINISHED (1.0 s); `mods-check` headless 49/49 (10 s); game `item-type` 42 s, `item-types-identity` 103 s (two
+  runs), `archive` 30 s, `archive-many` 17 s, `pack` 45 s (windowed, under the build lock), `stage-base` 77 s, `stage-reskin` 39 s, `registry-probe` 10 s
+  (run 1 has item-add: the composed packs and the golden fresh save). No `dotnet test` (no translator or table-tooling
+  change).
+- **Not built**: a model / motion edit of a vanilla item (warning); an item model bank past key 0x2F ("Not built"); the
+  type-keyed code still sees the new id (step 8's `remap`), so a based item misses its base's cases (the crate is not
+  rolled as contents, the firepot's brazier update runs through its copied callbacks only).
+
 ### Step 7: the `status` hook points for mods and scripts
 
 Goal: scripts and C++ mods query, set, veto, watch and replace statuses (A.10 `status.*` without the look and
@@ -1004,6 +1076,169 @@ Goal: an item with a base takes its base's case in every type switch and type te
   - `battle`, `table-relocated-battle`, `quirk-edit`, `stage-gimmick` (object-type quirks), `chara-base`.
 - Fast tier with translate and `dotnet test`; game cases `item-based`, `item-types-identity`, `battle`,
   `table-relocated-battle`, `quirk-edit`, `stage-gimmick`, `chara-base`.
+
+As built (2027-01-02, branch `mod-p9-s8`):
+
+- **The `remap` quirk** (translator `Tables*`; tables.toml header): `test = "remap"`, key `object_type` (the only key of
+  `TablesManifest.RemapKeys`: immediates 0x1000-0x12FF, a table of 0x10000 halfwords), `flag = "base"`. `at` is a
+  `cmpwi` / `cmplwi` of a register with an immediate in the range or an `addi rD, rA, -imm` (a subi); with `span` the row
+  selects every such compare / subi of `at`'s register in the span (`TableCodePlan.RemapSelection`), and `vanilla_id`
+  lists their immediates in address order (repeats allowed). The proof (check-tables and the translation): the selected
+  immediates equal `vanilla_id`, and every selected subi feeds a `cmplwi rD` right after it (a switch bound or a range
+  test). The rewrite (`TableCodeForm.Remap`, `SynthesizeRemap`) replaces the one read of the register in the compare or
+  the add by `s = h != 0 ? h : id` with `h = id < 0x10000 ? table[id] : 0` (a big-endian halfword, zero-extended, read
+  inline; no call): the table is a block of the tables region itself (after the mask tables, `TablesWords.RemapTables`,
+  `kOpgaRemapTables` and `Words::remaps` / `remapCount` of `mods/tables_layout.h`), not a pointer word, so the address is
+  an immediate. **Entry 0 is the identity** (decision): an unwritten table, or a product whose runtime has no remap
+  table, runs every rewritten instruction on the vanilla id; the runtime writes the identity anyway. `kept = "<reason>"`
+  makes a row a census line, proved the same way and never rewritten (`TablesWords.Kept`, "remap census: ...").
+- **The census rule** (check-tables, `TablesChecker.RemapCensus`): for every key with a remap row, every instruction of
+  the text that compares a register with an immediate in the range, or subtracts one (`addi rD, rA, -imm`, rA not r1 /
+  r2 / r13, and rA not written by a `lis` / `addis` in the 32 straight-line instructions before it: the low half of an
+  address), must be selected by exactly one remap row of the key, rewritten or kept; a new test fails check-tables with
+  its address, disassembly and function. The summary JSON gains `remap_tables` and `remap_census`; the translate log
+  prints "231 remap into 1 remap table(s)".
+- **The range** (decision, narrower than the plan's "every compare with 0x1000-0x12FF and the trees around them"): a
+  compare with a stage type below 0x1000 or a support type from 0x2000 gives an added type 0x1300-0x1FFF and its base
+  (0x1000-0x1109) the same outcome, so such compares need no row even inside a tree whose other compares are rows (the
+  binary trees of `AiItem::Register` 8001A3A4 (0x9AF, 0x900), `MapItemToQueueCode` (0x313, 0x38F, 0x59F, 0x5A2) and the
+  0x2025 compare of the `StageObj::Setup` tree 800D1EDC stay code and still send the based id down its base's path). A
+  compare with a stage effect type 0x1200-0x12FF does need the remap (0x1300 > 0x1234 but a base < 0x1200), so those are
+  rows too (`HitContMan`, `IsDamageIgnoredByStage`, the stage gimmicks).
+- **The census** (offline, the R5j decoder over `data/extract/sys/main.dol` plus the disassembly of every site; Ghidra not
+  needed): 283 instructions in the text test the range; **89 rows** in tables.toml section "phase 9 step 8: the
+  type-test census": **71 rewritten** (231 instructions: 215 compares and 16 subi switches) and **18 kept** (52
+  instructions). The plan's "seven jump tables" are 16 switches: `ApplyItemEffect` 8003BD9C, `TryAbsorbObject`
+  8003D9C0, `UpdatePickupItem` 800C5B20, `InitPickupItemTimer` 800C5D5C, `PickWeightedDrop` 800C67BC / 800C683C, five
+  in `StageObjCapsule` (800FDA04, 800FDBC4, 800FDD88, 800FDF40, 800FE454) and five in the Maxim gondola (`StageObjMxm`
+  8010C26C, 8010C508, 8010C558, 8010C90C, 8010D048). `StageObj::Create` 800D1FB4 (0x1023 -> 0x1017 in Rumble Battle) is
+  a row: a based Den Den Mushi becomes the shoes there as its base does. Check-tables after the step: 571 / 571 rows
+  (84 tables, 282 quirks), 243 quirk rows rewritten and 39 kept, 521 instructions, region words 0x818EECC0-0x819145A0
+  with the remap table at 0x818F45A0 (+0x20000).
+- **Runtime `mods/object_remap.{h,cpp}`**: `Entries(plan)` = each added item's and hazard's id and vanilla base (a base
+  that is itself an added type is followed; a loop or an id past the table is a report error), `Write` writes the
+  identity and the bases into the table, `WriteLinked` uses `tables::FindRemapTable("object_type")`; called in
+  `mods::FillTableCopies` after the words (boot.cpp, one block), log `[mods] object remap: 3 based type(s) in the
+  object_type table 0x818F45A0 (0x10000 halfwords): 0x1300 -> 0x1007, 0x1301 -> 0x1013, 0x1302 -> 0x1011` (seen with
+  item-add). Unit test in `opga_registry_tests` (the four fixture bases, the identity, a chain, a loop).
+- **Item probe**: a third runtime wrap `StageObj::Destroy` 800CE3B4 (sites.toml, check-sites 382 -> 383): `destroy: type
+  <t> object <obj> at <n>` for types 0x1000-0x1FFF.
+- **Seen in `item-based`** (`versus:p1=0,p2=0,p2cpu=0,stage=0xA`, item-add + status-add): the tonic 0x1301 spawned on
+  burning P1 at 300 is touched at 301 via `OnHitReceived` and takes the meat case: P1's HP taken 195 -> 65 (5 % of 2600);
+  a second tonic and a vanilla meat 0x1013 spawned at 320 beside P1 both vanish at 1220 (the meat's life timer, 14.98 s
+  at 0x803FA780, 900 frames). **The unmodified build** (161a5ce, the same entry, recorded once): no touch line at all and
+  no HP change, the tonic lies there for the whole fight (its base's touch attack is never armed, inferred: the
+  `UpdatePickupItem` case that calls `StageObj::RestartAttack` 800CAA44 at 800C5B70 is not reached for an unknown type).
+- **Checks** (2027-01-02, worktree `programs/Recomp-p9c`): `dotnet test` TablesRemapTests 6/6 (0.2 s; 5 s with the
+  build) and the whole translator suite 927/927 (2 s); translate 7.2 s; build 53 s (the rewritten shards and the runtime, in two runs;
+  first build of the worktree 168 s); check-tables 571/571 (1.1 s); check-sites 383/383 (0.9 s); ctest `^opga_` 51/51
+  (4.4 s); m1 gate FINISHED (0.9 s); `mods-check` headless 49/49 (9.6 s); game `item-based` 52 s (twice), `battle` 64 s,
+  `table-relocated-battle` 38 s, `quirk-edit` 11 s, `stage-gimmick` 54 s, `chara-base` 73 s, `item-types-identity` 104 s
+  (failed once: the no-mod run's chest at (-4.6, 0, -2.5) broke at fight frame 1277 into a shield and coins with both
+  fighters idle, 9 against 2 fight-time creates, a random event of the fight; passed on the next run, 104 s: equal setup
+  lines, 2 / 2 fight-time creates, words vanilla / widened, 156 / 159 records). All game cases headless (no build lock).
+- **Not built**: step 12's touch content (the tonic's `heal = 0.2` and status), so the based tonic heals the meat's 5 %;
+  remap keys other than `object_type` (the quirk takes any key of `RemapKeys`; one is defined). Step 12's `vanilla()` of
+  the item points runs the base's case through the same table.
+
+The census (key `object_type`, `flag = "base"`; a row with a span covers every compare / subi of its register there):
+
+| At (span end) | Function | Reg | Tests (immediates in order; `-` = subi before a switch) | Register source, what it decides |
+|---|---|---|---|---|
+| `80019A2C` (`80019A48`) | `AiItem::FindNearestByType` 800199C0 | r0 | 0x1016, 0x1013, 0x1023 | r0 = the candidate object's record type (lwz 0x8 of GetInfo, 80019A24): shield 0x1016, meat 0x1013 and Den Den Mushi 0x1023 are the pick-up targets |
+| `8001A3BC` (`8001A83C`) | `AiItem::Register` 8001A378 | r4 | 0x1025, 0x120F, 0x1201 | r4 = the record type (8001A3A0): 0x1025 shatter pieces are not registered (8001A3BC); in the category 5 case (jump table 0x80326324) the types 0x1201-0x120E are not kind 2 (8001A830 / 8001A838) |
+| `8001A78C` (`8001A9F0`) | `AiItem::Register` 8001A378 | r0 | 0x1016, 0x1013, 0x1019, 0x100F | r0 = the record type (lwz 0x8(r29)): category 3 kind (0x1016-0x1018 power-up kind 1 flag 0x40, 0x1013 recovery kind 4 flag 0x88, else kind 3; 8001A78C-8001A7A0); Gaimon 0x100F flag 0x20000000 (8001A9EC) |
+| `8001ADB0` (`8001AE14`) | `AiItem::Register` 8001A378 | r3 | 0x1109, 0x102C, 0x1109, 0x102C | r3 = GetType: the fire patch 0x1109 and the oil splash 0x102C have no danger class (-1) for the AI |
+| `8001BB68` | `AiItem::Refresh` 8001BA00 | r3 | 0x1006 | r3 = GetType: the bomb 0x1006's fuse for the AI |
+| `8002B174` (`8002B260`) | `CharaAction::HeldItemUseMain` 8002AFC8 | r0 | 0x1022, 0x1021, 0x1007, 0x1000 | r0 = the held object's record type (lwz 0x8(r28)): the blade 0x1022 / bat 0x1021 swing effect and scale (8002B174 / 8002B180); after the swing a barrel 0x1000 or box 0x1007 picks up the nearest container (8002B254 / 8002B25C) |
+| `8002B494` | `CharaAction::HeldItemUseCheck` 8002B3F4 | r3 | 0x100F | r3 = GetType of the held object: no held use for Gaimon 0x100F |
+| `8003BD44` (`8003BDA0`) | `CharaDamage::ApplyItemEffect` 8003BD20 | r29 | 0x1016, 0x1010, 0x1019, -0x1010 | r29 = the type argument (GetType(owner) from OnHitReceived / OnAttackContact, the rolled content from TryAbsorbObject): the HUD item-effect icons are cleared for 0x1010 and 0x1016-0x1018 (8003BD44-8003BD5C), and the effect switch subi 0x1010 / cmplwi 0x13 (table 0x80327194) |
+| `8003C448` (`8003C460`) | `CharaDamage::OnHitReceived` 8003C3C0 | r3 | 0x1107, 0x1102, 0x1100 | r3 = GetType(owner) of the hit: the fire patch 0x1107, oil puddle 0x1102 and blast 0x1100 cases |
+| `8003D45C` (`8003D518`) | `CharaDamage::MapItemToQueueCode` 8003D454 | r3 | 0x1011, 0x1000, 0x1006, 0x1005, 0x1008, 0x1021, 0x1019, 0x1014, 0x101B, 0x1025, 0x1023, 0x1027 | r3 = the type argument (GetType(owner) at 8003D784, RollContentsForType(0x1007) at 8003D8D4): the queue code of an absorbed object (12 ids, a compare tree with the stage types 0x313 / 0x38F / 0x59F / 0x5A2 that needs no row) |
+| `8003D9C0` | `CharaDamage::TryAbsorbObject` 8003D5B0 | r30 | -0x1005 | r30 = RollContentsForType(0x101A) (the rolled chest content): the switch subi 0x1005 / cmplwi 0x21 (table 0x80327250) |
+| `800543F4` (`8005446C`) | `HitContMan::ResolveHitResult` 800543A0 | r3 | 0x1225, 0x1234, 0x121F, 0x1223, 0x1225, 0x1234, 0x121F, 0x1223 | r3 = GetType of the hit's owner: the stage effect types 0x121F-0x1223 and 0x1225-0x1234 are not hit results (two trees) |
+| `80057FE0` (`80057FFC`) | `HitContMan::CollectContacts` 80057F34 | r3 | 0x1225, 0x1234, 0x121F, 0x1223 | r3 = GetType of the contact's owner: the stage effect types 0x121F-0x1223 and 0x1225-0x1234 are not contacts |
+| `800B4E90` (`800B4EA0`) | `StageArb::ThrowVictim` 800B4DA4 | r3 | 0x1011, 0x1006 | r3 = GetType of the thrown object: the brazier 0x1011 and the bomb 0x1006 (Arlong Park tornado) |
+| `800BAA5C` (`800BAA98`) | `StageDrm::OnObjectHit` 800BA998 | r3 | 0x1103, 0x1100, 0x1102, 0x1107, 0x1105 | r3 = GetType of the hitting object: the Drum stage object's reaction to 0x1103, 0x1100, 0x1102, 0x1107, 0x1105 |
+| `800BD560` | `StageItemDrop::Update` 800BD348 | r3 | 0x100F | r3 = GetType: every live item but Gaimon 0x100F counts against the drop limit |
+| `800C5B20` | `StageObj::UpdatePickupItem` 800C5AF8 | r3 | -0x1010 | r3 = the record type (obj +0x10 +8): the pick-up update switch subi 0x1010 / cmplwi 0x13 (table 0x8033DBA0: glow, blink, the touch attack restart) |
+| `800C5D5C` | `StageObj::InitPickupItemTimer` 800C5D34 | r3 | -0x1010 | r3 = the record type: the life timer switch subi 0x1010 / cmplwi 0x13 (table 0x8033DBF0; 14.98 s at 0x803FA780) |
+| `800C5F54` (`800C6348`) | `StageObj::SpawnContents` 800C5EF4 | r26 | 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A | r26 = the container's type argument (GetType / record +8 from Break 800CE8D8, UpdateThrownContainer 800C6A08, ResolveInteraction 800F7AAC / 800F7D50): box 0x1007 / barrel 0x1000 use history B and list B, the chest 0x101A history A and list C; a based container acts as its base |
+| `800C6514` (`800C6534`) | `StageObj::PeekPreviousContents` 800C650C | r3 | 0x1007, 0x1000, 0x101A | r3 = the container's type (GetType at 800F7A6C): history B (0x1000, 0x1007) or A (0x101A) |
+| `800C67BC` (`800C6840`) | `StageObj::PickWeightedDrop` 800C6728 | r3 | -0x1005, -0x1000 | r3 = the candidate pair's type (lwz 0x0): the CanSpawn switch subi 0x1005 / cmplwi 0x21 (table 0x8033DCDC, 800C67BC) and with flag 0x20 the whitelist switch subi 0x1000 / cmplwi 0x26 (table 0x8033DC40, 800C683C); any other type weighs 0 |
+| `800C8094` (`800C811C`) | `StageObj::SetupThrowHits` 800C7FF4 | r0 | 0x1022, 0x1022 | r0 = the record type: the blade 0x1022's throw hits |
+| `800C8468` (`800C85A8`) | `StageObj::Release` 800C81BC | r0 | 0x1022, 0x1022, 0x1022 | r0 = the record type: the blade 0x1022's release (three tests) |
+| `800C8B44` | `StageObj::OnCarryRequest` 800C8B00 | r0 | 0x100F | r0 = the carrier's record type: Gaimon 0x100F |
+| `800C8BD8` (`800C8C30`) | `StageObj::OnCarryQuery` 800C8B88 | r0 | 0x100F, 0x100F | r0 = the carrier's record type: Gaimon 0x100F (two tests) |
+| `800CE804` | `StageObj::Break` 800CE658 | r0 | 0x101A | r0 = the record type: the chest 0x101A break |
+| `800CED80` (`800CED8C`) | `StageObj::DrawBlobShadow` 800CECF8 | r0 | 0x1021, 0x101F | r0 = the record type: no blob shadow for the bat 0x1021 and the coin 0x101F |
+| `800D1780` (`800D1EEC`) | `StageObj::Setup` 800D1330 | r0 | 0x1106, 0x1019, 0x100F, 0x100C, 0x1007, 0x1005, 0x1014, 0x1011, 0x1026, 0x1023, 0x1021, 0x1025, 0x1105 | r0 = the record type: the spore cloud 0x1106 (800D1780); the tree 800D1E5C-800D1EE8 (hit +0x164 |= 0x200 and event 0xD for 0x1005, 0x1006, 0x100C, 0x100F, 0x1011, 0x1014, 0x1019, 0x1021-0x1024, 0x1026, 0x1105; its 0x2025 compare needs no row) |
+| `800D1FB4` (`800D264C`) | `StageObj::Create` 800D1F70 | r0 | 0x1023, 0x1108, 0x1108 | r0 = the desc type (desc +0): 0x1023 becomes 0x1017 in battle types 0xB / 0x11 (Rumble Battle, 800D1FB4), 0x1108 takes desc +0x80 (800D22A4); the record type, category 7: 0x1108 asks IsTinyObj (800D2648) |
+| `800D8238` (`800D8254`) | `StageObjArpHanger::OnHit` 800D818C | r3 | 0x1103, 0x1006, 0x121D | r3 = GetType of the hitting object: the Arlong Park hanger reacts to 0x1103, 0x1006, 0x121D |
+| `800E19C0` (`800E19E8`) | `StageObjBrtSwing::OnHit` 800E1910 | r3 | 0x1103, 0x1006, 0x1210, 0x120F | r3 = GetType of the hitting object: the Baratie swing reacts to 0x1103, 0x1006, 0x1210, 0x120F |
+| `800EED30` | `StageObjFsmACow::OnHit` 800EEBC8 | r3 | 0x1105 | r3 = GetType of the hitting object: the cow reacts to the bee swarm 0x1105 |
+| `800F086C` | `StageObjFsmSignaller::OnContact` 800F07E0 | r3 | 0x100F | r3 = GetType of the other object: Gaimon 0x100F |
+| `800F22F8` | `StageObjFsmGrasses::OnSphereTouched` 800F2260 | r3 | 0x1105 | r3 = GetType of the other object: the bee swarm 0x1105 |
+| `800F2410` | `StageObjFsmGrasses::OnSphereTouched` 800F2260 | r0 | 0x1103 | r0 = the other object's record type: the bomb blast 0x1103 |
+| `800F2758` | `StageObjFsmGrasses::OnSphereStruck` 800F26C8 | r3 | 0x1105 | r3 = GetType of the other object: the bee swarm 0x1105 |
+| `800F3DA0` | `StageObjFsmSpinner::OnContact` 800F3C0C | r3 | 0x1105 | r3 = GetType of the other object: the bee swarm 0x1105 |
+| `800F7368` (`800F7374`) | `StageObjHit::OnDamageContact` 800F70F4 | r3 | 0x1107, 0x1105 | r3 = GetType of the other object: the fire patch 0x1107 and the bee swarm 0x1105 |
+| `800F7A74` (`800F8180`) | `StageObjHit::ResolveInteraction` 800F7834 | r3 | 0x1013, 0x1010, 0x1019, 0x1016, 0x1022, 0x1019, 0x1022 | r3 = PeekPreviousContents(GetType(container)) (800F7A74-800F7A94: the queued content 0x1010, 0x1013, 0x1016-0x1018), then GetType of the other object: the blade 0x1022 and the toadstool 0x1019 (800F7F58 / 800F7F64, 800F817C) |
+| `800F8378` (`800F8410`) | `StageObjHit::IsDamageIgnoredByStage` 800F8280 | r3 | 0x120F, 0x1201, 0x121E | r3 = GetType of the hit object: stage effect types 0x1201-0x120E (stage 2) and 0x121E (stage 0xB) |
+| `800F8570` (`800F857C`) | `StageObjHit::IsAttackIgnoredByStage` 800F849C | r3 | 0x120F, 0x1201 | r3 = GetType: stage effect types 0x1201-0x120E |
+| `800F8E5C` (`800F8ECC`) | `StageObjBbladeAB::OnContact` 800F8DC8 | r3 | 0x1107, 0x1014, 0x1006, 0x1103, 0x1107 | r3 = GetType of the other object (the blade's contact): 0x1107, 0x1014, 0x1006, 0x1103 |
+| `800F9694` (`800F96A4`) | `StageObjBomblet::OnHit` 800F95E8 | r3 | 0x1103, 0x1006 | r3 = GetType of the other object: 0x1103, 0x1006 |
+| `800F98A8` (`800F98B8`) | `StageObjBomblet::OnContact` 800F97FC | r3 | 0x1103, 0x1006 | r3 = GetType of the other object: 0x1103, 0x1006 |
+| `800FA4A4` (`800FA4F0`) | `StageObjMine::OnContact` 800FA394 | r3 | 0x1102, 0x1011, 0x1006, 0x1100, 0x1107, 0x1104, 0x1109 | r3 = GetType of the other object (the oil puddle): 0x1102, 0x1011, 0x1006, 0x1100, 0x1107, 0x1104, 0x1109 |
+| `800FA704` (`800FA750`) | `StageObjMine::OnHit` 800FA5F4 | r3 | 0x1102, 0x1011, 0x1006, 0x1100, 0x1107, 0x1104, 0x1109 | r3 = GetType of the other object (the oil puddle): the same seven ids |
+| `800FAA28` | `StageObjShortBlast::Init` 800FAA08 | r3 | 0x1104 | r3 = GetType: the bomb blast 0x1104 (the broken bomb's second row) |
+| `800FDA04` | `StageObjCapsule::OnEvent9` 800FD93C | r3 | -0x1006 | r3 = GetType of the other object: switch subi 0x1006 (the capsule / item 0x100C family) |
+| `800FDBC4` | `StageObjCapsule::OnEvent14` 800FDB04 | r3 | -0x1006 | r3 = GetType of the other object: switch subi 0x1006 |
+| `800FDD88` (`800FDF44`) | `StageObjCapsule::OnHit` 800FDCC0 | r3 | -0x1006, -0x1006 | r3 = GetType of the other object: two switches subi 0x1006 |
+| `800FE090` | `StageObjCapsule::Update` 800FE03C | r3 | 0x100F | r3 = GetType: Gaimon 0x100F |
+| `800FE454` | `StageObjCapsule::Wrap` 800FE3B4 | r3 | -0x1006 | r3 = GetType of the other object: switch subi 0x1006 |
+| `800FE510` | `StageItem100c::HasFlag8` 800FE4F8 | r3 | 0x100C | r3 = GetType: 0x100C |
+| `80101DA4` | `StageObjBall::IsBallContactIgnored` 80101D70 | r3 | 0x100F | r3 = GetType of the other object: Gaimon 0x100F |
+| `80102A68` (`80102AD8`) | `StageObjBlast::OnOtherContact` 801029DC | r3 | 0x1107, 0x1014, 0x1006, 0x1103, 0x1107 | r3 = GetType of the other object (the blast): 0x1107, 0x1014, 0x1006, 0x1103 |
+| `80102BC8` (`80102C38`) | `StageObjBlast::OnOtherHit` 80102B3C | r3 | 0x1107, 0x1014, 0x1006, 0x1103, 0x1107 | r3 = GetType of the other object (the blast): 0x1107, 0x1014, 0x1006, 0x1103 |
+| `80102D44` (`80102DB8`) | `StageObjClusterBomb::OnContact` 80102C9C | r3 | 0x1107, 0x1014, 0x1006, 0x1103, 0x1107 | r3 = GetType of the other object (the brazier): 0x1107, 0x1014, 0x1006, 0x1103 |
+| `80102F3C` (`80102FB0`) | `StageObjClusterBomb::OnHit` 80102E70 | r3 | 0x1107, 0x1014, 0x1006, 0x1103, 0x1107 | r3 = GetType of the other object (the brazier): 0x1107, 0x1014, 0x1006, 0x1103 |
+| `801038BC` (`80103908`) | `StageObjMineLauncher::OnContact` 801037B4 | r3 | 0x1102, 0x1011, 0x1006, 0x1100, 0x1107, 0x1104, 0x1109 | r3 = GetType of the other object (the oil jar): the seven ids of the puddle |
+| `80103B74` (`80103BC0`) | `StageObjMineLauncher::OnHit` 80103A38 | r3 | 0x1102, 0x1011, 0x1006, 0x1100, 0x1107, 0x1104, 0x1109 | r3 = GetType of the other object (the oil jar): the seven ids of the puddle |
+| `80103EB8` (`80103EC8`) | `StageObjCoin::GetValue` 80103E84 | r3 | 0x1020, 0x101F | r3 = GetType: +5 coin 0x1020, +1 coin 0x101F |
+| `801050C8` (`801050D8`) | `StageObjCoin::SpawnBurst` 80104D18 | r3 | 0x1020, 0x101F | r3 = GetType of the spawned coin: 0x1020, 0x101F |
+| `8010C26C` | `StageObjMxm::ReleaseGondolaCargo` 8010C1C8 | r3 | -0x1006 | r3 = the cargo type (gondola work +0xA4): switch subi 0x1006 / cmplwi 0x1E (Maxim stage) |
+| `8010C508` | `StageObjMxm::LoadGondolaCargo` 8010C370 | r3 | -0x1000 | r3 = the cargo record type (lwz 0x8(r29)): switch subi 0x1000 / cmplwi 0x24 (desc flags of the cargo) |
+| `8010C558` | `StageObjMxm::LoadGondolaCargo` 8010C370 | r4 | -0x1006 | r4 = the cargo record type: switch subi 0x1006 / cmplwi 0x1E (the cargo's loop effect) |
+| `8010C90C` | `StageObjMxm::UpdateGondola` 8010C5D0 | r3 | -0x1010 | r3 = the cargo type (work +0xA4): switch subi 0x1010 / cmplwi 0x13 |
+| `8010CE44` (`8010D04C`) | `StageObjMxm::ApplyImpactToGondolas` 8010CD14 | r3 | 0x102B, -0x1010 | r3 = GetType of the hitting object (0x102B, the gondola's container type) and of the partner (switch subi 0x1010 / cmplwi 0x13, 8010D048) |
+| `80117748` (`80117770`) | `StageObj::GetCpuInterestValue` 80117728 | r3 | 0x1013, 0x100C, 0x1020, 0x101F | r3 = GetType: the object value of the meat 0x1013, 0x100C and the coins 0x1020 / 0x101F (skill gauge and the AI's interest) |
+| `8011CBDC` | `Support::OnObjectEvent` 8011C7BC | r3 | 0x1021 | r3 = GetType(owner) of the hit on a support: the bat 0x1021 |
+| `801D4B64` | `StageObj::IsType102bOrSpecial` 801D4B44 | r3 | 0x102B | r3 = GetType: 0x102B |
+| `801E239C` | `SubGameSnake::OnContactSwallow` 801E2310 | r3 | 0x1006 | r3 = GetType of the swallowed object: the bomb 0x1006 (Snake Battle, phase 8) |
+
+Kept (census lines, `kept = "..."`, checked and never rewritten):
+
+| At (span end) | Function | Reg | Immediates | Kept because |
+|---|---|---|---|---|
+| `800A68B8` (`800A6DA4`) | `BattleSound::GetSoundCategory` 800A6594 | r3 | 0x1039, 0x1030, 0x1032, 0x1284, 0x1203, 0x1185, 0x1183, 0x1282, 0x1205, 0x1099, 0x1097, 0x1094, 0x10A8 | BattleSound::GetSoundCategory 800A6610 compares a sound number (its argument), not an object type |
+| `800C63EC` (`800C649C`) | `StageObj::RollContentsForType` 800C63B4 | r31 | 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A | RollContentsForType 800C63B4 is only called with the constants 0x1007 and 0x101A (TryAbsorbObject 8003D8D0 / 8003D9A0): never a based type |
+| `800C6574` (`800C66B4`) | `StageObj::RollContents` 800C656C | r3 | 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A, 0x1007, 0x1000, 0x101A | RollContents 800C656C is only called with the constants 0x1000 and 0x101A (StageItemDrop::Update 800BD394 / 800BD3A0): never a based type |
+| `80115AFC` (`80115B0C`) | `StageObjSky::BreakBallContents` 80115A68 | r0 | 0x1103, 0x1100 | a random entry of the constant list 0x80304A80 (copied to the stack at 80115A94): never a based type |
+| `801262B8` | `StageObjType::RebaseResourceIndices` 8012629C | r0 | 0x1000 | the resource bank (type < 0x1000 stage bank): every type 0x1000-0x1FFF takes the item bank, based or not, and the record keeps its own model keys |
+| `8012AAA4` | `StageUnpac::UnpackStageEffectAnime` 8012AA68 | r0 | 0x1000 | the resource bank of a stage-pack entry (type < 0x1000 stage bank): the same outcome for every type 0x1000-0x1FFF, and the entry is the item's own |
+| `8012AE7C` | `StageUnpac::UnpackStageAnime` 8012ADF4 | r0 | 0x1000 | the resource bank of a stage-pack entry (type < 0x1000 stage bank): the same outcome for every type 0x1000-0x1FFF, and the entry is the item's own |
+| `8012B03C` | `StageUnpac::UnpackStageModel` 8012AFB4 | r0 | 0x1000 | the resource bank of a stage-pack entry (type < 0x1000 stage bank): the same outcome for every type 0x1000-0x1FFF, and the entry is the item's own |
+| `801BE64C` | `KSCharSelect::StateUnlockTrainingCpu` 801BE55C | r30 | 0x1194 | a frame count of the unlock animation, not a type |
+| `801FAFF0` | `Reset::SpinStage` 801FAFE4 | r7 | 0x1124 | a byte length (subf r7,r5,r6), not a type |
+| `801FFFE8` | `CategorizeError` 801FFF5C | r0 | 0x1100 | an SDK DVD error code (addis r0,r4,-3), not a type |
+| `802001A8` | `cbForStateGettingError` 80200010 | r0 | 0x1100 | an SDK DVD error code (addis r0,r3,-3), not a type |
+| `8021A730` (`8021A744`) | `0x8021a554` 8021A554 | r3 | 0x1000, 0x1100, 0x1200 | an SDK exception vector number (0x1000 / 0x1100 / 0x1200), not a type |
+| `8025C660` | `SFX_MakeCnvInf` 8025C5A0 | r0 | 0x1001 | a CRI Sofdec value, not a type |
+| `8025CA94` | `sfxcnv_ExecCnvFrmByCbFunc` 8025C9E8 | r26 | 0x1001 | a CRI Sofdec value, not a type |
+| `8029E2FC` | `ADXB_DecodeHeaderAiff` 8029E2F4 | r5 | 0x1000 | a CRI ADX header value, not a type |
+| `802B6D54` | `gcrna_ExecHndl` 802B6A34 | r0 | 0x1000 | a CRI audio value, not a type |
+| `802E051C` | `PtcParticle::Spawn` 802E0050 | r0 | 0x1000 | particle flag bits (rlwinm 0x3000), not a type |
 
 ### Step 9: extended supports in battle
 

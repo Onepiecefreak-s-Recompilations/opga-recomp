@@ -44,8 +44,9 @@
 // read by their own modules (mods/status_content.h, mods/item_content.h: KindInfo::ownContent), which hand the
 // registry plain declarations: an add (visible), or an edit that may hide a vanilla entry (`hidden = true`, visible =
 // false). Their ids: status 0x20-0xFF, item_effect 0x10-0x3F, item and hazard one shared block 0x1300-0x1FFF
-// (SharesIds: an id is free only when neither registry nor the map holds it). Their bound and end words stay vanilla
-// here (PlanWords; step 6 widens `item`), and FillCopies gives them no rows (ExtendedEntries).
+// (SharesIds: an id is free only when neither registry nor the map holds it). The registries do not size their bound and
+// end words: step 6 widens `item` and `hit_type` through count spaces (CountSpace below), and FillCopies gives them no
+// rows (ExtendedEntries; mods/item_types.h writes the appended type records and hit-type rows itself).
 //
 // Extended ids (design 8.2, G11): character 0x20-0x3F then 0x60-0x7F, stage and support 0x40-0x7F. They are fixed at
 // boot, before the tables are filled, by the installation id map USA/ModSaves/ids.toml under the user data folder:
@@ -305,17 +306,29 @@ struct WordsResult {
     size_t flagBytes = 0;            // flag bytes, split bytes and mask words that differ from the vanilla code's
     std::vector<std::string> problems;
 };
+// Phase 9 step 6 (docs/mod-system-phase9.md TQ1): a count space is the number of rows a system appends to the relocated
+// tables of a key that no registry sizes (`item`: the type records of added items and hazards behind the 117 of
+// item.type_records; `hit_type`: their hit-type rows behind the 225 of item.hit_types; mods/item_types.h). An entries
+// row of such a key (order or read, not a write row, a step_bytes row or one that walks an order table) counts vanilla +
+// added, and an end word of it vanilla rows + added; ids rows stay vanilla. A key without a space keeps its words.
+struct CountSpace {
+    std::string key;
+    uint32_t added = 0;
+};
+using CountSpaces = std::vector<CountSpace>;
+
 // The value of every bound and end word (no memory): a registry key's from Limit (Size() for an end word; an ids row
 // whose immediate is not the vanilla entry count + delta covers fewer ids than the registry and stays vanilla), a key
-// without a registry keeps the vanilla value, except a step_bytes row of a key with one copy (texman.slots: the copy's
-// whole steps, 11).
-WordsResult PlanWords(const tables::Words& words, const Set& set);
+// without a registry keeps the vanilla value (or its count space's, above), except a step_bytes row of a key with one
+// copy (texman.slots: the copy's whole steps, 11).
+WordsResult PlanWords(const tables::Words& words, const Set& set, const CountSpaces& spaces = {});
 // Writes every word and table of `words` into guest memory (big-endian), from the live set: a registry field's byte of
 // id = the entry's value of the field (0 for an id no entry has; without registries the vanilla sets of `flags`); a
 // split byte = 1 for an id in an extended range of the split ([start, end), end -1 = the registry's Size()) or, with a
 // range row, at or above hi; a mask word = 1 << id below 0x20, MaskBits for an entry's id, else the vanilla slw
 // (1 << (id & 31), 0 when id & 0x20).
-WordsResult WriteWords(const tables::Words& words, const Set& set, const tables::Flags* flags, tables::GuestMemory& memory);
+WordsResult WriteWords(const tables::Words& words, const Set& set, const tables::Flags* flags, tables::GuestMemory& memory,
+                       const CountSpaces& spaces = {});
 
 // The entries FillCopies gives rows (every added entry of character, stage and support).
 std::vector<tables::ExtendedEntry> ExtendedEntries(const Set& set);

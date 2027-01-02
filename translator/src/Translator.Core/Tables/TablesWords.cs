@@ -23,6 +23,10 @@ public sealed record TableSplitTable(uint At, string Key, uint Address, QuirkRow
 /// <summary>The 256-word table of one <c>mask</c> instruction (G8 <c>mask_bits</c>): word <c>id</c> is the mask bits of id <c>id</c>.</summary>
 public sealed record TableMaskTable(uint At, string Key, uint Address, IReadOnlyList<QuirkRow> Rows);
 
+/// <summary>The halfword table of one <c>remap</c> key (phase 9 step 8, L8): entry <c>id</c> is the id's base, 0 = the id
+/// itself (so a region the runtime never wrote is the identity).</summary>
+public sealed record TableRemapTable(string Key, uint Address, uint Entries);
+
 /// <summary>A row the translator checks but does not rewrite, and why.</summary>
 public sealed record TableKeptRow(string Kind, uint At, string What, string Reason);
 
@@ -40,6 +44,8 @@ public sealed record TableKeptRow(string Kind, uint At, string What, string Reas
 /// support id); object types (0x2000-) have no byte table (phase 6). Those rows and the <c>encoding</c> rows are kept.</item>
 /// <item><c>split</c> and <c>range</c> rows get one table per instruction, <c>mask</c> rows one word table per
 /// instruction.</item>
+/// <item><c>remap</c> rows (phase 9 step 8) are rewritten unless they carry <c>kept</c> (a census line); each key with a
+/// rewritten row gets one halfword table of its <see cref="TablesManifest.RemapKeys"/> entries.</item>
 /// </list>
 /// </summary>
 public sealed class TablesWords
@@ -49,7 +55,7 @@ public sealed class TablesWords
 
     private TablesWords(uint start, uint end, IReadOnlyList<TableBoundWord> bounds, IReadOnlyList<TableEndWord> ends,
         IReadOnlyList<TableFlagTable> flagTables, IReadOnlyList<TableSplitTable> splitTables, IReadOnlyList<TableMaskTable> maskTables,
-        IReadOnlyList<QuirkRow> rewritten, IReadOnlyList<TableKeptRow> kept)
+        IReadOnlyList<TableRemapTable> remapTables, IReadOnlyList<QuirkRow> rewritten, IReadOnlyList<TableKeptRow> kept)
     {
         Start = start;
         End = end;
@@ -58,6 +64,7 @@ public sealed class TablesWords
         FlagTables = flagTables;
         SplitTables = splitTables;
         MaskTables = maskTables;
+        RemapTables = remapTables;
         RewrittenQuirks = rewritten;
         Kept = kept;
     }
@@ -69,7 +76,9 @@ public sealed class TablesWords
     public IReadOnlyList<TableFlagTable> FlagTables { get; }
     public IReadOnlyList<TableSplitTable> SplitTables { get; }
     public IReadOnlyList<TableMaskTable> MaskTables { get; }
-    /// <summary>The quirk rows that are rewritten (eq, tree, arith, split, range, mask).</summary>
+    /// <summary>The remap tables, one per key with a rewritten <c>remap</c> row (phase 9 step 8).</summary>
+    public IReadOnlyList<TableRemapTable> RemapTables { get; }
+    /// <summary>The quirk rows that are rewritten (eq, tree, arith, split, range, mask, remap).</summary>
     public IReadOnlyList<QuirkRow> RewrittenQuirks { get; }
     /// <summary>The bound and quirk rows that are checked only.</summary>
     public IReadOnlyList<TableKeptRow> Kept { get; }
@@ -78,6 +87,8 @@ public sealed class TablesWords
         FlagTables.FirstOrDefault(table => table.Key == key && table.Field == field);
 
     public TableBoundWord? BoundAt(uint at) => Bounds.FirstOrDefault(word => word.Bound.At == at);
+
+    public TableRemapTable? RemapTable(string key) => RemapTables.FirstOrDefault(table => table.Key == key);
 
     public static TablesWords Build(TablesManifest manifest, IReadOnlyList<TableCopy> copies, IReadOnlyList<TableFlagSet> flagSets, uint start)
     {
@@ -123,6 +134,12 @@ public sealed class TablesWords
                     kept.Add(new TableKeptRow("quirk", quirk.At, $"{quirk.Key} {quirk.Flag}", "encoding: checked only, never rewritten"));
                     continue;
                 case QuirkTest.Split or QuirkTest.Range or QuirkTest.Mask:
+                    rewritten.Add(quirk);
+                    continue;
+                case QuirkTest.Remap when quirk.Kept is { } keptReason:
+                    kept.Add(new TableKeptRow("quirk", quirk.At, $"{quirk.Key} remap {quirk.Flag}", "remap census: " + keptReason));
+                    continue;
+                case QuirkTest.Remap:
                     rewritten.Add(quirk);
                     continue;
             }
@@ -182,9 +199,16 @@ public sealed class TablesWords
             cursor += MaskTableBytes;
         }
         cursor = AlignUp(cursor);
+        var remapTables = new List<TableRemapTable>();
+        foreach (var key in rewritten.Where(static quirk => quirk.Test == QuirkTest.Remap).Select(static quirk => quirk.Key).Distinct().Order(StringComparer.Ordinal))
+        {
+            var entries = TablesManifest.RemapKeys[key].Entries;
+            remapTables.Add(new TableRemapTable(key, (uint)cursor, entries));
+            cursor = AlignUp(cursor + 2UL * entries);
+        }
         if (cursor > uint.MaxValue)
             throw new InvalidDataException("tables.toml: the tables region does not fit below 4 GiB");
-        return new TablesWords(start, (uint)cursor, bounds, ends, flagTables, splitTables, maskTables, rewritten, kept);
+        return new TablesWords(start, (uint)cursor, bounds, ends, flagTables, splitTables, maskTables, remapTables, rewritten, kept);
     }
 
     private static ulong AlignUp(ulong value) => (value + TablesLayout.Alignment - 1) / TablesLayout.Alignment * TablesLayout.Alignment;

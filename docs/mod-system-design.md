@@ -592,7 +592,7 @@ of `projects/opga/tables.toml` is its reference: `[[table]]` (`name`, `key`, `ad
 `capacity`, `writable`, `relocate`, `fill`, `sites`, `end_sites`, `data_refs`, `anchors`, `readers`),
 `[[bound]]` (`at`, `key`, `vanilla`, `delta`, `over`, `body`, `step_bytes` / `row_bytes`), `[[limit]]` (a fixed
 limit that is never widened), `[[quirk]]` (`at`, `key`, `flag`, `vanilla_id` and a `test` of `eq`, `tree`, `mask`,
-`split`, `range`, `arith` or `encoding` with its own fields), `[[unmapped]]` (`at`, `key`, `reason`, `fallback`,
+`split`, `range`, `arith`, `encoding` or, since phase 9 step 8, `remap` (a compare or switch input reads `base_of(id)` from a halfword table, docs/mod-system-phase9.md L8) with its own fields), `[[unmapped]]` (`at`, `key`, `reason`, `fallback`,
 `hook`, `entry`, `proto`, `kind`) and `[[record_field]]` (the id fields of section 13). An unknown key, or one its
 row kind does not take, fails the build. The attribute table `0x802EF460` (stride 2, 24 rows, sites `800737A0`,
 `800737C0`) is a typical `[[table]]` row.

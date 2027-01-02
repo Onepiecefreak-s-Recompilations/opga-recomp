@@ -48,8 +48,10 @@ public sealed record RuntimeLiteral(string File, int Line, uint Value, string Ta
 /// The bound and quirk rewrites of phase 4 step 4 (<see cref="TablesWords"/>, <see cref="TableCodePlan"/>): how many rows get
 /// a word or are rewritten, how many are kept (checked only), the instructions rewritten, and the tables of the region.
 /// </summary>
+/// <param name="RemapTables">Phase 9 step 8: the remap tables of the region.</param>
+/// <param name="RemapCovered">The instructions of the remap census that a remap row selects (rewritten or kept).</param>
 public sealed record TablesRewriteSummary(int BoundWords, int KeptBounds, int EndWords, int Quirks, int KeptQuirks, int Instructions,
-    int FlagTables, int SplitTables, int MaskTables, uint WordsStart, uint WordsEnd);
+    int FlagTables, int SplitTables, int MaskTables, uint WordsStart, uint WordsEnd, int RemapTables = 0, int RemapCovered = 0);
 
 public sealed record TablesCheckResult(
     TablesManifest? Manifest,
@@ -160,9 +162,13 @@ public static class TablesChecker
                 if (note is not null)
                     rows[i] = row with { Evidence = row.Evidence.Length == 0 ? note : row.Evidence + " | " + note };
             }
+            // Phase 9 step 8: every instruction that tests a remap key's range is selected by a remap row.
+            var (census, covered) = RemapCensus(manifest, code);
+            global.AddRange(census);
             rewrites = new TablesRewriteSummary(words.Bounds.Count, words.Kept.Count(static row => row.Kind == "bound"), words.Ends.Count,
                 words.RewrittenQuirks.Count, words.Kept.Count(static row => row.Kind == "quirk"), plan.Rewrites.Count,
-                words.FlagTables.Count, words.SplitTables.Count, words.MaskTables.Count, words.Start, words.End);
+                words.FlagTables.Count, words.SplitTables.Count, words.MaskTables.Count, words.Start, words.End,
+                words.RemapTables.Count, covered);
         }
         catch (InvalidDataException ex)
         {
@@ -427,6 +433,7 @@ public static class TablesChecker
                 QuirkTest.Split => ProveSplit(quirk, code, word, function, out evidence),
                 QuirkTest.Range => ProveRange(quirk, code, word, function, out evidence),
                 QuirkTest.Arith => ProveArith(quirk, code, word, out evidence),
+                QuirkTest.Remap => ProveRemap(quirk, code, out evidence),
                 _ => ProveMask(quirk, code, folds, word, out evidence)
             };
             if (refusal is not null)
@@ -450,6 +457,7 @@ public static class TablesChecker
             QuirkTest.Split => ProveSplit(quirk, code, word, function, out _),
             QuirkTest.Range => ProveRange(quirk, code, word, function, out _),
             QuirkTest.Arith => ProveArith(quirk, code, word, out _),
+            QuirkTest.Remap => ProveRemap(quirk, code, out _),
             _ => ProveMask(quirk, code, folds, word, out _)
         };
     }
@@ -673,6 +681,97 @@ public static class TablesChecker
         return $"no register of the straight line after {word.Address:X8} computes id == 0x{vanilla:X} or its negation";
     }
 
+    /// <summary>
+    /// The proof of a <c>remap</c> row (phase 9 step 8, L8): <c>at</c> is a <c>cmpwi</c> / <c>cmplwi</c> of a register with
+    /// an immediate in the key's range, or an <c>addi rD, rA, -imm</c> of one; the instructions the row selects (at, or
+    /// every compare / subi of that register in <c>span</c>, <see cref="TableCodePlan.RemapSelection"/>) hold exactly
+    /// <c>vanilla_id</c> in address order; and every selected subi feeds a <c>cmplwi rD, n</c> right after it (the bound of
+    /// a switch or a range test), so its result is only a switch index or a range test. A kept row is proved the same way.
+    /// </summary>
+    private static string? ProveRemap(QuirkRow quirk, GuestCode code, out string evidence)
+    {
+        evidence = string.Empty;
+        var selected = TableCodePlan.RemapSelection(quirk, code);
+        if (selected is null)
+            return $"{quirk.At:X8} ({GuestWords.Disassemble(code, quirk.At)}) is not a compare or subi of an id in the {quirk.Key} remap range";
+        var immediates = selected.Select(static item => item.Immediate).ToArray();
+        if (!immediates.SequenceEqual(quirk.VanillaIds))
+            return $"the selected instructions hold {DescribeList(immediates)}, not vanilla_id {DescribeList(quirk.VanillaIds)}";
+        foreach (var (at, word, _) in selected.Where(static item => item.Word.IsAddi))
+        {
+            if (GuestWords.At(code, at + 4) is not { } next || next.Op != 10 || (next.D & 1) != 0 || next.A != word.D)
+                return $"the subi at {at:X8} does not feed a cmplwi r{word.D} (a switch bound or range test) right after it";
+        }
+        evidence = $"r{selected[0].Word.A}: " + string.Join(", ", selected.Select(static item =>
+            $"{item.At:X8} {(item.Word.IsAddi ? "subi" : item.Word.Op == 11 ? "cmpwi" : "cmplwi")} 0x{item.Immediate:X}"));
+        return null;
+    }
+
+    private static string DescribeList(IEnumerable<uint> ids) => "[" + string.Join(", ", ids.Select(static id => $"0x{id:X}")) + "]";
+
+    /// <summary>
+    /// The remap census (phase 9 step 8): for every key with a <c>remap</c> row, every instruction of the text that tests the
+    /// key's range (<see cref="TableCodePlan.RemapImmediate"/>: a compare with an immediate in it, or an <c>addi rD, rA,
+    /// -imm</c> with rA not r1 / r2 / r13 whose rA was not just formed by a <c>lis</c> / <c>addis</c>, the low half of an
+    /// address) must be selected by a remap row of the key, rewritten or kept (<c>kept = "..."</c> with its reason). A new
+    /// test that no row covers fails check-tables. Returns the problems and the number of instructions covered.
+    /// </summary>
+    internal static (IReadOnlyList<string> Problems, int Covered) RemapCensus(TablesManifest manifest, GuestCode code)
+    {
+        var problems = new List<string>();
+        var covered = 0;
+        foreach (var key in manifest.Quirks.Where(static quirk => quirk.Test == QuirkTest.Remap).Select(static quirk => quirk.Key).Distinct().Order(StringComparer.Ordinal))
+        {
+            if (!TablesManifest.RemapKeys.TryGetValue(key, out var range))
+                continue;
+            var selectedBy = new Dictionary<uint, int>();
+            foreach (var quirk in manifest.Quirks.Where(quirk => quirk.Test == QuirkTest.Remap && quirk.Key == key))
+            {
+                foreach (var item in TableCodePlan.RemapSelection(quirk, code) ?? [])
+                    selectedBy[item.At] = selectedBy.GetValueOrDefault(item.At) + 1;
+            }
+            foreach (var (at, count) in selectedBy.Where(static pair => pair.Value > 1))
+                problems.Add($"remap census: {at:X8} is selected by {count} {key} remap rows");
+            foreach (var text in code.Text)
+            {
+                for (var at = text.Start; at < text.End; at += 4)
+                {
+                    if (GuestWords.At(code, at) is not { } word || TableCodePlan.RemapImmediate(word, range.Lo, range.Hi) is null)
+                        continue;
+                    if (word.IsAddi && (word.A is 1 or 2 or 13 || FormsAddressHigh(code, at, word.A)))
+                        continue;
+                    if (code.FunctionOf(at) is not { } function)
+                        continue;
+                    if (selectedBy.ContainsKey(at))
+                    {
+                        covered++;
+                        continue;
+                    }
+                    problems.Add($"remap census: {at:X8} ({GuestWords.Disassemble(code, at)}) in {code.Describe(function)} tests the {key} range " +
+                        $"[0x{range.Lo:X}, 0x{range.Hi:X}) and no remap row selects it (add a remap row, or one with kept = \"<reason>\")");
+                }
+            }
+        }
+        return (problems, covered);
+    }
+
+    /// <summary>The nearest earlier writer of <paramref name="register"/> in the straight line (up to 32 instructions, inside
+    /// the function) is a <c>lis</c> or <c>addis</c>: the addi completes an address, it does not subtract an id.</summary>
+    private static bool FormsAddressHigh(GuestCode code, uint address, int register)
+    {
+        var start = code.FunctionOf(address) ?? address;
+        for (var step = 1; step <= 32 && address - 4u * (uint)step >= start; step++)
+        {
+            if (GuestWords.At(code, address - 4u * (uint)step) is not { } before)
+                return false;
+            if ((before.GprWrites & (1u << register)) != 0)
+                return before.Op == 15;
+            if (before.IsBranch || before.IsBranchToRegister)
+                return false;
+        }
+        return false;
+    }
+
     private static string? ProveMask(QuirkRow quirk, GuestCode code, GuestFoldIndex folds, GuestWord word, out string evidence)
     {
         evidence = string.Empty;
@@ -876,7 +975,8 @@ public static class TablesChecker
             result.Rewrites is { } rewrites
                 ? $"\"rewrites\":{{\"bound_words\":{rewrites.BoundWords},\"kept_bounds\":{rewrites.KeptBounds},\"end_words\":{rewrites.EndWords},\"quirks\":{rewrites.Quirks}," +
                   $"\"kept_quirks\":{rewrites.KeptQuirks},\"instructions\":{rewrites.Instructions},\"flag_tables\":{rewrites.FlagTables},\"split_tables\":{rewrites.SplitTables}," +
-                  $"\"mask_tables\":{rewrites.MaskTables},\"words\":\"{rewrites.WordsStart:X8}-{rewrites.WordsEnd:X8}\"}}"
+                  $"\"mask_tables\":{rewrites.MaskTables},\"remap_tables\":{rewrites.RemapTables},\"remap_census\":{rewrites.RemapCovered}," +
+                  $"\"words\":\"{rewrites.WordsStart:X8}-{rewrites.WordsEnd:X8}\"}}"
                 : "\"rewrites\":null") + "}";
     }
 
