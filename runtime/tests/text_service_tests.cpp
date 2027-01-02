@@ -3,7 +3,8 @@
 // byte; the layout (left margin, letter gap, space, width rounded to 8); the font's letters and the refusal of a text
 // with a letter it lacks; lang/<code>.toml strings and the fallback to English; the key ranges and the picture cache;
 // the records, image entries, headers, palette and texels the service writes to mod RAM from a font in guest memory,
-// and a font read from the game that lacks a letter.
+// and a font read from the game that lacks a letter; P249: the fingerprints, the builder on pictures that are not their
+// words (a plain picture crashed it), and words in guest memory that are not the game's left out of the font.
 //
 // With a file argument (`opga_text_service_tests <dump>`, an OPGA_TEST_TEXT_DUMP file of a game run; tools/mods-check.mjs
 // pause-item) it instead renders every label of the dump from the dump's words with the reference builder and compares
@@ -23,8 +24,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -345,8 +348,17 @@ void InstallFont(const std::vector<std::string>& skip = {}) {
     }
 }
 
+// The synthetic words' fingerprints, which the service takes for the game's in these tests.
+std::map<uint32_t, uint64_t> SyntheticFingerprints() {
+    std::map<uint32_t, uint64_t> out;
+    const std::vector<font::SourceWord> words = SyntheticWords();
+    for (size_t i = 0; i < words.size(); ++i) out[font::SourceWords()[i].message] = font::Fingerprint(words[i]);
+    return out;
+}
+
 void Records() {
     text::detail::ResetForTesting();
+    text::detail::SetFingerprintsForTesting(SyntheticFingerprints());
     modram::ResetForTests();
     Memory::Write32(text::kMessageGroups + 4 * text::kGroup, 0);
     const auto picture = text::Label("cheats-menu", "Infinite time: On");
@@ -400,6 +412,7 @@ void Records() {
 
     // A game font that lacks a letter (the word "Jump" not loaded): the picture is not drawn, once.
     text::detail::ResetForTesting();
+    text::detail::SetFingerprintsForTesting(SyntheticFingerprints());
     InstallFont({"Jump"});
     const auto jump = text::Label("m", "Jump");
     Check(jump.has_value(), "Jump passes the letter check (J is a font letter)");
@@ -407,6 +420,70 @@ void Records() {
     Check(text::FontWords() == font::SourceWords().size() - 1, "27 words read");
     const auto fine = text::Label("m", "Records");
     Check(text::Record(*fine) != 0, "the other pictures are drawn");
+}
+
+// --- P249: pictures that are not the game's words ---
+
+// A word of the synthetic font with its indices replaced by `fill(x, y)`.
+font::SourceWord Painted(const std::string& text, const std::function<uint8_t(int, int)>& fill) {
+    const Word word = DrawWord(text);
+    font::SourceWord out{text, word.width, std::vector<uint8_t>(static_cast<size_t>(word.width) * H, 0), WordPalette()};
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < word.width; ++x) out.indices[static_cast<size_t>(y) * word.width + x] = fill(x, y);
+    return out;
+}
+
+void NotTheGamesWords() {
+    // The fingerprints: 28 different ones for the disc's pictures; one index more changes a word's.
+    std::set<uint64_t> seen;
+    for (const font::SourceSpec& spec : font::SourceWords()) seen.insert(spec.fingerprint);
+    Check(seen.size() == font::SourceWords().size() && !seen.count(0), "28 different fingerprints of the disc's words");
+    font::SourceWord word = SyntheticWords()[0];
+    const uint64_t before = font::Fingerprint(word);
+    word.indices[5 * word.width + 4] ^= 1;
+    Check(font::Fingerprint(word) != before, "a changed index changes the fingerprint");
+
+    // The builder on pictures that are not their words (the P249 crash: a plain picture has no part to split): each is
+    // left out, the letters come from the other words, and the cheats labels are drawn.
+    const std::vector<std::pair<std::string, std::function<uint8_t(int, int)>>> pictures = {
+        {"blank", [](int, int) { return uint8_t{0}; }},
+        {"one block", [](int, int) { return uint8_t{15}; }},
+        {"thin stripes", [](int x, int) { return uint8_t(x % 40 == 0 ? 15 : 0); }},
+        {"a marker", [](int x, int y) { return uint8_t(x < 46 && y < 6 ? 15 : 0); }},
+        {"dots", [](int x, int y) { return uint8_t((x + y) % 7 == 0 ? 15 : 0); }},
+    };
+    for (const auto& [name, fill] : pictures) {
+        std::vector<font::SourceWord> words = SyntheticWords();
+        words[0] = Painted(words[0].text, fill);  // "Command Chart"
+        const font::Builder builder(words);
+        bool drawn = true;
+        for (const std::string& t : CheatsTexts()) drawn = drawn && builder.Render(t).has_value();
+        Check(drawn, std::string("\"Command Chart\" as ") + name + ": the cheats labels are drawn from the other words");
+        const font::Builder alone({Painted("Command Chart", fill)});
+        Check(!alone.Render("Cheats").has_value(), std::string("a font of only ") + name + " draws no label");
+    }
+    Check(!font::Builder({}).Render("a").has_value() && !font::Builder({}).Has(':'), "a font of no word has no letter");
+
+    // In guest memory: a word whose texels changed and one of another size are left out; the other 26 are the font.
+    text::detail::ResetForTesting();
+    text::detail::SetFingerprintsForTesting(SyntheticFingerprints());
+    modram::ResetForTests();
+    InstallFont();
+    const uint32_t records = Memory::Read32(Memory::Read32(text::kMessageGroups + 4 * text::kGroup));
+    const uint32_t chart = Memory::Read32(Memory::Read32(records + 0x23 * 0x18));  // image header of "Command Chart"
+    Memory::Write8(Memory::Read32(chart + 8), Memory::Read8(Memory::Read32(chart + 8)) ^ 0xFF);
+    const uint32_t fighter = Memory::Read32(Memory::Read32(records + 0x26 * 0x18));  // "Fighter Select"
+    Memory::Write16(fighter, 40);
+    const auto cheats = text::Label("cheats-menu", "Cheats");
+    Check(cheats && text::Record(*cheats) != 0, "the cheats label is drawn from the game's other words");
+    Check(text::FontWords() == font::SourceWords().size() - 2, "26 words read, the changed two left out");
+    // With the game's fingerprints none of the synthetic words is the game's: the font is read and has no letter.
+    text::detail::ResetForTesting();
+    modram::ResetForTests();
+    InstallFont();
+    const auto none = text::Label("cheats-menu", "Cheats");
+    Check(none && text::Record(*none) == 0 && text::Find(*none)->failed, "no word the game's: no record, marked failed");
+    Check(text::EnsureFont() && text::FontWords() == 0, "the font is read (no word), so the cheats menu stops asking");
 }
 
 // --- the dump of a game run (tools/mods-check.mjs pause-item) ---
@@ -493,6 +570,7 @@ int main(int argc, char** argv) {
         Keys();
         Memory::Init(Memory::Config::GameCubeDefaults());
         Records();
+        NotTheGamesWords();
         Memory::Reset();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: threw " << error.what() << "\n";

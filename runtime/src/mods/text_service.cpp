@@ -109,15 +109,42 @@ std::vector<uint8_t> EncodeC4(const std::vector<uint8_t>& idx, int W) {
 const std::vector<SourceSpec>& SourceWords() {
     // glyphs.mjs SRC: group 0xB index 0x23 + image number of the first TPL, then "Return" / "Don't Return"
     // (0x59 / 0x5A, the confirm selectors' entries in main.dol tables 0x80348478 / 0x80348490 / 0x80348580).
+    // The fingerprints (Fingerprint below) are of the pictures as the disc has them: battle/pause/str_pause.pac_eng
+    // eng_str_pausemenu.tpl image message - 0x23, eng_str_pausemenu2.tpl image message - 0x59 (P249, computed with
+    // tools/gxtex.mjs from data/extract 2027-01-02; the vanilla runs read all 28 from guest RAM with these values).
     static const std::vector<SourceSpec> words = {
-        {0x23, "Command Chart"}, {0x24, "Records"}, {0x25, "Set CPU"}, {0x26, "Fighter Select"}, {0x27, "Main Menu"},
-        {0x28, "Forfeit"}, {0x2B, "Easy"}, {0x2C, "Normal"}, {0x2D, "Hard"}, {0x2E, "Hardest"}, {0x2F, "Yes"},
-        {0x30, "No"}, {0x32, "Do Nothing"}, {0x33, "Guard"}, {0x34, "Flee"}, {0x35, "Chase"}, {0x36, "Item"},
-        {0x37, "Jump"}, {0x38, "Guard Crush"}, {0x39, "Support Attack"}, {0x3A, "Super Attack"},
-        {0x40, "Reset Settings"}, {0x55, "Mini Games"}, {0x56, "Vibration"}, {0x57, "On"}, {0x58, "Off"},
-        {0x59, "Return"}, {0x5A, "Don't Return"},
+        {0x23, "Command Chart", 0x91CF8C8626A410D4ull}, {0x24, "Records", 0x88C6378F988A7ADCull},
+        {0x25, "Set CPU", 0x4763255B5EAE2245ull}, {0x26, "Fighter Select", 0x39FD38C20E7EE97Bull},
+        {0x27, "Main Menu", 0x7DDCA9AC4ACA64F3ull}, {0x28, "Forfeit", 0x66638425463C9A88ull},
+        {0x2B, "Easy", 0x9335D2D0920FD14Full}, {0x2C, "Normal", 0x13E66D4DD0AE5BF9ull},
+        {0x2D, "Hard", 0x9EBF49B9391FC696ull}, {0x2E, "Hardest", 0x6428B098497BA722ull},
+        {0x2F, "Yes", 0x1D8759002A456295ull}, {0x30, "No", 0x5D219B8FE6B91A73ull},
+        {0x32, "Do Nothing", 0x424382264C508DE6ull}, {0x33, "Guard", 0x63DDC291996E30C9ull},
+        {0x34, "Flee", 0xCA4793371FA72B77ull}, {0x35, "Chase", 0x16F0111CFEFE3BCFull},
+        {0x36, "Item", 0xCAE48557C88CF6E9ull}, {0x37, "Jump", 0xC979195C85C663D4ull},
+        {0x38, "Guard Crush", 0x0CD174B6F8C5BF27ull}, {0x39, "Support Attack", 0xF9EFF5F36427A910ull},
+        {0x3A, "Super Attack", 0x30B70107461A7163ull}, {0x40, "Reset Settings", 0x043FD6B7F093F721ull},
+        {0x55, "Mini Games", 0x2837B304AE959AE9ull}, {0x56, "Vibration", 0x54FC7656CCDD32F1ull},
+        {0x57, "On", 0xBB948FB952852C63ull}, {0x58, "Off", 0xC6CA2998E5C1435Dull},
+        {0x59, "Return", 0xEC5B63812D8BA693ull}, {0x5A, "Don't Return", 0x4B76D5D89F3B22C4ull},
     };
     return words;
+}
+
+uint64_t Fingerprint(const SourceWord& word) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    const auto eat = [&h](uint8_t byte) {
+        h ^= byte;
+        h *= 0x100000001B3ull;
+    };
+    eat(static_cast<uint8_t>(word.width >> 8));
+    eat(static_cast<uint8_t>(word.width & 0xFF));
+    for (const uint8_t index : word.indices) eat(index);
+    for (const uint16_t value : word.palette) {
+        eat(static_cast<uint8_t>(value >> 8));
+        eat(static_cast<uint8_t>(value & 0xFF));
+    }
+    return h;
 }
 
 const std::vector<uint16_t>& Palette() {
@@ -195,12 +222,16 @@ Builder::Builder(const std::vector<SourceWord>& words) {
         std::string letters;
         for (char ch : m.text)
             if (ch != ' ') letters.push_back(ch);
-        // touching letters (ff, rf): split the widest part at its thinnest column until the count fits
-        while (big.size() < letters.size()) {
+        // touching letters (ff, rf): split the widest part at its thinnest column until the count fits. A picture that
+        // is not its word (P249: no part at all, or parts too thin to split) is left out, as a count that does not fit.
+        bool splittable = true;
+        while (splittable && big.size() < letters.size()) {
+            if (big.empty()) { splittable = false; break; }
             size_t gi = 0;
             for (size_t i = 1; i < big.size(); ++i)
                 if (big[i].x1 - big[i].x0 > big[gi].x1 - big[gi].x0) gi = i;
             Component& g = big[gi];
+            if (g.x1 - g.x0 < 1) { splittable = false; break; }
             auto ink = [&](int x) {
                 double s = 0;
                 for (int y = 0; y < H; ++y) {
@@ -214,6 +245,7 @@ Builder::Builder(const std::vector<SourceWord>& words) {
             int cut = lo;
             for (int x = lo; x <= hi; ++x)
                 if (ink(x) < ink(cut)) cut = x;
+            if (cut >= g.x1) { splittable = false; break; }  // the right part would have no column
             Component right = g;
             right.x0 = cut + 1;
             right.split = true;
@@ -221,7 +253,7 @@ Builder::Builder(const std::vector<SourceWord>& words) {
             big.push_back(right);
             std::stable_sort(big.begin(), big.end(), byX0);
         }
-        if (big.size() != letters.size()) continue;
+        if (!splittable || big.size() != letters.size()) continue;
         for (size_t k = 0; k < big.size(); ++k) {
             const Component& g = big[k];
             Glyph glyph;
@@ -245,7 +277,10 @@ Builder::Builder(const std::vector<SourceWord>& words) {
 
     // --- synthesized letters ---
     // w: the game's 'm' turned upside down, then sheared back to the font's forward slant
-    if (const Glyph* m = Pick('m')) {
+    // A letter the synthesis starts from has ink above 0.3 (it came from a part of a word); the checks keep a font read
+    // from pictures that are not the game's words (P249) inside its rows.
+    const auto inked = [](const Box& b) { return b.y0 <= b.y1; };
+    if (const Glyph* m = Pick('m'); m && inked(BBox(*m))) {
         const Box b = BBox(*m);
         Glyph w;
         w.w = m->w + 4;
@@ -261,7 +296,8 @@ Builder::Builder(const std::vector<SourceWord>& words) {
         glyphs_['w'] = {std::move(w)};
     }
     // K: the game's 'k' with its arms (right of the stem, x-height part) stretched up to cap height
-    if (const Glyph *k = Pick('k'), *hg = Pick('H'), *ng = Pick('n'); k && hg && ng) {
+    if (const Glyph *k = Pick('k'), *hg = Pick('H'), *ng = Pick('n'); k && hg && ng && inked(BBox(*k)) && inked(BBox(*hg)) &&
+                                                                     inked(BBox(*ng)) && BBox(*k).y1 > BBox(*hg).y0) {
         const Box kb = BBox(*k), cap = BBox(*hg), xh = BBox(*ng);
         int stemR = 0;
         for (int x = 0; x < k->w; ++x) {
@@ -287,7 +323,7 @@ Builder::Builder(const std::vector<SourceWord>& words) {
         glyphs_['K'] = {Glyph{K.w, std::move(K.rows)}};
     }
     // B: the game's 'P' with its bowl repeated below the waist
-    if (const Glyph* P = Pick('P')) {
+    if (const Glyph* P = Pick('P'); P && inked(BBox(*P))) {
         const Box b = BBox(*P);
         int stemR = 0;
         for (int x = 0; x < P->w; ++x) {
@@ -323,7 +359,8 @@ Builder::Builder(const std::vector<SourceWord>& words) {
         const int spots[2][2] = {{xh.y0 + 2, 2}, {xh.y1 - 1, 1}};
         for (const auto& s : spots)
             for (int y = 0; y < 3; ++y)
-                for (int x = 0; x < 3; ++x) C.rows[(s[0] - 1 + y) * 5 + s[1] - 1 + x] = dot[y][x];
+                for (int x = 0; x < 3; ++x)
+                    if (s[0] - 1 + y >= 0 && s[0] - 1 + y < H) C.rows[(s[0] - 1 + y) * 5 + s[1] - 1 + x] = dot[y][x];
         glyphs_[':'] = {std::move(C)};
     }
 }
@@ -414,16 +451,22 @@ std::string MissingLetters(std::string_view text) {
     return named;
 }
 
-bool ReadWord(uint32_t message, const char* text, SourceWord& out) {
+bool WordLoaded(uint32_t message) {
     const uint32_t record = GameRecord(kGroup, static_cast<int32_t>(message));
-    if (!record) return false;
+    if (!record || !Memory::Contains(record, 4)) return false;
     const uint32_t entry = Memory::Read32(record);
-    if (!entry) return false;
+    return entry != 0 && Memory::Contains(entry, 8) && Memory::Read32(entry) != 0;
+}
+
+bool ReadWord(uint32_t message, const char* text, SourceWord& out) {
+    if (!WordLoaded(message)) return false;
+    const uint32_t entry = Memory::Read32(GameRecord(kGroup, static_cast<int32_t>(message)));
     const uint32_t header = Memory::Read32(entry), palette = Memory::Read32(entry + 4);
-    if (!header || !palette) return false;
+    if (!header || !palette || !Memory::Contains(header, 12) || !Memory::Contains(palette, 12)) return false;
     const int h = Memory::Read16(header), w = Memory::Read16(header + 2);
     const uint32_t format = Memory::Read32(header + 4), data = Memory::Read32(header + 8);
     if (h != kHeight || w <= 0 || w > 1024 || format != 8 || !data) return false;
+    if (!Memory::Contains(data, static_cast<uint32_t>((w + 7) / 8 * ((h + 7) / 8) * 32))) return false;
     out.text = text;
     out.width = w;
     out.indices.assign(static_cast<size_t>(w) * h, 0);
@@ -441,7 +484,7 @@ bool ReadWord(uint32_t message, const char* text, SourceWord& out) {
                     }
                 }
     const uint32_t entries = Memory::Read16(palette), paletteData = Memory::Read32(palette + 8);
-    if (entries < 16 || !paletteData) return false;
+    if (entries < 16 || !paletteData || !Memory::Contains(paletteData, 32)) return false;
     out.palette.clear();
     for (uint32_t k = 0; k < 16; ++k) out.palette.push_back(Memory::Read16(paletteData + 2 * k));
     return true;
@@ -472,6 +515,7 @@ struct TextState {
     std::map<std::pair<std::string, std::string>, uint32_t> byText;
     std::vector<font::SourceWord> words;
     std::optional<font::Builder> builder;
+    std::map<uint32_t, uint64_t> fingerprints;  // tests only (detail::SetFingerprintsForTesting); empty: the game's
     uint32_t palette = 0;  // the shared palette block (header +0, data +0x20)
     std::function<void()> listener;
 };
@@ -542,17 +586,39 @@ void TextDumpWords(const std::vector<font::SourceWord>& words) {
 
 // --- the font from guest RAM (the caller holds the lock) ---
 
+// A word is a letter source only when its picture is the game's (P249): a mod may change the pause menu's pictures
+// (str_pause.pac_eng, op = "pictures" or "replace"), and letters cut from another picture are not the font's. A loaded
+// word that is no C4 picture 33 px high, or whose fingerprint is not the disc's, is left out and named once.
 bool TextEnsureFontLocked(TextState& state) {
     if (state.builder) return true;
     std::vector<font::SourceWord> words;
+    std::string leftOut;
+    size_t loaded = 0;
     for (const font::SourceSpec& spec : font::SourceWords()) {
+        if (!font::WordLoaded(spec.message)) continue;
+        ++loaded;
         font::SourceWord word;
-        if (font::ReadWord(spec.message, spec.text, word)) words.push_back(std::move(word));
+        const auto expected = state.fingerprints.find(spec.message);
+        const uint64_t fingerprint = expected != state.fingerprints.end() ? expected->second : spec.fingerprint;
+        if (font::ReadWord(spec.message, spec.text, word) && font::Fingerprint(word) == fingerprint) {
+            words.push_back(std::move(word));
+            continue;
+        }
+        char item[64];
+        std::snprintf(item, sizeof item, "0x%X \"%s\"", spec.message, spec.text);
+        leftOut += (leftOut.empty() ? "" : ", ") + std::string(item);
     }
-    if (words.empty()) return false;  // the menu font is not loaded yet: try again next time
+    if (loaded == 0) return false;  // the menu font is not loaded yet: try again next time
     state.builder.emplace(words);
-    std::fprintf(stderr, "[mods] text: the game's menu font read from %zu of %zu words of message group 0xB\n",
-                 words.size(), font::SourceWords().size());
+    if (leftOut.empty()) {
+        std::fprintf(stderr, "[mods] text: the game's menu font read from %zu of %zu words of message group 0xB\n",
+                     words.size(), font::SourceWords().size());
+    } else {
+        std::fprintf(stderr,
+                     "[mods] text: the game's menu font read from %zu of %zu words of message group 0xB; left out, their "
+                     "pictures are not the game's (a mod changed them): %s\n",
+                     words.size(), font::SourceWords().size(), leftOut.c_str());
+    }
     TextDumpWords(words);
     state.words = std::move(words);
     return true;
@@ -806,8 +872,15 @@ void detail::ResetForTesting() {
     state.byText.clear();
     state.words.clear();
     state.builder.reset();
+    state.fingerprints.clear();
     state.palette = 0;
     state.listener = nullptr;
+}
+
+void detail::SetFingerprintsForTesting(std::map<uint32_t, uint64_t> fingerprints) {
+    TextState& state = TextLive();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.fingerprints = std::move(fingerprints);
 }
 
 void detail::SetLanguageForTesting(const std::string& code) {

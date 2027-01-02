@@ -18,6 +18,14 @@
 // is the label builder the bundled cheats-menu had (hle/opga/cheats_labels.*, a port of programs/CheatsMenu/glyphs.mjs),
 // moved here unchanged, so its labels are the same bytes. Nothing of the game is shipped: the words are read on the
 // player's machine, the first time a picture is needed after the font is in RAM (a battle's pause menu).
+//   - Only the game's pictures are letter sources (P249): a mod can change the pause menu's words (battle/pause/
+//     str_pause.pac_eng eng_str_pausemenu.tpl / eng_str_pausemenu2.tpl through pack.toml op = "pictures" or "replace"),
+//     and letters cut from another picture are not the font's (a picture without a part the size of a letter crashed
+//     the builder before). A loaded word that is no C4 picture 33 px high, or whose Fingerprint is not the one
+//     SourceWords() has for the disc's picture, is left out; the line "[mods] text: the game's menu font read from n of
+//     28 words of message group 0xB; left out, their pictures are not the game's (a mod changed them): 0x23 "Command
+//     Chart", ..." names them. The game still draws the mod's picture. The builder also leaves out a word whose picture
+//     does not split into its letters, and checks its synthesized letters' boxes, so no input reads past its rows.
 //   - A text with a letter the font lacks is refused when the picture is asked for, naming the letters (Letters() is
 //     the font's set: the letters of the 28 source words plus the drawn w, K, B and ':'). No bundled font (decision 2).
 //   - Label caches by (owner, text): the same text gives the same picture.
@@ -69,12 +77,16 @@ struct SourceWord {
     std::vector<uint16_t> palette;
 };
 
-// The words glyphs.mjs reads, in its order, by group 0xB message index.
+// The words glyphs.mjs reads, in its order, by group 0xB message index, with the Fingerprint of the game's picture.
 struct SourceSpec {
     uint32_t message;
     const char* text;
+    uint64_t fingerprint = 0;
 };
 const std::vector<SourceSpec>& SourceWords();
+// FNV-1a 64 of the word as ReadWord gives it: u16 width big-endian, the width * kHeight C4 indices (one byte each, row
+// by row), the 16 palette words big-endian. tools/gxtex.mjs gives the same from the disc's TPL images (P249).
+uint64_t Fingerprint(const SourceWord& word);
 
 struct Label {
     int width = 0;            // a multiple of 8
@@ -114,8 +126,10 @@ private:
 };
 
 // Reads one word of the pause font from guest RAM: group 0xB record `message` -> image entry {image header, palette
-// header}; C4, 33 px high. False when it is not loaded.
+// header}; C4, 33 px high. False when it is not loaded, or when its picture is no C4 picture 33 px high.
 bool ReadWord(uint32_t message, const char* text, SourceWord& out);
+// Whether group 0xB holds a picture for `message` (its record's image entry names an image header).
+bool WordLoaded(uint32_t message);
 
 }  // namespace font
 
@@ -189,6 +203,9 @@ namespace detail {
 // Tests only: forget the strings, the pictures, the font, the language (back to "en") and the listener.
 void ResetForTesting();
 void SetLanguageForTesting(const std::string& code);
+// Tests only: the fingerprints a word must have (by message) in place of SourceWords()' (a synthetic font in guest
+// memory); ResetForTesting goes back to the game's.
+void SetFingerprintsForTesting(std::map<uint32_t, uint64_t> fingerprints);
 }  // namespace detail
 
 }  // namespace mods::text

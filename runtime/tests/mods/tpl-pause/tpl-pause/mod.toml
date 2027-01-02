@@ -1,0 +1,6 @@
+[mod]
+id = "tpl-pause"
+name = "TPL pause pictures"
+version = "1.0.0"
+api = "1"
+description = "Game check (P249): pack.toml op = \"pictures\" replaces two pictures of the battle pause menu's words (str_pause.pac_eng eng_str_pausemenu.tpl image 0 \"Command Chart\" at its own size, 184 x 33 C4, plain green: the picture that crashed the text service's font builder; image 3 \"Fighter Select\" at another size, 200 x 40, magenta with a white marker) with PNGs that tools/mods-check.mjs writes. The text service cuts the cheats menu's letters from these words; it leaves a changed word out."

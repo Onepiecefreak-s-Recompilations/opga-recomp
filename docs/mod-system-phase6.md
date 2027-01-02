@@ -633,6 +633,38 @@ headless case `characters` and the game cases `chara-files`, `chara-look` of `to
     pack. Times: translate 17.4 s; build 85.7 s (new files, CMake reconfigured); ctest `^opga_` 57/57 4.8-7.6 s
     (`opga_gx_texture_tests` 0.2 s); check-tables 571 ok, 0 bad 1.3 s; check-sites 406/406 0.8 s; m1 gate FINISHED 1.0 s;
     `mods-check` headless 52/52 11.2 s; `tools/tpl.mjs selftest` 0.6 s; `tpl-pictures` 56.0 s and 56.5 s (two passing runs).
+- **P249: replaced pause-menu pictures** (`mods/text_service.{h,cpp}`, `bundled/cheats-menu.cpp`; 2027-01-02). A mod that
+  changed a picture of `battle/pause/str_pause.pac_eng` `eng_str_pausemenu.tpl` (pictures row or `op = "replace"`)
+  crashed the battle pause menu (`0xC0000005`, active target `g_PauseMenu__BuildItemList`, the cheats labels never
+  made). The cause was the runtime's, not the game's: the text service cuts the cheats menu's letters from the pause
+  menu's pre-rendered words in guest RAM (group 0xB, messages 0x23 + image, 0x59 / 0x5A), the first time the menu is
+  built (`menu.pause`, inside the adapter of `PauseMenu::BuildItemList` 8015F70C). Its builder split the widest part of
+  a word until the count of parts fitted the word's letters, and a picture with no part (a plain colour: every texel
+  below the 0.3 ink threshold) indexed an empty list. A picture that happens to split into the right count gave wrong
+  letters without a crash (a marker block split twelve ways). The game itself draws a replaced word at any size.
+  - **The fix.** Only the game's pictures are letter sources: each of the 28 source words carries the FNV-1a 64
+    fingerprint of its disc picture (`font::Fingerprint`: u16 width, the 33-row C4 indices, the 16 palette words;
+    computed from `data/extract` with `tools/gxtex.mjs`), and a loaded word that is no C4 picture 33 px high or whose
+    fingerprint differs is left out and named: `[mods] text: the game's menu font read from 26 of 28 words of message
+    group 0xB; left out, their pictures are not the game's (a mod changed them): 0x23 "Command Chart", 0x26 "Fighter
+    Select"`. The letters then come from the other words (every letter of the cheats labels is in more than one word,
+    except `P`, only in "Set CPU", which `B` is drawn from); a label whose letters all went is not drawn and the Cheats
+    item stays out, as for a font without a letter. The builder also gives up on a word it cannot split (no part, a part
+    too thin, a cut with no column right of it) and checks the boxes of the letters it synthesises, so no input reads
+    past its rows; the cheats menu asks `text::EnsureFont()` (not the word count) whether the font was read, so a font
+    with no word the game's ends its retries. Nothing is refused at the build: the row is applied and the game draws it.
+  - The pause draw tints the words (seen in the runs): a plain green picture is drawn black, magenta red, white yellow
+    (the game's own words are yellow with a dark outline).
+  - Checks (2027-01-02, `programs/Recomp-verify-b` on `mod-tpl-writer`): unit `opga_text_service_tests` (new cases: 28
+    different fingerprints; five pictures that are not their word - blank, one block, thin stripes, a marker, dots -
+    left out by the builder with the cheats labels still drawn from the other words; a font of only such a picture or of
+    no word draws nothing; in guest memory a word with changed texels and one 40 px high left out, 26 read; the game's
+    fingerprints against the synthetic font: read, no letter, the label marked failed); game `tpl-pause` (new, windowed;
+    fixture `tpl-pause`, its PNGs written by `tools/mods-check.mjs`: image 0 plain green 184 x 33, image 3 magenta 200 x
+    40): the pack rebuilt with one pictures row, the pause menu opens, about 15,900 of 19,825 pixels of the Command Chart
+    row black and 16,756 of the Fighter Select row red, the font line above and `cheats_menu: 11 labels made from 26
+    words`; without the mod 28 of 28 words (the fingerprints are the RAM words'), about 2,100 black (the outline) and no
+    red. Before the fix a headless run of the same mod crashed at the first pause menu.
 
 ### Step 3: the costume registry and its list points
 

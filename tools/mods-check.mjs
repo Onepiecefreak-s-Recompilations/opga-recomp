@@ -465,6 +465,11 @@
 // re-encoded from PNGs by pack.toml op = "pictures", captured on fighter_select:p1=2, versus:p1=2 and captain_select with
 // the menu opened until Nami is drawn; without the mod none of the colours).
 //
+// P249 (docs/mod-system-phase6.md "P249"; fixture tpl-pause whose PNGs this script writes): tpl-pause (windowed, versus
+// and START: two words of the battle pause menu replaced by pack.toml op = "pictures", a plain picture at the word's size
+// and one at another size; the pause menu opens, both rows show the pictures, the text service leaves the two words out
+// of the cheats font and the Cheats item is made; without the mod the game's rows and all 28 words).
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -7849,6 +7854,85 @@ gameTest('tpl-pictures: P244, pack.toml op = "pictures" re-encodes Nami\'s selec
   console.log(`      pixels: ${counts.join('; ')}`);
   console.log(`      captures: ${[...sel.captured, ...vs.captured, menu.cues[0]?.file].filter(Boolean).map((f) => path.basename(f)).join(', ')}`);
   return [p, { ...sel, seconds: [sel, vs, menu, off, offVs].reduce((t, r) => t + r.seconds, 0) }];
+});
+
+// ---- P249: replaced pictures of the pause menu's words (fixture tpl-pause, its PNGs written here) ----
+// str_pause.pac_eng eng_str_pausemenu.tpl image 0 ("Command Chart", message 0xB:0x23, 184 x 33) at its own size and image 3
+// ("Fighter Select", 0xB:0x26, 168 x 33) at 200 x 40: plain green (the picture that crashed the builder: no part to cut
+// letters from) and magenta with a white marker (top left, a quarter of the width, a fifth of the height). The text
+// service cuts the cheats menu's letters from these words (mods/text_service.h); a word whose picture is not the game's
+// is left out of the font, so the cheats labels come from the other 26 words.
+const TPL_PAUSE = [['chart.png', 184, 33, [0, 255, 0], false], ['fighter.png', 200, 40, [255, 0, 255], true]];
+function writeTplPause(mods) {
+  for (const [name, w, h, fill, marker] of TPL_PAUSE) {
+    const rgba = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rgba.set([...(marker && x < w / 4 && y < h / 5 ? [255, 255, 255] : fill), 255], (y * w + x) * 4);
+    fs.writeFileSync(path.join(mods, 'tpl-pause', 'packs', 'oga2.apf', 'battle', 'pause', 'str_pause.pac_eng', name), gxTool.writePng({ width: w, height: h, rgba }));
+  }
+}
+const TPL_PAUSE_LEFT_OUT = /^\[mods\] text: the game's menu font read from 26 of 28 words of message group 0xB; left out, their pictures are not the game's \(a mod changed them\): 0x23 "Command Chart", 0x26 "Fighter Select"$/m;
+const TPL_PAUSE_VANILLA = /^\[mods\] text: the game's menu font read from 28 of 28 words of message group 0xB$/m;
+
+gameTest('tpl-pause: P249, pack.toml op = "pictures" replaces two words of the battle pause menu (eng_str_pausemenu.tpl image 0 at its size, image 3 at another); the pause menu opens without a crash and draws them (the green picture black, the magenta one red: the pause TEV), the text service leaves the two words out of the cheats font and the Cheats item is still made; off: all 28 words, the rows the game\'s', async () => {
+  const p = [];
+  const root = makeGameRoot('tpl-pause', 'tpl-pause', ['tpl-pause'], { skipLogos: true, skipMovie: true });
+  writeTplPause(root.mods);
+  writeDirectConfig(root.userData, ['tpl-pause']);
+  const options = (prefix) => ({ headless: false, until: CHEATS_READY, shots: { prefix, times: [1.5, 3.5] }, pad: '+2:START:0.2', killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: 'versus' } });
+  const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
+  const on = await runGameTwice(root.userData, options('tplpause_on_'));
+  writeDirectConfig(root.userData, []);
+  const off = await runGameTwice(root.userData, options('tplpause_off_'));
+  for (const [label, res] of [['mod on', on], ['mod off', off]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: no pause menu (no "cheats_menu: ... labels made")`);
+  }
+  if (!/^\[dvd\] oga2\.apf: pack \/battle\/pause\/str_pause\.pac_eng rebuilt from the pack\.toml of tpl-pause: 1 entry operation\(s\)/m.test(on.output)) {
+    p.push('mod on: no "pack /battle/pause/str_pause.pac_eng rebuilt from the pack.toml of tpl-pause" line');
+  }
+  const detail = 'image 0: 184 x 33 C4 with an RGB5A3 palette from chart.png, image 3: 200 x 40 C4 with an RGB5A3 palette from fighter.png (was 168 x 33)';
+  const row = on.report.split('\n').find((l) => l.startsWith('| `oga2.apf` | `/battle/pause/str_pause.pac_eng` | `eng_str_pausemenu.tpl` | 1 | pictures | `tpl-pause` | '));
+  if (!row) p.push('mod on: the report has no pictures row for eng_str_pausemenu.tpl (entry 1 of the pack)');
+  else if (!row.includes(`| ${detail}; `)) p.push(`mod on: the pictures row reads ${row}`);
+  if (!TPL_PAUSE_LEFT_OUT.test(on.output)) p.push(`mod on: no "26 of 28 words ... left out ... 0x23 "Command Chart", 0x26 "Fighter Select"" line (${on.output.match(/^\[mods\] text: the game's menu font.*$/m)?.[0] ?? 'none'})`);
+  if (!/cheats_menu: 11 labels made from 26 words/.test(on.output)) p.push(`mod on: the cheats labels were not made from 26 words (${on.output.match(/cheats_menu: .*labels made.*$/m)?.[0] ?? on.output.match(/cheats_menu: no glyph.*$/m)?.[0] ?? 'none'})`);
+  if (!TPL_PAUSE_VANILLA.test(off.output)) p.push(`mod off: no "28 of 28 words" line (${off.output.match(/^\[mods\] text: the game's menu font.*$/m)?.[0] ?? 'none'})`);
+  if (!/cheats_menu: 11 labels made from 28 words/.test(off.output)) p.push('mod off: the cheats labels were not made from 28 words');
+  // The captures, in the boxes of the pause list's rows 0 and 1 of 4 (Command Chart with the cursor on it, Fighter
+  // Select). The pause draw's TEV turns the pictures' colours (seen in the first runs): the plain green picture is drawn
+  // black, the magenta one red (its white marker yellow), the game's own words yellow with a dark outline. With the mod
+  // most of row 0 is black and most of row 1 red (about 16,000 of 19,825 pixels each on a 1296 x 999 capture); without
+  // it about 2,300 black (the outline) and no red.
+  const counts = [];
+  const boxPixels = (file, box, test) => {
+    const pic = readPng(file);
+    let n = 0;
+    for (let y = Math.floor(pic.height * box[1]); y < Math.ceil(pic.height * box[3]); y++) {
+      for (let x = Math.floor(pic.width * box[0]); x < Math.ceil(pic.width * box[2]); x++) {
+        const o = (y * pic.width + x) * pic.channels;
+        if (test(pic.pixels[o], pic.pixels[o + 1], pic.pixels[o + 2])) n++;
+      }
+    }
+    return n;
+  };
+  const black = (r, g, b) => r <= 24 && g <= 24 && b <= 24, red = (r, g, b) => r >= 215 && g <= 40 && b <= 40;
+  for (const [label, res, prefix, on_] of [['mod on', on, 'tplpause_on_', true], ['mod off', off, 'tplpause_off_', false]]) {
+    for (const t of [1.5, 3.5]) {
+      const file = shot(res, prefix, t);
+      if (!file) { p.push(`${label}: no capture at ${t} s`); continue; }
+      const chart = boxPixels(file, pauseRow(0, 4), black), fighter = boxPixels(file, pauseRow(1, 4), red);
+      counts.push(`${label} ${t} s row 0 black ${chart}, row 1 red ${fighter}`);
+      if (on_ && chart < 10000) p.push(`${label} (${t} s): ${chart} black pixels in the Command Chart row (the green picture; at least 10000 expected)`);
+      if (on_ && fighter < 10000) p.push(`${label} (${t} s): ${fighter} red pixels in the Fighter Select row (the magenta picture; at least 10000 expected)`);
+      if (!on_ && chart > 5000) p.push(`${label} (${t} s): ${chart} black pixels in the Command Chart row (at most 5000 expected)`);
+      if (!on_ && fighter > 2000) p.push(`${label} (${t} s): ${fighter} red pixels in the Fighter Select row (at most 2000 expected)`);
+    }
+  }
+  console.log(`      pixels: ${counts.join('; ')}`);
+  console.log(`      ${on.output.match(/^\[mods\] text: the game's menu font.*$/m)?.[0] ?? '-'}`);
+  console.log(`      captures: ${[...on.captured, ...off.captured].map((f) => path.basename(f)).join(', ')}`);
+  return [p, { ...on, seconds: on.seconds + off.seconds }];
 });
 
 gameTest('guard-battle: the guard build runs a Versus battle and its pause menu without a guard miss', async () => {
