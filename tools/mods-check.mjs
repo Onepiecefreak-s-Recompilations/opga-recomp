@@ -248,6 +248,8 @@
 // missed; the case lists them and fails on any. `node tools/mods-check.mjs guard`.
 // Phase 5 step 11 adds guard-stage: the guard build on the direct entry versus:stage=0x40 (stage-reskin:docks) and
 // versus:stage=stage-script:arena (its slot thunks), both fixtures on, 0 misses.
+// Phase 6 step 13 adds guard-chara: the guard build with the chara-base and chara-files fixtures on, a battle of
+// chara-base:luf against the CPU chara-base:uso and one of chara-files:red (its own packs), 0 misses.
 //
 // `registry-probe` (phase 4 step 3, docs/mod-system-phase4.md G10 / G11; in `all` and `game`): fixture registry-probe (a
 // hidden character registry-probe:probe based on vanilla:luf, a hidden stage registry-probe:arena based on vanilla:arb_a).
@@ -6964,6 +6966,43 @@ gameTest('guard-stage: the guard build runs a battle on stage-reskin:docks (0x40
   if (!/^\[test-entry\] stage stage-script:arena = 0x42$/m.test(arena.output)) p.push('arena: no "[test-entry] stage stage-script:arena = 0x42" line');
   guardSummary('stage-script:arena battle', arena, p);
   return [p, { ...arena, seconds: docks.seconds + arena.seconds }];
+});
+
+// Phase 6 step 13 (docs/mod-system-phase6.md step 13): the character steps change which tables the game reads (the
+// canonical code rows, the 16 argument-borne id rows with the pack_b_per_costume / gum_gum_storm flags, the three Secret
+// Attack tables, the own-support and stats rows, the costume count bytes), so the guard build runs a battle with the
+// step 1 fixture (chara-base: luf 0x20, uso 0x21 as the CPU) and one with the step 2 fixture (chara-files: red, its own
+// packs under its canonical code) on. Both fixtures are on in both runs, so chara-files' ids follow chara-base's
+// (red is 0x23): the runs name the fighters by string id.
+gameTest('guard-chara: the guard build runs a battle of chara-base:luf against the CPU chara-base:uso and one of chara-files:red (own packs) without a guard miss', async () => {
+  const p = [];
+  const enabled = ['chara-base', 'chara-files'];
+  const { userData, mods } = makeGameRoot('guard-chara', 'chara-base', enabled, { skipLogos: true, skipMovie: true });
+  fs.cpSync(path.join(FIXTURES, 'chara-files'), mods, { recursive: true });
+  writeCharaFiles(mods);
+  writeDirectConfig(userData, enabled);
+  const run = (enter) => runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 240000,
+    extraEnv: { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: 'ko:p2@frames=600', OPGA_TEST_BATTLE_PROBE: '1',
+      OPGA_TEST_CHARA_PROBE: String(CHARA_PROBE_FRAMES), OPGA_TABLE_GUARD_FATAL: '0' } });
+  const base = await run('versus:p1=chara-base:luf,p2=chara-base:uso,p2cpu=1');
+  const baseProbe = charaProbe(base.output);
+  charaCommon('chara-base', { res: base, probe: baseProbe }, p);
+  const b1 = baseProbe.p1, b2 = baseProbe.p2;
+  if (b1.id !== '0x20' || b1.code !== 'x20') p.push(`chara-base: P1 +0xC ${b1.id} code ${b1.code} (0x20 "x20" expected)`);
+  if (b2.id !== '0x21' || b2.code !== 'x21') p.push(`chara-base: P2 +0xC ${b2.id} code ${b2.code} (0x21 "x21" expected)`);
+  if (!b1.requests.includes('0x20 chara/x20_1p_a.pac')) p.push(`chara-base: P1 requests ${b1.requests.join(', ') || 'none'} (no x20_1p_a)`);
+  console.log(`      chara-base: P1 ${b1.id} "${b1.code}", P2 ${b2.id} "${b2.code}"; ${base.seconds.toFixed(1)} s`);
+  guardSummary('chara-base:luf / uso battle', base, p);
+  const files = await run('versus:p1=chara-files:red,p2=0');
+  const filesProbe = charaProbe(files.output);
+  charaCommon('chara-files', { res: files, probe: filesProbe }, p);
+  const red = files.output.match(/^\[test-entry\] p1 chara-files:red = (0x[0-9A-F]+)$/m)?.[1] ?? null;
+  const f1 = filesProbe.p1;
+  if (!red || f1.id !== red || f1.code !== `x${red.slice(2).toLowerCase()}`) p.push(`chara-files: P1 +0xC ${f1.id} code ${f1.code} (the test entry's ${red ?? 'no'} id)`);
+  if (red && !files.output.includes(`[mods] oga2.apf:/chara/x${red.slice(2).toLowerCase()}_1p_a.pac from chara-files`)) p.push(`chara-files: pack a of ${red} not read from the mod`);
+  console.log(`      chara-files: red ${red ?? '-'}, P1 ${f1.id} "${f1.code}", requests ${f1.requests.join(', ') || '-'}; ${files.seconds.toFixed(1)} s`);
+  guardSummary('chara-files:red battle', files, p);
+  return [p, { ...files, seconds: base.seconds + files.seconds }];
 });
 
 let failed = 0;
