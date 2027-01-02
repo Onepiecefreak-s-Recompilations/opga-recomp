@@ -1,0 +1,6 @@
+# The standing picture the character select shows under the cursor: picture <character id> of char_sel_cos_def.tpl
+# (24 images, C8 with RGB5A3 palettes; Nami = 2, 208 x 428). nami0.png is written by tools/mods-check.mjs.
+[[entry]]
+name = "char_sel_cos_def.tpl"
+op = "pictures"
+pictures = [ { image = 2, file = "nami0.png" } ]

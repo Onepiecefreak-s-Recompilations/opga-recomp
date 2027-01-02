@@ -459,6 +459,12 @@
 // tools/spd.mjs): support-add and support-identity (headless, versus:p1=0,p2=0,p2cpu=0,stage=0xA with support:p1),
 // described where they are defined.
 //
+// P244 (docs/mod-system-phase6.md "P244: pictures in packs"; tools/tpl.mjs, tools/gxtex.mjs, fixture tpl-pictures whose
+// PNGs this script writes): tpl-tool (headless: tools/tpl.mjs selftest on synthetic pictures and the disc's TPLs, and
+// opga_gx_texture_tests) and tpl-pictures (windowed: Nami's select, costume-list, versus and Grand Battle menu pictures
+// re-encoded from PNGs by pack.toml op = "pictures", captured on fighter_select:p1=2, versus:p1=2 and captain_select with
+// the menu opened until Nami is drawn; without the mod none of the colours).
+//
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
 // The game cases also check that build/native/UserData did not change. Temp roots are deleted at the end unless a case
@@ -524,6 +530,8 @@ import { checkGci, readRecordFields, RECORD, CARD_COPY } from './gci-check.mjs';
 import * as hsdc from './hsdc.mjs';
 import * as charaStatus from './chara-status.mjs';
 import * as spdTool from './spd.mjs';
+import * as tplTool from './tpl.mjs';
+import * as gxTool from './gxtex.mjs';
 import * as fsm from './fsm.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1879,6 +1887,21 @@ test('spd-tool (phase 9 step 3): --check rebuilds the 56 .spd of the support pac
   }
   lines.push(pyNote);
   console.log(`      ${lines.filter((l) => /^spd/.test(l)).join('; ')}`);
+  return [p, { r: { status: 0 }, seconds: (Date.now() - started) / 1000, output: lines.join('\n') }];
+});
+
+// ---- P244: tools/tpl.mjs (GX TPL pictures; docs/mod-system-phase6.md "P244: pictures in packs") ----
+test('tpl-tool (P244): tools/tpl.mjs selftest: every format\'s colours, palettes from few and many colours, CMPR, the TPL layout, PNG; on the disc the TPLs of eleven packs written again byte-identical and each image decoded, encoded and decoded again (C4, C8, IA4, RGB5A3 exact, CMPR within mean 1.0); opga_gx_texture_tests passes', () => {
+  const started = Date.now();
+  const lines = [];
+  const p = tplTool.selftest(path.join(ROOT, 'data', 'extract', 'files', 'oga2.apf'), (l) => lines.push(l));
+  const unit = path.join(path.dirname(EXE), 'opga_gx_texture_tests.exe');
+  if (!fs.existsSync(unit)) p.push(`${unit} is missing (build the tests)`);
+  else {
+    const u = spawnSync(unit, [], { encoding: 'utf8', timeout: 60000 });
+    if (u.status !== 0 || !/gx texture: all checks passed/.test(u.stdout)) p.push(`opga_gx_texture_tests: ${(u.stdout + u.stderr).trim().split('\n').slice(-3).join(' / ')}`);
+  }
+  console.log(`      ${lines.filter((l) => /disc: \d+ TPL|CMPR:/.test(l)).join('; ')}`);
   return [p, { r: { status: 0 }, seconds: (Date.now() - started) / 1000, output: lines.join('\n') }];
 });
 
@@ -7708,6 +7731,124 @@ gameTest('guard-registry: the guard build with registry-probe (hidden entries, w
   if (!/^\[mods\] bounds: .*0x8018F740 character ids\/read 0x18 -> 0x21/m.test(res.output)) p.push('the bounds are not widened (no 0x8018F740 -> 0x21)');
   guardSummary('registry-probe battle', res, p);
   return [p, res];
+});
+
+// ---- P244: pack.toml op = "pictures" in the game (fixture tpl-pictures, its PNGs written here) ----
+// The pictures, at the vanilla sizes: solid colours with a marker block (top left, a quarter of the width and a sixth of
+// the height) and a diagonal line. Under the grid cursor the select shows char_sel_cos_def.tpl picture <id> (red); the
+// costume list shows char_sel_nam.tpl image k for costume k (magenta for 1P); the versus screen nam_1p.tpl images 0 / 1
+// (cyan portrait, orange name); the Grand Battle menu char02_nam.tpl (green) when Nami is one of its six random fighters.
+const TPL_PICTURES = {
+  'buff/char/char_sel_cos_def.pac': [['nami0.png', 208, 428, [255, 0, 0], [255, 255, 255]]],
+  'buff/char/char_sel_nam.pac': [['select0.png', 208, 428, [255, 0, 255], [255, 255, 255]]],
+  'battle/vs/eng_nam_1p.pac': [['vs.png', 296, 344, [0, 255, 255], [255, 255, 0]], ['name.png', 152, 57, [255, 128, 0], [255, 255, 255]]],
+  'buff/char/nam/sp_nam.pac': [['menu.png', 288, 238, [0, 255, 0], [255, 255, 255]]],
+};
+function writeTplPictures(mods) {
+  for (const [pack, pictures] of Object.entries(TPL_PICTURES)) {
+    for (const [name, w, h, fill, mark] of pictures) {
+      const rgba = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const m = (x < w / 4 && y < h / 6) || Math.abs(x - (y * w) / h) < 3;
+        rgba.set([...(m ? mark : fill), 255], (y * w + x) * 4);
+      }
+      fs.writeFileSync(path.join(mods, 'tpl-pictures', 'packs', 'oga2.apf', ...pack.split('/'), name), gxTool.writePng({ width: w, height: h, rgba }));
+    }
+  }
+}
+// Pixels of a capture within `tol` of an RGB colour on every channel.
+function colourPixels(file, [r, g, b], tol = 24) {
+  const pic = gxTool.readPng(fs.readFileSync(file));
+  let n = 0;
+  for (let i = 0; i < pic.width * pic.height; i++) {
+    const o = i * 4;
+    if (Math.abs(pic.rgba[o] - r) <= tol && Math.abs(pic.rgba[o + 1] - g) <= tol && Math.abs(pic.rgba[o + 2] - b) <= tol) n++;
+  }
+  return n;
+}
+// The Grand Battle menu: DOWN and A from the main menu, then B and A every 8 s so the menu draws six new fighters each time.
+const TPL_MENU_PAD = ['+0.3:DOWN:0.15', '+0.9:A:0.2', ...Array.from({ length: 16 }, (_, i) => {
+  const t = 0.9 + 8 * (i + 1);
+  return `+${(t - 1.6).toFixed(1)}:B:0.15;+${t.toFixed(1)}:A:0.2`;
+})].join(';');
+const TPL_MENU_READ = /^\[mods\] oga2\.apf:\/buff\/char\/nam\/sp_nam\.pac from tpl-pictures$/m;
+
+gameTest('tpl-pictures: P244, pack.toml op = "pictures" re-encodes Nami\'s select standing picture, costume-list picture, versus picture and name and Grand Battle menu portrait from PNGs; the four packs are rebuilt with a pictures row each, and windowed captures show each picture (red / magenta / cyan and orange / green), none of them without the mod', async () => {
+  const p = [];
+  const root = makeGameRoot('tpl-pictures', 'tpl-pictures', ['tpl-pictures'], { skipLogos: true, skipMovie: true });
+  writeTplPictures(root.mods);
+  writeDirectConfig(root.userData, ['tpl-pictures']);
+  const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
+  // 1. The character select: the 1P cursor on Nami (4 s); A (4.3 s) opens her costume list, which keeps the grid picture
+  //    (dimmed) until the cursor moves over the list: DOWN to 5P and UP to 1P show char_sel_nam.tpl image 0 (8.5 s).
+  const selectOptions = (prefix) => ({ headless: false, until: DIRECT_SELECT, shots: { prefix, times: [4, 8.5] }, pad: '+4.3:A:0.2;+6:DOWN:0.15;+6.6:UP:0.15', killMs: 90000,
+    extraEnv: { OPGA_TEST_ENTER: 'fighter_select:p1=2' } });
+  const sel = await runGameTwice(root.userData, selectOptions('tplpic_select_'));
+  // 2. The versus screen (Nami against the CPU's Crocodile): the portrait at once, the name about 2.5 s after the pack's read.
+  const vs = await runGameTwice(root.userData, { headless: false, until: /^\[mods\] oga2\.apf:\/battle\/vs\/eng_nam_1p\.pac from tpl-pictures$/m,
+    shots: { prefix: 'tplpic_vs_', times: [2.6, 3.2] }, pad: '', killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'versus:p1=2' } });
+  // 3. The Grand Battle menu, captured 1.5 s after the first read of sp_nam.pac (the pictures pop in over about 0.5 s).
+  const menuOptions = { headless: false, until: /^\[test-entry\] captain_select: the main menu takes input/m, pad: TPL_MENU_PAD, killMs: 150000, cueMs: 140000,
+    cues: [{ name: 'menu', when: (out) => TPL_MENU_READ.test(out), delay: 1.5, prefix: 'tplpic_menu_' }], extraEnv: { OPGA_TEST_ENTER: 'captain_select' } };
+  let menu = await runGameTwice(root.userData, menuOptions);
+  if (!menu.cues[0]?.file) {
+    console.log(`      Nami was not among the menu's fighters in ${menu.seconds.toFixed(1)} s; once more`);
+    const again = await runGame(root.userData, menuOptions);
+    menu = { ...again, seconds: menu.seconds + again.seconds };
+  }
+  // 4. Without the mod: the select under the cursor and the versus screen.
+  writeDirectConfig(root.userData, []);
+  const off = await runGameTwice(root.userData, selectOptions('tplpic_off_select_'));
+  const offVs = await runGameTwice(root.userData, { headless: false, until: /^\[test-entry\] versus: result/m, shots: { prefix: 'tplpic_off_vs_', times: [3.2, 3.8] }, pad: '',
+    killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'versus:p1=2' } });
+  for (const [label, res] of [['select', sel], ['versus', vs], ['menu', menu], ['no mod select', off], ['no mod versus', offVs]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: the run did not reach its point`);
+  }
+  // The rebuilt packs and the report's rows.
+  for (const pack of Object.keys(TPL_PICTURES)) {
+    if (!new RegExp(`^\\[dvd\\] oga2\\.apf: pack /${pack.replaceAll('.', '\\.')} rebuilt from the pack\\.toml of tpl-pictures: 1 entry operation\\(s\\)`, 'm').test(sel.output)) {
+      p.push(`no "pack /${pack} rebuilt from the pack.toml of tpl-pictures" line`);
+    }
+  }
+  const rows = [
+    ['/buff/char/char_sel_cos_def.pac', 'char_sel_cos_def.tpl', 'image 2: 208 x 428 C8 with an RGB5A3 palette from nami0.png'],
+    ['/buff/char/char_sel_nam.pac', 'char_sel_nam.tpl', 'image 0: 208 x 428 C8 with an RGB5A3 palette from select0.png'],
+    ['/battle/vs/eng_nam_1p.pac', 'nam_1p.tpl', 'image 0: 296 x 344 C8 with an RGB5A3 palette from vs.png, image 1: 152 x 57 C8 with an RGB5A3 palette from name.png'],
+    ['/buff/char/nam/sp_nam.pac', 'char02_nam.tpl', 'image 0: 288 x 238 C8 with an RGB5A3 palette from menu.png'],
+  ];
+  for (const [pack, entry, detail] of rows) {
+    const row = sel.report.split('\n').find((l) => l.startsWith(`| \`oga2.apf\` | \`${pack}\` | \`${entry}\` | 0 | pictures | \`tpl-pictures\` | ${detail}; `));
+    if (!row) p.push(`the report has no pictures row for ${pack} (${detail})`);
+  }
+  if (!TPL_MENU_READ.test(menu.output)) p.push('the menu runs never read sp_nam.pac (Nami not drawn among the six fighters)');
+  // The captures.
+  const counts = [];
+  const need = (file, label, colour, min, max = Infinity) => {
+    if (!file) { p.push(`${label}: no capture`); return 0; }
+    const n = colourPixels(file, colour);
+    counts.push(`${label} ${n}`);
+    if (n < min || n > max) p.push(`${label}: ${n} pixels of rgb(${colour.join(', ')}) in ${path.basename(file)} (${max === Infinity ? `at least ${min}` : `at most ${max}`} expected)`);
+    return n;
+  };
+  need(shot(sel, 'tplpic_select_', 4), 'select red', [255, 0, 0], 50000);
+  need(shot(sel, 'tplpic_select_', 8.5), 'costume list magenta', [255, 0, 255], 50000);
+  const vsFiles = [2.6, 3.2].map((t) => shot(vs, 'tplpic_vs_', t));
+  need(vsFiles[0] ?? vsFiles[1], 'versus cyan', [0, 255, 255], 50000);
+  const orange = vsFiles.filter(Boolean).map((f) => colourPixels(f, [255, 128, 0]));
+  counts.push(`versus orange ${orange.join(' / ')}`);
+  if (!orange.some((n) => n >= 8000)) p.push(`versus orange (the name): ${orange.join(' / ')} pixels (at least 8000 in one capture expected)`);
+  need(menu.cues[0]?.file, 'menu green', [0, 255, 0], 15000);
+  need(shot(off, 'tplpic_off_select_', 4), 'no mod select red', [255, 0, 0], 0, 2000);
+  need(shot(off, 'tplpic_off_select_', 8.5), 'no mod costume list magenta', [255, 0, 255], 0, 2000);
+  for (const t of [3.2, 3.8]) {
+    const f = shot(offVs, 'tplpic_off_vs_', t);
+    need(f, `no mod versus cyan ${t}`, [0, 255, 255], 0, 2000);
+    if (f) { const n = colourPixels(f, [255, 128, 0]); counts.push(`no mod versus orange ${t} ${n}`); if (n > 2000) p.push(`no mod versus: ${n} orange pixels`); }
+  }
+  console.log(`      pixels: ${counts.join('; ')}`);
+  console.log(`      captures: ${[...sel.captured, ...vs.captured, menu.cues[0]?.file].filter(Boolean).map((f) => path.basename(f)).join(', ')}`);
+  return [p, { ...sel, seconds: [sel, vs, menu, off, offVs].reduce((t, r) => t + r.seconds, 0) }];
 });
 
 gameTest('guard-battle: the guard build runs a Versus battle and its pause menu without a guard miss', async () => {

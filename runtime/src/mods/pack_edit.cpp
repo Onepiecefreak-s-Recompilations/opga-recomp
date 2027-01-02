@@ -2,6 +2,7 @@
 #include "mods/pack_edit.h"
 
 #include "mods/cache_file.h"
+#include "mods/gx_texture.h"
 
 #include <algorithm>
 #include <cctype>
@@ -154,6 +155,7 @@ const char* PackOpName(PackOp op) {
     case PackOp::Replace: return "replace";
     case PackOp::Remove: return "remove";
     case PackOp::Patch: return "patch";
+    case PackOp::Pictures: return "pictures";
     }
     return "?";
 }
@@ -265,6 +267,78 @@ public:
         return true;
     }
 
+    // { image = 0, file = "a.png", format = "c8", palette = "rgb5a3", fit = true | [w, h] }
+    bool Picture(const TomlValue& value, PackPicture& picture) {
+        picture.line = PackLine(value);
+        if (!value.is_table()) {
+            Error(picture.line, "pictures items must be tables such as { image = 0, file = \"select.png\" }");
+            return false;
+        }
+        bool ok = true, haveImage = false;
+        for (const auto& [key, field] : value.as_table()) {
+            uint64_t n = 0;
+            if (key == "image") {
+                haveImage = Unsigned(field, "image", 0xFFFF, n);
+                picture.image = static_cast<uint32_t>(n);
+                ok = ok && haveImage;
+            } else if (key == "file") {
+                const std::string file = field.is_string() ? field.as_string() : std::string();
+                std::string lower = file;
+                for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (file.empty() || lower.size() < 4 || lower.compare(lower.size() - 4, 4, ".png") != 0) {
+                    Error(PackLine(field), "file must name a .png next to pack.toml (or below it)");
+                    ok = false;
+                } else {
+                    picture.file = file;
+                }
+            } else if (key == "format") {
+                const auto format = field.is_string() ? gx::FormatByName(field.as_string()) : std::nullopt;
+                if (!format) {
+                    Error(PackLine(field), "format must be one of i4 i8 ia4 ia8 rgb565 rgb5a3 rgba8 c4 c8 c14x2 cmpr");
+                    ok = false;
+                } else {
+                    picture.format = *format;
+                }
+            } else if (key == "palette") {
+                const auto format = field.is_string() ? gx::PaletteFormatByName(field.as_string()) : std::nullopt;
+                if (!format) {
+                    Error(PackLine(field), "palette must be one of rgb5a3 rgb565 ia8");
+                    ok = false;
+                } else {
+                    picture.palette = *format;
+                }
+            } else if (key == "fit") {
+                if (field.is_boolean()) {
+                    picture.fit = field.as_boolean();
+                } else if (field.is_array() && field.as_array().size() == 2) {
+                    uint64_t w = 0, h = 0;
+                    if (Unsigned(field.as_array()[0], "fit", 1024, w) && Unsigned(field.as_array()[1], "fit", 1024, h) &&
+                        w > 0 && h > 0) {
+                        picture.fitSize = std::make_pair(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+                    } else {
+                        if (w == 0 || h == 0) Error(PackLine(field), "fit = [w, h] takes 1 to 1024 each");
+                        ok = false;
+                    }
+                } else {
+                    Error(PackLine(field), "fit must be true / false or [width, height]");
+                    ok = false;
+                }
+            } else {
+                Error(PackLine(field), "unknown pictures key '" + key + "'");
+                ok = false;
+            }
+        }
+        if (ok && !haveImage) {
+            Error(picture.line, "a picture needs an image (its index in the TPL)");
+            ok = false;
+        }
+        if (ok && picture.file.empty()) {
+            Error(picture.line, "a picture needs a file (a .png)");
+            ok = false;
+        }
+        return ok;
+    }
+
     std::optional<PackEditRow> Row(const TomlValue& value) {
         PackEditRow row;
         row.line = PackLine(value);
@@ -300,8 +374,10 @@ public:
                     row.op = PackOp::Remove;
                 } else if (op == "patch") {
                     row.op = PackOp::Patch;
+                } else if (op == "pictures") {
+                    row.op = PackOp::Pictures;
                 } else {
-                    Error(PackLine(field), "op must be \"add\", \"replace\", \"remove\" or \"patch\"");
+                    Error(PackLine(field), "op must be \"add\", \"replace\", \"remove\", \"patch\" or \"pictures\"");
                     ok = false;
                 }
             } else if (key == "type") {
@@ -332,6 +408,20 @@ public:
                 } else {
                     row.file = field.as_string();
                 }
+            } else if (key == "pictures") {
+                if (!field.is_array() || field.as_array().empty()) {
+                    Error(PackLine(field), "pictures must be a non-empty array of { image, file, format, palette, fit }");
+                    ok = false;
+                    continue;
+                }
+                for (const TomlValue& item : field.as_array()) {
+                    PackPicture picture;
+                    if (Picture(item, picture)) {
+                        row.pictures.push_back(std::move(picture));
+                    } else {
+                        ok = false;
+                    }
+                }
             } else if (key == "patch") {
                 if (!field.is_array() || field.as_array().empty()) {
                     Error(PackLine(field), "patch must be a non-empty array of { offset, u8 | u16 | u32 | bytes }");
@@ -353,7 +443,7 @@ public:
         }
         if (!ok) return std::nullopt;
         if (!haveOp) {
-            Error(row.line, "[[entry]] needs op = \"add\" | \"replace\" | \"remove\" | \"patch\"");
+            Error(row.line, "[[entry]] needs op = \"add\" | \"replace\" | \"remove\" | \"patch\" | \"pictures\"");
             return std::nullopt;
         }
         if (haveName == (row.index >= 0)) {
@@ -384,8 +474,17 @@ public:
             Error(row.line, "patch belongs to op = \"patch\"");
             return std::nullopt;
         }
-        if ((row.op == PackOp::Remove || row.op == PackOp::Patch) && (!row.file.empty() || row.type || row.keys)) {
+        if ((row.op == PackOp::Remove || row.op == PackOp::Patch || row.op == PackOp::Pictures) &&
+            (!row.file.empty() || row.type || row.keys)) {
             Error(row.line, std::string("op = \"") + PackOpName(row.op) + "\" takes no file, type or keys");
+            return std::nullopt;
+        }
+        if (row.op == PackOp::Pictures && row.pictures.empty()) {
+            Error(row.line, "op = \"pictures\" needs pictures = [ { image, file }, ... ]");
+            return std::nullopt;
+        }
+        if (row.op != PackOp::Pictures && !row.pictures.empty()) {
+            Error(row.line, "pictures belongs to op = \"pictures\"");
             return std::nullopt;
         }
         return row;
@@ -693,6 +792,59 @@ PackBuildResult BuildPack(const PackBuildInput& input) {
                 result.edits.push_back({input.archive, input.pack, entryName, entryIndex, "replace", id,
                                         PackHex(data.size()) + " bytes stored (was method " +
                                             std::to_string(oldMethod) + "), " + PackKeysText(item->node.keys) + over});
+                continue;
+            }
+
+            if (row.op == PackOp::Pictures) {
+                std::vector<uint8_t> data;
+                if (!pack::UnpackItem(*item, data, &error)) {
+                    rowError(entryName + " cannot be unpacked: " + error);
+                    continue;
+                }
+                std::vector<gx::PictureEdit> pictureEdits;
+                bool bad = false;
+                for (const PackPicture& picture : row.pictures) {
+                    const fs::path path = folder / PackPath(picture.file);
+                    const auto bytes = cache::ReadWhole(path);
+                    if (!bytes) {
+                        rowError("file " + picture.file + " cannot be read");
+                        bad = true;
+                        break;
+                    }
+                    std::string why;
+                    auto decoded = gx::ReadPng(bytes->data(), bytes->size(), &why);
+                    if (!decoded) {
+                        rowError(picture.file + ": " + why);
+                        bad = true;
+                        break;
+                    }
+                    gx::PictureEdit edit;
+                    edit.image = picture.image;
+                    edit.picture = std::move(*decoded);
+                    edit.format = picture.format;
+                    edit.paletteFormat = picture.palette;
+                    edit.fit = picture.fit;
+                    edit.fitSize = picture.fitSize;
+                    edit.label = picture.file;
+                    pictureEdits.push_back(std::move(edit));
+                }
+                if (bad) continue;
+                std::string why, detail;
+                auto rebuilt = gx::ReplacePictures(data, pictureEdits, &why, &detail);
+                if (!rebuilt) {
+                    rowError(entryName + ": " + why);
+                    continue;
+                }
+                dropPatches("re-encodes pictures of");
+                const bool chunkBigEndian = !item->chunk.empty() ? item->chunk[0] != 0 : firstBigEndianChunk;
+                const uint8_t oldMethod = pack::ItemMethod(*item);
+                if (!item->node.keys.empty()) item->node.keys[0] = keyZero(item->node.keys[0]);
+                item->chunk = fsm::StoredChunk(*rebuilt, chunkBigEndian);
+                applied = true;
+                editors.insert(id);
+                result.edits.push_back({input.archive, input.pack, entryName, entryIndex, "pictures", id,
+                                        detail + "; " + PackHex(rebuilt->size()) + " bytes stored (was method " +
+                                            std::to_string(oldMethod) + ")" + over});
                 continue;
             }
 

@@ -1,0 +1,6 @@
+# The versus screen: image 0 the portrait (296 x 344, C8, 256 colours), image 1 the name (152 x 57, C8, 16 colours).
+# vs.png and name.png are written by tools/mods-check.mjs.
+[[entry]]
+name = "nam_1p.tpl"
+op = "pictures"
+pictures = [ { image = 0, file = "vs.png" }, { image = 1, file = "name.png" } ]

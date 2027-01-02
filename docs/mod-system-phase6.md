@@ -562,6 +562,77 @@ headless case `characters` and the game cases `chara-files`, `chara-look` of `to
     1.1 s; check-sites 359/359 0.9 s; m1 gate FINISHED 1.0 s; `mods-check` headless 46/46 7.0 s; `chara-stage-flag` 82 s (five
     windowed runs of about 16 s under the build lock); `chara-stage-sfx` 37 s, `chara-files` 54 s, `chara-base` 73 s
     (headless), each passing as before.
+- **P244: pictures in packs (`op = "pictures"`)** (`mods/gx_texture.{h,cpp}` (pure), `mods/pack_edit.{h,cpp}`;
+  `tools/gxtex.mjs`, `tools/tpl.mjs`; 2027-01-02). A mod ships PNGs for the pictures that live inside packs (the select
+  standing pictures, the versus picture and name, the Grand Battle menu portrait, the Command Chart names) and the
+  runtime encodes them into the pack's GX TPL entry when it composes `oga2.apf`:
+
+  ```toml
+  # packs/oga2.apf/buff/char/char_sel_nam.pac/pack.toml, or the edits file of a role: select_portrait = { from = "vanilla:nam", edits = "sel.pack.toml" }
+  [[entry]]
+  name = "char_sel_nam.tpl"
+  op = "pictures"
+  pictures = [ { image = 0, file = "select0.png" },                        # in the image's own format and palette format
+               { image = 3, file = "sailor.png", format = "c8", fit = true } ] # fit: to the image's size ([w, h]: that size)
+  ```
+
+  - **Why in the runtime's composer, not a build tool.** The mod system already composes packs at load time: phase 2's
+    `pack.toml` rows and the fighter roles' `{ from, edits }` (I3) are applied by `BuildPack` over the pack as the disc
+    (or an earlier mod) has it. A pictures row is one more row kind there, so a mod ships only its own pictures, never a
+    pack built from the game's bytes (the other images of the TPL, the other entries of the pack stay the disc's), two
+    mods can replace different images of one TPL, and a role's derived pack takes pictures the same way as a vanilla
+    pack. The Node tools are the offline side: `tools/tpl.mjs info | decode` shows an entry's images and writes them as
+    PNGs (the sizes and the transparency to match), `encode | replace` writes a TPL for an `op = "replace"` row or the
+    `stage_flag` role (a TPL there is drawn as written), `selftest` is the round-trip check. `tools/gxtex.mjs` is a library
+    without dependencies (PNG, TPL, every GX format) that other tools can share (a `.gmf` converter's `.tpl2` is a TPL).
+  - **The row** (`ParsePackToml`): `pictures` is a non-empty array of `{ image, file, format, palette, fit }`; `image` the
+    index in the TPL (the count appends one image, C8 with an RGB5A3 palette unless given); `file` a `.png` next to
+    `pack.toml` (or the edits file) or below it; `format` one of i4 i8 ia4 ia8 rgb565 rgb5a3 rgba8 c4 c8 c14x2 cmpr (default
+    the image's own); `palette` rgb5a3 rgb565 ia8 (default the image's own); `fit = true` fits the picture to the image's
+    size (area average of premultiplied pixels), `fit = [w, h]` to that size; without `fit` the PNG's own size is written
+    (the report says "(was w x h)"). A pictures row takes no `file`, `type`, `keys` or `patch`. Refused at the build (report
+    error, row skipped, the entry as before): a PNG that cannot be read (not a PNG, interlaced, cut), an entry that is no
+    GX TPL, an image index past the count, a picture over 1024 texels a side. The entry's keys stay; its chunk becomes a
+    stored chunk (method 0) as for a patch, and earlier patches of the entry are dropped with a warning.
+  - **Encoding** (`gx::Encode`, the same in `tools/gxtex.mjs`): C4 / C8 take the picture's colours as palette colours
+    exactly when there are at most 16 / 256 of them after conversion to the palette format, else median cut and eight
+    k-means rounds on premultiplied RGBA, one fully transparent entry kept for fully transparent pixels; the palette is
+    written with 16 / 256 entries. RGB5A3 picks the RGB555 form for 3-bit alpha 7 unless the A3RGB444 form is nearer
+    (a colour that came from that form comes back as it was). I4 / I8 / IA4 / IA8 intensity (77 R + 150 G + 29 B + 128) >> 8.
+    CMPR per 4 x 4 block: the principal-axis and bounding-box endpoint pairs, refined by least squares, both modes tried
+    (the 3-colour mode alone when a texel has alpha < 128); padding texels repeat the edge. The decoder is aurora's
+    (`texture_convert.cpp`: S3TC blends (3 a + 5 b) / 8, the transparent index the midpoint with alpha 0), which is what the
+    recompilation draws. Time: a 424 x 437 picture of many colours in 18 ms (C8) and 11 ms (CMPR).
+  - **TPL layout written** (`gx::WriteTpl`; read from the disc's menu TPLs): header, descriptor table at 0xC, the palette
+    headers, the palette data from a 32-byte boundary (that gap only when there are palettes), the image headers, the image
+    data from a 32-byte boundary, each image on one. Every TPL entry of the eleven sample packs below is written again
+    byte-identical by both writers.
+  - **Which picture the game shows** (seen in the runs of `tpl-pictures`): under the grid cursor the character select
+    shows picture `<character id>` of `buff/char/char_sel_cos_def.pac` `char_sel_cos_def.tpl` (24 images, C8; Nami's is
+    image 2, 208 x 428, byte-identical to `char_sel_nam.tpl` image 0 on the disc); once the fighter is picked, the costume
+    list shows `char_sel_<c>.tpl` image k for costume k, image 0 included. So a vanilla fighter's "select standing picture,
+    costume 0" is two images: `char_sel_cos_def.tpl` image id (grid) and `char_sel_<c>.tpl` image 0 (costume list). What
+    an extended fighter shows under the grid cursor (it has no `char_sel_cos_def` image) is the runtime pages' business
+    (step 7) and was not run here. The versus screen draws `eng_<c>_1p.pac` `<c>_1p.tpl` image 0 (portrait) at once and
+    image 1 (name) about 2.5 s after the pack is read; the Grand Battle menu draws `sp_<c>.pac` when the fighter is one of
+    its six random picks.
+  - Pack sizes grow with the stored chunk (`char_sel_cos_def.pac` 801,118 -> 2,441,248 bytes, `char_sel_nam.pac` 99,351 ->
+    545,024, `eng_nam_1p.pac` 33,188 -> 112,288, `sp_nam.pac` 14,363 -> 70,080); the game loaded and drew each.
+  - Checks (2027-01-02, `programs/Recomp-verify-b` on `mod-tpl-writer` from f35e077): unit `opga_gx_texture_tests` (new:
+    the 65,536 RGB5A3 values, a gradient in every format, palettes of 16 / 20 / 7,617 colours, CMPR, the 424 x 437 timing,
+    the TPL layout and refusals, `ReplacePictures` (fit, append, refusal), PNG colour types 6 / 3 with tRNS at 4 bits / 0 at
+    1 bit / 4 / 2 at 16 bits and the refusals, ten refused rows, a pictures row of two mods on a synthetic pack with three
+    refused rows; on the disc: 51 TPL entries of 11 packs written again byte-identical, decode -> encode -> decode exact for
+    C4 (27 images), C8 (16), IA4 (1), RGB5A3 (127), CMPR (47) worst mean 0.217 / max 7, and a pictures row over
+    `char_sel_nam.pac` keeping images 1-4 byte for byte); headless `tpl-tool` (new: `tools/tpl.mjs selftest`, the same
+    disc figures, and the unit test); game `tpl-pictures` (new, windowed; fixture `tpl-pictures`, its PNGs written by
+    `tools/mods-check.mjs`): five windowed runs under the build lock; on `fighter_select:p1=2` 233,393 red pixels under the
+    cursor at 4 s and, after A, DOWN and UP in the costume list, 216,303 magenta at 8.5 s; on `versus:p1=2` 298,927 cyan
+    (portrait) and 40,743 orange (name); on `captain_select` with DOWN, A and B / A every 8 s, 1.5 s after the first read of
+    `sp_nam.pac`, 153,775 green; the same runs without the mod 0 of each colour. The report lists one `pictures` row per
+    pack. Times: translate 17.4 s; build 85.7 s (new files, CMake reconfigured); ctest `^opga_` 57/57 4.8-7.6 s
+    (`opga_gx_texture_tests` 0.2 s); check-tables 571 ok, 0 bad 1.3 s; check-sites 406/406 0.8 s; m1 gate FINISHED 1.0 s;
+    `mods-check` headless 52/52 11.2 s; `tools/tpl.mjs selftest` 0.6 s; `tpl-pictures` 56.0 s and 56.5 s (two passing runs).
 
 ### Step 3: the costume registry and its list points
 

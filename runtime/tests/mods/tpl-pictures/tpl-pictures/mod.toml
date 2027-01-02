@@ -1,0 +1,6 @@
+[mod]
+id = "tpl-pictures"
+name = "TPL pictures"
+version = "1.0.0"
+api = "1"
+description = "Game check (P244): pack.toml op = \"pictures\" re-encodes Nami's select standing picture (char_sel_cos_def.tpl image 2, the grid's picture; char_sel_nam.tpl image 0, the costume list's 1P), her versus picture and name (nam_1p.tpl images 0 and 1) and her Grand Battle menu portrait (char02_nam.tpl) from PNGs that tools/mods-check.mjs writes: solid colours with a white or yellow marker, at the vanilla sizes."
