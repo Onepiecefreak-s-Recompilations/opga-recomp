@@ -1,8 +1,15 @@
 # Mod system phase 6: characters
 
-Status: plan (2027-01-01). Started after phase 5 (design `docs/mod-system-design.md` 18.1, plan
-`docs/mod-system-phase5.md`). The decisions below are taken (the user asked that the phases run back to back); see
-"Decisions taken". Each step gets an "As built" note when it is committed.
+Status: complete (2027-01-01); as built in design `docs/mod-system-design.md` 17.10, what it left in 18.1. Started after
+phase 5 (design 17.9, plan `docs/mod-system-phase5.md`). Commits: plan `2d9a8b4`; step 1 `20e143e` (merge `14ec85c`),
+step 2 `a4fa8ae` (merge `34cf0c6`), step 3 `9638f4d` (merge `fd26f88`), step 4 `755cb27` (merge `e67f3a0`), step 5
+`9f85d4d` (with the step 6 note `2da32b5`), step 6 `b3eac9e`, step 7 `73106b2` (steps 5 and 7 with P198 `aab204a` and
+P219 `deac1ff` merged in `303995b`), step 8 `0318851` (merge `d7c8930`), step 9 `a910ec4` (merge `759ac32`), step 10
+`b86827f`, step 11 `439eea2`, step 12 `28c4468` (merge `34c6de9`); the fixes P190 `f97bb33` (merge `8d97d6c`), P192
+`2614b38` (merge `f98b1d9`), P194 `7d7d4d7` (merge `cdc78a7`), P196 `5651124`, P218 `8497b91`, the cleanup merge
+`c0da750` and `2106105`; step 13 the docs commit "Docs: mod system phase 6 as built (design 17.10, 18.1)", the
+`guard-chara` case and the phase tier (ledger P185). The decisions below were taken (the user asked that the phases
+run back to back); see "Decisions taken". Each step has its "As built" note.
 
 Phase 6 of `docs/mod-system-design.md` 18.1 adds the following on branch `feature/mod-system`, one commit per verified
 step, on top of phase 5:
@@ -664,9 +671,11 @@ line of `mods/chara_probe.cpp`; ten `wrap` rows of `projects/opga/sites.toml`; t
 fixture `costume-add` (sun-vest's pack a); the game cases `costume-battle`, `costume-extended`, `costume-look` of
 `tools/mods-check.mjs`; `docs/test-entry.md`):
 
-- **RQ3** (offline, 2027-01-01: every class-7 event of the 69 `chara/*_a.pac` `_ap.bin` files of the disc's oga2.apf, event
-  sizes from the class table `0x803266F0`, where class 0xB is 0x20 bytes, which the vault's list lacks): 3014 branch
-  events, **55 with condition 0x21**, all compare kind 0 (equal), in four fighters and the same in each costume's pack:
+- **RQ3** (offline, 2027-01-01: every class-7 event of the `_ap.bin` files of the 69 plain-set `chara/*_a.pac` of the
+  disc's oga2.apf, one per vanilla costume, event sizes from the class table `0x803266F0`, where class 0xB is 0x20 bytes,
+  which the vault's list lacks; the disc has 79 `chara/*_a.pac`: the other 10 are the `luf_e_*` / `snj_w_*` sets, which
+  hold the same events): 3014 branch events, **55 with condition 0x21** over the 69 plain-set packs (85 over all 79), all
+  compare kind 0 (equal), in four fighters and the same in each costume's pack:
   Luffy action 24 (command 0x12B) operand 1; Zolo action 24 operands 1 and 2; Usopp action 24 operands 0, 1, 4; Sanji
   action 24 operands 0, 4, 3 and action 22 (command 0x117) operands 0 and 4. So the default of `costume.logic` is the
   costume's base (a costume based on costume 0 branches as costume 0). **CmdBranch** (R5j decoder and Ghidra, read-only):
@@ -1506,6 +1515,42 @@ As built (2027-01-01, branch `mod-p6-s12`):
   step 1 and step 2 fixtures on `versus:p1=<fighter>`, 0 misses), because the character steps change which tables the
   game reads. Credits, cli, controls, m3 and m10 only if a step changed what they cover (none planned: Z is a game
   pad bit, not a prompt).
+
+As built (design `docs/mod-system-design.md` 17.10, the new section, and the body's pointers to it: the status line,
+8.1 (`character`, `costume`), 12.1 item 5, 12.2's example `character.toml` (the canonical code, roles, `[files.menu]`,
+`[unlock] default`, `[voices]`), 12.2.7 (the modder's `.spd` source is a TOML with an `[spd]` table, any file name;
+`content/supports/<id>/support.toml` is the registry content file; the P202 verifier's note), 12.2.8, A.4
+`select.characters`, A.9, A.12, the A.17 rows `select.costume_list` / `select.costume_pac`, Appendix B, 18.1 (phase 6
+done; "Open after phase 6": P220, P221, P193, P223, the Duck Race support class, `ReleaseFighter` timing,
+`SuspendForStageSelect`) and 18.2 (the costume reads settled, the MusyX pop fix still open without a mod bank);
+`README.md` (the character content, costumes, voices, the AI, chart and select points, `tools/chara-status.mjs`, the
+test switches), `STATUS.md` (the I8 row, the phase 6 section, "Next"), `CONTRIBUTING.md` (the character code and its
+checks); the step 4 RQ3 wording (79 `chara/*_a.pac` on the disc, 55 condition-0x21 events over the 69 plain-set packs,
+85 over all 79); `mods/texman_runtime.{h,cpp}` name the character pages as the fourth module; `tools/mods-check.mjs`
+gets the `guard-chara` case):
+
+- **Not in this step:** the shared vault's phase 6 entry on `projects/opga.md` is filed by the orchestrator from this
+  step's report; the OPGA vault pages of the RQs were filed by their steps.
+- **The phase tier** (2027-01-02, main checkout on `feature/mod-system` from `2106105`, before the docs commit; the
+  user's rule: the phase's cases, the touched areas' cases and the guard, no whole suite). Not run: `dotnet test` (the
+  translator did not change in phase 6), credits, cli, controls, m3 and m10 (no phase 6 step changed what they cover:
+  Z is a game pad bit, not a prompt) and `mods-check all`. Times are wall times of one `mods-check game` process per
+  case (`OPGA_MODS_CHECK_ONLY`), one at a time; windowed cases under the build lock.
+
+| Check | What | Result | Time |
+|--|--|--|--|
+| translate, build | `tools/build.ps1 -Stage translate`, `build/all.ps1 build` | exit 0 | 7.6 s + 24.8 s |
+| ctest | `ctest --test-dir build/native -R '^opga_'` | 52/52 | 5.1 s |
+| check-tables | `node tools/check-tables.mjs` | 482/482 (84 tables, 71 relocated, 193 quirks), 0 unlisted, runtime literals 21 (20 vanilla, 1 moved, 0 open), region +0xF45A0 | 1.1 s |
+| check-sites, m1 gate | `node tools/check-sites.mjs`, `node tools/m1-gate.mjs` | 390/390 (226 platform, 164 wrap); FINISHED | 0.9 s, 1.0 s |
+| `mods-check` headless | every headless case (`characters`, `costumes`, `chara-pages`, `voices`, `chara-status-tool` among them) | 50/50 | 10.3 s |
+| game cases phase 6 added (headless) | `chara-base` 75.6, `chara-base-cpu` 34.7, `chara-files` 53.8, `chara-stage-sfx` 36.5, `chara-esoteric` 206.0 (three runs and the vanilla run), `esoteric-identity` 51.5, `chara-select-pick` 46.6, `chara-pages-pick` 49.7, `chara-pages-locked` 13.5, `chara-special` 37.7, `chara-switches` 37.0, `special-identity` 0.5, `costume-store` 5.9, `costume-battle` 73.0, `costume-extended` 38.7, `costume-pick` 48.7, `costume-random` 15.4, `voice-identity` 42.9, `ai-script` 36.5, `ai-identity` 73.0, `ai-extended` 39.7, `chart-base` 21.3, `stage-select-decide` 186.6, `voice-set` 50.0 / 49.4 | 23/24 pass; **`voice-set` failed twice**, each time for a line the CPU's round did not produce: run 1 no hurt line (P1 was never hit; jump `set 0xA583` x6, intro 0xA581, win 0xA582), run 2 no jump line (hurt `set 0xA584` x3 through `DamageMain`, intro, win). Every line of the set played from the set in one of the two runs, and no line came from the game; the case needs one 900-frame CPU round to both jump and be hit, which it does not always do: a case-design flake (an open point for the case), not a regression | 1,324 s |
+| game cases phase 6 added (windowed, under the lock) | `chara-look` 62.0, `chara-stage-flag` 82.0, `chara-select-list` 34.7, `chara-pages` 63.5, `chara-pages-costumes` 70.5, `costume-look` 62.0, `costume-picker` 60.5 / 61.2, `chart-own` 120.8, `hidden-select` 15.9, `quirk-chart` 45.1, `pause-item` 74.2 | 11/11 pass; `costume-picker` failed once (a vanilla row's label differed from the run without `label_picture` by 10.2 / 11.2 on two runs, threshold below that; rows 3-7 of 8, about 227,000 green portrait pixels and the runs' label bands within 0.6 as before) and passed on the rerun: a capture flake | 752 s |
+| cases of the areas phase 6 touched (headless) | `battle` 74.9, `fresh-save` 11.6 (the golden hash), `card-dropin` 26.0, `record-store` 25.1, `stage-base` 76.8, `stage-select-entry` 37.7; windowed `stage-pages` 67.2 (the shared `TexMan::Get` tier) | 7/7 pass | 319 s |
+| the guard build | `tools/build.ps1 -TableGuard -Stage translate` / `configure` / `compile` | exit 0 | 9.2 s + 2.9 s + 140.8 s |
+| `mods-check guard` (windowed, under the lock) | `guard-fresh-save` 9.6, `guard-registry` 227.1, `guard-battle` 242.8, `guard-stage` 67.9, **`guard-chara`** 75.9 (new: `chara-base:luf` 0x20 against the CPU `chara-base:uso` 0x21, then `chara-files:red` 0x23 with `chara/x23_1p_c` / `_a` / `_b` from the mod) | 5/5 pass, 0 guard misses in every run; `build/guard/native/UserData` untouched | 624 s |
+
+The developer's memory card (`build/native/UserData/USA/Card A`, 24,640 bytes, sha256 `ffdfb4d8...`) is unchanged.
 
 ## Uncertainties
 

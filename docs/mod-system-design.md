@@ -1,8 +1,9 @@
 # Mod system: design
 
-Status: phases 0-5 are built: phase 0 (the substrate, 18.1), phase 1 (the frame), phase 2 (data) (2026-12-31), phase 3
-(scripts and services), phase 4 (saves and ids) and phase 5 (stages) (2027-01-01), branch `feature/mod-system`; where
-they differ from the sections below, 17.4, 17.5, 17.6, 17.7, 17.8 and 17.9 list it. Phases 6-9 are design only. The reverse-engineering research
+Status: phases 0-6 are built: phase 0 (the substrate, 18.1), phase 1 (the frame), phase 2 (data) (2026-12-31), phase 3
+(scripts and services), phase 4 (saves and ids), phase 5 (stages) and phase 6 (characters) (2027-01-01), branch
+`feature/mod-system`; where they differ from the sections below, 17.4, 17.5, 17.6, 17.7, 17.8, 17.9 and 17.10 list it.
+Phase 9 is being built (`docs/mod-system-phase9.md`); phases 7 and 8 are design only. The reverse-engineering research
 is closed (18.2): its results are in the body, in `projects/opga/tables.toml` and in the hook catalogue of Appendix A;
 the checks it leaves for the implementation are listed in 18.2. It answers STATUS item I8 ("optional launcher with
 settings and mods") for the mod half.
@@ -458,8 +459,8 @@ list is refused. Hiding never writes the save record.
 
 | Registry | Vanilla entries | Key fields | Vault page |
 |---|---|---|---|
-| `character` | 24 (`luf` .. `zef`) | code, names, costumes (entries of the `costume` registry below, 12.2.8), files (12.2), stats, supports, voice set (12.2.5), AI profile (12.2.6), command chart, menu pictures, unlock, `save_fallback` (13), the value fields `support_class` and `duck_race_mount`, the quirk and AI flags (tables below; rows in 8.3), `pirate` / `male` (below) | references/character-ids, references/command-charts |
-| `costume` | per character: 5 slots for Luffy, Zolo, Nami, Usopp, Sanji, Chopper, Robin, 2 for the others; mods append any number per fighter (12.2.8) | character, base, model number (index + 1), part-visibility record and head offset, files by role, label, unlock, `save_fallback`; its own hook points `costume.*` (12.2.8, A.9) | references/character-ids |
+| `character` | 24 (`luf` .. `zef`) | code, names, costumes (entries of the `costume` registry below, 12.2.8), files (12.2), stats, supports, voice set (12.2.5), AI profile (12.2.6; not built, 17.10 item 20), command chart, menu pictures, unlock, `save_fallback` (13), the value fields `support_class` and `duck_race_mount`, the quirk and AI flags (tables below; rows in 8.3), `pirate` / `male` (below) | references/character-ids, references/command-charts |
+| `costume` | per character: 5 slots for Luffy, Zolo, Nami, Usopp, Sanji, Chopper, Robin, 2 for the others; mods append any number per fighter (12.2.8) | character, base, model number (index + 1), part-visibility record and head offset, files by role, label, unlock, `save_fallback`; its own hook points `costume.*` (12.2.8, A.9; as built in 17.10 items 7-9) | references/character-ids |
 | `stage` | 20 selectable + `sp_*` | code, file slots, hook record and `[logic]` slots (12.3), music, icon, unlock, the `as:<id>` flag (8.3 "Stages"), spawn points (12.3) | entities/stage-select, entities/function-map |
 | `support` | 54 | owner, file, reward, object `type` from 0x203F with the `support_actor` flag (12.2.7, 8.3 "R10e"), behaviour `supports/<id>/support.toml` written as its `.spd` (12.2.7), icon (`support.icon`, A.3), support flags (below) | references/character-ids, entities/support-data |
 | `belonging` | 124 (+ end mark) Grand Adventure belongings | effect, owner, source | references/character-ids |
@@ -1635,8 +1636,13 @@ What mods get:
    As built in phase 5 for the stage select (17.9 items 11, 12): `select.stages` removes and moves cells of the vanilla
    page (a removed cell is empty with state 4, so the grid's wrap is unchanged); visible added stages fill runtime
    pages of 20 cells with RANDOM / VARIOUS kept, L / R switch pages, the runtime draws the page indicator, and the
-   icons and names are runtime-owned indexes of texture group 8 served through `TexMan::Get`. The character select's
-   pages are phase 6.
+   icons and names are runtime-owned indexes of texture group 8 served through `TexMan::Get`.
+
+   As built in phase 6 for the character select (17.10 items 10, 11): `select.characters` removes and moves the 24
+   fighter cells of the vanilla page (a removed cell has value -1, +4 -1 and state 4; the DATA row stays); visible added
+   fighters fill runtime pages of the same grid, and **Z**, not L / R, switches pages (the character select reads no Z
+   and no digital L / R; digital L also raises the analog-L bit the hidden L reads); faces and name plates are
+   runtime-owned indexes 0xD5-0xEE of group 5, the costume pack of an extended fighter loads into group 0x48 + i.
 
 6. **Mod manager**: a Mods page in the F10 overlay (enable, order, options, conflicts, errors, "restart needed").
    This is runtime UI, not a game screen.
@@ -1654,21 +1660,29 @@ A character is everything below, all in `content/characters/<name>/`. Every part
 fighter's base, if it names one, or from defaults.
 
 ```toml
+# content/characters/gear/character.toml: the fighter gear-luffy:gear (as built in phase 6, 17.10 item 4)
 [character]
-id = "gear-luffy"
-code = "glf"                      # its own code: file names chara/glf_..., labels, voice prefixes
-base = "vanilla:luf"              # optional: rows copied as defaults (costumes, model numbers, quirk flags, section 8.3)
+code = "glf"                      # an authoring name for the report; the runtime names the files x<id> (x20_...)
+base = "vanilla:luf"              # optional: rows, quirk flags, special words, AI and voice cases copied (17.10 item 2);
+                                  # without it the template vanilla:luf's body rows, and a / b / c and a costume required
 save_fallback = "vanilla:luf"     # what the card gets where the record holds this fighter id (section 13)
 name = "@lang:char.gear_luffy"
+visible = true                    # on a runtime page of the character select (Z)
+supports = ["vanilla:kjg", "vanilla:jon"]   # own supports, vanilla only in phase 6 (I14)
 # costumes are their own content (12.2.8): content/costumes/*.toml with character = this fighter
 
-[files]                           # by role, under the fighter's own code
-a = "chara/glf_a.pac"              # status, command list / actions, hit data, projectiles
-b = "chara/glf_b.pac"              # animation bank
-c = "chara/glf_c.pac"              # voice bank
-d = "chara/glf_d.pac"
+[files]                           # by role, served under the canonical code: chara/x20_1p_a.pac, ...
+a = { from = "vanilla:luf", edits = "gear.pack.toml" }   # a derived pack: Luffy's with entry edits
+b = "gear_b.pac"                  # a whole pack of the mod
+c = { from = "vanilla:luf" }      # a plain copy; a role left out is the base's file under the canonical name
+stage_flag = "flag.png"           # the WANTED poster of stage 0x12 (PNG or TPL, 17.10 item 6)
 
-[stats]                           # Grand Adventure start level and stats
+[files.menu]
+face = "menu/face.png"            # the select face (40 x 47) and name plate; else the base's pictures
+name = "menu/name.png"
+command_chart = { from = "vanilla:luf" }   # or lang/ keys chart.gear.0 .. .24 over the file's names
+
+[stats]                           # Grand Adventure start level and stats (character.start_stats / start_exp rows)
 level = 5
 hp = 4
 atk = 5
@@ -1678,7 +1692,14 @@ spt = 3
 itm = 2
 
 [unlock]
-condition = "adventure.level:vanilla:luf>=15"
+default = "open"                  # open | locked | hidden: the extended record's default state
+condition = "adventure.level:vanilla:luf>=15"   # kept with a note: read in phase 7
+
+[voices]                          # sound cues (11.2) per event and voice slot (17.10 item 14)
+intro = "intro"
+win = ["win1", "win2"]
+jump = "jump"
+hurt = "hurt"
 ```
 
 #### 12.2.1 Identity and menus
@@ -1915,9 +1936,12 @@ speed floats at +0x1940, then node names, 8 effect records and 8 sound cues in t
 records (item layout, their number set by the block size, not +0x0C) and the launch vectors. The loader is
 `StageUnpac::UnpackPlayerCommonData` `8012A51C` (`SupportData::RelocatePointers` `80124694`, `Support::OnCreate`
 `801243F0` copies the first 0x1974 bytes per instance) (vault: entities/support-data). A mod support is therefore
-data: `supports/<id>/support.toml` names a base support and overrides header fields, states, attacks (with any
-`status` registry hit type, 12.8), effects and cues; the mod tool writes the `.spd` with `spd.py`'s rules and the pack
-around it. Limits from the layout: 8 states, 4 transitions, 8 steps, 6 + 6 commands per state, 8 effect records, 8
+data, in two files: the registry content file `content/supports/<id>/support.toml` (`[support] base = ...`, the
+support's entry, which the runtime reads), and the modder's `.spd` source, a TOML file of any name with an `[spd]`
+table (`from = "<source>"` names a base support, then header fields, `[[state]]`, `[[attack]]` (with any `status`
+registry hit type, 12.8), `[[effect]]`, `[[cue]]` and `[[launch]]` rows override it), which the offline tool
+`tools/spd.mjs` writes as the `.spd` with `spd.py`'s rules; the mod ships that `.spd` in its pack (phase 9 step 3,
+`docs/mod-system-phase9.md`; the `[spd]` table keeps a source from being taken for the registry file). Limits from the layout: 8 states, 4 transitions, 8 steps, 6 + 6 commands per state, 8 effect records, 8
 cues; the attack and launch lists are open. Fields with no reader (+0x1940, +0x1950, effect-command actions other
 than 7, cue trigger 7) are copied from the base support; a run of a written support with an added state, attack
 record and node name is later (implementation check, R10f).
@@ -1946,6 +1970,10 @@ instruction). A support with two bodies like `kjg` is not offered: the second bo
 A costume is its own content with its own hook points, like a fighter or a stage, not a count in the character file.
 Any mod can add costumes to any fighter, vanilla or extended, and several mods can add costumes to the same fighter;
 nothing caps their number below the 250 extended indexes a byte-valued model number leaves (see Content).
+As built in phase 6 (17.10 items 7-9, 11): the registry, the content keys, the five-slot row readers, the costume files
+and the character select's picker, random pick and Tournament roll; `costume.model` / `costume.files` are content keys,
+`label_picture` is the label in the select (it loads no font); the party select, Treasure and Arena pickers wait for
+phases 7 and 8.
 
 **Facts.** *(vault: references/character-ids "Costumes" and "Costume readers", entities/character-select "Costumes",
 entities/save-record, entities/adventure-menus, entities/treasure-menu, entities/battle-flow-and-hud,
@@ -3901,6 +3929,248 @@ select, from the RANDOM / VARIOUS pools or as the Training stage.
     Training's reset after a KO (a Training round has no end), the menu route of `training.stage` (unit test only) and
     the pointer-driven stage select cases of `tools/mouse-menus-check.mjs` (they need the developer's card).
 
+### 17.10 Phase 6 as built
+
+Phase 6 was built on branch `feature/mod-system` in the steps of `docs/mod-system-phase6.md` (2027-01-01; plan
+`2d9a8b4`; the extended fighter plays as its base `20e143e` merged in `14ec85c`, canonical code and file roles
+`a4fa8ae` + `34cf0c6`, the costume registry `9638f4d` + `fd26f88`, costume rows and files in battle `755cb27` +
+`e67f3a0`, the costume picker `9f85d4d`, `select.characters` `b3eac9e`, the character select pages `73106b2` (both
+merged with P198 `aab204a` and P219 `deac1ff` in `303995b`), the Command Chart `0318851` + `d7c8930`, voice sets
+`a910ec4` + `759ac32`, AI providers `b86827f`, special slots and switches `439eea2`, `tools/chara-status.mjs`
+`28c4468` + `34c6de9`; the fixes P190 `f97bb33` + `8d97d6c`, P192 `2614b38` + `f98b1d9`, P194 `7d7d4d7` + `cdc78a7`,
+P196 `5651124`, P218 `8497b91`, the cleanup merge `c0da750`; each step's "As built" note there). Where the result
+differs from sections 8.1 (`character`, `costume`), 8.3, 12.1 item 5, 12.2 / 12.2.1-12.2.8 and Appendix A.4 / A.9 /
+A.12 / A.17 above, this list wins (decisions I1-I16 of the phase-6 plan, then what the steps found). Phase 6 makes
+extended fighters playable: a mod fighter has its own id, files under a canonical code, costumes, voices, Command Chart
+names, select pictures and pirate flag, runs its base's behaviour (or a documented template's) with script providers on
+its AI and special slots, and is picked on a runtime page of the character select; costumes are content for any
+fighter, vanilla or added.
+
+1. **No memory fitting** (phase 3 F15 holds). Packs, costume records, pictures, thunks and strings in mod RAM take
+   what they need.
+2. **A fighter is its base under a new id; a base is optional** (I1; steps 1-2). Phase 4 fills every character table
+   row, the quirk flags and the extended record of an added fighter from its base; `versus:p1=<mod>:<name>` runs a round
+   as the base does (every id-filled table row equals the base's; `chara-base`, `chara-base-cpu`). A fighter **without**
+   `base` is filled from the template `vanilla:luf` (`characters::FillEntries` gives the fill the template as base),
+   then `character.attributes` 0 0, `character.special_hooks` 0 0 0 and an empty own-support record, and no quirk flag;
+   `registry::Build` refuses it without `files.a` / `b` / `c` and a costume file (a report error naming the key). The
+   report lists the 27 template rows. The phase 4 fixtures that added fighters without a base now name
+   `base = "vanilla:luf"`.
+3. **Argument-borne id tests became quirk rows** (I4; step 1, RQ1). A census of `main.dol` with the R5j decoder (1482
+   compares with an immediate 0-0x1C in the path builders, BattleData getters, `VSCall`, `BattleTitle`,
+   `EsotericDataload`, the voice pickers, `CharaStateFx` and `KSCharSelect*`, each register traced to its definition;
+   28 indexed loads outside the map) gave **16 rows** in the `tables.toml` section "characters: argument-borne id tests":
+   the three path-builder trees of the new flag `pack_b_per_costume` (vanilla 0, 1, 3, 4: `8003FEB4`, `8003FDE0`,
+   `8004009C`), ten `eq` rows of the new flag **`gum_gum_storm`** (`KSTopMenu::SetSecretAttackValues` `801CF758` turns
+   a side's +0x18 into Storm / Cannon only for fighter 0; without the rows a Luffy-based fighter always got Gum Gum
+   Storm) and three relocated tables: `character.secret_effect_files` `0x80348140`, `character.secret_sound_files`
+   `0x80348200` and `character.secret_scene_entries` `0x803482B0` (row 0x18 up are jump-table words an extended id
+   read as a count). After step 1: check-tables 482/482 (84 tables, 71 relocated, 193 quirks), 172 quirk rows rewritten
+   and 21 kept (290 instructions), 67 flag tables; the region is `0x81800000` +0xF45A0. Both flags are registry fields,
+   copied from the base and settable in `[flags]`.
+4. **Character content and the canonical code** (I2, I3, I13; step 2; `mods/chara_content.{h,cpp}`).
+   `content/characters/<name>/character.toml` `[character]` takes `base`, `save_fallback`, `visible`, `[flags]`
+   (phase 4), `name`, `code` (an authoring name shown in the report, never written), `supports` (at most 6 vanilla
+   supports: the fighter's `character.own_supports` record), `[stats]` (`level`, `hp`, `atk`, `def`, `spr`, `spt`,
+   `itm`, `exp`: `character.start_stats` / `start_exp` patch rows keyed by the string id, before the mod's own
+   `patches/`), `[unlock] default` (`open` 0, `locked` 2, `hidden` 3: the extended record's default state), `[voices]`
+   (item 14), `[files]` `a` / `b` / `c` / `d` (costume 0's packs) and `stage_flag` (item 6), `[files.menu]`
+   `select_portrait`, `menu_portrait`, `vs`, `command_chart`, `secret_model`, `face`, `name` (item 11). A role is a
+   whole file of the mod, `{ from = "vanilla:<code>" | "<path>", edits = "<file>.pack.toml" }` (a derived pack, phase 2
+   entry edits) or nothing. `new_skill`, `party_portrait`, `unlock_notice` and `[unlock] condition` are kept with a
+   note ("read in phase 7"). **Canonical code** (I2): `WriteRows` writes `x<id>` (lower-case hex) into the fighter's
+   `character.code` and `character.code_copy` rows, so every code-formed name is canonical. **Every role is always
+   served** (I3): `ComposeApf` step 3e serves the roles the fighter sets under the canonical names, and **alias rules**
+   (`ApfAliasRule`: a new entry whose range reads the archive's own data, no copy) serve every other code-formed file
+   of the base under `x<id>` (`chara/<base>(_w|s|_e)?_<n>p_<lod>.pac`, the versus pictures, `cmd_<base>.pac_*`, the
+   select and menu portraits, `buff/nskill/<base>_nskill.pac`; 39 for a Luffy-based fighter); a role whose composition
+   fails keeps the base's alias with a report error, and without a composed `oga2.apf` `ConfirmFiles` writes the
+   base's code back before any fighter loads. RQ2: the battle unpackers find entries by type and key, never by name, so
+   packs named `x20_*` with entries named `luf_*` load. `secret_model` points the nonzero words of the fighter's
+   `character.secret_attack_files` row at a runtime string `esoteric/x<id>` (no run reaches a Secret Attack of it). A
+   given role serves only the plain set: against Crocodile the game asks for `chara/luf_e_<n>p_a.pac`, which stays the
+   base's alias. The report has a "Characters" section.
+5. **The code is also matched against names** (P190, P192). Not every reader of `GetCharaCode` forms a file name:
+   `StageUnpac::UnpackStageTextures` `8012ACCC` loads the per-fighter pirate-flag chunk of `stage/sfx_a_0.pac` (24
+   `stg_sfx<code>.tpl`) by `strstr(chunk name, code)`, and EsotericScnplay's `InitAnimScheduler` `8014F5E0`,
+   `UpdateEffectModels` `8014DA34` and `UpdateParticles` `8014E340` map scene objects, effect models and emitters by
+   the attacker's and the opponent's code. With `x20` nothing matched: the flag record stayed zero and
+   `LMDisp::LoadTexture` `802D1A98` read a texture header at guest 0 on stage 0x12 (the unmapped touch under
+   `Battle::DrawPrimaryLists`), and the scene left the attacker's object at 0xFFFFFFFF (29 unmapped touches in
+   `LibObjMan::PlayMotion`). The fix (`mods/chara_stage.{h,cpp}`, `mods/chara_esoteric.{h,cpp}`; four runtime-tier
+   wraps) is **`characters::StageCodeSwap`**: for the length of each body the code rows of every added fighter hold
+   its base's code (the template's without a base), then the canonical code again. None of the four forms a file name
+   or reaches `SelectThread` / `OSSleepThread`, so no other guest thread sees a swapped row. A swap rather than a file
+   role, because the names live in the base's data and `InitAnimScheduler` also forms motion names from them. Test
+   force `esoteric:p1@frames=N` (item 18); cases `chara-stage-sfx`, `chara-esoteric`, `esoteric-identity`.
+6. **A fighter's own pirate flag on stage 0x12** (P194; `[files] stage_flag`; `mods/chara_stage_flag.{h,cpp}`). The 24
+   chunks are 256 x 256 CMPR images, drawn as the two WANTED posters behind the ring (1P left, 2P right). After the
+   game's body of `UnpackStageTextures` filled slot 6 + player of group 9, the P190 wrap points the TexMan record's word
+   0 at the fighter's entry in mod RAM (owner `runtime:characters`; a PNG box-filtered to 256 x 256 RGBA8, or TPL image
+   0 with its palette) and sets +0xC / +0x10 / +0x12; +4 keeps the base's chunk, which `TexMan::Close` frees as before.
+   Not a `TexMan::Get` module: `StageObjSfx::InitFlags` asks for the record once and the draw reads the record itself.
+   Without the role the base's flag shows (P190). Case `chara-stage-flag`.
+7. **The costume registry and its list points** (I5; step 3; `mods/costumes.{h,cpp}`, `registries/costume.toml`,
+   `mods/points/costume.{h,cpp}`, `opga.costume`). 69 vanilla costumes `vanilla:<code>/<index>`, checked against
+   `0x802EF460` (counts) and `0x80300DF0` (model number = index + 1). `content/costumes/*.toml` or
+   `content/characters/<name>/costumes/*.toml` (the fighter defaults to `<mod>:<name>`) with `id`, `character`, `base`
+   (a vanilla costume of the fighter or its base; default costume 0), `save_fallback`, `label`, `order` (`first`,
+   `last`, `after:<id>`, `before:<id>`), `[model]`, `[files]`, `[unlock] condition = "owned" | "locked"` and `[costume]
+   edit = "vanilla:<code>/<i>"` for a vanilla costume. Indexes: an extended fighter's costumes fill its slots 0-4
+   first, then every added costume takes 5, 6, ... in list order (index 254 the last). `WriteRows` writes an extended
+   fighter's costume count byte (slots filled); the extended record's default owned byte comes from the `owned`
+   conditions; owned bits past the slots are store fields (`Store::CostumeOwned`). Points `costume.list`,
+   `costume.owned`, `costume.label`, `costume.unlock`; scripts `opga.costume.list` / `get` / `owned` / `label` /
+   `unlock`. The GCI keeps the golden hash (`costume-store`).
+8. **Five-slot row readers and costume files in battle** (I5; step 4; `mods/costume_battle.{h,cpp}`, ten runtime-tier
+   wraps). RQ3: over the `_ap.bin` of the 69 plain-set `chara/*_a.pac`, 3014 branch events, **55 with condition 0x21**
+   (85 over all 79 packs of the disc: the 10 `luf_e_*` / `snj_w_*` sets hold the same events), all compare kind 0, in
+   Luffy, Zolo, Usopp and Sanji; so the default of **`costume.logic`** (a filter, value a costume string id) is the
+   costume's base. The kind table of `CmdBranch` `80023E50` is `0x8032675C` (12.2.8 corrected). The favourite
+   `8014A470` and the same-fighter mark `8007143C` read the costume word only as a number. A costume with rows (an
+   extended fighter's slot, a costume past the slots, an edited vanilla costume with `[model]`) gets its base's model
+   number, 0x90-byte part record and head offset, then its `[model]` keys; slot k of an extended fighter is written into
+   its relocated rows (files `chara/x<id>_<k+1>p_*`), a costume past the slots gets a record in mod RAM. The wraps:
+   `fighter.model` (`GetModelVariant` `80098678`: model number - 1 past the slots), `fighter.head_offset` (`800AD3F0`),
+   `fighter.part_records` (the five readers run their base body with slot 0 of the fighter's rows holding the costume's
+   record, restored after; `InitShapeTable` `80036B48` and the one-shot at `8003643C`) and `fighter.costume_branch`
+   (`CmdBranch`, condition 0x21). Costume files are composed under the model number (`chara/luf_7p_a.pac`,
+   `battle/vs/eng_luf_7p.pac`, `esoteric/luf_7p.pac`), every other file of the base costume an alias.
+   `costume.model` and `costume.files` are content keys, not hook points: the rows and files are built before any
+   script runs, and a record-valued answer would need a script value type with floats. Not reached in a run: a
+   condition-0x21 branch of a costume with rows, the five part readers' swap (their callers are the scenes).
+9. **The scrolling costume picker, random pick and Tournament roll** (I6; step 5; `mods/costume_picker.{h,cpp}`,
+   `costume_picker_layout.cpp`, seven runtime-tier handlers). RQ4: the list is five items, item k = costume k
+   (`ShowCostumeList` `801BE158` packs the owned rows, `OpenCostumeList` `801B3F68` sets the count); the portrait of
+   costume k is index k of group 0xD + id; the random pick `801B7850` and the roll `801BE6BC` have no five-wide array
+   besides `GetCostumeFlags`. A fighter whose offered list (`costume.list` filtered by `costume.owned`) differs from the
+   game's is **taken**: a window of at most five rows scrolls past its edges (the press taken from the pad word,
+   sound 2), labels and portraits follow the window, and after A block +8 is the row's costume index. The random pick
+   and the roll answer `GetCostumeFlags` 1 0 0 0 0 and then write a costume of the offered list drawn with the game's
+   `rand()`. **Label pictures** (P198): the select loads no text-service font (group 0xB) and its font has no digits,
+   so `[files] label_picture` (a PNG drawn the game's label height, at most 104 px wide, at group 5 index 0xF5 + 5 side +
+   row) is the label of an added costume; the game tints list labels, so a label picture should be white or grey on
+   transparency. `select.costume_pac` (`LoadCostumePac` for an extended id) is item 11's.
+10. **`select.characters` on the vanilla page** (I10; step 6; `mods/points/menu.{h,cpp}`, three wrap rows). RQ5: the
+    screen reads A, B, X, Y, the held bit and the directions only; **Z 0x80000 and digital L / R are read nowhere**. The
+    list's entries are the 24 fighter cells in cell order (the DATA row is no entry); a removed fighter leaves its cell
+    empty (value -1, **+4 -1** (any id >= 0 shows a full portrait and name), state 4, face flag 0x2000000), a move swaps
+    cells, adds are refused with a note. `StatePlaceCells` `801BF874` flags the empty cells again after a Restart;
+    `UpdateRandomPick` advances the rand seed past every draw whose first open id is a hidden open fighter; a start
+    fighter and default both off the page make the default the first open fighter shown; a page without an open
+    fighter is refused. The Tournament roll's adapter draws a hidden open fighter again among those shown.
+11. **Runtime pages of extended fighters** (I10; step 7; `mods/chara_pages.{h,cpp}`, `chara_pages_layout.cpp`,
+    `chara_pages_overlay.cpp`; six runtime-tier handlers). `visible = true` is honoured for characters. RQ8: group 5
+    (`char_sel_main.pac`, opened with 0xFF records) is used up to 0xD4 (faces 0x38-0x4F, names 0x56-0x6D, the
+    Tournament faces 0xBD-0xD4), so the pages take 0xD5-0xEE (faces 0xD5 + cell, name plates 0xED + side) and the picker
+    0xF5-0xFE; an extended id at the game's formulas collides (id + 0x38 is a name, id + 0x56 a support tab).
+    Visible extended fighters fill pages of 24 fighter cells in registry order (state from `GetCharaState`: open, locked
+    (darkened), hidden ("?"), empty); **Z** (pad trigger bit 0x80000 of port 0, and of port 1 with two humans or in the
+    Tournament) switches vanilla -> 1 .. n -> vanilla while no cursor is in a list and every grid cursor rests; the
+    vanilla words are saved and put back; on a runtime page Y is dropped (the pick would store a -1 cell index). The
+    indicator "Z  Fighters k / n" is drawn by the runtime; mouse-menus adds it as item 28. Faces come from `[files.menu]
+    face` (fitted to 40 x 47) or the base's face; the wrap of `SetCharacter` `801B2D98` gives an extended id its base's
+    portrait index and the name plate 0xED + side (`[files.menu] name`, else the text service's `name`, else the
+    base's name). The **costume pack** of an extended fighter: `LoadCostumePac` for an id from 0x18 would set flags of
+    other fields (id 0x20's loaded flag is id 8's done flag), so the pages open group `0x48 + i` and start the game's
+    own load of `BUFF/char/char_sel_x<id>.pac` with the side's pending flag and handle; the wrap of
+    `OnCostumePacLoaded` `801BA120` sends its entries to that group; `ReleaseResources` closes the pages' groups first.
+    **P219**: when the picker takes an extended fighter's list, the portrait follows the picked row
+    (`costume_picker::RowPicture`; an added costume's `select_picture` at 0x10 + index - 5 of group 0x48 + i).
+12. **The runtime tier of `TexMan::Get`** (step 8; `mods/texman_runtime.{h,cpp}`). The hub gives a wrap site one
+    runtime-tier handler, so `texman_runtime` is that handler for `TexMan::Get` `802CC200` and asks four modules in the
+    order they attach: the stage pages (group 8, phase 5), the Command Chart (the chart's group), the costume picker
+    (group 5 labels, group 0xD + id and 0x48 + i select pictures) and the character pages (group 5 faces and name
+    plates); the first nonzero record wins, else menu.texture and the game. A module gets the guest return address:
+    **answer only the draw** (the chart answers only from `DrawRow` `8016202C`-`80162B7C`, the pages never from TexMan's
+    own code `802CBF4C`-`802CD400`), because `TexMan::LoadGroup`'s lookups must reach the game's records or the unpack
+    writes the file's header into a runtime record.
+13. **The Command Chart** (I9; step 8; `mods/command_chart.{h,cpp}`, `command_chart_names.cpp`; wraps on
+    `PauseMenu::Destroy` `80160B7C` and `CommandListLoad::Init` `80161F6C`). RQ7: `PauseMenu::Init` `80160CC0` opens
+    the group (`TexMan::Open(-1, 0x1B)`, pause work +0xD4); `CommandList::DrawRow` asks `TexMan::Get` for every name on
+    every draw; the support row's name is group 0xB's (0x86 + support), so a fighter's support row shows vanilla names
+    (I14). The role `command_chart` (item 4) and `lang/` keys `chart.<name>.0`-`.24` combine: each key is a text service
+    picture (pause font, group 0xB, loaded in the pause) scaled to the chart's 23-px names (`ChartSize`); a text the
+    font cannot draw is a report warning and keeps the file's name; 25 / 26 stay the file's.
+14. **Voice sets** (I7; step 9; `mods/chara_voices.{h,cpp}`, `fighter.voice` in `mods/points/fighter.{h,cpp}`, seven
+    site rows). RQ9: `PickVoiceId` `80091F68` has four callers and three add `GetCharaSoundIdOffset` (`PlayVoice`,
+    `PlayVoiceWithOption`, `CharaDamage::DamageMain`; `PlayVoiceEntry5` does not), so the compensation is per caller, by
+    the return address (`cpu->lr`). The 24 slots are named after the code that plays them (`hurt`, `hurt_0a`,
+    `hurt_0d`, `ringout`, `ringout_water`, `ko`, `hurt_10`, `attack`, `dash`, `grab`, `item_release`,
+    `item_effect_0b` / `_0c` / `_12`, `blown_away`, `jump`, `idle`, `item_use`, `support`, `support_ride`,
+    `slot15` / `slot21`-`slot23`); `[voices.intro]` / `[voices.win]` tables hold lines per opponent (`any` the general
+    one). The chain: script providers of the fighter (else its base's), then the voice set (the content owner's answer
+    below the script chain), then the game's code with the base id in +0xC for a based fighter's pickers (I11). A cue
+    resolves on its first line; one that does not is a warning and the game's line plays. `continue` is a warning (no
+    wrap). Not reached in a run: slot 7 (`AttackMain`, rare CPU moves) and `PlayVoiceWithOption` (unit test only).
+15. **AI providers** (I8; step 10; `mods/points/ai.{h,cpp}`, six wrap rows). RQ6: AI_MAN is the pointer at fighter
+    +0x1D8; the mode is per AI_MAN at +0x190 (requested) and +0x192 (current, copied by `CpuAI::Update` `800177A0`
+    before its switch); `SetAiMode` writes globals for both slots, so it is not the key. Points: `ai.tick` (event after
+    `UpdateAiMan` `80020564` when `CpuAI::Update` ran), `ai.select_mode` (provider at the entry of `CpuAI::Update`;
+    vanilla() is the game's requested mode, kept per slot; answer 0-10), `ai.choose_command` (provider on `SelectAttack`
+    `80010390` / `SelectChaseAttack` `80010F4C`; answer `{ attack, step }` of the 21 pairs (`kPairs`) or
+    `{ attack = -1 }`; an answer that is no pair or whose action `HasActionEntry` denies is refused and the game's pick
+    runs), `ai.choose_target` (`ChooseTarget` `8001E4C4` / `ChooseTargetAndAttack` `8001EC98`; an extended fighter runs
+    with AI_MAN +8 = its base's id for the body, I11). Keys are string ids; an extended fighter takes its own provider,
+    else its base's. **Script records**: `ApiReadValue` now reads a table of named integers, so a script can return a
+    record (`stage.light_color`'s `{ r, g, b, a }` included). Two direct-entry runs are not frame-alike (the first pick
+    came at AI update 196 and 215), so `ai-identity` checks properties, not a pick-by-pick diff. The data AI profile of
+    12.2.6 is not built.
+16. **Special slots and base-keyed switches** (I11, I12; step 11; `mods/chara_special.{h,cpp}`,
+    `mods/chara_switches.{h,cpp}`). CharaSpecial words exist for Usopp, Crocodile and Mihawk only (Kuro has none; every
+    Release word is 0). `chara_special::Install` at the end of `FillTableCopies` writes a thunk (owner
+    `runtime:chara-special`) per provided (fighter, slot) into the `character.special_hooks` copy; `vanilla()` runs the
+    saved word or nothing for 0; a key writes its own row only (a provider keyed `vanilla:crc` does not reach a
+    Crocodile-based fighter). Points `fighter.special.init` / `release` / `update` (fields `fighter`, `id`, `player`,
+    `work`, `frame`). **`character.support_class`** is read only in the Duck Race (`Support::Init` `80123AC4` with
+    battle type 0x10 and support data +3 = 5): a wrap of `CharaParam::GetCharaId` `80097360` answers only the call
+    from 80123FA8; no direct entry reaches the Duck Race, so it is unit-tested only. **`character.flag_set`** wraps
+    `IsCharaInFlagSet` `800736E0` (the `pirate` field); **`character.entrant_masks`** matches an extended entrant by its
+    base's bit after `CollectEntrantMasks` `80070988` (unit-tested: the one announcer set has mask 0). `support_class`
+    and `pirate` are registry hook fields (copied from the base, settable in `[flags]`).
+17. **`tools/chara-status.mjs`** (I15; step 12). `_status.bin` <-> `status.toml` (`--check`, `--to-toml`,
+    `--from-toml`, `--selftest`), r2st.py's layout with the 12.2.3 names; sources a `.bin`, a `.pac`,
+    `chara/<set>_a.pac` or `vanilla:<set>` read from `oga2.apf` (`tools/fsm.mjs`); `from = "<source>"` takes every field
+    not given; sound ids are numbers (a cue id is refused with a pointer to `[voices]`); non-zero reserved bytes are
+    kept as `zero_<offset>`. All 79 vanilla files rebuild byte for byte, directly and through TOML. 12.2.3's "bit 2" of
+    +0x06 is mask 0x2 (Ghidra).
+18. **Test switches and entries** (I16; `docs/test-entry.md`). `p1` / `p2` take a string id of the character registry
+    (`versus:p1=<mod>:<name>`), `p1costume` / `p2costume` one of the costume registry; the entry writes a side's +0x18
+    Storm word from `gum_gum_storm`; `OPGA_TEST_FORCE=esoteric:p1@frames=N` starts a side's Secret Attack the way a
+    landed Secret hit does (P192); **`OPGA_TEST_CHARA_PROBE=<frames>`** logs the pack requests, then per fighter +0xC,
+    +0x10, +0x1C, the code, model variant, sound offset, table entry, the named rows, the id-filled tables equal to a
+    vanilla row, the flags, the costume record, and as they happen the voice picks, the AI picks and counts, the
+    Secret Attack scene objects and the special-slot counts at each `battle.ko`. **P196**: the `fighter_select` /
+    `stage_select` entries refuse a fixed stage the save has locked (the stage select lists no cell for it and
+    `StateSetupCursor` `801C9FE4` would store cursor item -1, which `StateWaitFirstCursor` `801C9E4C` passes to
+    `GetStageState`): the stage mode becomes 2 (RANDOM) with a log line (`stage-select-decide`).
+19. **Checks and their tiers.** New ctest programs `opga_chara_tests`, `opga_costume_tests`, `opga_chara_pages_tests`,
+    `opga_command_chart_tests`, `opga_voice_tests`, `opga_chara_special_tests`; new headless `mods-check` cases
+    `characters`, `costumes`, `chara-pages`, `voices`, `chara-status-tool`; game cases `chara-base`, `chara-base-cpu`,
+    `chara-files`, `chara-look`, `chara-stage-sfx`, `chara-stage-flag`, `chara-esoteric`, `esoteric-identity`,
+    `costume-store`, `costume-battle`, `costume-extended`, `costume-look`, `costume-picker`, `costume-pick`,
+    `costume-random`, `chara-select-list`, `chara-select-pick`, `chara-pages`, `chara-pages-pick`,
+    `chara-pages-costumes`, `chara-pages-locked`, `chart-own`, `chart-base`, `voice-set`, `voice-identity`,
+    `ai-script`, `ai-identity`, `ai-extended`, `chara-special`, `chara-switches`, `special-identity`,
+    `stage-select-decide`, and **`guard-chara`** (the guard build with the `chara-base` and `chara-files` fixtures: a
+    battle of `chara-base:luf` against the CPU `chara-base:uso` and one of `chara-files:red`, 0 misses). Each step ran
+    the fast tier with the game cases on its routes; the phase tier ran once in step 13 (ledger P185,
+    `docs/mod-system-phase6.md` step 13). Runtime lessons: a guest call made from a handler of the same site must pass
+    the caller's context (lr included), or the handler takes its own nested call for the game's (the first picker
+    build recursed until the host stack overflowed); a run-time swap of a table row must not reach a thread switch.
+20. **Not built, still design.** The data AI profile of 12.2.6 (I8: script providers are the profile until a format is
+    designed on real ones); the MusyX bank writer (I7: a fighter keeps its base's `c` bank or ships a whole `c` pack;
+    the MusyX pop fix with a mod fighter bank stays open, 18.2); the moveset compilers (`moves.toml`, `hits.toml`,
+    `firearm.toml`, `hurt.toml`) and the rule filters `fighter.command_*`, `fighter.action`, `fighter.variant` (I15);
+    extended supports (I14: `.spd` content, the `object_type` flag, `select.supports`, phase 9); the party select
+    costumes (`adventure.party_costumes`), `nskill`, the unlock notice and conditions, `opga.record` from scripts and the
+    Grand Adventure voice pickers (phase 7); the Treasure viewer's Z, the Arena / Costume Art pictures, the pause record
+    name pictures, `treasure.voice_group` and the Arena rows (phase 8); `continue` in a voice set; the help line of an
+    extended fighter. Not covered by a run: a Secret Attack model of an extended fighter, the Tournament (its roll and
+    its entrant faces), a page switch with two human pickers, a Restart from the stage select onto a runtime page,
+    `character.support_class` (the Duck Race) and `character.entrant_masks`, `fighter.special.release`
+    (`ReleaseFighter` did not run before the case ended).
+
 ## 18. Implementation plan
 
 ### 18.1 Phases
@@ -3913,10 +4183,34 @@ select, from the RANDOM / VARIOUS pools or as the Training stage.
 | **3. Scripts and services** | Luau host, thunk pool, mod RAM, text service, sound service, options, first user hook points (battle, menu lists, stage music, AI level). Done 2027-01-01, as built in 17.7 | R6 (settled; the macOS run R6f is a check in 18.2) |
 | **4. Saves and ids** | registries with extended ids, `tables.toml` and table relocation in the translator, widened bounds, quirk flags, the extended record, mod save store (including the owned bits of extended costumes as store fields, 12.2.8), sanitising. Done 2027-01-01, as built in 17.8 | R5 |
 | **5. Stages** | reskinned stages, scripted stage slots, gimmicks, stage select pages. Done 2027-01-01, as built in 17.9 | R4 for new collision (R4b, R4d settled in phase 5) |
-| **6. Characters** | fighters with their own ids and optional bases, file roles, voice sets, AI providers, command chart, character select pages; costumes for any fighter with the `costume.*` hook points, the five-slot row readers (`fighter.model`, `fighter.head_offset`, `fighter.part_records`, `fighter.costume_branch`) and the scrolling pickers (12.2.8) | R2, R3, R5 |
+| **6. Characters** | fighters with their own ids and optional bases, file roles, voice sets, AI providers, command chart, character select pages; costumes for any fighter with the `costume.*` hook points, the five-slot row readers (`fighter.model`, `fighter.head_offset`, `fighter.part_records`, `fighter.costume_branch`) and the scrolling pickers (12.2.8). Done 2027-01-01, as built in 17.10 | R2, R3, R5 |
 | **7. Grand Adventure** | event rows, dialogue, conditions, rewards; then campaigns | R8 |
 | **8. Modes and extras** | special games, arena, tournament, cards, treasure | schemas as documented |
 | **9. Status effects and items** | status, item effect, item and hazard registries, side blocks for extended statuses, appended item types, the A.10 / A.11 hook points | R10, R11 |
+
+**Open after phase 6** (what phase 6 answered is in 17.10: optional bases, canonical files, costumes of any fighter,
+the pickers of the character select, voices, AI providers, the Command Chart and the character select pages; what it
+left, with the phase that takes it):
+
+- **Tournament entrant faces** (P220, phase 8): the entrant face index id + 0xBD (`801BA548`) of an extended fighter
+  lands in the character pages' group 5 range 0xD5-0xF4; the Tournament roll itself is unit-tested only (no direct
+  entry to the Tournament).
+- **The party select** (P221, phase 7): Grand Adventure's crew screen does not show extended fighters, and its
+  costume list (`adventure.party_costumes`, `80180214`) offers no extended costume.
+- **Code-formed paths without an alias rule** (P193, phase 8): `tournament/<code>_champ_anim.pac` (`EnterResult`
+  `8016647C`), `arena/<code>_%02d.pac` (`801D966C`) and the Treasure files (`gallery_s_`, `char_a_`, `bel_m_`,
+  `voice_`, `%s/%s_%s_%s.pac`: `801DF088`, `801EC344`, `801F065C`, `801F0FF8`, `801F1FBC`); an extended fighter there
+  opens missing files until each has a rule or a role.
+- **Support name indexes** (P223, phase 9 step 16): the support list draws names at group 5 index 0x85 + support id
+  (`BuildOwnSupportItems` `801BBAD0`), so an extended support id of 0x50 or more reaches 0xD5, the character pages'
+  face range; extended support names need their own indexes or a `texman_runtime` module.
+- **The Duck Race support class**: `character.support_class` is read only there (`Support::Init` `80123AC4`, battle
+  type 0x10); its wrap is unit-tested, no run reaches it until the Duck Race has a direct entry (phase 8).
+- **`ReleaseFighter` timing**: `fighter.special.release` did not run within 1.5 s of `battle.end` in a Versus case
+  (every vanilla Release word is 0); when the game releases a fighter after the battle is unread.
+- **`SuspendForStageSelect`** (`801C138C`): the character select may be suspended, not destroyed, for the stage select,
+  so the character pages' close in `ReleaseResources` is not checked by a case, and a Restart back from the stage select
+  onto a runtime page was not run.
 
 ### 18.2 Reverse-engineering tasks (Ghidra project `opga`, results filed in the vault)
 
@@ -4038,11 +4332,21 @@ or a short code check when the system is built; until then the fallback named in
 - **R5ah**: where the per-row sprites of the party select, the pause record name pictures (`0x80311990`) and the
   Treasure Gallery pictures of extended ids go; the side-block hooks own them (A.14, A.17; vault:
   references/character-ids).
-- **Costumes** (12.2.8): read in Ghidra before phase 6: the party select list `80180214`, the random pick `801B7850`, the Tournament roll `801BE6BC`, the Treasure viewer Z `801ECB78`, the favourite `8014A470` and `LoadCostumePac` `801BA25C` for arrays sized by five costumes; and the sites Grand Adventure+ patches for its scrolling lists, candidates only: `801C35F8`, `801C2558`, `801C2358`, `801C14EC`, `801C5CE4` (vault: references/grand-adventure-plus). Also unread: which vanilla motion scripts use branch condition 0x21 (`CmdBranch` `80023E50`) and which variants they test, which fixes what the `costume.logic` default keeps (vault: references/moveset-files); whether a save record field or the Grand Adventure party state holds a chosen costume (the accessors `80073C14`-`80076F0C`, vault: entities/save-record), which decides the sanitiser rule of 12.2.8 Saves; and which of `SetupFighter`'s callees read fighter +0x10, should a later hook want to change the costume word during `SetupFighter` (12.2.8 does not). Until then extended costumes are offered on the character select only.
+- **Costumes** (12.2.8). Settled in phase 6 (17.10 items 8, 9): the random pick `801B7850`, the Tournament roll
+  `801BE6BC` and `LoadCostumePac` `801BA25C` have no array sized by five besides `GetCostumeFlags` (RQ4), the favourite
+  `8014A470` reads the costume word only as a number, and the condition-0x21 branches of the vanilla motion scripts all
+  test equality in four fighters, so the `costume.logic` default is the costume's base (RQ3); the picker scrolls by
+  its own handlers, not by the Grand Adventure+ candidates. Still unread: the party select list `80180214` (phase 7)
+  and the Treasure viewer Z `801ECB78` (phase 8); whether a save record field or the Grand Adventure party state holds
+  a chosen costume (the accessors `80073C14`-`80076F0C`, vault: entities/save-record), which decides the sanitiser rule
+  of 12.2.8 Saves; and which of `SetupFighter`'s callees read fighter +0x10, should a later hook want to change the
+  costume word during `SetupFighter` (12.2.8 does not). Until then extended costumes are offered on the character
+  select (and in its random pick and Tournament roll) only.
 - **MusyX pop fix** (9.6.1): an out-of-order release of a mod fighter bank through `SoundBank::PopGroup` `80231520`
   keeps every FX base right with the fix (11.2; vault: references/musyx-banks). As built in phase 3 (17.7 item 21) the
-  fix runs on a vanilla out-of-order release at the end of a Versus battle (three deferred pops drained in one call);
-  the run with a mod fighter bank comes with phase 6.
+  fix runs on a vanilla out-of-order release at the end of a Versus battle (three deferred pops drained in one call).
+  Still open after phase 6: phase 6 built no MusyX bank writer (17.10 item 20, I7), so no mod fighter bank exists to
+  run it with; a fighter keeps its base's `c` bank or ships a whole `c` pack.
 
 ## 19. Open questions and risks
 
@@ -4186,7 +4490,7 @@ The text service owns `menu.texture` keys 0xB:0x110-0x1FF.
 
 | Hook point | Kind | Guest function | Vault | Added |
 |---|---|---|---|---|
-| `select.characters` | list | KSCharSelect `801C13B4`; the vanilla page is built by `KSCharSelect::BuildCellList` `801BD518` from the two grids, extended fighters go on runtime pages (12.1) | entities/character-select | first; entry 2026-12-30 (R5h) |
+| `select.characters` | list | KSCharSelect `801C13B4`; the vanilla page is built by `KSCharSelect::BuildCellList` `801BD518` from the two grids, extended fighters go on runtime pages (12.1). As built in phase 6 (17.10 items 9-11): the 24 fighter cells in cell order, remove (value -1, +4 -1, state 4) and move; adds are refused, visible added fighters are on the runtime pages (Z); the Y random pick and the Tournament roll never draw a hidden fighter; `select.costume_list` and `select.costume_pac` are the runtime's picker and pack handlers (internal) | entities/character-select | first; entry 2026-12-30 (R5h) |
 | `select.stages` | list | KSStageSelect `801CA8C8`; the vanilla page is built by `KSStageSelect::BuildStageList` `801C95CC` (values 0x14 / 0x15 RANDOM / VARIOUS), extended stages go on runtime pages (12.1). As built in phase 5 (17.9 items 11, 12): the 20 stage cells in place order, remove (the cell stays, state 4) and move; adds are refused, visible added stages are on the runtime pages (L / R) | entities/stage-select | first; entry 2026-12-30 (R5h) |
 | `select.supports` | list | the support cells of the character select (`UpdateAllSupportList` `801B8208` and the other loops to 0x36 over its 0xB4-byte cells) and the All Support list (`KSSupportList::BuildTypePages` `801BB834`: ids 0-0x32 into 6 pages x 28 cells of 0x2C); the vanilla loops stay at 0x36, extended supports go on runtime pages | references/character-ids | 2026-12-30 (R5h) |
 | `select.captains` | list | the captain select's six items (`KSCapSel::StateSetupList` `801926C8`: item value 5 = RESET, the {captain, state} pairs at record +0x1630) and its captain-to-fighter tree (`UpdateCaptainInfo` `80190FE0`); extended captains on a runtime page, their state from the extended record. The page's other readers of position 5 (RESET) are the same list (R5y): `KSCapSel::SetupSprites` `80190424` (picture 0x1E at position 5, 0x19 + position otherwise), `HandleInput` `801915CC` and `StateShowCaptain` `80192188` (position, item and label value 5); the handler runs their base bodies on the vanilla page only | entities/adventure-captain-select, entities/grand-adventure | 2026-12-30 (R5h, R5y) |
@@ -4288,9 +4592,21 @@ for scripts; `battle.hit_result` is not.
 | `costume.unlock` | action | marks a costume owned: `80075B5C` (bit n - 1) for a vanilla costume, the store for an extended one | entities/unlocks | 2026-12-31 |
 
 Character fields need no hook: the quirk and AI flags, `support_class`, `duck_race_mount`, `pirate` and `male` are
-registry fields (8.1, rows in `tables.toml`). A support is data: `supports/<id>/support.toml`, written as its `.spd`,
-with the registry `type` and the `support_actor` flag (12.2.7, 8.1); its hooks are `character.support_class` (above),
+registry fields (8.1, rows in `tables.toml`). A support is data: its registry entry `content/supports/<id>/support.toml`
+and a `.spd` the mod builds offline with `tools/spd.mjs` from an `[spd]` TOML, with the registry `type` and the
+`support_actor` flag (12.2.7, 8.1); its hooks are `character.support_class` (above),
 `support.icon` (A.3), `select.supports` (A.4) and the internal `adventure.party_supports` (A.17).
+
+As built in phase 6 (17.10 items 7, 8, 14, 16): `fighter.special.init` / `release` / `update` are thunks in the
+`character.special_hooks` copy, keyed by the fighter's own string id (no fallback to the base's key);
+`fighter.voice` wraps the two Versus pickers and `PickVoiceId` `80091F68` (the sound-id offset compensated per caller),
+the Grand Adventure pickers are phase 7's; `character.support_class` answers only `CharaParam::GetCharaId`'s call from
+`80123FA8` (the Duck Race), `character.flag_set` wraps `IsCharaInFlagSet` `800736E0`, `character.entrant_masks` wraps
+`CollectEntrantMasks` `80070988`; `costume.list`, `owned`, `label`, `logic` (a filter on the costume string id) and
+`unlock` are points, `costume.model` and `costume.files` are content keys (the rows and files exist before any script
+runs); the readers `fighter.model`, `fighter.head_offset`, `fighter.part_records`, `fighter.costume_branch` are
+runtime-tier wraps. `fighter.load`, `fighter.variant`, the `fighter.command_*` filters, `fighter.action`,
+`character.by_code` are not built.
 
 ### A.10 `status`: status effects and item effects
 
@@ -4379,6 +4695,13 @@ As built in phase 3 (17.7 item 18): `8001F6B4` (`SetCpuLevel`) and `80035F48` re
 getter `BattleParam::GetPlayerCpuLevel` `8005A3F4` that every reader of the level calls: the CPU level 0-3, for CPU
 players only, bound for scripts. The game's `[AI]` log lines go through the empty `DebugStub::CpuAILog` `8007763C`,
 which the runtime prints with `OPGA_TRACE_AI=1`.
+
+As built in phase 6 (17.10 item 15): `ai.select_mode` sits at the entry of `CpuAI::Update` `800177A0` (the mode is per
+AI_MAN at +0x190 / +0x192; `8002000C` `SetAiMode` writes globals for both slots, so it is not wrapped);
+`ai.choose_command` is on `SelectAttack` `80010390` / `SelectChaseAttack` `80010F4C` (an answer is one of the 21
+(attack, step) pairs `UpdateActionStep` `80008BB0` reads); `ai.tick` fires after `UpdateAiMan` `80020564`;
+`ai.choose_target` runs an extended fighter's base case by the id swap of I11. Keys are string ids, an extended
+fighter falls back to its base's provider. The data AI profile is not built.
 
 ### A.13 `stage`: stages and training
 
@@ -4482,7 +4805,7 @@ vault: entities/grand-adventure), so they sit in this group.
 | `vfs.open` | internal (VFS) | `80299D7C` file open | references/fsm | first |
 | `vfs.mount` | internal (VFS fallback) | `80252FB0` mount `oga2.apf`. Dropped in phase 3 (F15, 17.7 item 1): a composed archive past the limits is refused | references/fsm | first |
 | `pack.handlers` | internal (thunks) | `80252638` set handler type 0x20-0x2F | references/fsm | first |
-| `select.costume_list` | internal (wrap, C++ handler) | the character select costume picker `OpenCostumeList` `801B3F68`: five 0x2C-byte items at work +0x32730 + 0xDC x player and five label sprites; builds the list from `costume.list` / `costume.owned`, shows five rows and scrolls past them; base body unchanged while the fighter's list holds only its vanilla costumes (12.2.8) | entities/character-select | 2026-12-31 |
+| `select.costume_list` | internal (wrap, C++ handler) | the character select costume picker `OpenCostumeList` `801B3F68`: five 0x2C-byte items at work +0x32730 + 0xDC x player and five label sprites; builds the list from `costume.list` / `costume.owned`, shows five rows and scrolls past them; base body unchanged while the fighter's list holds only its vanilla costumes (12.2.8). As built in phase 6 (17.10 item 9): seven runtime-tier handlers on `ShowCostumeList` `801BE158`, `OpenCostumeList`, `UpdateGrid` `801B6E40`, `GetCostumeFlags` `80193574` (by caller: `ShowCostumeList`, `HideCostumeList` `801BDD34`, the random pick, the roll), the random pick `801B7850`, the Tournament roll `801BE6BC` and `LoadCostumePac` | entities/character-select | 2026-12-31 |
 | `adventure.party_costumes` | internal (wrap, C++ handler) | the party select costume list `80180214` (work +0x114) and its icons `StateSetupCostumeIcons` `8017D28C`, as `select.costume_list` (12.2.8) | entities/adventure-menus, entities/menu-framework | 2026-12-31 |
 | `fighter.code` | internal (getter; its table is relocated, 8.3) | `80073784` | references/character-ids | first |
 | `fighter.stats` | internal (getter; its table is relocated, 8.3) | `80073648` | references/character-ids | first |
@@ -4501,7 +4824,7 @@ vault: entities/grand-adventure), so they sit in this group.
 | `sound.pop_group` | internal (integrated fix, 9.6.1) | `SoundBank::PopGroup` `80231520`: a drained deferred pop clears the FX base with the deferred group's word, not the caller's (11.2). Built in phase 3 (17.7 item 21) | references/musyx-banks | 2026-12-30 (P99: R7b) |
 | `treasure.voice_group` | internal (filter, C++ handler) | `GetWaveGroupId` `801F15E0`: the packed sound word of a Treasure voice page comes from constants, and an extended character gets 0 (which merges into `oga2_base`), so the handler answers its bank's word from the registry (11.2, 12.4) | references/musyx-banks | 2026-12-30 (P99: R7b) |
 | `status.effect_banks` | internal | the particle-bank and common-model bindings of `Battle::Setup` `80051864` (the wrap `special_game.stage` also uses) and of the stage and fighter loads: mod particle files get free bank numbers above 0x6F, mod models free common model numbers (12.8 item 3) | entities/status-effects | 2026-12-30 (P99: R10) |
-| `select.costume_pac` | internal (wrap, C++ handler) | `KSCharSelect::LoadCostumePac` `801BA25C`: TexMan slot id + 0xD and the loaded flag at select work +0x18 + 4 x id for vanilla ids; an extended id gets a pool slot and a flag in a side block | references/character-ids | 2026-12-30 (R5h) |
+| `select.costume_pac` | internal (wrap, C++ handler) | `KSCharSelect::LoadCostumePac` `801BA25C`: TexMan slot id + 0xD and the loaded flag at select work +0x18 + 4 x id for vanilla ids; an extended id gets a pool slot and a flag in a side block. As built in phase 6 (17.10 item 11): an extended id's pack loads into group 0x48 + i through the game's own load, its entries sent there by a wrap of `OnCostumePacLoaded` `801BA120` | references/character-ids | 2026-12-30 (R5h) |
 | `character.flag_set` | internal (wrap, C++ handler) | `PrjRoot::IsCharaInFlagSet` `800736E0`: an extended id answers the registry field `pirate` (R5x, settled: the set is every id but Smoker, Eneru, Ohm, Vivi, Tashigi and Kuina; read by Trace's intro line choice `PickIntroVoice` `800991AC` and by `CollectEntrantMasks` `80070A90`) | references/character-ids | 2026-12-30 (R5h) |
 | `character.entrant_masks` | internal (wrap, C++ handler) | `PrjRoot::CollectEntrantMasks` `80070988`: an entrant with an extended id is tested against the caller's mask through the registry's mask flags (8.3 `mask` quirks) instead of 1 << id. Its outputs (R5x, settled): return = entrants in the mask, then `won` (the entrant at battle work +0x870, the last round's winner, set by `PrjRoot::ReportBattleResult` `800725A8`), `other`, `male` (registry field `male`, attribute byte 0 of `0x802EF460`, every entrant) and `pirate` (`flag_set`); the only consumer is the announcer's `PrjRecord::SelectVoiceFromSet` `80077310`, which vanilla never reaches (set mask 0) | references/character-ids | 2026-12-30 (R5h) |
 | `stage.round_drawn` | internal (wrap, C++ handler) | `Battle::PickNextStage` `800524B0` stores the drawn stage at battle +0x7AC unconditionally (`800524C8`) and sets battle flag 0x800 only below 0x14 (`800524D0` / `800524DC`); the handler sets the flag for an extended stage too | entities/stage-select | 2026-12-30 (R5h) |
@@ -4612,3 +4935,11 @@ come from the text service, its voice and AI providers are bound to its key. In 
 meet Luffy and any other fighter based on Luffy. Luffy's hard-coded quirks apply only where the mod keeps the quirk
 flags it copied. Its results go to its row of the extended record, saved to `ModSaves/.../gear-luffy.toml`; the GCI
 sees only vanilla ids (an adventure crew slot holding it is written as its `save_fallback`).
+
+As built in phase 6 (17.10): the files are served under the canonical code `x20` (`chara/x20_1p_a.pac`, ...), not
+`glf`; a role names a pack of the mod or `{ from = "vanilla:luf", edits = "<file>.pack.toml" }` in `[files]` of
+`character.toml` (a `files/oga2.apf/chara/glf_*` file would not be read by the fighter); the voice set is `[voices]` in
+`character.toml` (cues in `content/sounds/*.toml`, 16-bit PCM WAV); the fighter is on the character select's runtime
+page 1 (Z) when `visible = true`, its face and name from `[files.menu]`; `ai.toml` and `moves.toml` are not built (a
+script provider on `ai.*` is the AI profile, the moveset ships as raw entries of a derived `a` pack, `_status.bin`
+through `tools/chara-status.mjs`); `fighter.action` is not a point yet.

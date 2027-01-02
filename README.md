@@ -150,8 +150,8 @@ one run. A `Config.toml` of an earlier version keeps its choices: the runtime mo
 `cheats_menu`, `mouse_menus`, `auto_load_save`, `skip_logos`, `skip_opening_movie`, `adventure_auto_save`, `[video]`
 `model_outline`) to `[mods]` / `[mods.<id>]` the first time it reads the file.
 
-**Your own mods** (phases 1 to 5 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5 to
-17.9). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
+**Your own mods** (phases 1 to 6 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5 to
+17.10). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
 `[paths] mods_root` in `Config.toml` moves the folder (relative to `Config.toml`). `enabled = ["id", ...]` under
 `[mods]` lists the mods that are on, in load order (a later mod wins); a mod it does not list is new and off. So far a
 mod can replace or add whole disc files (`files/`, by disc path), entries of `oga2.apf` (`files/oga2.apf/<path>`),
@@ -181,8 +181,8 @@ voices), a disc track or a game sound id. Examples: the fixtures in `runtime/tes
 **Content ids and mod saves** (phase 4; design 17.8). A mod can add fighters, stages and supports
 (`content/characters/<name>/character.toml` with `[character] base = "vanilla:luf"`, the same under `stages/` and
 `supports/`) and edit the flags of any entry (`content/characters/zor.toml` with `edit = "vanilla:zor"`). Added
-fighters and supports are hidden for now: they get their own ids and rows in the game's tables, but no menu shows them
-until the later phases of the design; stages can be shown since phase 5 (below). Their ids (characters 0x20-0x3F, then 0x60-0x7F; stages and supports 0x40-0x7F) are kept by name in
+supports are hidden for now: they get their own ids and rows in the game's tables, but no menu shows them until a later
+phase of the design; stages can be shown since phase 5 and fighters since phase 6 (below). Their ids (characters 0x20-0x3F, then 0x60-0x7F; stages and supports 0x40-0x7F) are kept by name in
 `USA/ModSaves/ids.toml`, so they stay the same across starts; a removed mod's ids stay reserved for it, and deleting a
 line of that file frees one. Table patches can name them (`"<mod>:<name>"` as a row key). The memory card stays a
 vanilla card: before every save the runtime writes a vanilla value into each save field that holds a mod id and keeps
@@ -211,6 +211,32 @@ pages of visible mod stages. Two offline tools build the files a new stage needs
 back); both read the packs of the disc's `oga2.apf` themselves (`tools/fsm.mjs`). Examples: the fixtures `stage-reskin`,
 `stage-script`, `stage-hazard`, `stage-gimmick`, `stage-gimmick-new`, `stage-collision`, `stage-pages`, `stage-random`
 and `stage-training` in `runtime/tests/mods/`.
+
+**Characters** (phase 6; design 17.10). `content/characters/<name>/character.toml` adds the fighter `<mod>:<name>`
+(id 0x20-0x3F, then 0x60-0x7F). `base` is optional: a fighter with a base (`vanilla:luf`) is that fighter under a new
+id (its rows, quirk flags, special functions, AI and voice cases); one without a base takes Luffy's body rows as a
+template and must give `[files] a`, `b`, `c` and at least one costume. The runtime names the fighter's files after a
+canonical code `x<id>` (`chara/x20_1p_a.pac`, `battle/pause/cmd_x20.pac_eng`, `battle/vs/eng_x20_1p.pac`,
+`buff/char/char_sel_x20.pac`, ...); the content's `code` is only shown in the report. File roles: `[files]` `a` / `b` /
+`c` / `d` and `stage_flag` (a PNG or TPL: the fighter's WANTED poster on stage 0x12), `[files.menu]`
+`select_portrait`, `menu_portrait`, `vs`, `command_chart`, `secret_model`, `face` and `name` (PNGs for the character
+select); each is a pack of the mod, `{ from = "vanilla:luf", edits = "red.pack.toml" }` (a copy with entry edits) or
+left out (the base's bytes under the canonical name). `name`, `[stats]` (Grand Adventure start level and stats),
+`supports = ["vanilla:kjg", ...]`, `[unlock] default = "open" | "locked" | "hidden"` and `visible = true` (shown on a
+runtime page of the character select) complete it. **Costumes** are their own content (`content/costumes/<id>.toml`,
+or `costumes/` beside the fighter) for any fighter, vanilla or added: `character`, `base` (a vanilla costume),
+`label`, `order`, `[model]` (part masks, part names, head offset), `[files]` (`pack_a`, `pack_b`, `pack_d`,
+`vs_picture`, `secret_model`, `select_picture`, `label_picture`) and `[unlock] condition = "owned" | "locked"`; the character select
+lists every costume of a fighter in a scrolling window of five rows, and Y's random pick draws from them. **Voice sets**
+(`[voices]`) map the intro, win and in-battle voice slots (`jump`, `hurt`, `ko`, ...) to sound cues, also per opponent.
+Scripts hook `ai.tick`, `ai.select_mode`, `ai.choose_command`, `ai.choose_target` (the CPU's decisions), the
+`fighter.special.init` / `release` / `update` slots, `fighter.voice`, `select.characters` (hide and move fighters of
+the vanilla page) and the `costume.*` points (`list`, `owned`, `label`, `logic`, `unlock`). The Command Chart of a
+fighter takes its names from `lang/` keys `chart.<name>.0`-`.24`. On the character select **Z** switches between the
+vanilla page and the pages of visible mod fighters. `node tools/chara-status.mjs` writes a fighter's `_status.bin` as
+`status.toml` and back. Examples: the fixtures `chara-base`, `chara-files`, `chara-flag`, `chara-pages`,
+`chara-select-list`, `chara-special`, `chart-own`, `costume-add`, `costume-picker`, `voice-set` and `ai-script` in
+`runtime/tests/mods/`.
 
 **F10 > Mods** turns bundled and installed mods on and off, sets the bundled mods' options, your mods' options and the
 load order, and opens the mods folder; changes apply at the next start, options at once. Every start writes
@@ -320,14 +346,18 @@ whole file, textures, `oga2.apf` entries, an AFS entry, a pack edit, a bank slot
 mod RAM and the thunk pool, scripts at the title and in the menus, a Versus battle with a battle script, a scripted
 pause item, mod sounds at the title and in a battle, the relocated tables and quirk flags, hidden registry entries, the
 extended record and the mod save store, a card written with mod entries that must stay vanilla, mod stages: reskins,
-slot scripts, hazards, gimmicks and new object types, a generated collision, the stage select pages, pools and Training)
+slot scripts, hazards, gimmicks and new object types, a generated collision, the stage select pages, pools and Training,
+mod fighters: own ids, files and costumes in battle, the costume picker, the character select pages, voice sets, AI
+providers, the Command Chart, special slots and the Secret Attack scene)
 and checks the log, the report and captures of the window (`OPGA_MODS_CHECK_ONLY=<case>` runs one of them); `page`
 drives F10 > Mods (with the options of a user mod) and checks the `Config.toml` it writes; `all` runs every case. The
 test switches the game cases use (`OPGA_TEST_MODRAM`, `OPGA_TEST_THUNKS`, `OPGA_TEST_BATTLE_PROBE`,
 `OPGA_TEST_TEXT_DUMP`, `OPGA_TRACE_AI`, `OPGA_TRACE_SOUND_GROUPS`) are listed in design 17.7 item 24, those of phase 4
 (`OPGA_TEST_TABLE_PROBE`, `OPGA_TEST_QUIRK_PROBE`, `OPGA_TEST_RECORD_PROBE`, `OPGA_TEST_RECORD_INJECT`,
 `OPGA_TEST_RECORD_DUMP`, `OPGA_TEST_CARD_WRITE_FAIL`, `OPGA_TRACE_RECORD`) in 17.8 item 22, those of phase 5
-(`OPGA_TEST_STAGE_PROBE`, `OPGA_TEST_FIGHTER_PROBE`, `OPGA_TEST_GIMMICK_PROBE`) in 17.9 item 15. A game case starts at
+(`OPGA_TEST_STAGE_PROBE`, `OPGA_TEST_FIGHTER_PROBE`, `OPGA_TEST_GIMMICK_PROBE`) in 17.9 item 15, those of phase 6
+(`OPGA_TEST_CHARA_PROBE`, the entry keys `p1=<mod>:<name>` and `p1costume=<costume id>`, the force
+`esoteric:p1@frames=N`) in 17.10 item 18. A game case starts at
 the scene it tests instead of walking the menus: `OPGA_TEST_ENTER=versus` (or `versus:stage=<mod>:<name>`,
 `fighter_select`, `stage_select`, `training`, `main_menu`, `captain_select`) enters it through the game's own scene
 router and `OPGA_TEST_FORCE=ko:p2@p1hits=5` ends the round (`docs/test-entry.md`). Each run uses a user data folder of
@@ -359,7 +389,7 @@ tier** (also `mods-check all`, the credits, cli and controls checks and the m3 /
 | `projects/opga/rebind_overrides.tsv` | manual SDK address overrides (`MKWADDR<TAB>OPGAADDR\|unbound<TAB>note`) |
 | `projects/opga/rebind_report.md` | generated: mapped / unbound / TODO runtime addresses |
 | `projects/mkwii-reference/MAP.txt` | reference SDK symbol map, used only to rebind the runtime's SDK addresses |
-| `tools/` | build, run, map, rebind, status and milestone gate scripts (developer checkout); the mod checks and the modder tools `hsdc.mjs` (stage collision), `objreg.mjs` (stage setup files), `gci-check.mjs` |
+| `tools/` | build, run, map, rebind, status and milestone gate scripts (developer checkout); the mod checks and the modder tools `hsdc.mjs` (stage collision), `objreg.mjs` (stage setup files), `chara-status.mjs` (a fighter's `_status.bin`), `gci-check.mjs` |
 | `launcher/` | the player setup and launcher: GameCube disc check, local build with a bundled toolchain, install, launch |
 | `docs/` | design notes ([reference-study.md](docs/reference-study.md)) and the README banner |
 | `generated/`, `build/` | outputs, never committed: they contain translated game code |

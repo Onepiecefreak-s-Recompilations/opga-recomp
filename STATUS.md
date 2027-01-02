@@ -73,7 +73,7 @@ two Xbox pads; window sizes between 854x480 and 1920x1017, and from run 3804 on 
 | I5 | From the logs, not reported: long stretches at 14-49 FPS | software part fixed in 1.0.4; a new player log is needed | Run 3804: 300 seconds below 50 FPS, all but a few before t=673. It is the only log that starts with `frame_interpolation_fps=120` (at `resolution_multiplier=4`). Likely cause (inferred, the log does not name it): the GPU was asked for more than it can do, and the recompilation did not back off; see "Slow stretches with frame interpolation" below. 4x alone is not too much for this PC: the five runs at 4x without interpolation, all but two in a larger window, hold 60 | a player log of a build with the `[opga] slow` line shows 60 FPS with interpolation on, or names what the slow seconds wait for |
 | I6 | Request 1: keyboard, mouse and controller mapping, port choice | done, released in 1.2.0 | F10 > Controls maps every control for the keyboard, mouse and gamepads and moves devices between ports; the game's prompts show the mapped buttons. Found on the way: in 1.1.0 a gamepad on port 1 did nothing. See "Controls" below | the player confirms on 1.2.0 |
 | I7 | Request 3: skippable credits | done in 1.0.3 | A click of the left mouse button ends them; see "Skipping the credits" below. Since 2026-12-23 also the pad button mapped to the same control as the left mouse button (A by default) | the player confirms on 1.2.0 |
-| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`; since phase 1, 2026-12-31, folder mods in `mods/` with `[mods] enabled` and F10 > Mods; since phase 2, the same day, archive entries, pack edits, table patches and hidden menu entries; since phase 3, 2027-01-01, Luau scripts, options, text and sound services; since phase 4, the same day, hidden fighters, stages and supports with extended ids, the id map and the mod save store beside a card that stays vanilla; since phase 5, the same day, playable mod stages: reskins, scripted hook slots, gimmicks, stage select pages, pools and the Training stage), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
+| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`; since phase 1, 2026-12-31, folder mods in `mods/` with `[mods] enabled` and F10 > Mods; since phase 2, the same day, archive entries, pack edits, table patches and hidden menu entries; since phase 3, 2027-01-01, Luau scripts, options, text and sound services; since phase 4, the same day, hidden fighters, stages and supports with extended ids, the id map and the mod save store beside a card that stays vanilla; since phase 5, the same day, playable mod stages: reskins, scripted hook slots, gimmicks, stage select pages, pools and the Training stage; since phase 6, the same day, playable mod fighters with their own ids, files and optional bases, costumes for any fighter, voice sets, AI providers, the Command Chart and character select pages), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
 
 **Freezes while shaders are built (I2, 2026-12-22).** A copy of the screen into a texture waits until every shader its
 pass uses is built (`requireReadyPipelines`: a skipped draw would stay missing in the copy). At the start of a battle the
@@ -880,7 +880,49 @@ collision), `2da9a34` (`stage_select` entry, `select.stages`), `c1f578d` (runtim
   `OPGA_TEST_GIMMICK_PROBE` (`docs/test-entry.md`). Each step ran the fast tier; the **phase tier** ran once at step 11
   (ledger P170; user rule 2027-01-01: no whole-suite run per phase): see `docs/mod-system-phase5.md` step 11.
 
-Next: phase 6 of the design (18.1), characters.
+### Mod system, phase 6: characters (2027-01-01, branch `feature/mod-system`)
+
+Plan and as-built notes per step: `docs/mod-system-phase6.md`; design `docs/mod-system-design.md` (17.10 lists where
+the build differs, 18.1 what phase 6 left). Commits `2d9a8b4` (plan), `20e143e` + `14ec85c` (the extended fighter
+plays as its base), `a4fa8ae` + `34cf0c6` (canonical code and file roles), `9638f4d` + `fd26f88` (the costume
+registry), `755cb27` + `e67f3a0` (costume rows and files in battle), `9f85d4d` (the costume picker), `b3eac9e`
+(`select.characters`), `73106b2` (character select pages; merged with P198 `aab204a` and P219 `deac1ff` in
+`303995b`), `0318851` + `d7c8930` (the Command Chart), `a910ec4` + `759ac32` (voice sets), `b86827f` (AI providers),
+`439eea2` (special slots and switches), `28c4468` + `34c6de9` (`tools/chara-status.mjs`), the fixes P190 `f97bb33`,
+P192 `2614b38`, P194 `7d7d4d7`, P196 `5651124`, then the step 13 docs commit. What exists now:
+
+- **Mod fighters** (`content/characters/<name>/character.toml`, `mods/chara_content.cpp`): an optional `base` (else the
+  template `vanilla:luf` and the roles a / b / c plus a costume), `name`, `visible`, `supports`, `[stats]`,
+  `[unlock] default`, `[files]` `a`-`d` and `stage_flag`, `[files.menu]` portraits, versus picture, chart, Secret
+  Attack model, face and name. Files are served under the canonical code `x<id>`, every role the fighter does not set
+  as an alias of the base's file; 16 quirk rows (`pack_b_per_costume`, `gum_gum_storm`) and three Secret Attack tables
+  keep the base's behaviour for the new id (check-tables 482/482). The stage 0x12 flag and the Secret Attack scene
+  match the code against names: the code rows hold the base's code for those bodies (P190, P192); `stage_flag` puts a
+  fighter's own poster there (P194).
+- **Costumes** (`content/costumes/*.toml`, `mods/costumes.cpp`, `costume_battle.cpp`, `costume_picker.cpp`): for any
+  fighter, with `[model]` rows, costume files under the model number, `costume.*` points and `opga.costume`; the
+  character select lists every costume in a scrolling window of five (labels from `label_picture`, P198), Y's random
+  pick and the Tournament roll draw them; owned bits past the slots are store fields (the GCI stays golden).
+- **Character select**: `select.characters` hides and moves vanilla fighters; visible mod fighters are on runtime
+  pages (Z, an indicator, faces and name plates through runtime indexes of group 5, the costume pack in group 0x48 + i;
+  the portrait follows the picked costume, P219). `mods/texman_runtime` is the one runtime-tier `TexMan::Get` handler
+  for the stage pages, the chart, the picker and the character pages.
+- **Battle behaviour**: voice sets (`[voices]`, `fighter.voice`, the sound-id offset compensated per caller), AI
+  providers (`ai.tick`, `ai.select_mode`, `ai.choose_command`, `ai.choose_target`), the Command Chart's names from
+  `lang/`, special-slot thunks (`fighter.special.*`) and the base-keyed switches (`character.support_class`,
+  `character.flag_set`, `character.entrant_masks`); scripts can return records.
+- **Tools**: `tools/chara-status.mjs` (`_status.bin` <-> `status.toml`, the 79 vanilla files byte for byte).
+- **Checks.** New ctest programs `opga_chara_tests`, `opga_costume_tests`, `opga_chara_pages_tests`,
+  `opga_command_chart_tests`, `opga_voice_tests`, `opga_chara_special_tests`; headless cases `characters`, `costumes`,
+  `chara-pages`, `voices`, `chara-status-tool`; 32 game cases (`chara-base` ... `stage-select-decide`) and
+  `guard-chara`; test entries `p1=<mod>:<name>`, `p1costume=<costume id>`, the force `esoteric:p1@frames=N` and the
+  probe `OPGA_TEST_CHARA_PROBE` (`docs/test-entry.md`). Each step ran the fast tier; the **phase tier** ran once at
+  step 13 (ledger P185): see `docs/mod-system-phase6.md` step 13.
+- **Left for later phases** (design 18.1): the Tournament entrant faces (P220) and code-formed Tournament / Arena /
+  Treasure paths (P193) with phase 8, the party select (P221) with phase 7, the support name index overlap (P223) with
+  phase 9 step 16; the AI profile data, the MusyX bank writer and the moveset compilers are not built.
+
+Next: phase 9 of the design (18.1, in progress), status effects and items; phases 7 and 8 wait for the user's go.
 
 ## Current blocker
 

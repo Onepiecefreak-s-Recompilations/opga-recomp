@@ -56,6 +56,19 @@ Project rules that every change follows:
   `tools/objreg.mjs` or `tools/fsm.mjs` runs the headless `hsdc` and `objreg` cases (every vanilla file rebuilt byte
   for byte, and their `--selftest`). A new stage quirk row also needs check-tables and the translate stage; a change
   to which tables the game reads runs `mods-check guard` (with `guard-stage`).
+- The characters of phase 6 (design 17.10): the character content and its files (`chara_content`, step 3e of
+  `archive_compose`, the fighter files of `hle/storage/dvd.cpp`), the code swaps and the stage flag (`chara_stage`,
+  `chara_esoteric`, `chara_stage_flag`), costumes (`costumes`, `costume_battle`, `costume_picker`, `points/costume`,
+  `script_costume`), the character select (`select.characters` in `points/menu.cpp`, `chara_pages`,
+  `chara_pages_overlay`), the shared `TexMan::Get` runtime tier (`texman_runtime`: a change runs the cases of all four
+  modules, `stage-pages` included), the Command Chart (`command_chart`), voices (`chara_voices`, `points/fighter`), AI
+  (`points/ai`), special slots and switches (`chara_special`, `chara_switches`) and the probe (`chara_probe`). Their
+  game cases are the `chara-*`, `costume-*`, `voice-*`, `ai-*`, `chart-*`, `special-identity` and
+  `esoteric-identity` cases of `tools/mods-check.mjs`; each enters the battle or the character select directly
+  (`versus:p1=<mod>:<name>`, `p1costume=<costume id>`, `fighter_select` with `+s` presses, `esoteric:p1@frames=N`) with
+  `OPGA_TEST_CHARA_PROBE` (`docs/test-entry.md`). A change to `tools/chara-status.mjs` runs the headless
+  `chara-status-tool` case. A new character quirk row or table also needs check-tables and the translate stage, and
+  runs `mods-check guard` (with `guard-chara`).
 - Checks come in tiers. Each change runs the fast tier: build, ctest, `dotnet test` when the translator changed,
   check-tables, check-sites, `node tools/m1-gate.mjs`, the headless `mods-check` cases and the game cases on what it
   touches. A finished phase of the mod system runs the phase tier once: the fast tier, every game case the phase
