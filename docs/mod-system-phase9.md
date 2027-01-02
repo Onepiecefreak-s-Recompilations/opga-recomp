@@ -1114,7 +1114,9 @@ As built (2027-01-02, branch `mod-p9-s8`):
   8010C26C, 8010C508, 8010C558, 8010C90C, 8010D048). `StageObj::Create` 800D1FB4 (0x1023 -> 0x1017 in Rumble Battle) is
   a row: a based Den Den Mushi becomes the shoes there as its base does. Check-tables after the step: 571 / 571 rows
   (84 tables, 282 quirks), 243 quirk rows rewritten and 39 kept, 521 instructions, region words 0x818EECC0-0x819145A0
-  with the remap table at 0x818F45A0 (+0x20000).
+  with the remap table at 0x818F45A0 (+0x20000). Merged with step 9 (P226): the remap table stays at 0x818F45A0-0x819145A0
+  and step 9's support_actor bit table follows it at 0x819145A0 (+0x2000); the words are 0x818EECC0-0x819165A0, 251 quirk
+  rows rewritten and 31 kept, 537 instructions (the generated layout's `kOpgaRemapTables` / `kOpgaBitTables`).
 - **Runtime `mods/object_remap.{h,cpp}`**: `Entries(plan)` = each added item's and hazard's id and vanilla base (a base
   that is itself an added type is followed; a loop or an id past the table is a report error), `Write` writes the
   identity and the bases into the table, `WriteLinked` uses `tables::FindRemapTable("object_type")`; called in
@@ -1295,9 +1297,11 @@ cases `support-add` and `support-identity` of `tools/mods-check.mjs`):
   the span, `GetObjType` 800C9260) and its one-instruction argument (`mr r3,rX`); the exits of the vanilla ids and of
   the ids around them (0x1F00-0x213B) through `GuestProofs.Run` with the getter reload; the CR fields dead at both exits.
   Both compares of a block read `s = bit ? 0x2000 : 0x1F00` (ids from 0x10000 as they are). The table lies at
-  0x818F45A0 (the words 0x818EECC0-0x818F65A0, +0x78E0). `supports::FillActorFlags` writes it after WriteWords, with or
+  0x819145A0, after step 8's object_type remap table 0x818F45A0-0x819145A0 (the words 0x818EECC0-0x819165A0, +0x278E0;
+  P226: on the step 9 branch alone, without the remap table, it was 0x818F45A0 and the words ended at 0x818F65A0).
+  `supports::FillActorFlags` writes it after WriteWords, with or
   without mods: tables.toml's 60 vanilla types and `ObjectType` of every support entry (`[mods] bit tables:
-  object_type.support_actor at 0x818F45A0: 60 vanilla type(s), 1 extended support type(s)`).
+  object_type.support_actor at 0x819145A0: 60 vanilla type(s), 1 extended support type(s)`).
 - **Test entry.** `p1support=` / `p2support=` take string ids of the support registry; `support:p<n>` lives in
   `mods/test_forces.cpp` with the other phase 9 actions (not in `test_entry.cpp`). RQ9a (Ghidra, read from code): the
   Den Den Mushi's case 0x1023 of `ApplyItemEffect` calls `PlayVoice` 80097834, then, when fighter +0x6450 is 0,
