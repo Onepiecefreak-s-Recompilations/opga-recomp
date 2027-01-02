@@ -151,7 +151,8 @@ one run. A `Config.toml` of an earlier version keeps its choices: the runtime mo
 `model_outline`) to `[mods]` / `[mods.<id>]` the first time it reads the file.
 
 **Your own mods** (phases 1 to 6 and 9 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5
-to 17.11). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
+to 17.11). The authoring guide, with every key, hook point and tool and examples from the fixtures, is
+[`mods/README.md`](mods/README.md). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
 `[paths] mods_root` in `Config.toml` moves the folder (relative to `Config.toml`). `enabled = ["id", ...]` under
 `[mods]` lists the mods that are on, in load order (a later mod wins); a mod it does not list is new and off. So far a
 mod can replace or add whole disc files (`files/`, by disc path), entries of `oga2.apf` (`files/oga2.apf/<path>`),

@@ -219,4 +219,5 @@ As built (`runtime/src/mods_page.cpp`, `mods/bundled.h`, `settings_overlay.cpp`;
 - Shared vault `E:\reverse_engineering\recompilations`: `projects/opga.md` gets a Phase 1 entry, plus any aurora
   texture-priority fact in its aurora page. Sync with `--vault @recomp`.
 
-The user-facing authoring guide (`mods/README.md` for AI agents) is written after the last phase, as the user asked.
+The user-facing authoring guide for AI agents and modders is [`mods/README.md`](../mods/README.md) (written after
+phase 9, ledger P133).
