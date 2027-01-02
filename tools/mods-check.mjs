@@ -491,7 +491,9 @@
 //     "rows 3-7 of 8", the green portrait in the portrait box, the label band alike on the three runs; P198: green's
 //     files.label_picture (solid white, drawn in the game's label tint, a solid yellow block) on row 4 after UP (labels
 //     line 0x3 0x4 0x5 0x1 0xF9), which differs from a fourth run without the picture, where row 4 shows its base's "3P"
-//     (index 0x3); the vanilla rows 0-2 alike in both;
+//     (index 0x3); the vanilla rows 0-2 alike in both. P231: the captures follow the game, not the clock (2 s after the
+//     "rows 3-7" line, 1.5-2.3 s after the game reads UP), and the label checks use the darkest of those five frames
+//     per pixel, which drops the glow that flickers behind the labels; the vanilla rows compare their label-yellow pixels;
 //   - costume-pick (headless, costume-add on a fresh save: Luffy offers straw-coat, 0, 4, sun-vest): A, DOWN x2, A on
 //     sun-vest, the support, the CPU's picks, A on the stage select's RANDOM (fighter_select:stage=0xA ends in unmapped
 //     touches in PrjRecord::GetStageState after the stage select's A without any mod, so the route keeps RANDOM): the pick line and the battle's probe P1 costume
@@ -1876,7 +1878,8 @@ process.on('exit', () => { if (liveGame && liveGame.exitCode === null) liveGame.
 // output so far), delay (s), prefix } captures <prefix><delay>.png `delay` seconds after `when` first holds. With cues
 // the run ends once `until` was seen and every cue's capture is done (or `cueMs` after `until`). The result's `cues` has
 // per cue its file (null if it did not fire or capture) and `doneAt`, the output length when its capture ended (a line
-// at a lower index was logged before the capture).
+// at a lower index was logged before the capture). A cue with `delays` (a list of seconds, P231) captures at each of them
+// in one capture process; its `files` are the captures made (`file` the first).
 function runGame(userData, { headless, until, afterMs = 1500, shots = null, input = null, killMs = GAME_KILL_MS, pad = CARD_ROUTE, extraEnv = {}, cues = null, cueMs = 30000 }) {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -1890,7 +1893,7 @@ function runGame(userData, { headless, until, afterMs = 1500, shots = null, inpu
     const captured = [];
     const stop = () => { if (!done) { done = true; child.kill(); } };
     const timer = setTimeout(stop, killMs);
-    const cueState = (cues ?? []).map((c) => ({ name: c.name, fired: false, finished: false, file: null, doneAt: null }));
+    const cueState = (cues ?? []).map((c) => ({ name: c.name, fired: false, finished: false, file: null, files: [], doneAt: null }));
     const cuesDone = () => cueState.every((c) => c.finished);
     const fireCues = () => {
       for (const [i, c] of (cues ?? []).entries()) {
@@ -1898,14 +1901,17 @@ function runGame(userData, { headless, until, afterMs = 1500, shots = null, inpu
         if (st.fired || !c.when(out)) continue;
         st.fired = true;
         fs.mkdirSync(SHOTS, { recursive: true });
-        const file = path.join(SHOTS, `${c.prefix}${c.delay}.png`);
-        fs.rmSync(file, { force: true });
+        const times = c.delays ?? [c.delay];
+        const files = times.map((t) => path.join(SHOTS, `${c.prefix}${t}.png`));
+        for (const file of files) fs.rmSync(file, { force: true });
         const cap = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'capture-window.ps1'),
-          '-Id', String(child.pid), '-Times', String(c.delay), '-Prefix', path.join(SHOTS, c.prefix)], { stdio: 'ignore', windowsHide: true });
+          '-Id', String(child.pid), '-Times', times.join(','), '-Prefix', path.join(SHOTS, c.prefix)], { stdio: 'ignore', windowsHide: true });
         cap.on('exit', () => {
           st.finished = true;
           st.doneAt = out.length;
-          if (fs.existsSync(file)) { st.file = file; captured.push(file); }
+          st.files = files.filter((file) => fs.existsSync(file));
+          st.file = st.files[0] ?? null;
+          captured.push(...st.files);
           if (seen && cuesDone()) stop();
         });
       }
@@ -6665,30 +6671,97 @@ function boxMeanDiff(fileA, fileB, [fx0, fy0, fx1, fy1]) {
   }
   return n ? sum / n : 0;
 }
+// P231: the frames captured 1.5-2.3 s after the game read UP. The labels are drawn over a glow that flickers behind them
+// (in 0.2 s steps one run's own captures of row 2's box differed by up to 19 on the mean; its bright pixels pass the
+// label-yellow test), and the cursor's skull, one row down, moves into row 2's box. The darkest value of each pixel over
+// the five frames leaves the glow out: the label-yellow pixels of the vanilla rows then agree wholly between captures
+// (share 1.00), while a different label shares at most 0.47 ("3P" where "5P" is, or the next row's label).
+const PICKER_UP_DELAYS = [1.5, 1.7, 1.9, 2.1, 2.3];
+// A PNG of 8-bit RGB (3 channels) or RGBA (4) rows, unfiltered.
+function writeRgbPng(file, width, height, channels, pixels) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; ihdr[9] = channels === 4 ? 6 : 2;
+  const stride = width * channels, raw = Buffer.alloc(height * (stride + 1));
+  for (let y = 0; y < height; y++) pixels.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+  fs.writeFileSync(file, Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+}
+// The per-pixel darkest of the captures, written next to the first as <name>_darkest.png; returns its path.
+function darkestOf(files) {
+  const ims = files.map(readPng);
+  const { width, height, channels } = ims[0];
+  if (ims.some((im) => im.width !== width || im.height !== height || im.channels !== channels)) return null;
+  const pixels = Buffer.from(ims[0].pixels);
+  for (const im of ims.slice(1)) for (let i = 0; i < pixels.length; i++) if (im.pixels[i] < pixels[i]) pixels[i] = im.pixels[i];
+  const out = files[0].replace(/\.png$/, '_darkest.png');
+  writeRgbPng(out, width, height, channels, pixels);
+  return out;
+}
+// The label-yellow pixels (the test of boxLabelYellow) of a box in two captures: a, b and the share both have of the
+// pixels either has.
+function yellowOverlap(fileA, fileB, [fx0, fy0, fx1, fy1]) {
+  const a = readPng(fileA), b = readPng(fileB);
+  const x0 = Math.floor(b.width * fx0), x1 = Math.ceil(b.width * fx1), y0 = Math.floor(b.height * fy0), y1 = Math.ceil(b.height * fy1);
+  const yellow = (im, i) => im.pixels[i] >= 200 && im.pixels[i + 1] >= 140 && im.pixels[i + 2] <= 60;
+  let na = 0, nb = 0, both = 0, either = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const p = yellow(a, (y * a.width + x) * a.channels), q = yellow(b, (y * b.width + x) * b.channels);
+      if (p) na++;
+      if (q) nb++;
+      if (p && q) both++;
+      if (p || q) either++;
+    }
+  }
+  return { a: na, b: nb, share: either ? both / either : 1 };
+}
 
 gameTest('costume-picker: Luffy\'s eight owned costumes (costume-add, costume-pick) scroll in the five-row picker: DOWN x6 from costume 0 shows rows 3-7 with costume-pick:green\'s own portrait, the same on three runs; green\'s label_picture (P198) is its row\'s label, its base\'s "3P" without it, the vanilla rows unchanged', async () => {
   const p = [];
   const { userData, mods } = pickerRoot('costume-picker', ['costume-add', 'costume-pick']);
   const downs = [6.3, 6.7, 7.1, 7.5, 7.9, 8.3].map((t) => `+${t}:DOWN:0.1`).join(';');
-  // UP at +10.6 takes the cursor to row 3 (sun-vest), so row 4's label (green) is drawn unselected, clear of the cursor.
-  const options = (prefix) => ({ headless: false, until: DIRECT_SELECT, shots: { prefix, times: [10, 12] }, pad: `+5.5:A:0.15;${downs};+10.6:UP:0.1`, killMs: 90000,
-    extraEnv: { OPGA_TEST_ENTER: 'fighter_select' } });
+  // UP at +13.5 takes the cursor to row 3 (sun-vest), so row 4's label (green) is drawn unselected, clear of the cursor.
+  // P231: the captures wait for the game. Under load the game runs behind the clock: captures 10 and 12 s after the scene
+  // change caught green's portrait still fading in and the cursor between rows (the label band 40.1 apart). The first
+  // capture is 2 s after the game logs "rows 3-7 of 8" (the sixth DOWN), the labels' five 1.5-2.3 s after the game reads
+  // UP (game input 0x1). A run whose UP was read before its first capture ended runs once more.
+  const rowsAt = (out) => out.search(/^\[mods\] select\.costume_list: P1 vanilla:luf rows 3-7 of 8: /m);
+  const upAt = (out) => { const r = rowsAt(out); if (r < 0) return -1; const u = out.slice(r).search(/^\[hle\] PAD: game input port 0 = 0x00000001$/m); return u < 0 ? -1 : r + u; };
+  const cues = (prefix) => [{ name: 'rows', when: (out) => rowsAt(out) >= 0, delay: 2, prefix },
+    { name: 'up', when: (out) => upAt(out) >= 0, delays: PICKER_UP_DELAYS, prefix: `${prefix}up_` }];
+  const options = (prefix) => ({ headless: false, until: DIRECT_SELECT, cues: cues(prefix), cueMs: 40000, pad: `+5.5:A:0.15;${downs};+13.5:UP:0.1`,
+    killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'fighter_select' } });
+  const inOrder = (res) => res.cues[0].doneAt !== null && upAt(res.output) >= res.cues[0].doneAt;
+  const runOnce = async (prefix) => {
+    const res = await runGameTwice(userData, options(prefix));
+    if (!res.seen || inOrder(res)) return res;
+    console.log(`      ${prefix}: the game read UP before the first capture ended; once more`);
+    return runGameTwice(userData, options(prefix));
+  };
   const runs = [];
-  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(userData, options(`costume_picker_${i}_`)));
+  for (let i = 0; i < 3; i++) runs.push(await runOnce(`costume_picker_${i}_`));
   // P198: a fourth run without green's label_picture.
   const greenToml = path.join(mods, 'costume-pick', 'content', 'costumes', 'green.toml');
   fs.writeFileSync(greenToml, fs.readFileSync(greenToml, 'utf8').replace(/^label_picture = .*\r?\n/m, ''));
-  const bare = await runGameTwice(userData, options('costume_picker_bare_'));
+  const bare = await runOnce('costume_picker_bare_');
   gameCommon(bare, p);
   const files = [];
   for (const [i, res] of runs.entries()) {
     gameCommon(res, p);
     const rows = [...res.output.matchAll(PICKER_ROWS)];
     const last = rows.at(-1);
-    const file = res.captured.find((f) => f.endsWith(`costume_picker_${i}_10.png`));
+    const file = res.cues[0].file;
     const g = file ? boxGreen(file, PORTRAIT_BOX) : null;
     console.log(`      run ${i + 1}: ${rows.length} rows line(s), last ${last ? `${last[1]}-${last[2]} of ${last[3]}: ${last[4]}` : '-'}; green ${g ? `${g.green} of ${g.size}` : '-'} in the portrait box; ${file ?? 'no capture'}; ${res.seconds.toFixed(1)} s`);
-    if (!res.seen || !file) { p.push(`run ${i + 1}: no capture 10 s after the scene change`); continue; }
+    if (!res.seen || !file) { p.push(`run ${i + 1}: no capture 2 s after the "rows 3-7" line`); continue; }
+    if (!inOrder(res)) p.push(`run ${i + 1}: the game read UP before the first capture ended (twice)`);
     files.push(file);
     if (!rows.length || rows[0][1] !== '0' || rows[0][3] !== '8') p.push(`run ${i + 1}: the list did not open on rows 0-4 of 8`);
     if (!last || last[1] !== '3' || last[2] !== '7') p.push(`run ${i + 1}: the window is not on rows 3-7 after DOWN x6`);
@@ -6703,25 +6776,31 @@ gameTest('costume-picker: Luffy\'s eight owned costumes (costume-add, costume-pi
   // P198: the labels after UP (rows 3-7: luf/2, luf/3, luf/4, sun-vest, green): 0x3 0x4 0x5 0x1 0xF9 with green's
   // label_picture (row 4 of side 0: 0xF5 + 4), 0x3 0x4 0x5 0x1 0x3 without it (its base luf/2's "3P").
   const labelsOf = (res) => [...res.output.matchAll(PICKER_LABELS)].at(-1)?.[1] ?? '-';
-  const late = (res, prefix) => res.captured.find((f) => f.endsWith(`${prefix}12.png`));
-  const bareFile = late(bare, 'costume_picker_bare_');
+  // P231: the darkest of the five frames after UP, per pixel (null unless all five were captured).
+  const late = (res) => (res.cues[1].files.length === PICKER_UP_DELAYS.length ? darkestOf(res.cues[1].files) : null);
+  const bareFile = late(bare);
   console.log(`      P198: labels ${runs.map(labelsOf).join(' / ')}; without the label_picture ${labelsOf(bare)}; ${bare.seconds.toFixed(1)} s`);
   for (const [i, res] of runs.entries()) if (labelsOf(res) !== '0x3 0x4 0x5 0x1 0xF9') p.push(`run ${i + 1}: labels ${labelsOf(res)} (0x3 0x4 0x5 0x1 0xF9 expected)`);
   if (labelsOf(bare) !== '0x3 0x4 0x5 0x1 0x3') p.push(`without the label_picture: labels ${labelsOf(bare)} (0x3 0x4 0x5 0x1 0x3 expected: green's base's "3P")`);
   if (!/^\[mods\] select\.costume_list: costume-pick:green label_picture 64 x 58 drawn 32 x 29$/m.test(runs[0].output)) p.push('no "costume-pick:green label_picture 64 x 58 drawn 32 x 29" line');
-  const lateFiles = runs.map((r, i) => late(r, `costume_picker_${i}_`));
-  if (lateFiles.some((f) => !f) || !bareFile) p.push('a capture 12 s after the scene change is missing');
+  const lateFiles = runs.map((r) => late(r));
+  if (lateFiles.some((f) => !f) || !bareFile) p.push('a capture after the game read UP is missing (five frames each)');
   else {
     const row4 = PICKER_LABEL_BOX(4);
     const vanillaRows = [0, 1, 2].map(PICKER_LABEL_BOX);
     const blue = lateFiles.map((f) => boxLabelYellow(f, row4)), bareBlue = boxLabelYellow(bareFile, row4);
     const vsBare = lateFiles.map((f) => boxMeanDiff(f, bareFile, row4));
-    const vanillaVsBare = lateFiles.map((f) => Math.max(...vanillaRows.map((b) => boxMeanDiff(f, bareFile, b))));
-    console.log(`      P198: row 4 label box label-yellow ${blue.map((b) => `${b.n}/${b.all}`).join(', ')} (without ${bareBlue.n}/${bareBlue.all}); mean difference from the run without ${vsBare.map((v) => v.toFixed(1)).join(', ')}; vanilla rows 0-2 worst ${vanillaVsBare.map((v) => v.toFixed(1)).join(', ')}`);
+    // P231: the vanilla rows by their label-yellow pixels (the glyphs' fill), as the share both have of those either has.
+    const vanillaYellow = lateFiles.map((f) => vanillaRows.map((b) => yellowOverlap(f, bareFile, b)));
+    const vanillaVsBare = vanillaYellow.map((rows) => Math.min(...rows.map((o) => o.share)));
+    const vanillaPlain = lateFiles.map((f) => Math.max(...vanillaRows.map((b) => boxMeanDiff(f, bareFile, b))));
+    console.log(`      P198: row 4 label box label-yellow ${blue.map((b) => `${b.n}/${b.all}`).join(', ')} (without ${bareBlue.n}/${bareBlue.all}); mean difference from the run without ${vsBare.map((v) => v.toFixed(1)).join(', ')}`);
+    console.log(`      P231: vanilla rows 0-2 label-yellow overlap with the run without (worst): ${vanillaVsBare.map((v) => v.toFixed(2)).join(', ')} (pixels ${vanillaYellow[0].map((o) => `${o.a}/${o.b}`).join(', ')}); plain box mean ${vanillaPlain.map((v) => v.toFixed(1)).join(', ')}`);
+    for (const [r, o] of vanillaYellow[0].entries()) if (o.b < 150) p.push(`the run without the label_picture: vanilla row ${r} has only ${o.b} label-yellow pixels`);
     for (const [i, b] of blue.entries()) if (b.n < b.all * 0.8) p.push(`run ${i + 1}: row 4's label is not green's solid label_picture (${b.n} of ${b.all} label-yellow pixels)`);
     if (bareBlue.n > bareBlue.all * 0.4) p.push(`without the label_picture row 4's label is a solid block (${bareBlue.n} of ${bareBlue.all} label-yellow pixels)`);
     for (const [i, v] of vsBare.entries()) if (v < 20) p.push(`run ${i + 1}: row 4's label differs from the base's "3P" by only ${v.toFixed(1)}`);
-    for (const [i, v] of vanillaVsBare.entries()) if (v > 8) p.push(`run ${i + 1}: a vanilla row's label differs from the run without the label_picture by ${v.toFixed(1)}`);
+    for (const [i, v] of vanillaVsBare.entries()) if (v < 0.9) p.push(`run ${i + 1}: a vanilla row's label shares only ${(v * 100).toFixed(0)} % of its label-yellow pixels with the run without the label_picture`);
   }
   return [p, { ...runs[0], seconds: [...runs, bare].reduce((s, r) => s + r.seconds, 0) }];
 });
