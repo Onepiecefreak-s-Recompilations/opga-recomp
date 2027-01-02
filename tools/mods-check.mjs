@@ -491,9 +491,10 @@
 // and swaps vanilla:luf / vanilla:zor):
 //   - chara-select-list (windowed, three runs and one without the mod; fighter_select:p1=20, so both pages start the 1P
 //     cursor on Vivi, whose cell stays): the page line (cell 7 empty, cells 2 / 9 Zolo / Luffy, the DATA row not in
-//     it), the script's edit line (the add refused); each face's middle 4 s after the scene change differs from the
-//     no-mod page at cells 2 and 9 (over 30) and 7 (over 6: Shanks is darkened in a new record) only (10 at most
-//     elsewhere) and agrees between the three runs; the pointer adapter (mouse-menus) lists 27 cells, not 7;
+//     it), the script's edit line (the add refused); each face's middle, on a capture with the cursor at rest (P245:
+//     a burst from 4 s after the scene change and the startup screen's end, its quietest pair of captures), differs
+//     from the no-mod page at cells 2 and 9 (over 30) and 7 (over 6: Shanks is darkened in a new record) only (10 at
+//     most elsewhere) and agrees between the three runs; the pointer adapter (mouse-menus) lists 27 cells, not 7;
 //   - chara-select-pick (headless): LEFT from Luffy's new cell onto Zolo, A A A, the CPU's Crocodile A A A, the stage
 //     select's A on RANDOM: the chara probe shows P1 Zolo (0x1 "zor") and P2 Crocodile (0x9 "crc"), ko:p2@frames=300.
 //
@@ -5489,7 +5490,9 @@ gameTest('support-identity: p1support=0x1D (Pearl) called by support:p1, with su
 //     support row's lookup of group 0xB index 0xBC is answered from support.icon (the provider's line).
 //   - support-names (windowed, P223): Z, UP x2 onto cell 0 (support-names:zoro), A, A (costume): the own list's row 0 is
 //     support-names:far (0x50); its name sprite gets index 0x85 + 0x1D (Pearl's) and draws the icon, not cell 0's
-//     magenta face (index 0xD5); the face of cell 0 stays magenta; three runs.
+//     magenta face (index 0xD5); the face of cell 0 stays magenta; three runs. P245: row 0 is the cursor's line, whose
+//     tint 7F,00,00 turns both the white icon and the magenta face into a solid red block, so the pixel half tests the
+//     block's shape: the icon fitted to the base's name picture is a thin bar, the face a square (redBlob).
 const SUPPORT_SELECT_PAD = '+5.5:A:0.15;+6.5:A:0.15;+7.3:DOWN:0.1;+7.8:A:0.15;+9.5:Z:0.1';
 const SUPPORT_SELECT_TIMES = [9.2, 11.2];
 const SUPPORT_PICK_PAD = `${SUPPORT_SELECT_PAD};+11:A:0.15;+12.2:A:0.15;+13.2:A:0.15;+14.2:A:0.15;+15.2:A:0.15;+18:A:0.15;+19:A:0.15`;
@@ -5616,6 +5619,46 @@ const SUPPORT_NAMES_TIMES = [7.5, 10.5];
 // The middle of the own list's row 0 name (measured: the icon fills 98 %) and the middle of cell 0's face.
 const SUPPORT_OWN_ROW0_BOX = [0.05, 0.49, 0.13, 0.535];
 const SUPPORT_NAMES_FACE_BOX = [0.345, 0.17, 0.40, 0.24];
+// P245: the window the red block of row 0 is followed in (the own list is drawn tilted; the block's lower edge is
+// covered by the cannon in both builds), and the shape bounds: measured on 1296 x 999 captures (the long / short axes
+// of the block from its second moments), the icon bar 127 x 56 px (aspect 2.28, short axis 0.056 of the picture's
+// height), the square face 0xD5 of the P223 defect 119 x 98 px (aspect 1.21, short axis 0.098).
+const SUPPORT_OWN_BLOB_WINDOW = [0, 0.35, 0.35, 0.65];
+const SUPPORT_BAR_ASPECT = 1.8, SUPPORT_BAR_SHORT = 0.075;
+// The largest 4-connected block of solid red pixels (the cursor's tint of a solid picture: R >= 230, G and B <= 30)
+// that has a pixel in `seedBox`, followed within `window` (fractions of the picture): its pixel count and its long /
+// short axes (those of a solid rectangle with the block's second moments: length = sqrt(12 variance)), so a tilted bar
+// and a tilted square tell apart without knowing the angle.
+function redBlob(file, seedBox, window) {
+  const { width, height, channels, pixels } = readPng(file);
+  const [wx0, wy0, wx1, wy1] = window, [sx0, sy0, sx1, sy1] = seedBox;
+  const X0 = Math.floor(width * wx0), X1 = Math.ceil(width * wx1), Y0 = Math.floor(height * wy0), Y1 = Math.ceil(height * wy1);
+  const red = (k) => pixels[k * channels] >= 230 && pixels[k * channels + 1] <= 30 && pixels[k * channels + 2] <= 30;
+  const seen = new Uint8Array(width * height);
+  let best = { n: 0, long: 0, short: 0, height };
+  for (let sy = Math.floor(height * sy0); sy < Math.ceil(height * sy1); sy++) for (let sx = Math.floor(width * sx0); sx < Math.ceil(width * sx1); sx++) {
+    const seed = sy * width + sx;
+    if (seen[seed] || !red(seed)) continue;
+    seen[seed] = 1;
+    const stack = [seed];
+    let n = 0, mx = 0, my = 0, mxx = 0, myy = 0, mxy = 0;
+    while (stack.length) {
+      const k = stack.pop(), x = k % width, y = (k - x) / width;
+      n++; mx += x; my += y; mxx += x * x; myy += y * y; mxy += x * y;
+      for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+        if (nx < X0 || ny < Y0 || nx >= X1 || ny >= Y1) continue;
+        const nk = ny * width + nx;
+        if (!seen[nk] && red(nk)) { seen[nk] = 1; stack.push(nk); }
+      }
+    }
+    if (n <= best.n) continue;
+    mx /= n; my /= n;
+    const vx = mxx / n - mx * mx, vy = myy / n - my * my, cxy = mxy / n - mx * my;
+    const mid = (vx + vy) / 2, spread = Math.sqrt(((vx - vy) / 2) ** 2 + cxy * cxy);
+    best = { n, long: Math.sqrt(12 * (mid + spread)), short: Math.sqrt(12 * Math.max(mid - spread, 0)), height };
+  }
+  return best;
+}
 gameTest('support-names: support-names:far (id 0x50) in the own support list of support-names:zoro draws its icon, not the runtime page\'s face 0xD5 (P223); the face of cell 0 stays magenta; three runs', async () => {
   const p = [];
   const root = supportPagesRoot('support-names', 'support-names');
@@ -5641,9 +5684,14 @@ gameTest('support-names: support-names:far (id 0x50) in the own support list of 
       const red = redCount(own, SUPPORT_OWN_ROW0_BOX), pink = boxCount(own, SUPPORT_OWN_ROW0_BOX, magenta);
       const faceBefore = boxCount(grid, SUPPORT_NAMES_FACE_BOX, magenta), faceAfter = boxCount(own, SUPPORT_NAMES_FACE_BOX, magenta);
       const faceDiff = boxDifference(grid, own, SUPPORT_NAMES_FACE_BOX);
-      console.log(`      run ${i + 1}: own list row 0 red ${red.n} / magenta ${pink.n} of ${red.all}; cell 0 magenta ${faceBefore.n} before the list, ${faceAfter.n} with it (of ${faceAfter.all}), difference ${faceDiff?.toFixed(1)}`);
+      const blob = redBlob(own, SUPPORT_OWN_ROW0_BOX, SUPPORT_OWN_BLOB_WINDOW);
+      const aspect = blob.short > 0 ? blob.long / blob.short : 0;
+      console.log(`      run ${i + 1}: own list row 0 red ${red.n} / magenta ${pink.n} of ${red.all}; its red block ${blob.n} px, ${blob.long.toFixed(1)} x ${blob.short.toFixed(1)} (aspect ${aspect.toFixed(2)}, short axis ${(blob.short / blob.height).toFixed(3)} of the height); cell 0 magenta ${faceBefore.n} before the list, ${faceAfter.n} with it (of ${faceAfter.all}), difference ${faceDiff?.toFixed(1)}`);
       if (red.n < red.all * 0.7) p.push(`run ${i + 1}: the own list's row 0 is not the icon's red block (${red.n} of ${red.all})`);
       if (pink.n > red.all * 0.02) p.push(`run ${i + 1}: the own list's row 0 shows the magenta face (${pink.n} pixels)`);
+      if (aspect < SUPPORT_BAR_ASPECT || blob.short > blob.height * SUPPORT_BAR_SHORT) {
+        p.push(`run ${i + 1}: the own list's row 0 red block is not the icon's thin bar (${blob.long.toFixed(1)} x ${blob.short.toFixed(1)} px, aspect ${aspect.toFixed(2)} < ${SUPPORT_BAR_ASPECT} or short axis ${(blob.short / blob.height).toFixed(3)} > ${SUPPORT_BAR_SHORT} of the height: a square, the face 0xD5)`);
+      }
       if (faceAfter.n < faceAfter.all * 0.9 || faceDiff === null || faceDiff > 5) p.push(`run ${i + 1}: cell 0's face changed with the own list (${faceAfter.n} of ${faceAfter.all} magenta, difference ${faceDiff?.toFixed(1)})`);
     }
   }
@@ -5668,11 +5716,54 @@ const cellListItems = (out) => {
 };
 // A face's box shrunk to its middle (its own pixels, not the cursor model beside it).
 const faceCore = ([x0, y0, x1, y1]) => { const dx = (x1 - x0) * 0.2, dy = (y1 - y0) * 0.2; return [x0 + dx, y0 + dy, x1 - dx, y1 - dy]; };
+// P245: the 1P cursor on cell 8 (Vivi, p1=20) turns its crossed bones about 1.5 s, then rests about 0.6 s in the same
+// pose (a turn and a rest: about 2.1 s); turning, they sweep over the cores of cells 1, 7, 9 and 15 (up to 43 over a
+// core between two captures 0.5 s apart). One capture 4 s after the scene change matched across runs only while every
+// run drew the same frame then: on a loaded machine it did not (the P215 verifier: cells 1 / 7 / 9 / 15 off, 20.1 on
+// cell 15). Each run now takes a burst of captures 0.15 s apart over 3.45 s (so a whole rest falls in it) and compares
+// its quietest pair of successive captures (every face within CHARA_REST of the next capture: the cursor at rest, the
+// same pose on every run); a capture of the startup screen (black while the boot shaders compile) is left out.
+const CHARA_LIST_TIMES = Array.from({ length: 24 }, (_, k) => Number((4 + 0.15 * k).toFixed(2)));
+const CHARA_REST = 2;
+// The burst starts 4 s after the select is queued and the startup screen is gone (with 24 threads of another process
+// busy, the boot shaders compiled until 12-16 s after the scene change; the runtime logs the screen's end). A run waits
+// up to 150 s for both (a heavier load than that, with four more games running, drained the queue at about 8 pipelines
+// a second: minutes).
+const CHARA_READY = Object.assign((out) => DIRECT_SELECT.test(out) && /^\[runtime\] startup screen gone /m.test(out),
+  { description: 'the select queued and the startup screen gone' });
+// The mean brightness of all face cores below which a capture is the startup screen (seen: 0.6 on the startup screen,
+// 69-70 on the page).
+const CHARA_STARTUP_MEAN = 12;
+// The face cores of one capture cut out once (RGB rows; boxDifference's pixels), their mean brightness, and the mean
+// absolute difference of two cuts (boxDifference's measure; null for captures of different sizes).
+function faceCrops(file, boxes) {
+  const { width, height, channels, pixels } = readPng(file);
+  let sum = 0, all = 0;
+  const crops = boxes.map(([fx0, fy0, fx1, fy1]) => {
+    const x0 = Math.floor(width * fx0), x1 = Math.ceil(width * fx1), y0 = Math.floor(height * fy0), y1 = Math.ceil(height * fy1);
+    const out = new Uint8Array((x1 - x0) * (y1 - y0) * 3);
+    let k = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = (y * width + x) * channels;
+      for (let c = 0; c < 3; c++) { out[k++] = pixels[i + c]; sum += pixels[i + c]; }
+    }
+    all += out.length;
+    return out;
+  });
+  return { file, width, height, crops, mean: sum / all };
+}
+function cropDifference(a, b, c) {
+  if (a.width !== b.width || a.height !== b.height) return null;
+  const pa = a.crops[c], pb = b.crops[c];
+  let sum = 0;
+  for (let i = 0; i < pa.length; i++) sum += Math.abs(pa[i] - pb[i]);
+  return sum / pa.length;
+}
 
 gameTest('chara-select-list: select.characters (fixture chara-select-list) empties Shanks\' cell and swaps Luffy / Zolo on the vanilla page; the faces differ from the no-mod page at those three cells only, the same on three runs; the pointer adapter skips the empty cell', async () => {
   const p = [];
   const root = makeGameRoot('chara-select-list', 'chara-select-list', ['chara-select-list'], { skipLogos: true, skipMovie: true });
-  const options = (prefix) => ({ headless: false, until: DIRECT_SELECT, shots: { prefix, times: [SELECT_TIMES[0]] }, pad: '', killMs: 90000,
+  const options = (prefix) => ({ headless: false, until: CHARA_READY, shots: { prefix, times: CHARA_LIST_TIMES }, pad: '', killMs: 150000,
     extraEnv: { OPGA_TEST_ENTER: 'fighter_select:p1=20' } });
   writeDirectConfig(root.userData, ['chara-select-list']);
   const runs = [];
@@ -5701,14 +5792,34 @@ gameTest('chara-select-list: select.characters (fixture chara-select-list) empti
   console.log(`      pointer targets with the mod: ${targets ? Object.keys(targets).join(' ') : 'none'}; without: ${offTargets ? Object.keys(offTargets).length : 0} cells`);
   if (!targets || targets[7] || Object.keys(targets).length !== 27) p.push('the pointer adapter does not list the 27 cells without cell 7');
   if (!offTargets || Object.keys(offTargets).length !== 28) p.push('no mod: the pointer adapter does not list 28 cells');
-  const shot = (res, prefix) => res.captured.find((f) => f.endsWith(`${prefix}${SELECT_TIMES[0]}.png`));
-  const files = runs.map((r, i) => shot(r, `charasel_${i}_`));
-  const offFile = shot(off, 'charasel_off_');
-  if (files.some((x) => !x) || !offFile || !offTargets) p.push('a capture (or the no-mod cell boxes) is missing');
+  const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
+  const series = [...runs.map((r, i) => shot.bind(null, r, `charasel_${i}_`)), shot.bind(null, off, 'charasel_off_')]
+    .map((at) => CHARA_LIST_TIMES.map((t) => at(t)));
+  if (series.flat().some((x) => !x) || !offTargets) p.push('a capture (or the no-mod cell boxes) is missing');
   else {
-    const box = (c) => faceCore(offTargets[c]);
-    const vsOff = files.map((x) => Array.from({ length: 28 }, (_, c) => boxDifference(x, offFile, box(c))));
-    const between = [1, 2].map((k) => Array.from({ length: 28 }, (_, c) => boxDifference(files[0], files[k], box(c))));
+    const boxes = Array.from({ length: 28 }, (_, c) => faceCore(offTargets[c]));
+    const worst = (a, b) => Math.max(...boxes.map((_, c) => cropDifference(a, b, c) ?? 255));
+    // P245: each run's page is the first capture of its quietest pair of successive captures (the cursor at rest).
+    const rest = series.map((files, r) => {
+      const label = r < 3 ? `run ${r + 1}` : 'no mod';
+      const caps = files.map((file) => faceCrops(file, boxes));
+      const startup = caps.filter((c) => c.mean < CHARA_STARTUP_MEAN).length;
+      let pick = null;
+      const steps = [];
+      for (let k = 0; k + 1 < caps.length; k++) {
+        if (caps[k].mean < CHARA_STARTUP_MEAN || caps[k + 1].mean < CHARA_STARTUP_MEAN) { steps.push('-'); continue; }
+        const d = worst(caps[k], caps[k + 1]);
+        steps.push(d.toFixed(1));
+        if (!pick || d < pick.d) pick = { d, k };
+      }
+      console.log(`      ${label}: worst face change to the next capture ${steps.join(' ')}${startup ? ` (${startup} of ${caps.length} captures the startup screen)` : ''}; ${pick ? `the page of ${CHARA_LIST_TIMES[pick.k]} s (${pick.d.toFixed(1)})` : 'no pair'}`);
+      if (!pick) p.push(`${label}: the startup screen covered the page (${startup} of ${caps.length} captures)`);
+      else if (pick.d > CHARA_REST) p.push(`${label}: the cursor never rested between two captures (the quietest pair changes a face by ${pick.d.toFixed(1)}, more than ${CHARA_REST})`);
+      return caps[pick?.k ?? 0];
+    });
+    const pages = rest.slice(0, 3), offPage = rest[3];
+    const vsOff = pages.map((x) => boxes.map((_, c) => cropDifference(x, offPage, c)));
+    const between = [1, 2].map((k) => boxes.map((_, c) => cropDifference(pages[0], pages[k], c)));
     const fmt = (row) => row.map((d, c) => `${c}:${d?.toFixed(1)}`).join(' ');
     console.log(`      run 1 vs no mod, per cell: ${fmt(vsOff[0])}`);
     console.log(`      run 1 vs runs 2 / 3, worst cell: ${Math.max(...between.flat()).toFixed(2)}`);
