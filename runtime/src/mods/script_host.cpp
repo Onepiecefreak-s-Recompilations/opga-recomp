@@ -281,7 +281,7 @@ void Vm::Interrupt(lua_State* L, int gc) {
     Vm* vm = static_cast<Vm*>(lua_callbacks(L)->userdata);
     if (vm == nullptr || vm->depth_ == 0) return;
     if (vm->overBudget_) ScriptRaiseHere(L, vm->budgetMessage_);
-    const double elapsed = NowMs() - vm->callStartMs_;
+    const double elapsed = vm->host_.Now() - vm->callStartMs_;
     const Limits& limits = vm->host_.limits_;
     if (elapsed > vm->callLimitMs_) {
         vm->overBudget_ = true;
@@ -486,14 +486,14 @@ CallResult Vm::Protected(lua_State* L, std::string_view what, const std::functio
     const int top = lua_gettop(L);
     const bool outer = depth_ == 0;
     if (outer) {
-        callStartMs_ = NowMs();
+        callStartMs_ = host_.Now();
         callLimitMs_ = loading_ ? host_.limits_.loadStopMs : host_.limits_.callStopMs;
         callWhat_ = std::string(what);
         overBudget_ = false;
         budgetMessage_.clear();
         excludedMs_ = 0.0;
     }
-    const double start = NowMs();
+    const double start = host_.Now();
     int status = 0;
     std::string failure;
     try {
@@ -514,7 +514,7 @@ CallResult Vm::Protected(lua_State* L, std::string_view what, const std::functio
         failure = "the script host failed";
     }
     lua_settop(L, top);
-    const double elapsed = NowMs() - start - (outer ? excludedMs_ : 0.0);
+    const double elapsed = host_.Now() - start - (outer ? excludedMs_ : 0.0);
     if (outer) {
         if (!loading_) frameUsedMs_ += elapsed;
         overBudget_ = false;
@@ -587,7 +587,7 @@ void Vm::OutsideBudget(const std::function<void()>& body) {
         bool over;
         std::string message;
         ~Saved() {
-            const double spent = NowMs() - start;
+            const double spent = vm->host_.Now() - start;
             vm->depth_ = depth;
             vm->callStartMs_ = callStart + spent;
             vm->callLimitMs_ = callLimit;
@@ -596,7 +596,7 @@ void Vm::OutsideBudget(const std::function<void()>& body) {
             vm->overBudget_ = over;
             vm->budgetMessage_ = std::move(message);
         }
-    } saved{this, depth_, callStartMs_, callLimitMs_, excludedMs_, NowMs(), callWhat_, overBudget_, budgetMessage_};
+    } saved{this, depth_, callStartMs_, callLimitMs_, excludedMs_, host_.Now(), callWhat_, overBudget_, budgetMessage_};
     depth_ = 0;
     body();
 }
@@ -659,9 +659,9 @@ void Host::Load(const std::vector<ModSpec>& mods, std::vector<ReportLine>& repor
     for (const ModSpec& spec : mods) {
         vms_.push_back(std::unique_ptr<Vm>(new Vm(*this, spec)));
         Vm& vm = *vms_.back();
-        const double start = NowMs();
+        const double start = Now();
         if (vm.Create(report)) vm.RunEntry(report);
-        const double ms = NowMs() - start;
+        const double ms = Now() - start;
         if (vm.Stopped()) {
             report.push_back({ReportLine::Level::Error, spec.id, "scripts stopped: " + vm.StopReason()});
             continue;
