@@ -4766,12 +4766,16 @@ gameTest('chara-select-pick: on the page of chara-select-list, picking Zolo in L
 // ---- phase 6 step 9: voice sets in the game ----
 // docs/mod-system-phase6.md I7, I11, step 9. Direct entry, OPGA_TEST_CHARA_PROBE (its "[chara-probe] voice:" lines,
 // mods/points/fighter.cpp), ko:p2@frames=600, headless; the run ends 8 s after battle.end (the win line).
-//   - voice-set: versus:p1=voice-set:v,p1cpu=1,p2=9 (fixture voice-set, its WAV files written here; ko:p2@frames=900):
+//   - voice-set: versus:p1=voice-set:v,p1cpu=0,p2=9 (fixture voice-set, its WAV files written here; ko:p2@frames=900):
 //     P1 (base luf) against Crocodile loads Luffy's _e packs, sound variant 2, offset 0x780. Its intro line is the intro
 //     cue's stream (PlayVoiceStream, no offset); its jump line (slot 14, PlayVoice) and hurt line (slot 0 / 1,
 //     DamageMain) play the attack and hurt cues' streams with PickVoiceId answering each id minus 0x780; the win line
 //     after the KO is the win cue's stream; each stream is read from the composed eventeng.afs and an AX voice plays it.
-//     Slot 7 (the attack line of AttackMain) is logged when the CPU reaches it. P2 keeps the game's lines.
+//     P230: the round does not rely on a CPU's choices. P1 is the pad's: Y (the jump, game input 0x40000) at
+//     +1 .. +5 s from the fight anchor (JumpMain 8002F63C calls PlayVoice(14) at every jump start, no chance), and
+//     OPGA_TEST_FORCE spawns the bomb blast 0x1103 on P1 at fight frames 480 and 600 (the blast's hit goes through
+//     DamageMain, whose PickVoiceId call 8003F64C is unconditional); Crocodile (CPU level 1) may hit P1 too.
+//     Slot 7 (the attack line of AttackMain) is logged when it comes up. P2 keeps the game's lines.
 //   - voice-identity: no mod, versus:p1=0,p1cpu=1,p2=0: every line is the game's (source game), the intro line's id
 //     plays on an AX voice, no line comes from a set or a script.
 const VOICE_LINE = /^\[chara-probe\] voice: P(\d) id (0x[0-9A-F]+) (\S+)(?: (\d+) (\S+) via (\S+))? opponent (\S+): (set|script|game \(as its base\)|game) (none|0x[0-9A-F]+)(.*)$/gm;
@@ -4779,13 +4783,13 @@ const voiceLines = (out) => [...out.matchAll(VOICE_LINE)].map((m) => ({ player: 
   slot: m[4] === undefined ? null : Number(m[4]), name: m[5] ?? null, caller: m[6] ?? null, opponent: m[7], source: m[8], heard: m[9], tail: m[10] }));
 const axStreams = (out) => [...out.matchAll(/^\[audio\] AX\(GC\): voice pb 0x[0-9A-F]+ -> (\w+) \(stream: slot (\d+) file (0x[0-9A-F]+)\)$/gm)]
   .map((m) => ({ category: m[1], slot: Number(m[2]), file: m[3] }));
-async function voiceRun(name, fixture, enter, frames = 600) {
+async function voiceRun(name, fixture, enter, frames = 600, { pad = '', forces = '' } = {}) {
   const { userData, mods } = makeGameRoot(name, fixture, fixture ? [fixture] : [], { skipLogos: true, skipMovie: true });
   if (fixture) writeVoiceWavs(mods);
   writeDirectConfig(userData, fixture ? [fixture] : []);
-  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: `ko:p2@frames=${frames}`, OPGA_TEST_CHARA_PROBE: String(CHARA_PROBE_FRAMES),
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: `${forces}ko:p2@frames=${frames}`, OPGA_TEST_CHARA_PROBE: String(CHARA_PROBE_FRAMES),
     OPGA_TEST_BATTLE_PROBE: '1' };
-  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 8000, pad: '', killMs: 180000, extraEnv: env });
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 8000, pad, killMs: 180000, extraEnv: env });
   const lines = voiceLines(res.output), ax = axStreams(res.output);
   const shown = (l) => `P${l.player} ${l.kind}${l.slot === null ? '' : ` ${l.slot} ${l.name} via ${l.caller}`} ${l.source} ${l.heard}${l.tail}`;
   const kinds = {};
@@ -4796,11 +4800,22 @@ async function voiceRun(name, fixture, enter, frames = 600) {
   return { res, lines, ax, shown };
 }
 
-gameTest('voice-set: versus:p1=voice-set:v (base luf) against Crocodile says its intro, jump, hurt and win cues (PickVoiceId answers the cue minus Luffy\'s variant-2 offset 0x780); each plays on an AX voice', async () => {
+// P230: Y (the jump) from the fight anchor, the bomb blast 0x1103 on P1 at fight frames 480 and 600 (the hurt line).
+const VOICE_JUMP_PAD = [1, 1.8, 2.6, 3.4, 4.2, 5].map((t) => `+${t}:Y:0.1`).join(';');
+const VOICE_BLAST_FRAMES = [480, 600];
+const VOICE_BLAST_FORCES = VOICE_BLAST_FRAMES.map((f) => `item:0x1103:p1@frames=${f};`).join('');
+
+gameTest('voice-set: versus:p1=voice-set:v (base luf) on the pad against Crocodile says its intro, jump, hurt and win cues (PickVoiceId answers the cue minus Luffy\'s variant-2 offset 0x780); each plays on an AX voice', async () => {
   const p = [];
-  const { res, lines, ax, shown } = await voiceRun('voice-set', 'voice-set', 'versus:p1=voice-set:v,p1cpu=1,p2=9', 900);
+  const { res, lines, ax, shown } = await voiceRun('voice-set', 'voice-set', 'versus:p1=voice-set:v,p1cpu=0,p2=9', 900,
+    { pad: VOICE_JUMP_PAD, forces: VOICE_BLAST_FORCES });
   gameCommon(res, p);
-  if (!res.seen) p.push('no battle.end (ko:p2@frames=600)');
+  if (!res.seen) p.push('no battle.end (ko:p2@frames=900)');
+  const jumps = (res.output.match(/^\[hle\] PAD: game input port 0 = 0x00040000$/gm) ?? []).length;
+  const blasts = VOICE_BLAST_FRAMES.filter((f) => new RegExp(`^\\[test-entry\\] force: item:0x1103:p1 P1 \\(frames ${f}, .* type 0x1103 `, 'm').test(res.output));
+  console.log(`      jump presses the game read: ${jumps}; blasts spawned on P1 at fight frames ${blasts.join(', ') || '-'}`);
+  if (!jumps) p.push('the game read no Y (game input 0x40000) on port 0');
+  if (blasts.length !== VOICE_BLAST_FRAMES.length) p.push(`the blasts on P1 spawned at ${blasts.join(', ') || 'no frame'}, not ${VOICE_BLAST_FRAMES.join(', ')}`);
   if (!registryLine('character', '0x20', 'voice-set:v', 'assigned').test(res.output)) p.push('no "[mods] registry character 0x20 = voice-set:v (assigned" line');
   const streams = Object.fromEntries([...res.output.matchAll(/^\[mods\] eventeng\.afs:#(\d+) (\w+)\.adx \(stream (0x[0-9A-F]+)\) from voice-set$/gm)].map((m) => [m[2], m[3]]));
   console.log(`      cue streams read: ${Object.entries(streams).map(([c, id]) => `${c} ${id}`).join(', ') || '-'}`);
