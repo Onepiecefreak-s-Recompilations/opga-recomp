@@ -33,6 +33,23 @@ int RankOfMode(uint8_t mode) {
     }
 }
 
+uint8_t ResendMode(uint8_t gameMode, bool on7, bool on6, bool on5) {
+    const std::pair<uint8_t, bool> modes[3] = {{7, on7}, {6, on6}, {5, on5}};
+    for (const auto& [mode, on] : modes) {
+        if (mode != gameMode && !on) return mode;
+    }
+    return gameMode == 7 ? 6 : 7;
+}
+
+std::optional<int32_t> GameFade(uint8_t prev, uint8_t mode) {
+    if (mode >= 5 && mode <= 7) return 30;   // li r29,0x1e 8008250C, 80082568, 800825D4
+    if (mode >= 1 && mode <= 4) return 0;    // li r29,0 800823CC, 80082408, 800824BC
+    if (mode != 0) return std::nullopt;      // UpdateTint picks nothing else
+    if (prev >= 3 && prev <= 7) return 30;   // 80082628
+    if (prev == 1 || prev == 2 || prev == 8) return 0;   // 80082630
+    return std::nullopt;                     // bge 80082634 at 80082624: r29 is UpdatePreAction's
+}
+
 Rules FromPlan(const statuses::Plan& plan, const std::vector<std::string>& providerKeys) {
     Rules out;
     for (const std::vector<statuses::Entry>* list : {&plan.statuses, &plan.effects}) {

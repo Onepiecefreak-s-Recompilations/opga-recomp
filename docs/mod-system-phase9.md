@@ -1252,10 +1252,12 @@ Goal: a status or item effect shows its tint, particles, attached model and soun
     later, the region of P2 bluer than the no-status run by a set margin;
   - headless `status-look-lines`: the same force, status probe: `tint: P2 mode ext`, the particle and model create
     lines, the `sound.play` line;
+  - headless `status-look-fade` (P212): two level 4 CPUs, the glow set and ended about 50 times: every return of the
+    tint has UpdateTint's own frame count;
   - windowed `status-look-identity` (identity): `hit:1:p2@frames=30` with the fixture and without: equal regions (the
     vanilla burning flicker at the same frame);
   - `sound-battle`, `chara-look`.
-- Fast tier with translate; game cases `status-look`, `status-look-lines`, `status-look-identity`, `sound-battle`,
+- Fast tier with translate; game cases `status-look`, `status-look-lines`, `status-look-fade`, `status-look-identity`, `sound-battle`,
   `chara-look`.
 
 As built (2027-01-02, branch `mod-p9-s13`, on `mod-p9-s10` 83e4418: steps 4, 5, 7, 10, 11 and P225):
@@ -1293,10 +1295,30 @@ As built (2027-01-02, branch `mod-p9-s13`, on `mod-p9-s10` 83e4418: steps 4, 5, 
   before half has nothing to act on. After the game's body the active looks' tints compete with the game's mode by
   priority (`none` < `order` < `burning` < `burst` < `flash`, ranks 0-4; the game's modes 0 / 5-7 / 3-4 / 2 / 1; a tie keeps
   the game's tint except at rank 0 and a newer order byte at rank 1); the winner goes through FadeFighterTint with its fade
-  when it starts and with frames 0 for a flicker step or right after the game sent its own colour. When it ends +0x64DD
-  becomes 0xFF, so the game sends its mode again on the next frame with its own fade (30 frames back to the stage light:
-  0xFF is not 1, 2 or 8). `status.tint` is a filter of the chosen tint (apply, colour, fade, string id; context the
-  player, the game's mode and its order). With no look on and nothing held the handler is the game's body alone.
+  when it starts and with frames 0 for a flicker step or right after the game sent its own colour. When it ends on a
+  frame the game sent its own mode (+0x64DD changed, or the hit flash's first frames, which send mode 1 every frame), the
+  game's colour and fade stand. Otherwise +0x64DD becomes a status mode the game did not pick (`ResendMode`: the first of
+  7, 6, 5 that is not the game's mode and whose status is off; never 3 / 4, which alternate by themselves), so UpdateTint
+  sends its mode on the next frame by its own path with a defined frame count (`GameFade`): 30 back to the stage light
+  (`li r29,0x1e` at 80082628 after a previous mode 3-7), 30 to modes 5-7, 0 to modes 1-4. If the game picks that very mode,
+  another one is written the frame after. `status.tint` is a filter of the chosen tint (apply, colour, fade, string id;
+  context the player, the game's mode and its order). With no look on and nothing held the handler is the game's body alone.
+- **P212 (verifier FAIL, fixed).** The first form wrote 0xFF and said "30 frames back to the stage light: 0xFF is not 1,
+  2 or 8". That was wrong: a previous mode above 8 takes `bge 80082634` at 80082624 and skips both `li r29,0x1e`
+  (80082628) and `li r29,0` (80082630), so FadeFighterTint got whatever r29 held from CharaAction::UpdatePreAction
+  (`li r29,0` at 80034E94 or the current action's flags word, `lwz r29,0x10(r3)` at 80034EA8): the verifier saw 0 in 49
+  of 52 ends and 0x8000 / 0x10000 in 3 (FadeFighterTint's step (colour - target) / frames is then 0 and the colour is set
+  at once; a flags word of 2-255 would have given a fade of that length). Chosen: a written status mode, not a
+  FadeFighterTint call of the runtime's own, because the colour and the frame count stay the game's (no copy of
+  UpdateTint's colour table or of GetStageLightColor's result) and the one frame +0x64DD is not 0 is the same as with
+  0xFF (IsField64ddClear 800937F4, which gates ResetFighterTint, SetAliveFighterTint and ShowFighterHudPopup, sees a
+  tint as during any status). The probe line `tint: P2 game mode 0 sent after mode 7, fade 30 (UpdateTint's 30)` reads
+  FadeFighterTint's frames left (Battle work +0x7FC + 4p) right after the game's send. Checks: `status-look-lines` (the
+  stage light sent on the frame after the end with fade 30), `status-look-fade` (new, headless: two level 4 CPUs, the glow
+  set 25 times on each for 45 frames; 48 ends, every one sent by the game on the next frame after mode 7 with frames
+  left 30; an earlier run with the glow on for the whole fight ended it 5 times on a hit flash or burning, each sent by
+  the game on the same frame with its own 0), `status-look` (a 60-frame glow: the P2 box at 2.5, 3.5, 5 and 7 s as in the
+  run without the force, the stage light sent with fade 30).
 - **Particles and models** run on `status.fx_after`, as the game runs its own: made when the slot is not in use, moved to
   the part with SetSrt otherwise (not while fighter +0x3C bit 0 for particles), paused with SetPaused as the game pauses
   (fighter +0x28 & 0x600, +0x2C without 0x4000000, +0x22C & 0x200000; inferred from the three forms the game uses),

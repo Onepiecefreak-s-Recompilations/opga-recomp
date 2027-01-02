@@ -73,6 +73,7 @@ struct TintState {
     uint8_t colour[3] = {0, 0, 0};
     std::string id;
     uint32_t frames = 0;
+    uint8_t resend = 0;                      // the status mode written to +0x64DD until the game sends its own
 };
 std::map<uint32_t, TintState> g_tint;        // fighter
 std::map<uint32_t, std::deque<std::string>> g_events;  // player -> probe lines
@@ -280,9 +281,10 @@ void UpdateTintEntry(CpuContext* cpu) {
         if (!On(cp, r, &order)) continue;
         on.push_back({i, *it->second.look.tint, order, r.id, r.kind == Kind::ItemEffect});
     }
-    // Nothing to send or take back: the game's tint alone (a loaded look that is not on changes nothing).
+    // Nothing to send or take back: the game's tint alone (a loaded look that is not on changes nothing; a resend pending
+    // after a look goes on).
     const auto held = g_tint.find(fighter);
-    if (on.empty() && (held == g_tint.end() || !held->second.applied) && !tint.HasSubscribers()) return;
+    if (on.empty() && (held == g_tint.end() || (!held->second.applied && held->second.resend == 0)) && !tint.HasSubscribers()) return;
     if (OpgaGuest::Call(entry, kTestFlags, {0x10}) != 0) return;   // the game's early return (800822F4)
     TintChoice choice;
     const uint32_t gameOrder = GameOrder(cp, post);
@@ -320,14 +322,43 @@ void UpdateTintEntry(CpuContext* cpu) {
         }
         if (fresh) st.frames = 0;
         st.applied = true;
+        st.resend = 0;
         st.id = choice.statusId;
         std::copy(std::begin(choice.colour), std::end(choice.colour), std::begin(st.colour));
         ++st.frames;
-    } else if (st.applied) {
-        // The game sends its own mode again on the next frame (with its fade back).
-        Memory::Write8(fighter + kTintMode, kResendMode);
-        Event(player, "tint: " + who + " mode game " + std::to_string(post) + " again (" + st.id + " off)");
-        st = TintState{};
+    } else if (st.applied || st.resend != 0) {
+        // The look's tint ended (applied) or the game has yet to send its mode after one (resend). UpdateTint sent its
+        // mode this frame when +0x64DD changed (the stb at 80082640 goes with the call at 80082650), or in the hit
+        // flash's first frames (counter +0x64DA below 4: 800823B8 writes 0, so mode 1 is sent every frame).
+        const bool sent = post != pre || (post == 1 && Memory::Read16(fighter + kTintCounter) < 4);
+        const std::string id = st.id;
+        if (st.applied) Event(player, "tint: " + who + " mode game " + std::to_string(post) + " again (" + id + " off)");
+        if (sent) {
+            // What FadeFighterTint got: its frames left in the Battle work (frames < 1 stores 0), before UpdateMain.
+            const uint32_t work = Memory::Read32(kBattleWork);
+            const bool readable = Memory::Contains(work + kWorkFadeEnabled + player, 1);
+            const int32_t left = readable ? static_cast<int32_t>(Memory::Read32(work + kWorkFadeFrames + 4 * player)) : -1;
+            const std::optional<int32_t> table = GameFade(post == 1 ? 0 : pre, post);
+            char text[200];
+            std::snprintf(text, sizeof(text), "tint: %s game mode %u sent after mode %u, fade %d (UpdateTint's %s)%s", who.c_str(), post, pre, left,
+                          table ? std::to_string(*table).c_str() : "leftover r29",
+                          readable && Memory::Read8(work + kWorkFadeEnabled + player) == 0 ? " (fade disabled)" : "");
+            Event(player, text);
+            st = TintState{};
+        } else {
+            // The game kept `post` without sending it: a status mode it did not pick makes UpdateTint send its mode on
+            // the next frame by its own path (GameFade: a defined frame count, not UpdatePreAction's r29).
+            const auto statusOn = [cp](uint32_t sid) {
+                const std::optional<status_side::Slot> s = status_side::Read(cp, sid);
+                return s && s->active != 0;
+            };
+            const uint8_t mode = ResendMode(post, statusOn(1) || statusOn(6), statusOn(2), statusOn(4));
+            Memory::Write8(fighter + kTintMode, mode);
+            if (!st.applied) Event(player, "tint: " + who + " game mode " + std::to_string(post) + " not sent; mode " + std::to_string(mode) + " written again");
+            st = TintState{};
+            st.resend = mode;
+            st.id = id;
+        }
     }
 }
 

@@ -52,6 +52,28 @@ void Ranks() {
     Check(RankOfMode(5) == 1 && RankOfMode(6) == 1 && RankOfMode(7) == 1, "modes 5-7 rank 1");
 }
 
+// The mode written when a look's tint ends: a status mode the game did not pick and whose status is off, never 3 / 4;
+// and the frame counts UpdateTint gives FadeFighterTint (defined for every mode after a written 5-7).
+void Resend() {
+    Check(ResendMode(0, false, false, false) == 7, "mode 0: 7 written");
+    Check(ResendMode(7, false, false, false) == 6, "mode 7: 6 written");
+    Check(ResendMode(0, true, false, false) == 6, "status 1 / 6 on: 6 written");
+    Check(ResendMode(0, true, true, false) == 5, "statuses 1 and 2 on: 5 written");
+    Check(ResendMode(6, true, true, true) == 7 && ResendMode(7, true, true, true) == 6, "all on: the first that is not the game's mode");
+    for (int m = 0; m <= 8; ++m) {
+        const uint8_t w = ResendMode(static_cast<uint8_t>(m), m == 7, m == 6, m == 5);
+        Check(w != m && w >= 5 && w <= 7, "the written mode is 5-7 and not the game's mode " + std::to_string(m));
+        for (int next = 0; next <= 7; ++next) {
+            if (next == w) continue;
+            Check(GameFade(w, static_cast<uint8_t>(next)).has_value(), "a defined fade from written mode " + std::to_string(w) + " to " + std::to_string(next));
+        }
+    }
+    Check(GameFade(7, 0) == std::optional<int32_t>(30) && GameFade(5, 0) == std::optional<int32_t>(30), "30 back to the stage light after 5-7");
+    Check(GameFade(1, 0) == std::optional<int32_t>(0) && GameFade(8, 0) == std::optional<int32_t>(0), "0 to the stage light after 1 and 8");
+    Check(!GameFade(0xFF, 0).has_value(), "after 0xFF the stage light's count is the leftover r29");
+    Check(GameFade(7, 1) == std::optional<int32_t>(0) && GameFade(7, 3) == std::optional<int32_t>(0) && GameFade(7, 6) == std::optional<int32_t>(30), "modes 1 and 3 fade 0, 6 fades 30");
+}
+
 void Pick() {
     const std::vector<TintCandidate> order{{0, Tint(1), 3, 0x20, false}};
     Check(PickTint(order, 0, 0) == std::optional<size_t>(0), "an order tint wins over mode 0");
@@ -173,6 +195,7 @@ void Rules_() {
 int main() {
     Ranks();
     Pick();
+    Resend();
     Flicker();
     Parts();
     Models();
