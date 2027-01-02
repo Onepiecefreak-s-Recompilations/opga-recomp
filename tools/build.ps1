@@ -106,7 +106,12 @@ foreach ($s in $run) {
         }
         'rebind' { Invoke-Step 'rebind' { node "$root/tools/rebind-runtime.mjs" $root --project $Project } }
         'translate' {
-            if (Test-TranslatorStale) { Invoke-Step 'translator-build' { dotnet build "$root/translator/src/Translator.Cli/Translator.Cli.csproj" -c Release } }
+            if (Test-TranslatorStale) {
+                Invoke-Step 'translator-build' { dotnet build "$root/translator/src/Translator.Cli/Translator.Cli.csproj" -c Release }
+                # msbuild leaves Translator.Cli.dll alone when only Translator.Core's implementation changed (the Cli is not
+                # recompiled), so mark the build as current or every later translate would rebuild again.
+                [IO.File]::SetLastWriteTimeUtc($translator, [DateTime]::UtcNow)
+            }
             Push-Location $root
             try {
                 if ($TableGuard) { New-Item -ItemType Directory -Force "$root/$gen/functions" | Out-Null }
