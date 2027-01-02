@@ -321,7 +321,7 @@ provider  = "hub"
 source    = "mods/item_appear_guest.cpp"
 signature = "raw"
 effects   = "full"
-thread    = "game"
+thread    = "job"
 users     = ["runtime:item-spawn"]
 vault     = "entities/battle-items"
 
