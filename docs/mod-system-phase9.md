@@ -1217,6 +1217,39 @@ As built (2027-01-02, branch `mod-p9-s12`, on step 8 `35a3648`):
   (3.2 s); game `item-behaviour` 41.6 s (earlier runs failed on the case's own CR handling and a heal check that could not
   tell 20 % from 5 %, both fixed), `item-behaviour-identity` 82.6 s (two runs), `force-item` 41.3 s; all headless, no build
   lock. No `dotnet test` (no translator change).
+- **P211 fixes** (the step's verifier, 2027-01-02):
+  - `opga.item.get` read its address with `luaL_checkinteger`, which Luau casts through `int`, so every object address
+    (0x80000000 and above) was lost and `get` returned nil; it now takes the address as `opga.mem` does (`lua_tonumber`,
+    a whole number 0 to 2^32 - 1). The other integer arguments of `opga.item` are players and modes. `item-script`
+    logs `opga.item.get(opga.item.held(p))` at `item.picked_up` (seen: `held item: P1 object 0x80EC3CE0 type 0x1300 id
+    item-add:crate category 2 base 0x1007 added true`).
+  - **The game's own handler edits are mirrored** (two more runtime wraps, check-sites 394 -> 396):
+    `StageObjEvent::RemoveHandler` 80117EDC and `SetHandler` 80117F7C act on the logical list of a taken event, the
+    kept handlers (where the thunk stands) and then the nodes behind it. A kept handler that is removed leaves the kept
+    list (the game's call would find no node: `UpdateTurretCannon` 80110648 removes a spawned bomb's `OnContact`
+    801009AC and adds its own 0xB handler 8011022C); `SetHandler` with nth inside the kept list edits it, past it goes
+    to the game as nth - kept + 1 (`ThrowVictim` 800B5050 sets the tornado's victim's first 0xF handler to 800B5084,
+    `UpdateTornado` 800B3988 / 800B39A0 calls it for events 0x12 and 0xB on the word at r31 +0x194, not checked as an
+    item; read in Ghidra, read-only). The event thunk logs
+    its kept handlers with the item probe. New test forces `handler:remove|set|dispatch:...` on the last forced object
+    (`mods/test_forces.h`). Seen in `item-behaviour`: the bomb (record init 0x80101154, exit 0x80101110, update
+    0x80100CD8, draw 0x80100CD4) `RemoveHandler(bomb, 0xB, 0x801009AC)` -> `dropped from the event thunk's handlers, now
+    []`, `SetHandler(bomb, 7, 0, 1)` -> `now [0x80100BBC]` (its second event 7 handler 800C6BA8 gone), and a `Dispatch`
+    of 0xB reached the provider with 0 kept handlers; the object's own list still holds only the thunks.
+  - **Reproducible cases.** Stage 0xA's tornado (`StageArb::OnTornadoAttack` 800B4BAC) threw and broke items of the case
+    (the refused crate at 299) and knocked P1 around, and its drops vary; both cases now run on **Eden Rock day (0xC)**,
+    "no traps". Its water puts burning out at once (`status:0:p1` left no set line), so P1's HP is taken by a new test
+    force `hp:p<n>:<amount>` (`ChangeHp(cp, -amount, 0, 0, 0)`, 600 at frame 250): the tonic's 20 % (520) is exact
+    (600 -> 80), the meat's 5 % would be 130. P1's crate is matched by its object address, its break by its destroy line
+    at any frame after the release, its contents as the creates of that frame. The identity case compares, object by
+    object, only what the points touch (the three forced creates, each forced touch and what it did: the heal after
+    the meat, slot 0 after the sword; the barrel's pick-up and drop), not the probe's whole output; the item-vanilla
+    touch count is at least 2.
+  - The touch line said "item.touch without vanilla()" for a provider that called `vanilla()` on a type without data.
+  - Checks (the same build for all; translator still step 8's): translate 8.1 s; build 26 s; check-tables 571 / 571
+    (1.2 s); check-sites 396 / 396 (0.9 s); `ctest -R '^opga_'` 51 / 51 (4.4 s); `mods-check` headless 49 / 49 (9.8 s,
+    `scripts-api` 0.1 s); m1 gate FINISHED (0.9 s); game `item-behaviour` 3 / 3 (42.1 s, 43.7 s, 41.7 s: the crate broke at
+    371 each time), `item-behaviour-identity` 3 / 3 (82.3 s, 82.6 s, 82.7 s; 8 compared lines equal), `force-item` 41.2 s.
 
 ### Step 13: the look of statuses and item effects
 

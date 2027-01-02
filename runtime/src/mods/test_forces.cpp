@@ -55,6 +55,12 @@ constexpr uint32_t kSetStatusForDuration = 0x8009276C, kSetStatusDefaultDuration
 constexpr uint32_t kDescClear = 0x8010F318, kDescSetType = 0x8010F148, kDescSetPosition = 0x8010EE34;
 constexpr uint32_t kDescRotation = 0x8010ED34, kObjCreate = 0x800D1F70;
 constexpr uint32_t kPickUpItem = 0x8002EEA8, kReleaseHeldItem = 0x8002E2DC;
+// P211 (phase 9 step 12 fix): StageObjEvent::RemoveHandler 80117EDC(obj, event, handler), SetHandler 80117F7C(obj, event,
+// handler, nth), Dispatch 801180E0(obj, event, a, b); the list at obj +0x33C (first node +0x340; node +4 next, +8 event,
+// +0xC one-shot, +0x10 handler).
+constexpr uint32_t kRemoveHandler = 0x80117EDC, kSetHandler = 0x80117F7C, kDispatch = 0x801180E0;
+// P211: hp:p<n>:<amount> takes HP with CharaParam::ChangeHp 80092F88(cp, -amount, 0, 0, 0), as the ko force does.
+constexpr uint32_t kChangeHp = 0x80092F88;
 constexpr uint32_t kDescSize = 0x588;
 constexpr uint32_t kHeld = 0x10D4;
 constexpr uint32_t kStatusLast = 0x12;      // the last CharaStatus slot (Set accepts 0x13: the order bytes at +0x104)
@@ -64,7 +70,7 @@ constexpr uint32_t kRecordSize = 0xD0, kRecordFlags = 0x14;
 // StageObjType::CloneToList's tables, in its search order: base and count words.
 constexpr uint32_t kTypeTables[3][2] = {{0x803F8728, 0x803F872C}, {0x803F8720, 0x803F8724}, {0x803F8718, 0x803F871C}};
 
-enum class Kind { Status, Hit, ItemEffect, Item, Pickup, Release };
+enum class Kind { Status, Hit, ItemEffect, Item, Pickup, Release, Handler /* P211 */, Hp /* P211 */ };
 
 struct Action {
     Kind kind = Kind::Status;
@@ -285,8 +291,53 @@ void SpawnItem(const CpuContext& cpu, const Action& a, uint32_t type, uint32_t f
          kept);
 }
 
+// The handlers of `event` in the object's list ("0x801009AC*": a one-shot node).
+std::string EventNodes(uint32_t obj, uint32_t event) {
+    std::string text;
+    uint32_t node = Memory::Read32(obj + 0x340);
+    for (uint32_t guard = 0; node != 0 && guard < 0x81 && Memory::Contains(node, 0x14); ++guard, node = Memory::Read32(node + 4)) {
+        if (Memory::Read32(node + 8) != event) continue;
+        text += (text.empty() ? "" : " ") + Hex(Memory::Read32(node + 0x10)) + (Memory::Read32(node + 0xC) == 1 ? "*" : "");
+    }
+    return "[" + text + "]";
+}
+
 void Act(const CpuContext& cpu, Action& a, uint32_t fighter, uint32_t cp, const std::string& head) {
     switch (a.kind) {
+    case Kind::Hp: {
+        const int32_t amount = static_cast<int32_t>(a.number);
+        const int16_t before = static_cast<int16_t>(Memory::Read16(cp + 0x122));
+        OpgaGuest::Call(cpu, kChangeHp, {cp, static_cast<uint32_t>(-amount) & 0xFFFFu, 0, 0, 0});
+        Line(head + ": ChangeHp(cp " + Hex(cp) + ", " + std::to_string(-amount) + "): hp taken " + std::to_string(before) + " -> " +
+             std::to_string(static_cast<int16_t>(Memory::Read16(cp + 0x122))));
+        break;
+    }
+    case Kind::Handler: {
+        // handler:remove:<event>:<handler>, handler:set:<event>:<handler>:<nth>, handler:dispatch:<event> on the last
+        // forced object (P211: the item.event thunks' kept handlers follow the game's own RemoveHandler / SetHandler).
+        const uint32_t obj = g_lastObject;
+        if (obj == 0 || !Memory::Contains(obj + 0x340, 4) || Memory::Read32(obj + 0x18) != g_lastType) {
+            Line(head + ": no forced object (last " + Hex(obj) + " type " + Hex(g_lastType) + "); skipped");
+            break;
+        }
+        const std::vector<std::string> t = Split(a.id);
+        const uint32_t event = Number(t[1]).value_or(0);
+        const std::string before = EventNodes(obj, event);
+        std::string call;
+        if (t[0] == "remove") {
+            OpgaGuest::Call(cpu, kRemoveHandler, {obj, event, Number(t[2]).value_or(0)});
+            call = "RemoveHandler(" + Hex(obj) + ", " + Hex(event) + ", " + t[2] + ")";
+        } else if (t[0] == "set") {
+            OpgaGuest::Call(cpu, kSetHandler, {obj, event, Number(t[2]).value_or(0), Number(t[3]).value_or(0)});
+            call = "SetHandler(" + Hex(obj) + ", " + Hex(event) + ", " + t[2] + ", " + t[3] + ")";
+        } else {
+            OpgaGuest::Call(cpu, kDispatch, {obj, event, 0xFFFFFFFFu, 0xFFFFFFFFu});
+            call = "Dispatch(" + Hex(obj) + ", " + Hex(event) + ", -1, -1)";
+        }
+        Line(head + ": " + call + " object type " + Hex(g_lastType) + "; nodes of " + Hex(event) + " " + before + " -> " +
+             EventNodes(obj, event));
+        break;
+    }
     case Kind::Status: {
         const uint32_t frames = a.hasNumber ? static_cast<uint32_t>(static_cast<int32_t>(a.number)) : 300u;
         OpgaGuest::Call(cpu, kStatusSet, {cp, *a.resolved, frames & 0xFFFFu});
@@ -359,6 +410,8 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
     else if (name == "item") a.kind = Kind::Item;
     else if (name == "pickup") a.kind = Kind::Pickup;
     else if (name == "release") a.kind = Kind::Release;
+    else if (name == "handler") a.kind = Kind::Handler;
+    else if (name == "hp") a.kind = Kind::Hp;
     else return false;
     a.text = action;
     a.condition = condition;
@@ -370,12 +423,23 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
     if (condition != "frames" && condition != "p1hits" && condition != "p2hits") {
         return refuse("unknown condition '" + condition + "'");
     }
+    if (a.kind == Kind::Handler) {
+        // handler:remove:<event>:<handler> | handler:set:<event>:<handler>:<nth> | handler:dispatch:<event> (no player: the
+        // last forced object).
+        const bool ok = t.size() >= 3 && Number(t[2]) &&
+                        ((t[1] == "remove" && t.size() == 4 && Number(t[3])) ||
+                         (t[1] == "set" && t.size() == 5 && Number(t[3]) && Number(t[4])) || (t[1] == "dispatch" && t.size() == 3));
+        if (!ok) return refuse("expected handler:remove:<event>:<handler>, handler:set:<event>:<handler>:<nth> or handler:dispatch:<event>");
+        for (size_t i = 1; i < t.size(); ++i) a.id += (i > 1 ? ":" : "") + t[i];
+        g_actions.push_back(a);
+        return true;
+    }
     // The player token splits the id (which may hold ':' as a string id does) from the rest.
     size_t p = 1;
     while (p < t.size() && !IsPlayer(t[p])) ++p;
     std::string rest;
-    if (a.kind == Kind::Pickup || a.kind == Kind::Release) {
-        if (p != 1 || p >= t.size()) return refuse("expected " + name + ":p<n>" + (a.kind == Kind::Release ? ":<mode>" : ""));
+    if (a.kind == Kind::Pickup || a.kind == Kind::Release || a.kind == Kind::Hp) {
+        if (p != 1 || p >= t.size()) return refuse("expected " + name + ":p<n>" + (a.kind == Kind::Release ? ":<mode>" : a.kind == Kind::Hp ? ":<amount>" : ""));
     } else {
         for (size_t i = 1; i < p; ++i) a.id += (i > 1 ? ":" : "") + t[i];
         if (a.id.empty()) return refuse("no id");
@@ -395,6 +459,7 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
     if (a.kind == Kind::Release && (!a.hasNumber || a.number < 0 || a.number > kReleaseModeLast)) {
         return refuse("release needs a mode 0-6");
     }
+    if (a.kind == Kind::Hp && (!a.hasNumber || a.number < 1 || a.number > 9999)) return refuse("hp needs an amount 1-9999");
     if (a.kind == Kind::Status) {
         if (const auto n = Number(a.id); n && *n > kStatusLast) return refuse(StatusIdRefusal(*n));
     }
@@ -413,7 +478,7 @@ void Tick(const CpuContext& cpu, const Clock& clock) {
         if (!fighter || (Memory::Read32(fighter + 0x38) & 5u) != 5u) continue;
         const uint32_t cp = Memory::Read32(fighter + 0x1E8);
         if (!cp || !Memory::Contains(cp, 0x138)) continue;
-        if (a.kind != Kind::Pickup && a.kind != Kind::Release && !a.resolved) {
+        if (a.kind != Kind::Pickup && a.kind != Kind::Release && a.kind != Kind::Handler && a.kind != Kind::Hp && !a.resolved) {
             a.resolved = Resolve(a);
             if (!a.resolved) {
                 a.dead = true;

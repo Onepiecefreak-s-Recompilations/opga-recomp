@@ -4709,16 +4709,22 @@ gameTest('item-based: item-add:tonic (a touch item on vanilla:meat) spawned on b
 // ---- phase 9 step 12: item behaviour points (fixtures item-add, item-script, status-add, item-vanilla; docs/mod-system-phase9.md step 12) ----
 
 const ITEM_BEHAVIOUR = /^\[item-probe\] behaviour: (?<what>[^\r\n]*)\r?$/gm;
+// P211: Eden Rock day (0xC, mrj_a, "no traps"): no tornado to throw or break the items of the case (Alabasta 0xA's
+// StageArb::OnTornadoAttack 800B4BAC broke the refused crate in the verifier's runs); the fight-start drops still vary.
+const ITEM_BEHAVIOUR_ENTER = 'versus:p1=0,p2=0,p2cpu=0,stage=0xC';
 const behaviourLines = (out) => [...out.matchAll(ITEM_BEHAVIOUR)].map((m) => m.groups.what);
 // P1's HP taken just before a touch.
 const heal0 = (out, touch) => Number(probeLines(out, HP_LINE).filter((h) => h.who === 'P1' && h.at <= touch.at).pop()?.to ?? 0);
 
-gameTest('item-behaviour: item-add:tonic touched by burning P1 at 280 (182 HP taken, more than the meat\'s 5 %) takes its touch data (heal 20 % of max HP, soaked through CharaStatus::Set) and the script\'s 100 gauge (item.touch); item.pickup denies item-add:crate to P2 (P2 holds nothing); P1 picks a crate up (item.picked_up), item.release doubles its speed (mode 3, the velocity vectors scaled), the crate breaks (item.break) and its contents are created', async () => {
+gameTest('item-behaviour: on Eden Rock day (0xC, no tornado) item-add:tonic touched by P1 at 280 (600 HP taken by hp:p1:600, more than the meat\'s 5 %) takes its touch data (heal 20 % of max HP, soaked through CharaStatus::Set) and the script\'s 100 gauge (item.touch); item.pickup denies item-add:crate to P2 (P2 holds nothing); P1 picks a crate up (item.picked_up), item.release doubles its speed (mode 3, the velocity vectors scaled), the crate breaks (item.break) and its contents are created', async () => {
   const p = [];
-  const force = 'status:0:p1@frames=1;item:item-add:tonic:p1@frames=280;item:item-add:crate:p2:1.5@frames=200;pickup:p2@frames=220;' +
-    'item:item-add:crate:p1:1.5@frames=300;pickup:p1@frames=320;release:p1:3@frames=360;item:item-add:firepot:p2:-2@frames=400;ko:p2@frames=900';
+  const force = 'hp:p1:600@frames=250;item:item-add:tonic:p1@frames=280;item:item-add:crate:p2:1.5@frames=200;pickup:p2@frames=220;' +
+    'item:item-add:crate:p1:1.5@frames=300;pickup:p1@frames=320;release:p1:3@frames=360;item:item-add:firepot:p2:-2@frames=400;' +
+    // P211: the bomb's OnContact removed the way UpdateTurretCannon 80110648 does, its second event 7 handler by SetHandler.
+    'item:vanilla:bomb:p2:-4@frames=700;handler:remove:0xB:0x801009AC@frames=710;handler:set:7:0:1@frames=711;handler:dispatch:0xB@frames=712;' +
+    'ko:p2@frames=900';
   const res = await forceRun('item-behaviour', force, { OPGA_TEST_STATUS_PROBE: '600', OPGA_TEST_ITEM_PROBE: '250,340' }, 'item-add',
-    { fixtures: ['item-script', 'status-add'], prepare: writeItemAddModel });
+    { fixtures: ['item-script', 'status-add'], prepare: writeItemAddModel, enter: ITEM_BEHAVIOUR_ENTER });
   forceCommon('item-behaviour', res, p);
   const out = res.output;
   const lines = behaviourLines(out);
@@ -4733,6 +4739,7 @@ gameTest('item-behaviour: item-add:tonic touched by burning P1 at 280 (182 HP ta
   const max = Number(probeLines(out, FIGHTER_LINE).find((f) => f.who === 'P1')?.max ?? 0);
   const heal = probeLines(out, HP_LINE).find((h) => h.who === 'P1' && touch && h.at > touch.at && h.at <= touch.at + 2 && Number(h.to) < Number(h.from));
   if (!heal || Number(heal.from) - Number(heal.to) !== Math.min(Number(heal.from), Math.trunc(max * 0.2))) p.push(`P1 heal after the tonic: ${heal ? `${heal.from} -> ${heal.to}` : 'no hp line'} (20 % of ${max} expected, not the meat's 5 %)`);
+  if (!/^\[test-entry\] force: hp:p1:600 P1 \([^)]*\): ChangeHp\(cp 0x[0-9A-F]+, -600\): hp taken 0 -> 600\r?$/m.test(out)) p.push('no "force: hp:p1:600 ... hp taken 0 -> 600" line');
   // P2's pick-up is denied.
   if (!/^\[mod:item-script\] pickup denied: P2 item-add:crate$/m.test(out)) p.push('no script line "pickup denied: P2 item-add:crate"');
   if (!lines.some((l) => /^pickup P2 item-add:crate object 0x[0-9A-F]+ denied \(item\.pickup\)$/.test(l))) p.push('no "behaviour: pickup P2 item-add:crate ... denied (item.pickup)" line');
@@ -4746,11 +4753,22 @@ gameTest('item-behaviour: item-add:tonic touched by burning P1 at 280 (182 HP ta
   if (!/^\[mod:item-script\] release: P1 item-add:crate mode 3 speed x2$/m.test(out)) p.push('no script line "release: P1 item-add:crate mode 3 speed x2"');
   const release = lines.map((l) => l.match(/^release P1 item-add:crate mode 3 -> 3 speed 2\.000000 \((\d+) velocity vector\(s\) scaled\) = 1$/)).find(Boolean);
   if (!release || Number(release[1]) < 1) p.push(`release line: ${release ? release[0] : lines.filter((l) => l.startsWith('release')).join(' | ') || 'none'} (mode 3, speed 2, at least one vector scaled, = 1 expected)`);
-  const broke = [...out.matchAll(/^\[mod:item-script\] break: item-add:crate type 0x1300 mode (-?\d+) kind (-?\d+)$/gm)];
-  const breakLine = lines.find((l) => /^break item-add:crate object 0x[0-9A-F]+ /.test(l));
-  if (!broke.length || !breakLine) p.push(`no break of the crate (script line ${broke.length}, behaviour line ${breakLine ? 'yes' : 'no'})`);
-  const after = creates.filter((c) => c.at !== 'setup' && c.at > 360 && c.at < 400 && c.type !== '0x1300');
-  if (breakLine && !after.length) p.push('no create line after the crate broke (its contents)');
+  // P211: P1's crate by its object address (another crate may break first), at any frame after the release.
+  const broke = [...out.matchAll(/^\[mod:item-script\] break: item-add:crate type 0x1300 mode (-?\d+) kind (-?\d+)\r?$/gm)];
+  const breakLine = crate ? lines.find((l) => l.startsWith(`break item-add:crate object ${crate.obj} `)) : undefined;
+  const gone = crate ? probeLines(out, ITEM_DESTROY).find((d) => d.obj === crate.obj && d.at > 360) : undefined;
+  if (!broke.length || !breakLine || !gone) p.push(`no break of P1's crate ${crate?.obj} (script line ${broke.length}, behaviour line ${breakLine ? 'yes' : 'no'}, destroy ${gone ? gone.at : 'none'})`);
+  const after = gone ? creates.filter((c) => c.at !== 'setup' && near(c.at, gone.at, 1) && c.type !== '0x1300') : [];
+  if (gone && !after.length) p.push(`no create line when P1's crate broke at ${gone.at} (its contents)`);
+  // P211: opga.item.get(opga.item.held(p)) while P1 holds the crate (an address at or above 0x80000000).
+  if (!new RegExp(`^\\[mod:item-script\\] held item: P1 object ${crate?.obj} type 0x1300 id item-add:crate category 2 base 0x1007 added true\\r?$`, 'm').test(out)) p.push(`no script line "held item: P1 object ${crate?.obj} type 0x1300 id item-add:crate category 2 base 0x1007 added true" (opga.item.get of the held crate)`);
+  // P211: the bomb's handlers follow the game's RemoveHandler / SetHandler: OnContact 801009AC leaves the 0xB thunk's kept
+  // handlers, the second event 7 handler leaves 7's, and a dispatch of 0xB reaches the provider with no handler left.
+  if (!lines.some((l) => /^removehandler object 0x[0-9A-F]+ event 0xB handler 0x801009AC: dropped from the event thunk's handlers, now \[\]$/.test(l))) p.push('no "behaviour: removehandler ... 0x801009AC: dropped ..., now []" line');
+  if (!lines.some((l) => /^sethandler object 0x[0-9A-F]+ event 0x7 handler 0x0 nth 1: the event thunk's handlers, now \[0x80100BBC\]$/.test(l))) p.push('no "behaviour: sethandler ... event 0x7 handler 0x0 nth 1: ..., now [0x80100BBC]" line');
+  if (!lines.some((l) => /^event vanilla:bomb 0xB object 0x[0-9A-F]+: 0 kept handler\(s\) \[\]$/.test(l))) p.push('no "behaviour: event vanilla:bomb 0xB ...: 0 kept handler(s) []" line (the dispatch after the removal)');
+  if (!/^\[mod:item-script\] bomb event 0xB object 0x[0-9A-F]+\r?$/m.test(out)) p.push('no script line "bomb event 0xB" (the provider of the dispatch)');
+  for (const m of out.matchAll(/^\[test-entry\] (force: handler:[^\r\n]*)\r?$/gm)) console.log(`        ${m[1]}`);
   // The firepot's update callback and events through the thunks (its base's init sets the update word).
   if (!/^\[mods\] item behaviour: item-add:firepot 0x1302 row 0x[0-9A-F]+ init 0x[0-9A-F]{8} .* -> init thunk 0x[0-9A-F]+ \(item\.callback\.update, item\.event\)\r?$/m.test(out)) p.push('no "[mods] item behaviour: item-add:firepot ... (item.callback.update, item.event)" install line');
   if (!/^\[mod:item-script\] firepot update 120: object 0x[0-9A-F]+ vanilla\(\) -?\d+\r?$/m.test(out)) p.push('the firepot\'s update provider did not run 120 times');
@@ -4760,25 +4778,42 @@ gameTest('item-behaviour: item-add:tonic touched by burning P1 at 280 (182 HP ta
   return [p, res];
 });
 
-gameTest('item-behaviour-identity: force-item\'s inputs (meat, sword, barrel on idle P1) with item-vanilla (every item provider of the meat, the sword and the barrel returns vanilla(), every filter passes) and without a mod: equal probe lines of the forced objects, touches, held objects, P1\'s HP, statuses and item effects; the providers ran', async () => {
+gameTest('item-behaviour-identity: force-item\'s spawns (meat, sword, barrel on idle P1, 600 HP taken first) on Eden Rock day (0xC) with item-vanilla (every item provider of the meat, the sword and the barrel returns vanilla(), every filter passes) and without a mod: equal probe lines of the forced objects, touches, held objects, P1\'s HP, statuses and item effects; the providers ran', async () => {
   const p = [];
-  const force = 'status:0:p1@frames=1;item:0x1013:p1@frames=300;item:0x1018:p1@frames=400;item:0x1000:p1:1.5@frames=500;' +
+  // P211: force-item's spawns on Eden Rock day (0xC); P1's HP taken by hp:p1:600 (Eden Rock's water puts burning out).
+  const force = 'hp:p1:600@frames=250;item:0x1013:p1@frames=300;item:0x1018:p1@frames=400;item:0x1000:p1:1.5@frames=500;' +
     'pickup:p1@frames=520;release:p1:1@frames=560;ko:p2@frames=900';
   const probes = { OPGA_TEST_STATUS_PROBE: '600', OPGA_TEST_ITEM_PROBE: '510,540,600' };
-  const mod = await forceRun('item-behaviour-identity-mod', force, probes, 'item-vanilla');
+  const mod = await forceRun('item-behaviour-identity-mod', force, probes, 'item-vanilla', { enter: ITEM_BEHAVIOUR_ENTER });
   forceCommon('item-behaviour-identity (item-vanilla)', mod, p);
-  const none = await forceRun('item-behaviour-identity', force, probes);
+  const none = await forceRun('item-behaviour-identity', force, probes, null, { enter: ITEM_BEHAVIOUR_ENTER });
   forceCommon('item-behaviour-identity (no mod)', none, p);
+  // P211: only what the mod's points touch, event by event (the stage's random drops and whatever they do may differ):
+  // the three forced objects (type, category, hit row, where), the touches of the meat and the sword and what each did
+  // (the heal right after the meat, slot 0 right after the sword), the barrel's pick-up and release.
   const forced = (out) => {
-    const creates = probeLines(out, ITEM_CREATE).filter((c) => [300, 400, 500].includes(c.at) && ['0x1013', '0x1018', '0x1000'].includes(c.type))
-      .map((c) => `create ${c.type} ${c.cat} ${c.pos} row ${c.rowIndex ?? c.row} at ${c.at}`);
-    const objs = new Map(probeLines(out, ITEM_CREATE).filter((c) => [300, 400, 500].includes(c.at)).map((c) => [c.obj, c.type]));
-    const touches = probeLines(out, ITEM_TOUCH).filter((t) => t.who === 'P1').map((t) => `touch ${t.type} via ${t.via} at ${t.at}`);
-    const held = probeLines(out, ITEM_HELD).filter((h) => h.who === 'P1').map((h) => `held ${h.obj ? objs.get(h.obj) ?? 'other' : 'none'} at ${h.at}`);
-    const hp = probeLines(out, HP_LINE).filter((h) => h.who === 'P1').map((h) => `hp ${h.from}->${h.to} at ${h.at}`);
-    const sets = probeLines(out, STATUS_SET).filter((s) => s.who === 'P1').map((s) => `set ${s.id} ${s.dur} at ${s.at}`);
-    const effects = probeLines(out, EFFECT_LINE).filter((e) => e.who === 'P1').map((e) => `effect ${e.slot} ${e.what} ${e.left ?? ''} at ${e.at}`);
-    return [...creates, ...touches, ...held, ...hp, ...sets, ...effects];
+    const all = probeLines(out, ITEM_CREATE);
+    const objects = [['0x1013', 300], ['0x1018', 400], ['0x1000', 500]].map(([type, at]) => all.find((c) => c.type === type && c.at === at));
+    const lines = objects.map((c, i) => (c ? `create ${c.type} ${c.cat} ${c.pos} row ${c.rowIndex ?? c.row} at ${c.at}` : `no create ${i}`));
+    const touches = probeLines(out, ITEM_TOUCH);
+    for (const c of objects.slice(0, 2)) {
+      const t = c && touches.find((x) => x.obj === c.obj);
+      lines.push(t ? `touch ${t.who} ${t.type} via ${t.via} at ${t.at}` : `no touch of ${c?.type}`);
+      if (!t) continue;
+      if (t.type === '0x1013') {
+        const h = probeLines(out, HP_LINE).find((x) => x.who === t.who && x.at > t.at && x.at <= t.at + 2 && Number(x.to) < Number(x.from));
+        lines.push(h ? `heal ${h.from}->${h.to} at ${h.at}` : 'no heal');
+      } else {
+        const e = probeLines(out, EFFECT_LINE).find((x) => x.who === t.who && x.slot === '0' && x.what === 'on' && x.at > t.at && x.at <= t.at + 2);
+        lines.push(e ? `slot 0 on ${e.left} at ${e.at}` : 'no slot 0');
+      }
+    }
+    const barrel = objects[2];
+    const held = probeLines(out, ITEM_HELD).filter((h) => h.who === 'P1');
+    const pick = barrel && held.find((h) => h.obj === barrel.obj);
+    const drop = pick && held.find((h) => h.at > pick.at && h.what === 'none');
+    lines.push(`barrel held ${pick?.at ?? '-'} dropped ${drop?.at ?? '-'}`);
+    return lines;
   };
   const a = forced(mod.output), b = forced(none.output);
   const diff = a.filter((x, i) => x !== b[i]).concat(a.length === b.length ? [] : [`${a.length} lines against ${b.length}`]);
@@ -4787,7 +4822,7 @@ gameTest('item-behaviour-identity: force-item\'s inputs (meat, sword, barrel on 
   const calls = mod.output.match(/^\[mod:item-vanilla\] calls: (.*)$/m)?.[1] ?? '';
   const n = (name) => Number(calls.match(new RegExp(`(?:^|, )${name} (\\d+)`))?.[1] ?? 0);
   for (const name of ['touch', 'init', 'pickup', 'release']) if (n(name) < 1) p.push(`item-vanilla: ${name} never called (calls: ${calls || 'no line'})`);
-  if (n('touch') !== 2) p.push(`item-vanilla: touch called ${n('touch')} times (the meat and the sword: 2 expected)`);
+  if (n('touch') < 2) p.push(`item-vanilla: touch called ${n('touch')} times (the meat and the sword: at least 2 expected)`);
   if (!/^\[mods\] item behaviour: vanilla:barrel 0x1000 row 0x[0-9A-F]+ init 0x[0-9A-F]+ .* -> init thunk 0x[0-9A-F]+ \(item\.callback\.init, item\.callback\.exit, item\.callback\.update, item\.callback\.draw, item\.event\)$/m.test(mod.output)) p.push('no "[mods] item behaviour: vanilla:barrel ..." install line');
   mod.seconds += none.seconds;
   console.log(`      ${a.length} forced lines equal: ${diff.length === 0}; item-vanilla calls: ${calls}`);

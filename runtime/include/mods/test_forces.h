@@ -22,6 +22,11 @@
 //                                      +0x10) with the last forced object (the arguments of OnEffectCommand's call at
 //                                      80029148: the object's hit-container entry and its Hit)
 //   release:p<n>:<mode>                CharaAction::ReleaseHeldItem 8002E2DC(fighter, mode), modes 0-6
+//   hp:p<n>:<amount>                   P211: CharaParam::ChangeHp 80092F88(cp, -amount, 0, 0, 0), amount 1-9999
+//   handler:remove:<event>:<handler>   P211 (phase 9 step 12): StageObjEvent::RemoveHandler 80117EDC, SetHandler
+//   handler:set:<event>:<handler>:<n> 80117F7C(obj, event, handler, nth) or Dispatch 801180E0(obj, event, -1, -1) on the
+//   handler:dispatch:<event>           last forced object, through their wraps (the item.event thunks' kept
+//                                      handlers); the line lists the event's nodes before and after ("*": one-shot)
 //
 // <id>, <hit type>, <slot> and <type> take a number or a string id of the registries status / item_effect / item and
 // hazard (a hit type by its status's string id: the status's planned hit type, mods::statuses::Live(), or the

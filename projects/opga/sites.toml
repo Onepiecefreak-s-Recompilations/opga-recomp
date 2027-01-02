@@ -285,6 +285,32 @@ thread    = "game"
 users     = ["runtime:item-behaviour"]
 vault     = "entities/battle-items"
 
+# item.event: a game removal of a handler an event thunk took is mirrored into its kept handlers (P211 fix)
+[[site]]
+address   = 0x80117EDC
+name      = "game.StageObjEvent::RemoveHandler"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
+vault     = "entities/battle-items"
+
+# item.event: SetHandler of an event an event thunk took is mapped onto its kept handlers (P211 fix)
+[[site]]
+address   = 0x80117F7C
+name      = "game.StageObjEvent::SetHandler"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
+vault     = "entities/battle-items"
+
 [[site]]
 address   = 0x8003EA30
 name      = "game.CharaDamage::DamageMain"

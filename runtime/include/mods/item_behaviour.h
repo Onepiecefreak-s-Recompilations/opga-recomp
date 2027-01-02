@@ -33,7 +33,13 @@
 //     (a thunk for an event the type has no handler of is added too); the provider's vanilla() calls the kept handlers
 //     in their order with (obj, a, b).
 // UpdateMain 80118654 walks the list itself for some events (0x16, 0x17 ...); none of the five item events is among
-// them (inferred from the event numbers it tests).
+// them (inferred from the event numbers it tests). The game's own edits of a taken event follow the logical list "kept
+// handlers (where the thunk stands), then the nodes behind it": StageObjEvent::RemoveHandler 80117EDC of a kept handler
+// drops it from the kept list (UpdateTurretCannon 80110648 removes a spawned bomb's OnContact 801009AC), SetHandler
+// 80117F7C(obj, event, handler, nth) with nth inside the kept list edits it and past it goes to the game as nth - kept
+// + 1 (ThrowVictim 800B5050 sets the thrown object's 0xF handler 0 to 800B5084; UpdateTornado 800B3988 / 800B39A0 also
+// calls it);
+// both are runtime wraps (P211 fix).
 
 #include "mods/item_content.h"
 #include "mods/status_content.h"

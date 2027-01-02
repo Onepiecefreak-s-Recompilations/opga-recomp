@@ -39,6 +39,7 @@
 #include "mods/tables.h"
 #include "mods/thunks.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -59,6 +60,8 @@ OPGA_SITE(game_HitMove__SetVelocity)                // 8006A164
 OPGA_SITE(game_StageObj__SpawnContents)             // 800C5EF4
 OPGA_SITE(game_StageObj__Break)                     // 800CE658
 OPGA_SITE(game_StageObjCoin__SpawnBurstDefault)     // 80105174
+OPGA_SITE(game_StageObjEvent__RemoveHandler)        // 80117EDC (P211 fix: mirrored into the taken handlers)
+OPGA_SITE(game_StageObjEvent__SetHandler)           // 80117F7C
 
 namespace mods::item_behaviour {
 
@@ -88,6 +91,7 @@ bool g_inDamage = false;
 int32_t g_coinsMax = -1;
 bool g_inBreak = false;
 int32_t g_contents = -1;
+bool g_taking = false;  // TakeEvents' own RemoveHandler / AddHandler calls
 
 // The rows Install took: type -> the record's callback words before.
 struct TypeWords {
@@ -182,6 +186,7 @@ void TouchEntry(CpuContext* cpu) {
             how = "data: " + Describe(*info->touch, cp ? static_cast<int16_t>(Memory::Read16(cp + kCpMaxHp)) : 0);
             ApplyTouchData(entry, fighter, *info->touch, next, cpu);
         } else {
+            how = "the game's case";
             *cpu = entry;
             next(cpu);
         }
@@ -454,9 +459,76 @@ void TakeEvents(const CpuContext& cpu, uint32_t obj, ObjectState& state) {
         for (uint32_t node = Word(obj + kObjEvents), guard = 0; node != 0 && guard < 0x81; node = Word(node + 4), ++guard) {
             if (Word(node + 8) == kEvents[e] && Word(node + 0xC) == 0) state.handlers[e].push_back(Word(node + 0x10));
         }
+        g_taking = true;
         for (const uint32_t h : state.handlers[e]) OpgaGuest::Call(cpu, kRemoveHandler, {obj, kEvents[e], h});
         OpgaGuest::Call(cpu, kAddHandler, {obj, kEvents[e], g_eventThunks[e]});
+        g_taking = false;
     }
+}
+
+// The handlers an event thunk of `obj` stands for (the first non-one-shot node of the event is the thunk: TakeEvents
+// removed every older one, later ones are linked behind it), or null when the object's list holds no thunk of it.
+std::vector<uint32_t>* TakenHandlers(uint32_t obj, uint32_t event, size_t* index = nullptr) {
+    const auto it = g_objects.find(obj);
+    if (it == g_objects.end()) return nullptr;
+    for (size_t e = 0; e < kEvents.size(); ++e) {
+        if (kEvents[e] != event) continue;
+        for (uint32_t node = Word(obj + kObjEvents), guard = 0; node != 0 && guard < 0x81; node = Word(node + 4), ++guard) {
+            if (Word(node + 8) != event || Word(node + 0xC) != 0) continue;
+            if (Word(node + 0x10) != g_eventThunks[e]) return nullptr;  // the first such node is not the thunk
+            if (index) *index = e;
+            return &it->second.handlers[e];
+        }
+    }
+    return nullptr;
+}
+
+std::string HandlerList(const std::vector<uint32_t>& handlers) {
+    std::string text;
+    for (const uint32_t h : handlers) text += (text.empty() ? "" : " ") + Hex(h);
+    return "[" + text + "]";
+}
+
+// StageObjEvent::RemoveHandler 80117EDC(obj, event, handler) removes the first node of the event with the handler. The
+// logical list of an event taken by a thunk is the kept handlers (where the thunk stands), then the nodes behind it: a
+// kept handler is dropped from the kept list instead (the game's call would find no node), any other goes to the game.
+// P211 fix: UpdateTurretCannon 80110648 removes the bomb's OnContact 801009AC this way after StageObjBomb::Spawn.
+void RemoveHandlerEntry(CpuContext* cpu) {
+    const SiteEntry next = HookHub::Next(site::game_StageObjEvent__RemoveHandler);
+    if (!g_taking) {
+        const uint32_t obj = cpu->gpr[3], event = cpu->gpr[4], handler = cpu->gpr[5];
+        if (std::vector<uint32_t>* kept = TakenHandlers(obj, event)) {
+            const auto at = std::find(kept->begin(), kept->end(), handler);
+            if (at != kept->end()) {
+                kept->erase(at);
+                Log("removehandler object " + Hex(obj) + " event " + Hex(event) + " handler " + Hex(handler) +
+                    ": dropped from the event thunk's handlers, now " + HandlerList(*kept));
+                return;
+            }
+        }
+    }
+    next(cpu);
+}
+
+// StageObjEvent::SetHandler 80117F7C(obj, event, handler, nth): the nth non-one-shot node of the event gets the handler
+// (0: the node is removed); without an nth node a handler is added. Mapped onto the logical list as above: nth inside
+// the kept handlers edits them, past them it is the game's nth - kept + 1 (the thunk node counts one).
+void SetHandlerEntry(CpuContext* cpu) {
+    const SiteEntry next = HookHub::Next(site::game_StageObjEvent__SetHandler);
+    if (!g_taking) {
+        const uint32_t obj = cpu->gpr[3], event = cpu->gpr[4], handler = cpu->gpr[5], nth = cpu->gpr[6];
+        if (std::vector<uint32_t>* kept = TakenHandlers(obj, event)) {
+            if (nth < kept->size()) {
+                if (handler != 0) (*kept)[nth] = handler;
+                else kept->erase(kept->begin() + nth);
+                Log("sethandler object " + Hex(obj) + " event " + Hex(event) + " handler " + Hex(handler) + " nth " +
+                    std::to_string(nth) + ": the event thunk's handlers, now " + HandlerList(*kept));
+                return;
+            }
+            cpu->gpr[6] = nth - static_cast<uint32_t>(kept->size()) + 1;
+        }
+    }
+    next(cpu);
 }
 
 void InitThunk(CpuContext* cpu) {
@@ -516,6 +588,8 @@ void EventThunk(CpuContext* cpu) {
         for (const uint32_t h : handlers) OpgaGuest::Call(entry, h, {obj, c.a, c.b});
     };
     const auto found = g_types.find(type);
+    Log("event " + ctx.id + " " + Hex(kEvents[E]) + " object " + Hex(obj) + ": " + std::to_string(handlers.size()) +
+        " kept handler(s) " + HandlerList(handlers));
     if (found != g_types.end() && found->second.events) item::event.Call(found->second.key, ctx, base);
     else base(ctx);
 }
@@ -556,6 +630,8 @@ void Attach() {
     HookHub::AttachRuntime(site::game_StageObjCoin__SpawnBurstDefault, &BurstEntry, "runtime:item-behaviour coins");
     HookHub::AttachRuntime(site::game_StageObj__Break, &BreakEntry, "runtime:item-behaviour item.break");
     HookHub::AttachRuntime(site::game_StageObj__SpawnContents, &SpawnContentsEntry, "runtime:item-behaviour contents");
+    HookHub::AttachRuntime(site::game_StageObjEvent__RemoveHandler, &RemoveHandlerEntry, "runtime:item-behaviour item.event remove");
+    HookHub::AttachRuntime(site::game_StageObjEvent__SetHandler, &SetHandlerEntry, "runtime:item-behaviour item.event set");
 }
 
 std::vector<Installed> Install() {

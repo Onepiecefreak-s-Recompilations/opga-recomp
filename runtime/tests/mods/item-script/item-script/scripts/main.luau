@@ -45,3 +45,20 @@ opga.hook.provide("item.event", "item-add:firepot", function(ctx, vanilla)
     opga.log.info(string.format("firepot event 0x%X", ctx.event))
     vanilla()
 end)
+
+-- P211: opga.item.get of the held object (an address above 0x80000000) while P1 holds the crate, and the bomb's 0xB
+-- handlers after the game-style RemoveHandler of its OnContact (the test force handler:remove).
+opga.hook.event("item.picked_up", function(ctx)
+    local object = opga.item.held(ctx.player)
+    local item = object and opga.item.get(object)
+    if item then
+        opga.log.info(string.format("held item: P%d object 0x%X type 0x%X id %s category %d base 0x%X added %s", ctx.player + 1,
+            item.object, item.type, item.id, item.category, item.base, tostring(item.added)))
+    else
+        opga.log.info(string.format("held item: P%d %s", ctx.player + 1, object and "get returned nil" or "held returned nil"))
+    end
+end)
+opga.hook.provide("item.event", "vanilla:bomb", function(ctx, vanilla)
+    if ctx.event == 0xB then opga.log.info(string.format("bomb event 0x%X object 0x%X", ctx.event, ctx.object)) end
+    vanilla()
+end)
