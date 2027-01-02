@@ -199,6 +199,7 @@ public:
             {"input_host", &ManifestCapabilities::inputHost},
             {"settings_write", &ManifestCapabilities::settingsWrite},
             {"card_errors", &ManifestCapabilities::cardErrors},
+            {"item", &ManifestCapabilities::item},  // phase 9 step 12
         };
         for (const auto& [key, value] : section.as_table()) {
             const std::string where = "capabilities." + key;

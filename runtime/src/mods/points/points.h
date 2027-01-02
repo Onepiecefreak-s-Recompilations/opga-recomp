@@ -29,6 +29,9 @@
 //   gfx        A.16  gfx.outline, the action gfx.clear_color
 //   heap       A.17  heap.alloc_failed (802BC2C4, 802BBEE4)
 //   fighter    A.17  fighter.param_reset (800936B4, 8009333C; phase 9 step 1, mods/points/fighter_param.h)
+//   item       A.11  item.callback.*, item.event, item.touch, item.use, item.pickup / picked_up, item.release, item.damage,
+//                    item.break, item.ai (phase 9 step 12, mods/points/item.h: no adapters, the always-attached wraps of
+//                    mods/item_behaviour_guest.cpp fire them; points::BindItem from mods::Boot, not BindAll)
 
 namespace mods::points {
 

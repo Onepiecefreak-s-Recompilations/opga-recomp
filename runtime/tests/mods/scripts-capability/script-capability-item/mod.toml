@@ -1,0 +1,12 @@
+[mod]
+id = "script-capability-item"
+name = "Script: undeclared item capability"
+version = "1.0.0"
+api = "1"
+description = "Calls opga.item.release without capabilities.item (phase 9 step 12)."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

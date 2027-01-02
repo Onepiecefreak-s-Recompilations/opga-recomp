@@ -1,0 +1,13 @@
+[mod]
+id = "script-item"
+name = "Script: item points"
+version = "1.0.0"
+api = "1"
+description = "The item behaviour points and opga.item (phase 9 step 12): subscribes to the item points and logs opga.api.has at load."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true
+item = true

@@ -168,7 +168,13 @@ item points on the same two sites. Phase 9 step 6: at the anchor one line per ap
 DataBank bank 0 (the static block 0x803E2F48: its word 0 points at the model slots of 0x14 bytes; +8 the model, +0 = 0
 unless the slot waits in the release queue). Phase 9 step 8: a third wrap, `StageObj::Destroy` 800CE3B4 (r3 = the
 object), logs `destroy: type 0x1301 object <obj> at 1220` for every item or hazard type 0x1000-0x1FFF, for example
-when a pick-up item's life timer (`InitPickupItemTimer`, 14.98 s) ends.
+when a pick-up item's life timer (`InitPickupItemTimer`, 14.98 s) ends. Phase 9 step 12: `ApplyItemEffect` is the
+always-attached wrap of `item.touch` (`mods/item_behaviour_guest.cpp`), whose observer prints the `touch:` line; with the
+switch the item behaviour wraps add `behaviour: ...` lines (`touch P1 item-add:tonic 0x1301 by data: heal 0.2 (520),
+status 0x20 300 frames (item.touch); extra gauge 100 coins 0`, `pickup P2 item-add:crate object <obj> denied
+(item.pickup)`, `release P1 item-add:crate mode 3 -> 3 speed 2.000000 (1 velocity vector(s) scaled) = 1`, `break
+item-add:crate object <obj> mode 0 kind 1 no_contents false contents -1`, `damage ...`, `ai ...`), each only when its point
+has a subscriber or the entry has data.
 
 ## What mods-check uses
 
@@ -197,6 +203,7 @@ when a pick-up item's life timer (`InitPickupItemTimer`, 14.98 s) ends.
 | chart-base | `versus:p1=chart-own:plain,p2=1,p2cpu=0,stage=0xA` with `DIRECT_CHART_PAD` until the chart's first name lookup, headless | (new in phase 6 step 8) | about 21 s |
 | force-status, force-effect, force-item | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (no mod; force-status also with `status-add` for the string ids, and the P224 refusals `status:0x13`, `release:p1:7`, `frames=60:120`, `frames=60x`) with `status:0:p2@frames=60;hit:2:p1@frames=60`, `item_effect:2:p1@frames=60;item_effect:0:p2:120@frames=60` and the meat / sword / barrel spawns with `pickup:p1` and `release:p1:1`, `OPGA_TEST_STATUS_PROBE` (and `OPGA_TEST_ITEM_PROBE`), headless | (new in phase 9 step 1) | about 38-45 s a run |
 | item-type, item-types-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with the fixtures `item-add` + `status-add` (the firepot model written from the disc): `item:item-add:crate:p1:1.5`, `pickup:p1`, `release:p1:3`, the same for `item-add:firepot`, `ko:p2@frames=900`, `OPGA_TEST_STATUS_PROBE=600`, `OPGA_TEST_ITEM_PROBE=100,340`; identity: `versus:p1=0,p2=0,p1cpu=0,p2cpu=0,stage=0xA`, `ko:p2@frames=1500`, with `item-add` and without; headless | (new in phase 9 step 6) | 42 s; 52 s a run |
+| item-behaviour, item-behaviour-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with `item-add` + `item-script` + `status-add`: `status:0:p1@frames=1`, `item:item-add:tonic:p1@frames=280` (touched: its data and the script's gauge), `item:item-add:crate:p2:1.5@frames=200;pickup:p2@frames=220` (denied), `item:item-add:crate:p1:1.5@frames=300;pickup:p1@frames=320;release:p1:3@frames=360` (double speed, the break), `item:item-add:firepot:p2:-2@frames=400` (its update and events through the thunks), `ko:p2@frames=900`; identity: force-item's inputs with `item-vanilla` and without; both probes, headless | (new in phase 9 step 12) | 42 s; 41 s a run |
 | item-based | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with `item-add` + `status-add`: `status:0:p1@frames=1` (P1 burns), `item:item-add:tonic:p1@frames=300` (touched: the meat case through the remap), `item:item-add:tonic:p1:-2@frames=320` and `item:0x1013:p1:-3.5@frames=320` (untouched: the meat's pick-up timer), `ko:p2@frames=1500`, `OPGA_TEST_STATUS_PROBE=600`, `OPGA_TEST_ITEM_PROBE=1300` (the destroy lines); headless | (new in phase 9 step 8) | 52 s |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, captures 1, 1.5 and 2 s after the round runs (before arb_a's tornado, which spawns 3-9 s into the round; P186), windowed | (new in phase 5) | about 17 s a run |

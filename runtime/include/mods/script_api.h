@@ -107,6 +107,10 @@ void InstallSoundApi();
 // opga.costume (script_costume.cpp; phase 6 step 3), registered by mods::Boot after Install (it reads the costume
 // registry, mods/costumes.h, which the script API's own tests do not link).
 void InstallCostumeApi();
+// opga.item (script_item.cpp; phase 9 step 12), registered by mods::Boot after Install (it reads the item plan,
+// mods/item_behaviour.h): get(object), held(player), release(player, mode); release needs capabilities.item.
+// opga.api.has: "item", "item.get", "item.held"; "item.release" only with the capability.
+void InstallItemApi();
 
 // After Host::Load, before HookHub::Freeze: subscribes "runtime:scripts" to `frame` when a VM of `host` runs.
 void Arm(Host& host);

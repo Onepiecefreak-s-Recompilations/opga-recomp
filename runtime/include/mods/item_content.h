@@ -23,7 +23,8 @@
 //   attacks = [{ set = 0, damage = 120, type = 8, status = "status-add:venom", reaction = 1 }]      (step 6)
 //   touch = { heal = 0.2, gauge = 100, item_effect = "vanilla:sword", status = "status-add:soaked",
 //             support = true, coins = 5 }                                                         (step 12)
-//   use, life, uses, contents, ai                                                                  (step 12)
+//   ai = { kind = 4, flags = 0x88 }    # the AI entry's kind and flags (AiItem::Register)             (step 12)
+//   use, life, uses, contents          # kept and listed; no step reads them yet (step 12 As built)
 //   appear = [{ list = "B", stages = "all", weight = 0.08 }]                                       (step 15)
 //   look = { ... }                                                                                 (step 13)
 //
@@ -78,6 +79,13 @@ struct Touch {
     bool Set() const { return heal || gauge || coins || !itemEffect.empty() || !status.empty() || support; }
 };
 
+// Phase 9 step 12: `ai = { kind = 0-8, flags = <bits> }`, what AiItem::Register 8001A378 gives the object's AI entry
+// (+0x10 the kind, +0xC |= flags; mods/item_behaviour.h), before the item.ai filter.
+struct Ai {
+    std::optional<int64_t> kind, flags;
+    bool Set() const { return kind || flags; }
+};
+
 // One [item] / [hazard] table as read.
 struct Declaration {
     registry::Kind kind = registry::Kind::Item;    // Item or Hazard
@@ -94,6 +102,7 @@ struct Declaration {
     std::filesystem::path motionHost;
     std::vector<Attack> attacks;
     Touch touch;
+    Ai ai;                         // phase 9 step 12
     std::vector<std::string> given;
     std::string file;
     int line = 0;
@@ -130,6 +139,7 @@ struct Entry {
     std::vector<std::optional<uint32_t>> attackHitTypes;   // each attack's hit type (its status's, or its own)
     Touch touch;
     std::optional<uint32_t> touchStatus, touchEffect;      // ids
+    Ai ai;                                                  // phase 9 step 12
     std::vector<std::string> given;
     std::vector<std::string> editedBy;
     std::string file;

@@ -1,0 +1,12 @@
+[mod]
+id = "item-script"
+name = "Item script"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 12): item.pickup denies item-add:crate to player 2, item.release doubles the throw speed, item.touch adds 100 gauge to item-add:tonic after its data, item.break and item.picked_up are logged; item.callback.update and item.event of item-add:firepot call vanilla()."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

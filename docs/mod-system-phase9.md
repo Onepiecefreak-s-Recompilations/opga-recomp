@@ -1149,6 +1149,75 @@ Goal: the A.11 rows that act on one item once it exists.
   - headless `scripts-api` (the namespace), `force-item`.
 - Fast tier with translate; game cases `item-behaviour`, `item-behaviour-identity`, `force-item`.
 
+As built (2027-01-02, branch `mod-p9-s12`, on step 8 `35a3648`):
+
+- **Files.** `runtime/src/mods/points/item.{h,cpp}` (the points and `points::BindItem`), `runtime/{include,src}/mods/
+  item_behaviour.{h,cpp}` (the plan, pure: `BuildPlan` over `items::Live()` / `statuses::Live()`, `HealAmount`,
+  `Describe`; in `opga_registry_tests`), `runtime/src/mods/item_behaviour_guest.cpp` (twelve always-attached runtime wraps,
+  the thunks, the data defaults), `runtime/src/mods/script_item.cpp` (`opga.item`); `item_content` reads `ai`; the
+  capability `item` (`manifest.{h,cpp}`, `script_host.{h,cpp}`, `mods_page.cpp`, `opga.api.has`); `mods/boot.cpp` (plan
+  after the item types, `Attach` + `BindItem` before the freeze, `InstallItemApi`, `Install` in `FillTableCopies` after
+  the remap); `sites.toml` 11 new wrap rows (check-sites 383 -> 394) and `ApplyItemEffect` moved from the item probe to
+  item behaviour (the probe observes it through `item_behaviour::SetTouchObserver`); fixtures `item-script`,
+  `item-vanilla`, `scripts-api/script-item`, `scripts-capability/script-capability-item`; game cases `item-behaviour`,
+  `item-behaviour-identity`.
+- **No adapters** (as step 7): the plan comes after the hub freezes, so the points are fired by runtime wraps that are
+  always attached and run the base body while no entry has data and no point a subscriber. Provider keys are the
+  entries' string ids (vanilla, edited and added items and hazards); a type without an entry has no key.
+- **Points as built** (names in `mods/points/item.h`): `item.callback.init|exit|update|draw`, `item.event`, `item.touch`,
+  `item.use` (providers; `use` with `phase` "check" / "main" on `HeldItemUseCheck` / `HeldItemUseMain`), `item.pickup`
+  (veto) and `item.picked_up` (event) for the plan's "veto + event", `item.release` (phased: writable `mode` 0-6 and
+  `speed`, a factor applied to the vector in r4 of `HitMove::SetHeldVelocity` 80069F98 / `SetVelocity` 8006A164 while
+  the release runs, scaled in place and restored), `item.damage` (phased on `OnHitReceived`: only hits of an item attack
+  type 3-6, 8, 0xE, 0x1C or an item / hazard owner; the result is what the hit added to the s16 at fighter +0x2028, the
+  damage `DamageMain` 8003EA30 takes off later; writable `coins_max` clamps the counts of
+  `StageObjCoin::SpawnBurstDefault` 80105174 inside it, 0 makes no burst), `item.break` (one phased point for the plan's
+  "event + filter": before may set `no_contents` (flags bit 0) and `contents`, the flags of `SpawnContents` 800C5EF4
+  inside it; the event itself is `item.event` 0x19), `item.ai` (filter: the kind after the content's `ai`, writable
+  `flags`).
+- **RQ12a** (Ghidra, read-only): `AddHandler` 80117E20(obj, event, handler) takes a node of one shared 128-node pool
+  (`CreateObjectPool` 8005D1C8) and links it at the tail of the list at obj +0x33C (node +4 next, +8 event, +0xC one-shot,
+  +0x10 handler); `Dispatch` 801180E0(obj, event, a, b) calls every matching node in order with (obj, a, b), ignores the
+  result; `RemoveHandler` 80117EDC; `ClearHandlers` 80119808 from `Deactivate`. Handlers are registered inside the type's
+  init (record +0x50; category 2 containers get two event 7 handlers in `StageObj::Setup` before it); `Setup` calls the init
+  only when the word is not 0. So the **init thunk** goes into the type's row of the relocated `item.type_records` copy
+  (vanilla rows and appended rows alike; a stage file's own record of the type is not changed), for every type an
+  `item.callback.*` or `item.event` provider holds: it runs `item.callback.init` (vanilla(): the record's word, 1 for a 0
+  word), then takes over the object's exit / update / draw words that are not 0 (kept per object; retaken after each
+  call, so a game `SetUpdateCallback` is followed) and, for `item.event`, removes the non-one-shot handlers of 7, 0xB, 0xF,
+  0x12, 0x19 and adds one event thunk per event (`vanilla()` calls the removed ones in order). Nine thunks in all.
+- **RQ12b** (Ghidra, read-only): `GetItemDamageScale` 80059D8C (float: rule 1 x8, 2 x4, 3 x0.5, 4 x0, else 1) and
+  `GetItemDamageBonus` 80059D08 (10 for rules 1 / 2) are called in `OnHitReceived` (8003C560 / 8003C598 / 8003C5CC, a preview
+  in r26 for the lethal test and the armour path) and in `ApplyHit` 8003B3F0 (8003B4F8 / 8003B534 / 8003B570: the real
+  value into fighter +0x2028); the coins come from the skill gauge (`ceil((points + stocks x 100) / 17)`, capped 5 / 1 / 3 /
+  1 by attack flags) through `SpawnBurstDefault` and `AddSkillGauge(cp, -made)`.
+- **Data defaults.** `touch` (vanilla(), or the whole answer without a provider): heal `AddHp` 80093318(cp, (int)(heal x
+  max HP), 0, 0), gauge `AddSkillGauge` 80092A2C, `item_effect` `SetStatusDefaultDuration` (slots 0-9) or
+  `SetStatusForDuration` with its duration (extended), `status` `CharaStatus::Set` with the status's duration, coins
+  fighter +0x64B8, `support` the game's Den Den Mushi case (the base body with type 0x1023). The data replaces the base's
+  case (the tonic heals 20 %, not the meat's 5 % as well). An extended status or item effect goes to the game's setters,
+  which refuse ids above 0x13 / 9 until steps 4 / 5 (not on this branch) route them, so the tonic's soaked is not set
+  here. `ai = { kind = 0-8, flags = <mask> }` (new content key) sets the AI entry before `item.ai`. **Not built**: `use`,
+  `life`, `uses`, `contents` (kept and listed, no step number: no reader), debris and the break sound (they come from the
+  type record +0x5C / +0x60 sound list, not from `Break` itself), `item.ai` for `SeekRecoveryItem`.
+- **`opga.item`**: `get(object)` ({ object, type, id, category, base, added, x, y, z }), `held(player)`,
+  `release(player, mode)` (through the wrap, so `item.release` sees it; needs **capability `item`**).
+- **Seen in `item-behaviour`** (`versus:p1=0,p2=0,p2cpu=0,stage=0xA`, item-add + item-script + status-add): the tonic
+  touched at 281 via `OnHitReceived` by its data (`heal 0.2 (520), status 0x20 300 frames (item.touch); extra gauge 100`),
+  HP taken 182 -> 0; P2's crate pick-up denied (`PickUpItem ... = 0; held 0x0 -> 0x0`); P1's crate held from 321, released
+  in mode 3 at speed 2 (1 vector scaled), broken at 371 (mode 0, kind 1) into three coins and a list-B item; the
+  firepot's record (init 0x80103408, update 0x80103130) took the init thunk and its update provider ran 120 times through
+  the thunk with `vanilla()`. **`item-behaviour-identity`**: with item-vanilla (touch 2, init 3, event 1, use 41, pickup 1,
+  release 1, ai 5 calls) the 26 probe lines of the forced objects equal the no-mod run; the meat, sword and barrel records
+  hold 0 in all four callback words.
+- **Checks** (2027-01-02, worktree `programs/Recomp-p5`, translator rebuilt from step 8 first, `dotnet build` 15 s;
+  translate log "231 remap into 1 remap table(s)"): translate 10.5 s; check-tables 571 / 571 (1.2 s, census 283); check-sites
+  394 / 394 (1.1 s); build 97 s (first) / 7 s (the test change); `ctest -R '^opga_'` 51 / 51 (6.1 s); `mods-check` headless
+  49 / 49 (10.0 s; `scripts-api` with `script-item`, `scripts-capability` with `script-capability-item`); m1 gate FINISHED
+  (3.2 s); game `item-behaviour` 41.6 s (earlier runs failed on the case's own CR handling and a heal check that could not
+  tell 20 % from 5 %, both fixed), `item-behaviour-identity` 82.6 s (two runs), `force-item` 41.3 s; all headless, no build
+  lock. No `dotnet test` (no translator change).
+
 ### Step 13: the look of statuses and item effects
 
 Goal: a status or item effect shows its tint, particles, attached model and sounds (12.8 item 3, L5).

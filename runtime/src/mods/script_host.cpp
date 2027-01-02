@@ -202,6 +202,7 @@ const char* CapabilityName(Capability capability) {
     case Capability::InputHost: return "input_host";
     case Capability::SettingsWrite: return "settings_write";
     case Capability::CardErrors: return "card_errors";
+    case Capability::Item: return "item";  // phase 9 step 12: opga.item.release
     }
     return "?";
 }
@@ -222,6 +223,7 @@ bool Vm::HasCapability(Capability capability) const {
     case Capability::InputHost: return c.inputHost;
     case Capability::SettingsWrite: return c.settingsWrite;
     case Capability::CardErrors: return c.cardErrors;
+    case Capability::Item: return c.item;
     }
     return false;
 }

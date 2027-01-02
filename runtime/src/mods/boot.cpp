@@ -55,6 +55,8 @@
 #include "mods/item_content.h"    // phase 9 step 2
 #include "mods/item_types.h"      // phase 9 step 6
 #include "mods/object_remap.h"    // phase 9 step 8
+#include "mods/item_behaviour.h"  // phase 9 step 12
+#include "mods/points/item.h"     // phase 9 step 12
 #include "fiber_manager.h"
 #include "memory.h"
 #include "runtime_config.h"
@@ -310,6 +312,8 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
     // Phase 9 step 6 (mods/item_types.h): the appended types with their model keys; records and rows by FillTableCopies.
     item_types::Live() = item_types::BuildPlan(items::Live(), result.plan.report);
     result.itemTypes = item_types::Rows(item_types::Live());
+    // Phase 9 step 12 (mods/item_behaviour.h): the touch and ai data and the string ids the item points key on.
+    item_behaviour::Live() = item_behaviour::BuildPlan(items::Live(), statuses::Live());
     // Phase 4 step 4 (G7): the words the bounds of tables.toml read, as the runtime will write them (FillTableCopies);
     // phase 9 step 6: with the item count space (the hit-type rows are counted when FillTableCopies appends them).
     result.boundWords.clear();
@@ -600,6 +604,7 @@ void LoadScripts(BootResult& result) {
     host.SetStopListener(&RecordScriptStop);
     // Phase 3 step 5 (mods/script_api.h): the API modules, the game fiber check and its fatal report.
     scripts::api::Install();
+    scripts::api::InstallItemApi();  // phase 9 step 12: opga.item (mods/item_behaviour.h)
     scripts::api::InstallCostumeApi();  // phase 6 step 3: opga.costume (mods/costumes.h)
     scripts::api::SetFatalHandler([](const std::string& message) { detail::DefaultRegistryBackend().fatal(message); });
     scripts::api::SetFiberCheck([boot = std::this_thread::get_id()](std::string* where) {
@@ -705,6 +710,10 @@ void Boot(const BootOptions& options) {
     chara_stage::Attach();     // P190: per-character stage textures of extended fighters (mods/chara_stage.h)
     chara_esoteric::Attach();  // P192: Secret Attack scenes of extended fighters (mods/chara_esoteric.h)
     item_types::Attach();      // phase 9 step 6: item.find_hit_type on FindInfo (mods/item_types.h; base body without items)
+    // Phase 9 step 12 (mods/item_behaviour.h): the item behaviour wraps, always (the plan comes after the freeze; with no
+    // data and no subscriber each is the base body), before the item probe, which observes the ApplyItemEffect wrap.
+    item_behaviour::Attach();
+    points::BindItem();        // the item.* script bindings (mods/points/item.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -1092,6 +1101,9 @@ void FillTableCopies() {
             lines.push_back({ReportLine::Level::Error, "", problem});
         }
     }
+    // Phase 9 step 12 (mods/item_behaviour.h L9): the init thunk in the item.type_records rows of the types an
+    // item.callback.* or item.event provider holds (after the appended records).
+    item_behaviour::Install();
     // Phase 5 step 2 (mods/stage_content.h H2, H13): the canonical file names and spawn points of the added stages.
     for (const std::string& line : stages::WriteRows(stages::Live(), *layout, memory, lines)) {
         std::fprintf(stderr, "%s\n", line.c_str());

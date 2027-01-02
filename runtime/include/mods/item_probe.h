@@ -20,7 +20,8 @@
 //                                                              object's hit-container entry (PickUpItem 8002EEA8 stores
 //                                                              it at 8002EF14); the object is entry +0x60;
 //       "coins: P1 <old> -> <new> at <n>"                       fighter +0x64B8 (s32).
-//     Events of two runtime-tier wraps ("runtime:item-probe"):
+//     Events of the runtime-tier wraps ("runtime:item-probe"; ApplyItemEffect through the observer of item behaviour's
+//     always-attached wrap, mods/item_behaviour.h, since phase 9 step 12):
 //       StageObj::Create 800D1F70(desc): "create: type <obj +0x18> category <obj +0x1C> at (x, y, z) object <obj> hit
 //         row <obj +0x198>[ (row <k> of item.hit_types)] desc type <desc +0> at <n|setup>", position desc +0xA0;
 //         "create: desc type <t> failed at <n>" when Create returned 0;
@@ -29,11 +30,18 @@
 //         TryAbsorbObject (8003D9C0), else the address;
 //       StageObj::Destroy 800CE3B4(object) (phase 9 step 8): "destroy: type <obj +0x18> object <obj> at <n>" for an item
 //         or hazard type (0x1000-0x1FFF), for example at the end of a pick-up timer.
+//     Phase 9 step 12 (mods/item_behaviour_guest.cpp, with the switch): "behaviour: touch P<n> <id> <type> by <the
+//     game's case|data: heal 0.2 (520), status 0x20 300 frames ...>[ (item.touch)]; extra gauge <g> coins <c>", "behaviour:
+//     pickup P<n> <id> object <obj> denied (item.pickup)", "behaviour: release P<n> <id> mode <m> -> <m'> speed <s> (<k>
+//     velocity vector(s) scaled) = <r>", "behaviour: damage P<n> attack type <t> owner <id> <d> -> <d'> coins_max <c>",
+//     "behaviour: break <id> object <obj> mode <m> kind <k> no_contents <b> contents <c>", "behaviour: ai <id> <type>
+//     object <obj> kind <a> -> <b> flags <f> -> <f'>", "behaviour: coins: a burst of <min>-<max> not made (coins_max 0)";
+//     each only when its point has a subscriber or the entry has data.
 //     At each listed fight frame: "snapshot at <n>: P1 held <obj|none> coins <c>; P2 ...".
 //     A fight frame N is the number of battle.ticks with the round running so far; the create and touch lines of the
 //     game's update after tick N say "at N".
 //
-// Each line starts with "[item-probe] ". Without the switch nothing subscribes and its sites stay unattached.
+// Each line starts with "[item-probe] ". Without the switch nothing subscribes and its own sites stay unattached.
 
 namespace mods::item_probe {
 

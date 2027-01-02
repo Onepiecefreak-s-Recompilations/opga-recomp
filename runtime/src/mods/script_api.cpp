@@ -901,7 +901,8 @@ int ApiLog(lua_State* L) {
 
 const char* const kApiServices[] = {"log", "api", "hook", "options", "actions", "actions.ping", "text", "text.get",
                                     "text.label", "sound", "sound.play", "sound.cue",
-                                    "costume"};  // phase 6 step 3: script_costume.cpp
+                                    "costume",   // phase 6 step 3: script_costume.cpp
+                                    "item", "item.get", "item.held"};  // phase 9 step 12: script_item.cpp
 
 int ApiHas(lua_State* L) {
     Vm& vm = Vm::Of(L);
@@ -912,7 +913,8 @@ int ApiHas(lua_State* L) {
     }
     if (name.rfind("opga.", 0) == 0) name.erase(0, 5);
     bool has = (name == "mem" && vm.HasCapability(Capability::MemoryRaw)) ||
-               (name == "save" && vm.HasCapability(Capability::Save));
+               (name == "save" && vm.HasCapability(Capability::Save)) ||
+               (name == "item.release" && vm.HasCapability(Capability::Item));
     for (const char* service : kApiServices) has = has || name == service;
     lua_pushboolean(L, has);
     return 1;

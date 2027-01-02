@@ -19,11 +19,11 @@ using registry::Kind;
 using statuses::KeyRule;
 
 const std::vector<KeyRule> kItemKeys = {
-    {"category", 6}, {"base", 6},      {"model", 6},  {"motion", 6},  {"attacks", 6},  {"touch", 12}, {"use", 12},
-    {"life", 12},    {"uses", 12},     {"contents", 12}, {"ai", 12},   {"appear", 15}, {"look", 13},
+    {"category", 6}, {"base", 6},      {"model", 6},  {"motion", 6},  {"attacks", 6},  {"touch", 12}, {"use", 0},
+    {"life", 0},     {"uses", 0},      {"contents", 0}, {"ai", 12},   {"appear", 15}, {"look", 13},
 };
 const std::vector<KeyRule> kHazardKeys = {
-    {"category", 6}, {"base", 6}, {"model", 6}, {"motion", 6}, {"attacks", 6}, {"life", 12}, {"look", 13},
+    {"category", 6}, {"base", 6}, {"model", 6}, {"motion", 6}, {"attacks", 6}, {"life", 0}, {"look", 13},
 };
 const std::vector<KeyRule> kNoKeys;
 
@@ -216,8 +216,22 @@ std::optional<Declaration> ParseTable(const TomlValue& head, const std::string& 
                 }
                 ok = d.touch.Set();
             }
+        } else if (key == "ai") {
+            // Phase 9 step 12 (mods/item_behaviour.h): the AI entry's kind (0-8, AiItem::Register's kinds) and flags.
+            if (!value.is_table()) {
+                bad("a table { kind, flags }");
+            } else {
+                for (const auto& [part, field] : value.as_table()) {
+                    const int at = ValueLine(field);
+                    if (part == "kind" && field.is_integer() && field.as_integer() >= 0 && field.as_integer() <= 8) d.ai.kind = field.as_integer();
+                    else if (part == "flags" && field.is_integer() && field.as_integer() >= 0 && field.as_integer() <= 0xFFFFFFFFll) d.ai.flags = field.as_integer();
+                    else if (part == "kind" || part == "flags") error(at, "ai." + part + " must be " + (part == "kind" ? "0-8" : "a 32-bit mask") + " (ignored)");
+                    else warn(at, "'ai." + part + "' is not a key of ai (kind, flags; ignored)");
+                }
+                ok = d.ai.Set();
+            }
         }
-        // use, life, uses, contents, ai, appear, look: kept for their steps.
+        // use, life, uses, contents (no reader yet), appear, look: kept for their steps.
         if (ok) d.given.push_back(key);
     }
     if (!d.edit.empty()) {
@@ -485,6 +499,7 @@ Plan BuildPlan(const registry::Set& set, const statuses::Plan& statusPlan, const
                 e.attackHitTypes.push_back(hit);
             }
         }
+        if (d.ai.Set()) e.ai = d.ai;  // phase 9 step 12
         if (d.touch.Set()) {
             e.touch = d.touch;
             e.touchStatus.reset();
@@ -582,6 +597,9 @@ std::string FieldsText(const Entry& e) {
             if (e.touch.support) add(*e.touch.support ? "support" : "no support");
             if (e.touch.coins) add("coins " + std::to_string(*e.touch.coins));
             text += " " + touch;
+        } else if (key == "ai") {
+            if (e.ai.kind) text += " kind " + std::to_string(*e.ai.kind);
+            if (e.ai.flags) text += " flags " + Hex(static_cast<uint32_t>(*e.ai.flags));
         }
         const int step = StepOf(e.kind, key);
         if (step > 0) text += " (step " + std::to_string(step) + ")";

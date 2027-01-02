@@ -19,6 +19,7 @@
 
 #include "memory.h"
 #include "mods/hook_hub.h"
+#include "mods/item_behaviour.h"  // phase 9 step 12: the ApplyItemEffect wrap is item behaviour's
 #include "mods/item_types.h"
 #include "mods/points/battle.h"
 #include "mods/sites.h"
@@ -32,7 +33,6 @@
 #include <string>
 
 OPGA_SITE(game_StageObj__Create)               // 800D1F70
-OPGA_SITE(game_CharaDamage__ApplyItemEffect)  // 8003BD20
 OPGA_SITE(game_StageObj__Destroy)              // 800CE3B4 (phase 9 step 8)
 
 namespace mods::item_probe {
@@ -205,14 +205,16 @@ void CreateEntry(CpuContext* cpu) {
          " object " + Hex(obj) + " hit row " + Hex(row) + HitRow(row) + " desc type " + Hex(descType) + At());
 }
 
-void TouchEntry(CpuContext* cpu) {
+// Phase 9 step 12: an observer of item behaviour's always-attached ApplyItemEffect wrap (mods/item_behaviour.h), called
+// before anything of the call runs.
+void TouchObserve(const CpuContext& call) {
+    const CpuContext* cpu = &call;
     const uint32_t fighter = cpu->gpr[3], obj = cpu->gpr[4], type = cpu->gpr[5], lr = cpu->lr;
     const char* via = lr == 0x8003C4D4u ? "OnHitReceived" : lr == 0x8003E14Cu ? "OnAttackContact"
                     : lr == 0x8003D9C0u ? "TryAbsorbObject" : nullptr;
     const uint32_t player = Word(fighter + 8);
     Line("touch: P" + std::to_string(player + 1) + " type " + Hex(type) + " object " + Hex(obj) + " via " +
          (via ? std::string(via) : Hex(lr)) + At());
-    HookHub::Next(site::game_CharaDamage__ApplyItemEffect)(cpu);
 }
 
 // Phase 9 step 8: an item or hazard object (type 0x1000-0x1FFF) leaving play, e.g. at the end of its pick-up timer.
@@ -240,7 +242,7 @@ void Arm() {
     const OwnerId owner = HookHub::RegisterOwner("runtime:item-probe", Tier::Runtime);
     battle::tick.Subscribe(owner, &OnTick);
     HookHub::AttachRuntime(site::game_StageObj__Create, &CreateEntry, "runtime:item-probe create");
-    HookHub::AttachRuntime(site::game_CharaDamage__ApplyItemEffect, &TouchEntry, "runtime:item-probe touch");
+    item_behaviour::SetTouchObserver(&TouchObserve);  // phase 9 step 12 (was a runtime handler of ApplyItemEffect)
     HookHub::AttachRuntime(site::game_StageObj__Destroy, &DestroyEntry, "runtime:item-probe destroy");
     Line("armed: OPGA_TEST_ITEM_PROBE=" + text);
 }

@@ -126,18 +126,163 @@ thread    = "game"
 users     = ["runtime:costumes"]
 vault     = "references/character-ids"
 
-# Phase 9 step 1 (docs/mod-system-phase9.md): the item probe's runtime-tier observers (mods/item_probe.h); steps 12 and 15
-# put the item.touch / spawning points on these sites later.
+# Phase 9 step 1 (docs/mod-system-phase9.md): the item probe's runtime-tier observers (mods/item_probe.h); step 12 moved
+# ApplyItemEffect to the always-attached wrap of item.touch (mods/item_behaviour_guest.cpp), the probe observes it there.
 [[site]]
 address   = 0x8003BD20
 name      = "game.CharaDamage::ApplyItemEffect"
 kind      = "wrap"
 provider  = "hub"
-source    = "mods/item_probe.cpp"
+source    = "mods/item_behaviour_guest.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["runtime:item-probe"]
+users     = ["runtime:item-behaviour", "runtime:item-probe"]
+vault     = "entities/battle-items"
+
+# Phase 9 step 12 (docs/mod-system-phase9.md step 12): the item behaviour points (mods/points/item.h) on always-attached
+# runtime wraps (mods/item_behaviour_guest.cpp; each is the base body while no entry has data and no point a subscriber).
+# item.ai: the kind and flags of an object AI entry
+[[site]]
+address   = 0x8001A378
+name      = "game.AiItem::Register"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
+vault     = "entities/battle-items"
+
+# item.use, phase main
+[[site]]
+address   = 0x8002AFC8
+name      = "game.CharaAction::HeldItemUseMain"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
+vault     = "entities/battle-items"
+
+# item.use, phase check
+[[site]]
+address   = 0x8002B3F4
+name      = "game.CharaAction::HeldItemUseCheck"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
+vault     = "entities/battle-items"
+
+# item.release (mode, speed)
+[[site]]
+address   = 0x8002E2DC
+name      = "game.CharaAction::ReleaseHeldItem"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
+vault     = "entities/battle-items"
+
+# item.pickup / item.picked_up
+[[site]]
+address   = 0x8002EEA8
+name      = "game.CharaAction::PickUpItem"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
+vault     = "entities/battle-items"
+
+# item.damage
+[[site]]
+address   = 0x8003C3C0
+name      = "game.CharaDamage::OnHitReceived"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
+vault     = "entities/battle-items"
+
+# item.release speed: the vector in r4 while ReleaseHeldItem runs
+[[site]]
+address   = 0x80069F98
+name      = "game.HitMove::SetHeldVelocity"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
+vault     = "entities/battle-items"
+
+# item.release speed: the vector in r4 while ReleaseHeldItem runs
+[[site]]
+address   = 0x8006A164
+name      = "game.HitMove::SetVelocity"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
+vault     = "entities/battle-items"
+
+# item.break contents: the flags in r7 while Break runs
+[[site]]
+address   = 0x800C5EF4
+name      = "game.StageObj::SpawnContents"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
+vault     = "entities/battle-items"
+
+# item.break
+[[site]]
+address   = 0x800CE658
+name      = "game.StageObj::Break"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
+vault     = "entities/battle-items"
+
+# item.damage coins_max: the counts in r5 / r6 while OnHitReceived runs
+[[site]]
+address   = 0x80105174
+name      = "game.StageObjCoin::SpawnBurstDefault"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-behaviour"]
 vault     = "entities/battle-items"
 
 [[site]]
