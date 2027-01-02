@@ -13,7 +13,11 @@
 // - AttackExit 80032278(fighter): +0x230 & 0x80 -> cleared, ClearStatus(cp, 3) 80032390; & 0x800 -> ClearStatus(cp, 9)
 //   800323B0 (AttackMain set them when the move used the slot: 800328BC / 80032960 / 800329F4, 800328FC).
 // - CheckCommand 800343DC(fighter, command) -> r3: command 0x25 (guard) refused for GetStatusValue(cp, 4) 8003464C or
-//   (cp, 0) 80034664 and other states; a buffered command equal to it forces 1 (800347E8).
+//   (cp, 0) 80034664 and other states; a buffered command equal to it forces 1 (800347E8). r3 is a bool. With fighter
+//   +0x28 & 0x40 (set by ItemThrowMain 8002E254) and a target (FindTargetExcept 80093E50, 800344A4) a 0x25 query runs as
+//   command 0x30 (r29 = 0x30 at 800344B4, +0x28 |= 0x80 at 800344C0); 0x40 is cleared either way (800344E4). Its callers
+//   are action-table entries only (BattleApi::UpdateJobs 80045684 at 80045804): grab 0x30 entry 802E8BE8 (GrabMain
+//   8002D8B8), guard 0x25 entry 802E8C88 (GuardMain, also on that 0x30 answer).
 // - GuardMain 80031C20(fighter) -> r3 0 ends the guard: +0x64A2 == 0x28, GetStatusValue(cp, 4) 80031E30 or (cp, 0)
 //   80031E4C.
 // - ResolveHitResult 800543A0: breaks = hitter +0x40 & 0x481 (80054494) or hitter +0x3C & 0x1000000; shielded =
@@ -72,7 +76,7 @@ bool ValidFighter(uint32_t fighter) { return fighter != 0 && Memory::Contains(fi
 
 std::map<uint32_t, std::deque<std::string>> g_events;  // player -> lines
 uint64_t g_probeFrame = 0;
-std::map<uint32_t, uint64_t> g_guardFrame, g_denyFrame;
+std::map<uint32_t, uint64_t> g_guardFrame, g_denyFrame, g_grabFrame;
 
 void Event(uint32_t player, const std::string& text) {
     if (status_probe::Armed()) g_events[player].push_back(text);
@@ -181,10 +185,27 @@ void AttackExitEntry(CpuContext* cpu) {
 
 // ---- item_effect.can_guard ----
 
+// CheckCommand(fighter, 0x25) answers as command 0x30 when fighter +0x28 has 0x40 (set by ItemThrowMain 8002E154 at
+// 8002E254 when an airborne release finds a target) and CharaParam::FindTargetExcept 80093E50(fighter, 0) finds one
+// (800344A4-800344C0: r29 = 0x30, the caller's r4 stays 0x25, +0x28 |= 0x80). That answer is still the guard entry's
+// (action table 802E8C88): a true r3 makes BattleApi::UpdateJobs start its main, GuardMain 80031C20 (guard motion 0x1F,
+// +0x22C |= 2, +0x28 & 0x80 never read), not GrabMain 8002D8B8 (only the 0x30 entry 802E8BE8 starts it). So the veto
+// denies every true 0x25 answer and GuardMain run alike; no grab is lost (P239, Ghidra). CheckCommand(0x30), the grab
+// entry's query, is never asked and only logs its grant.
+constexpr uint32_t kGrabCommand = 0x30;
+
 void CheckCommandEntry(CpuContext* cpu) {
     const uint32_t fighter = cpu->gpr[3], command = cpu->gpr[4];
     HookHub::Next(site::game_CharaAction__CheckCommand)(cpu);
-    if (command != kGuardCommand || cpu->gpr[3] == 0 || !canGuard.HasSubscribers() || !ValidFighter(fighter)) return;
+    if (cpu->gpr[3] == 0 || !ValidFighter(fighter)) return;
+    if (command == kGrabCommand) {
+        const uint32_t player = PlayerOf(fighter);
+        const auto last = g_grabFrame.find(player);
+        if (last == g_grabFrame.end() || g_probeFrame - last->second > 1) Event(player, "grab: " + Who(player) + " granted (command 0x30)");
+        g_grabFrame[player] = g_probeFrame;
+        return;
+    }
+    if (command != kGuardCommand || !canGuard.HasSubscribers()) return;
     CanGuard ctx{PlayerOf(fighter), "command"};
     if (canGuard.Allowed(ctx)) return;
     cpu->gpr[3] = 0;

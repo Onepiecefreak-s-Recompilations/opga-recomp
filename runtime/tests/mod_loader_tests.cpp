@@ -661,7 +661,7 @@ void SetCache() {
     const mods::SetCacheResult first = mods::UpdateSetCache(cache, plan, hash);
     Check(first.directory == cache / hash && fs::is_regular_file(cache / hash / mods::kSetFileName),
           "set cache: the current set has its folder and set.toml");
-    Check(fs::exists(old1) && fs::exists(old2) && !fs::exists(old3) && !fs::exists(bare),
+    Check(fs::exists(old1) && fs::exists(old2) && test::Gone(old3) && test::Gone(bare),
           "set cache: the two most recently used other sets stay, the rest go");
     Check(first.removed.size() == 2 && first.errors.empty(), "set cache: two folders deleted, no error");
     Check(fs::exists(other), "set cache: a folder not named like a set hash is left alone");
@@ -682,7 +682,7 @@ void SetCache() {
     const mods::Plan onlyA = Load(root, {"a"});
     const std::string hashA = mods::SetHash(onlyA);
     mods::UpdateSetCache(cache, onlyA, hashA);
-    Check(fs::exists(cache / hashA) && fs::exists(cache / hash) && fs::exists(old1) && !fs::exists(old2),
+    Check(fs::exists(cache / hashA) && fs::exists(cache / hash) && fs::exists(old1) && test::Gone(old2),
           "set cache: a new set keeps the previous one and the most recent other");
     test::RemoveTree(cache.parent_path());
 }
@@ -970,7 +970,7 @@ int main() {
 
     std::error_code ec;
     g_base = test::RunTempDir("opga_mod_loader_tests");
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
     fs::create_directories(g_base, ec);
     if (ec) {
         std::fprintf(stderr, "FAIL: cannot create %s: %s\n", g_base.string().c_str(), ec.message().c_str());
@@ -1005,7 +1005,7 @@ int main() {
     ReportModRam();
     ReportScripts();
     FileLayers();
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
 
     if (g_failures != 0) {
         std::fprintf(stderr, "%d mod loader check(s) failed\n", g_failures);

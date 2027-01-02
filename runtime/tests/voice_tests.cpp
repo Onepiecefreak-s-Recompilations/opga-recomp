@@ -4,14 +4,14 @@
 // PickVoiceId by return address and the plan from character.toml files.
 #include "mods/chara_voices.h"
 
+#include "test_temp_dir.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
-
-#include "test_temp_dir.h"
 
 #ifndef OPGA_TEST_DISC_DOL
 #define OPGA_TEST_DISC_DOL ""
@@ -187,8 +187,9 @@ void TestCallers() {
 }
 
 void TestPlan() {
-    const std::filesystem::path dir = test::RunTempDir("opga_voice_tests");
-    std::filesystem::create_directories(dir);
+    // Its own folder (P246: a fixed %TEMP%/opga_voice_tests was shared by every process and checkout).
+    const test::TestFolder folder("opga_voice_tests", "plan");
+    const std::filesystem::path& dir = folder.path();
     const std::filesystem::path with = dir / "with.toml", without = dir / "without.toml";
     std::ofstream(with) << "[character]\nbase = \"vanilla:luf\"\n[voices]\nintro = \"hello\"\nhurt = \"ouch\"\n";
     std::ofstream(without) << "[character]\nbase = \"vanilla:luf\"\n";
@@ -200,7 +201,6 @@ void TestPlan() {
     Check(plan.sets.size() == 1 && plan.For(0x20) != nullptr && plan.For(0x21) == nullptr && plan.For(0x22) == nullptr, "plan");
     if (const VoiceSet* set = plan.For(0x20)) Check(set->fighter == "voice-set:v" && set->Count() == 2, "plan set");
     Check(report.empty(), "plan report");
-    test::RemoveTree(dir);
 }
 
 }  // namespace

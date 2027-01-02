@@ -65,8 +65,7 @@ std::vector<uint8_t> ReadFile(const fs::path& path, uint64_t offset = 0, uint64_
 
 fs::path NewRoot(const std::string& name) {
     const fs::path root = g_base / name;
-    std::error_code ec;
-    fs::remove_all(root, ec);
+    test::RemoveTree(root);
     fs::create_directories(root);
     return root;
 }
@@ -549,7 +548,7 @@ void Disc() {
 int main() {
     std::error_code ec;
     g_base = test::RunTempDir("opga_bank_compose_tests");
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
     fs::create_directories(g_base, ec);
     Names();
     Slots();
@@ -557,7 +556,7 @@ int main() {
     WholeBank();
     Mismatch();
     Disc();
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
     if (g_failures != 0) {
         std::fprintf(stderr, "%d bank compose check(s) failed\n", g_failures);
         return 1;

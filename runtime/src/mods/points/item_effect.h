@@ -32,7 +32,9 @@
 //   item_effect.can_guard   veto            CharaAction::CheckCommand 800343DC(fighter, 0x25) and GuardMain 80031C20:
 //                                           may the fighter guard now (the game's own refusals, slot 0 or 4, come
 //                                           first; a denial makes CheckCommand answer 0 and GuardMain take the
-//                                           game's own "slot 0 is on" exit).
+//                                           game's own "slot 0 is on" exit). Not asked for the grab's
+//                                           CheckCommand(0x30). A 0x25 query the game runs as 0x30 (+0x28 & 0x40
+//                                           with a target) still starts GuardMain, so it is vetoed too (P239).
 //
 // Queries and actions (Luau opga.status.effect_get / effect_set / effect_clear, mods/script_status.cpp): Get, Set,
 // Clear of a player's slot (vanilla 0-9, extended with an entry), through the game's setters and the step 5 wraps.

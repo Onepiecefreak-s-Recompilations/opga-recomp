@@ -568,6 +568,9 @@ const EXE = path.resolve(ARGS.find((a) => !MODES.includes(a)) ??
   path.join(ROOT, 'build', ...(MODE === 'guard' ? ['guard', 'native'] : ['native']), 'opga-recomp.exe'));
 const FIXTURES = path.join(ROOT, 'runtime', 'tests', 'mods');
 const BASE = fs.mkdtempSync(path.join(os.tmpdir(), 'opga-mods-check-'));
+// Tree removal with retries (P246): a file that a scanner still holds open makes one rmSync fail (EBUSY, EPERM,
+// ENOTEMPTY) and leave an opga-mods-check-* folder in %TEMP%. Node waits 20 ms longer on each of the 10 tries.
+const RM_TREE = { recursive: true, force: true, maxRetries: 10, retryDelay: 20 };
 const FORBID = [/Structured exception/, /crash artifacts written/, /DUMPING CPU STATE/, /terminate called/,
   /graphics backend:/, /\[aurora/, /SystemBridge/];
 const HASH = /^[0-9a-f]{16}$/;
@@ -730,7 +733,7 @@ test('gci-check (phase 4 step 6): a synthetic save passes; each damaged copy fai
   if (a.status !== 0 || !/gci-check: 17\/17 pass/.test(a.stdout)) p.push(`CLI on the good file: exit ${a.status}, ${a.stdout.split('\n').at(-2)}`);
   if (b.status !== 1 || !/FAIL  field adventure\.crew: row 0 \[2\] = 0x25/.test(b.stdout)) p.push(`CLI on the bad file: exit ${b.status}`);
   if (JSON.stringify(fs.readdirSync(dir).map((n) => [n, fs.statSync(path.join(dir, n)).mtimeMs])) !== before) p.push('the CLI changed the folder');
-  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(dir, RM_TREE);
   return [p, { r: { status: a.status }, seconds: 0, output: a.stdout }];
 });
 
@@ -1987,7 +1990,7 @@ const gameTest = (name, fn, page = false) => GAME_CASES.push({ name, fn, page })
 // A game root: <root>/UserData/Config.toml, <root>/mods with the fixture case copied, the shader caches.
 function makeGameRoot(name, fixture, enabled, quickStart) {
   const root = path.join(GAME_BASE, name);
-  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(root, RM_TREE);
   const userData = path.join(root, 'UserData');
   const mods = path.join(root, 'mods');
   fs.mkdirSync(path.join(userData, 'Cache'), { recursive: true });
@@ -3827,7 +3830,7 @@ gameTest('registry-probe: a hidden character and stage get 0x20 / 0x40 through U
     if (!registryLine(kind, id, sid, state).test(two.output)) p.push(`run 2: no "[mods] registry ${kind} ${id} = ${sid} (${state}" line`);
   }
   // Run 3: registry-probe removed, registry-third added: the probe's ids stay reserved, the new entry gets 0x22.
-  fs.rmSync(path.join(mods, 'registry-probe'), { recursive: true, force: true });
+  fs.rmSync(path.join(mods, 'registry-probe'), RM_TREE);
   fs.cpSync(path.join(FIXTURES, 'registry-third'), mods, { recursive: true });
   const three = await short('run 3', ['registry-other', 'registry-third']);
   gameCommon(three, p);
@@ -5861,13 +5864,13 @@ gameTest('status-behaviour-identity: item_effect:2:p1 at fight frame 60 with the
 
 // A forced run with several fixture folders (the first through makeGameRoot, the others copied beside it) and an
 // optional OPGA_PAD_SCRIPT (the guard held).
-async function filterRun(name, force, fixtures, enabled, { enter = FORCE_ENTER, input = null } = {}) {
+async function filterRun(name, force, fixtures, enabled, { enter = FORCE_ENTER, input = null, pad = '', probes = {} } = {}) {
   const { userData, mods } = makeGameRoot(name, fixtures[0] ?? null, enabled, { skipLogos: true, skipMovie: true });
   for (const f of fixtures.slice(1)) fs.cpSync(path.join(FIXTURES, f), mods, { recursive: true });
   writeDirectConfig(userData, enabled);
   const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_STATUS_PROBE: '300',
-    ...(input ? { OPGA_PAD_ISOLATE: '0' } : {}) };
-  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', input, killMs: 150000, extraEnv: env });
+    ...(input ? { OPGA_PAD_ISOLATE: '0' } : {}), ...probes };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad, input, killMs: 150000, extraEnv: env });
   fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
   console.log(`      ${name}: ${res.seconds.toFixed(1)} s`);
   return res;
@@ -5881,13 +5884,22 @@ const DENY_LINE = /^\[status-probe\] can_guard: (?<who>P\d) denied \((?<where>co
 // the guard reads the analog trigger (the game's input bit 0x20, 'analog R past 8').
 const GUARD_INPUT = '+120f:KEY_E:360f';
 
-gameTest('effect-filters: with effect-add and effect-script: effect-add:wall on P1 for 900 frames against a level 4 CPU (versus:p1=0,p2=0,p2cpu=4,stage=0xA): item_effect.armor armours P1 and the CPU\'s hits are absorbed (armor lines, no reaction); effect-add:haste on P1 with the guard held: item_effect.can_guard denies it (denied lines) and P1 never enters GuardMain, where the pass-through effect-vanilla run with the same input guards', async () => {
+gameTest('effect-filters: with effect-add and effect-script: effect-add:wall on P1 for 1800 frames against a level 4 CPU that does not grab (versus:p1=0,p2=0,p2cpu=4,stage=0xA): item_effect.armor armours P1 and the CPU\'s hits are absorbed (armor lines, no reaction); effect-add:haste on P1 with the guard held: item_effect.can_guard denies it (denied lines) and P1 never enters GuardMain, where the pass-through effect-vanilla run with the same input guards', async () => {
   const p = [];
-  const one = await filterRun('effect-filters', 'item_effect:effect-add:wall:p1:900@frames=60;ko:p2@frames=1000', ['effect-add', 'effect-script'],
-    ['effect-add', 'effect-script'], { enter: 'versus:p1=0,p2=0,p2cpu=4,stage=0xA' });
+  const one = await filterRun('effect-filters', 'item_effect:effect-add:wall:p1:1800@frames=60;ko:p2@frames=1900', ['effect-add', 'effect-script'],
+    ['effect-add', 'effect-script'], { enter: 'versus:p1=0,p2=0,p2cpu=4,stage=0xA', probes: { OPGA_TEST_CHARA_PROBE: '1000' } });
   forceCommon('effect-filters (armor)', one, p);
   if (!/^\[mod:effect-script\] loaded: item_effect\.armor true, item_effect\.can_guard true, status\.effect_get true$/m.test(one.output)) p.push('no load line of effect-script');
-  const armors = filterLines(one.output, ARMOR_LINE).filter((a) => a.who === 'P1' && a.at > 61 && a.at <= 961);
+  // P248: the CPU never grabs (effect-script's ai.choose_command turns its grab pick, AI attack 7 = action 0xD, into
+  // attack 0 step 0xB), so what it lands are hits the armour takes; a grabbing CPU landed none in one of several runs.
+  // The wall lasts 1800 frames (900 until P248): twelve no-grab runs absorbed 1 to 31 hits in 900 frames.
+  const cpuPicks = aiProbe(one.output).p2;
+  const grabPicks = cpuPicks.filter((k) => k.attack === '0x7');
+  if (!cpuPicks.length) p.push('the level 4 CPU made no pick (no "[chara-probe] ai pick: P2" line)');
+  if (grabPicks.length) p.push(`the CPU picked the grab (AI attack 0x7) ${grabPicks.length} times (at updates ${grabPicks.slice(0, 5).map((k) => k.update).join(', ')})`);
+  const aiCount = one.output.match(/^\[mod:effect-script\] battle\.end: ai\.choose_command (\d+) picks, (\d+) grabs replaced$/m);
+  if (!aiCount || Number(aiCount[1]) < 1) p.push(`effect-script: ${aiCount ? aiCount[0] : 'no ai.choose_command count line at battle.end'} (picks expected)`);
+  const armors = filterLines(one.output, ARMOR_LINE).filter((a) => a.who === 'P1' && a.at > 61 && a.at <= 1861);
   if (!armors.length) p.push('no "armor: P1 absorbed" line while effect-add:wall was on (the CPU\'s hits)');
   const count = one.output.match(/^\[mod:effect-script\] battle\.end: armor (\d+) armoured, (\d+) absorbed; can_guard (\d+) denied; free_skill (\d+) freed$/m);
   if (!count || Number(count[1]) < 1 || Number(count[2]) < 1) p.push(`effect-script counts: ${count ? count[0] : 'no battle.end line'} (armoured and absorbed at least once expected)`);
@@ -5907,7 +5919,7 @@ gameTest('effect-filters: with effect-add and effect-script: effect-add:wall on 
   const guards3 = filterLines(three.output, GUARD_LINE).filter((g) => g.who === 'P1');
   if (!guards3.length) p.push('control run (effect-vanilla): P1 never entered GuardMain with the guard held');
   if (filterLines(three.output, DENY_LINE).length) p.push('control run: a can_guard denied line');
-  console.log(`      armor lines P1 ${armors.length} (${armors.slice(0, 4).map((a) => `${a.cls}@${a.at}`).join(' ')}); ${count?.[0]?.replace('[mod:effect-script] ', '') ?? '-'}; guard run: ${denied.length} denied lines, ${guards.length} GuardMain; control: ${guards3.length} GuardMain (first at ${guards3[0]?.at ?? '-'})`);
+  console.log(`      armor lines P1 ${armors.length} (${armors.slice(0, 4).map((a) => `${a.cls}@${a.at}`).join(' ')}); ${count?.[0]?.replace('[mod:effect-script] ', '') ?? '-'}; CPU picks ${cpuPicks.length}, ${aiCount ? `${aiCount[2]} grabs replaced` : '-'}; guard run: ${denied.length} denied lines, ${guards.length} GuardMain; control: ${guards3.length} GuardMain (first at ${guards3[0]?.at ?? '-'})`);
   one.seconds += two.seconds + three.seconds;
   return [p, one];
 });
@@ -6421,6 +6433,41 @@ gameTest('support-names: support-names:far (id 0x50) in the own support list of 
     }
   }
   return [p, { ...runs[0], seconds: runs.reduce((t, r) => t + r.seconds, 0) }];
+});
+
+// P239: a can_guard veto does not stop a real grab. CheckCommand(0x30) (the B command, the grab entry 802E8BE8) is never
+// asked; a CheckCommand(0x25) the game runs as 0x30 still starts GuardMain (Ghidra), so it stays vetoed. The run:
+// effect-add:haste on P1 (effect-script denies guarding while it is on), the guard held (E) first, then P1 walks to the idle P2 and presses B: the guard is refused (denied lines, no GuardMain), the grab is
+// granted ("grab: P1 granted") and P2 takes the grab's damage from P1 (battle probe), the only fighter who attacks.
+const GRAB_LINE = /^\[status-probe\] grab: (?<who>P\d) granted \(command 0x30\) at (?<at>\d+)$/gm;
+// P252: frame-keyed inputs (P247) on Eden Rock day (0xC); there P1 starts at x -3 and P2 at +3, and D still walks P1 to P2. Before:
+// x 3.0, P2 at -3.0 at the start.
+const GRAB_GUARD_INPUT = '+120f:KEY_E:90f;+228f:KEY_D:60f';
+const GRAB_PAD = '+306f:B:6f;+336f:B:6f;+366f:B:6f;+396f:B:6f';
+
+gameTest('effect-filters-grab: with effect-add and effect-script, effect-add:haste on P1 (versus:p1=0,p2=0,p2cpu=0,stage=0xA): the guard held is refused by item_effect.can_guard, then P1 walks to the idle P2 and presses B: CheckCommand(0x30) is granted and P2 takes the grab\'s damage while the veto stays on (P239)', async () => {
+  const p = [];
+  const force = 'item_effect:effect-add:haste:p1:900@frames=60;ko:p2@frames=700';
+  const res = await filterRun('effect-filters-grab', force, ['effect-add', 'effect-script'], ['effect-add', 'effect-script'],
+    { enter: 'versus:p1=0,p2=0,p2cpu=0,stage=0xC', input: GRAB_GUARD_INPUT, pad: GRAB_PAD, probes: { OPGA_TEST_FIGHTER_PROBE: BEHAVIOUR_FRAMES } });
+  forceCommon('effect-filters-grab', res, p);
+  const denied = filterLines(res.output, DENY_LINE).filter((d) => d.who === 'P1');
+  const guards = filterLines(res.output, GUARD_LINE).filter((g) => g.who === 'P1' && g.at > 61 && g.at < 700);
+  const grabs = filterLines(res.output, GRAB_LINE).filter((g) => g.who === 'P1' && g.at > 61 && g.at < 700);
+  const damage = probeDamage(res.output);
+  const pos = fighterPositions(res.output);
+  if (!denied.length) p.push('no "can_guard: P1 denied" line with the guard held while effect-add:haste was on');
+  if (guards.length) p.push(`P1 entered GuardMain at ${guards.map((g) => g.at).join(', ')} while can_guard denied it`);
+  if (!grabs.length) p.push('no "grab: P1 granted (command 0x30)" line after the B presses: the grab was not granted');
+  if (denied.length && grabs.length && !(grabs[0].at > denied[0].at)) p.push(`the grab (${grabs[0].at}) came before the denial (${denied[0].at})`);
+  // Damage comes as a negative amount; the ko force's last call takes the rest (hp_taken = max).
+  const p2hits = damage.filter((d) => d.player === 2 && d.applied < 0 && d.taken < d.max);
+  if (!p2hits.length) p.push('P2 took no damage before the ko: the grab did not land');
+  if (grabs.length && p2hits.length && !pos.size) p.push('no fighter positions');
+  console.log(`      denied ${denied.map((d) => `${d.where}@${d.at}`).join(' ') || '-'}; GuardMain ${guards.length}; grab granted ${grabs.map((g) => g.at).join(' ') || '-'}; P2 damage ${p2hits.map((d) => -d.applied).join(' ') || '-'}`);
+  const shown = [...pos.keys()].filter((f) => f % 50 === 0).map((f) => `${f}: P1 ${round3(pos.get(f).p1[0])}/${round3(pos.get(f).p1[2])} P2 ${round3(pos.get(f).p2[0])}/${round3(pos.get(f).p2[2])}`);
+  console.log(`      positions ${shown.join('; ')}`);
+  return [p, res];
 });
 
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----
@@ -9556,10 +9603,10 @@ if (games.length) {
   const devCase = { name: `the game cases left ${DEV_USER_DATA} alone` };
   report(devCase, changed.length ? [`changed: ${changed.slice(0, 8).join(', ')}`] : [], { r: { status: '-' }, seconds: 0, output: '' });
   if (failed) console.log(`mods-check: game roots kept in ${GAME_BASE}`);
-  else fs.rmSync(GAME_BASE, { recursive: true, force: true });
+  else fs.rmSync(GAME_BASE, RM_TREE);
 }
 const total = cases.length + (games.length ? games.length + 1 : 0);
 if (failed) console.log(`mods-check: temp roots kept in ${BASE}`);
-else fs.rmSync(BASE, { recursive: true, force: true });
+else fs.rmSync(BASE, RM_TREE);
 console.log(`mods-check: ${total - failed}/${total} pass`);
 process.exit(failed ? 1 : 0);

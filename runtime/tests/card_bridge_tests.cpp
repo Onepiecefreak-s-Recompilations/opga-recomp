@@ -176,8 +176,7 @@ void Run() {
 
 int main() {
     const auto work = test::RunTempDir("opga_card_bridge_tests");
-    std::error_code ec;
-    std::filesystem::remove_all(work, ec);
+    test::RemoveTree(work);
     std::filesystem::create_directories(work);
     std::filesystem::current_path(work);
     int status = 0;
@@ -190,6 +189,6 @@ int main() {
         status = 1;
     }
     std::filesystem::current_path(std::filesystem::temp_directory_path());
-    std::filesystem::remove_all(work, ec);
+    test::RemoveTree(work);
     return status;
 }

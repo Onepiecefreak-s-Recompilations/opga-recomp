@@ -28,11 +28,9 @@
 
 #include "test_temp_dir.h"
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
-#include <thread>
 
 namespace {
 
@@ -79,6 +77,16 @@ void BindTestPoints() {
 
 std::vector<std::string> g_notes;
 
+// The budget's clock in these tests (P233, as P199 did for opga_script_host_tests): every host BootScripts makes reads
+// it at each interrupt and call edge. Each read moves it by 0.001 ms, so a loop that never ends still reaches a limit;
+// opga.test.advance(ms) and a vanilla() that "takes" ms move it by ms. The per-call and per-frame limits are then checked
+// against the test's time, not the machine's: a preempted spin or sleep under CPU load no longer goes over a limit.
+double g_fakeMs = 1000.0;
+double FakeClock() {
+    g_fakeMs += 0.001;
+    return g_fakeMs;
+}
+
 void InstallTestApi() {
     scripts::Host::RegisterApi("test", [](lua_State* L, scripts::Vm&) {
         lua_newtable(L);
@@ -100,6 +108,11 @@ void InstallTestApi() {
             return 1;
         }, "opga.test.headroom");
         lua_setfield(L, -2, "headroom");
+        lua_pushcfunction(L, [](lua_State* S) {
+            g_fakeMs += luaL_checknumber(S, 1);
+            return 0;
+        }, "opga.test.advance");
+        lua_setfield(L, -2, "advance");
         lua_setfield(L, -2, "test");
     });
 }
@@ -115,8 +128,7 @@ std::string Notes() {
 fs::path TempRoot() {
     static const fs::path root = [] {
         const fs::path path = test::RunTempDir("opga_script_api_tests");
-        std::error_code ec;
-        fs::remove_all(path, ec);
+        test::RemoveTree(path);
         fs::create_directories(path);
         return path;
     }();
@@ -146,6 +158,7 @@ void BootScripts(const std::vector<scripts::ModSpec>& specs, const std::function
         BindTestPoints();
         for (const scripts::ModSpec& spec : specs) HookHub::RegisterOwner(spec.id, mods::Tier::User);
         g_host = std::make_unique<scripts::Host>(limits);
+        g_host->SetClockForTesting(&FakeClock);  // the test's clock (P233)
         g_report.clear();
         g_notes.clear();
         mods::text::detail::ResetForTesting();
@@ -372,7 +385,7 @@ void RequiredVanilla() {
     runs = 0;
     g_required.Call(2, ctx, [&](TestCtx&) {
         ++runs;
-        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        g_fakeMs += 150.0;  // the game's code "takes" 150 ms of the test's clock (P233: no real sleep)
     });
     CheckS(runs == 1 && !VmOf("calls").Stopped(),
            "required: a vanilla() of 150 ms is outside the 100 ms per-call limit: " + StopOf("calls"));
@@ -737,7 +750,7 @@ void FrameBudget() {
     limits.callStopMs = 1000.0;
     limits.frameStopMs = 100.0;
     BootScripts({Mod("busy", R"(
-        local function spin(ms) local t = os.clock() while (os.clock() - t) * 1000 < ms do end end
+        local function spin(ms) opga.test.advance(ms) for i = 1, 20 do end end  -- ms of the test's clock, then safepoints
         opga.hook.event("frame", function() spin(60) end)
         opga.hook.event("scene.change", function() spin(60) end)
     )")}, {}, limits);
@@ -753,7 +766,7 @@ void FrameBudget() {
     limits = {};
     limits.callStopMs = 50.0;
     BootScripts({Mod("slow", R"(
-        local function spin(ms) local t = os.clock() while (os.clock() - t) * 1000 < ms do end end
+        local function spin(ms) opga.test.advance(ms) for i = 1, 20 do end end  -- ms of the test's clock, then safepoints
         opga.hook.event("frame", function(ctx) if ctx.number == 2 then spin(200) end end)
     )")}, {}, limits);
     FireFrame();

@@ -427,7 +427,7 @@ void Mirrors() {
 fs::path TempRoot(const char* name) {
     const fs::path root = test::RunTempDir("opga_extended_record_tests") / name;
     std::error_code ec;
-    fs::remove_all(root, ec);
+    test::RemoveTree(root);
     fs::create_directories(root, ec);
     return root;
 }

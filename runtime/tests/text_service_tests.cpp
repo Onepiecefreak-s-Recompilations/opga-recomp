@@ -224,8 +224,7 @@ void Coverage() {
 fs::path TempRoot() {
     static const fs::path root = [] {
         const fs::path path = test::RunTempDir("opga_text_service_tests");
-        std::error_code ec;
-        fs::remove_all(path, ec);
+        test::RemoveTree(path);
         fs::create_directories(path);
         return path;
     }();

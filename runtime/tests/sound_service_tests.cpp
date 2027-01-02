@@ -50,8 +50,7 @@ void Check(bool condition, const std::string& what) {
 
 fs::path NewRoot(const std::string& name) {
     const fs::path root = g_base / name;
-    std::error_code ec;
-    fs::remove_all(root, ec);
+    test::RemoveTree(root);
     fs::create_directories(root);
     return root;
 }
@@ -794,8 +793,7 @@ void PopFix() {
 
 int main() {
     g_base = test::RunTempDir("opga_sound_service_tests");
-    std::error_code ec;
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
     fs::create_directories(g_base);
     WavParse();
     Resampler();
@@ -804,7 +802,7 @@ int main() {
     AdxEncode();
     Cues();
     PopFix();
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
     if (g_failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", g_failures);
         return 1;

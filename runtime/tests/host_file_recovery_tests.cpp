@@ -90,11 +90,11 @@ void CheckPartialFailure(const std::filesystem::path& directory, DWORD error, bo
     Require(!g_backup.empty(), "replacement did not provide a backup path");
     if (failRestore || restoreCollision) {
         if (restoreCollision) Require(Read(target) == "concurrent writer", "restoration overwrote another writer");
-        else Require(!std::filesystem::exists(target), "failed restoration unexpectedly published a file");
+        else Require(test::Gone(target), "failed restoration unexpectedly published a file");
         Require(Read(g_backup) == "original contents", "failed restoration discarded original contents");
     } else {
         Require(Read(target) == "original contents", "original contents were not retained or restored");
-        Require(!std::filesystem::exists(g_backup), "restored file left a duplicate backup");
+        Require(test::Gone(g_backup), "restored file left a duplicate backup");
     }
     test::RemoveTree(directory);
 }
@@ -119,14 +119,14 @@ int main() {
             g_failRestore = false;
             Require(!RuntimeHostFile::WriteAtomically(target, "replacement contents"), "ordinary failure reported success");
             Require(Read(target) == "original contents", "ordinary failure changed original contents");
-            Require(!std::filesystem::exists(g_replacement) && !std::filesystem::exists(g_backup),
+            Require(test::Gone(g_replacement) && test::Gone(g_backup),
                     "ordinary failure retained unnecessary recovery files");
         }
         g_failure = 0;
         Require(RuntimeHostFile::WriteAtomically(target, "published contents"), "normal replacement failed");
         Require(Read(target) == "published contents", "normal replacement did not publish");
         for (const auto& entry : std::filesystem::directory_iterator(root)) {
-            Require(entry.path() == target, "successful replacement left recovery files");
+            Require(entry.path() == target || test::Gone(entry.path()), "successful replacement left recovery files");
         }
         g_failBackupCleanup = true;
         Require(!RuntimeHostFile::WriteAtomically(target, "new contents"), "backup cleanup failure reported success");
@@ -136,8 +136,7 @@ int main() {
         test::RemoveTree(root);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
-        std::error_code ignored;
-        if (claimed) std::filesystem::remove_all(root, ignored);
+        if (claimed) test::RemoveTree(root);
         return 1;
     }
 }

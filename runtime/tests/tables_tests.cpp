@@ -793,7 +793,7 @@ void DiscChecks() {
 int main() {
     std::error_code ec;
     g_base = test::RunTempDir("opga_tables_tests");
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
     fs::create_directories(g_base, ec);
     SchemaParse();
     Embedded();
@@ -804,7 +804,7 @@ int main() {
     CueValues();
     Collect();
     DiscChecks();
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
     if (g_failures != 0) {
         std::fprintf(stderr, "%d table check(s) failed\n", g_failures);
         return 1;

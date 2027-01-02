@@ -211,7 +211,7 @@ const tables::Layout kLayout{1, 0x80020000u, 0x10000, kCopies, 7, 0, false, ""};
 
 void TestContent() {
     const fs::path root = test::RunTempDir("opga_chara_tests") / "content";
-    fs::remove_all(root);
+    test::RemoveTree(root);
     const fs::path mod = root / "m";
     WriteText(mod / "content/characters/red/character.toml",
               "[character]\nbase = \"vanilla:luf\"\nname = \"@lang:char.red\"\ncode = \"red\"\nsupports = [\"vanilla:kjg\", \"vanilla:jon\"]\n"
@@ -457,7 +457,7 @@ void TestStageFlag() {
 
     // The role in character.toml.
     const fs::path root = test::RunTempDir("opga_chara_tests") / "flag";
-    fs::remove_all(root);
+    test::RemoveTree(root);
     const fs::path mod = root / "f";
     const std::string png = std::string("\x89PNG\r\n\x1A\n", 8) + std::string(8, '\0');
     WriteText(mod / "content/characters/own/character.toml", "[character]\nbase = \"vanilla:luf\"\n[files]\nstage_flag = \"flag.png\"\n");

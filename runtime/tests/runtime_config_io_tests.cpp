@@ -1,4 +1,5 @@
 #include "runtime_config.h"
+#include "test_temp_dir.h"
 
 #include <iostream>
 #include <iterator>
@@ -46,7 +47,8 @@ int main() {
         Write(path, original);
         Require(!RuntimeConfigFile::WriteSettingFile<FailedWrite>(path, "video", "show_fps", "true"), "write failure was ignored");
         Require(Read(path) == original, "failed config update lost previous settings");
-        Require(std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator{}) == 1,
+        Require(std::count_if(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator{},
+                              [](const auto& entry) { return !test::Gone(entry.path()); }) == 1,
                 "failed config update left a temporary file");
         Require(RuntimeConfigFile::WriteSettingFile(path, "video", "show_fps", "true"), "config update failed");
         auto config = toml::parse_str(Read(path));
@@ -112,8 +114,7 @@ int main() {
         test::RemoveTree(root);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
-        std::error_code ignored;
-        if (claimed) std::filesystem::remove_all(root, ignored);
+        if (claimed) test::RemoveTree(root);
         return 1;
     }
     return 0;

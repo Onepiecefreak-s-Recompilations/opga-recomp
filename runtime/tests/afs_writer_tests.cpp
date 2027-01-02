@@ -75,8 +75,7 @@ std::vector<uint8_t> ReadComposed(const ComposedFile& file, uint64_t offset, uin
 
 fs::path NewRoot(const std::string& name) {
     const fs::path root = g_base / name;
-    std::error_code ec;
-    fs::remove_all(root, ec);
+    test::RemoveTree(root);
     fs::create_directories(root);
     return root;
 }
@@ -515,14 +514,14 @@ void Disc() {
 int main() {
     std::error_code ec;
     g_base = test::RunTempDir("opga_afs_writer_tests");
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
     fs::create_directories(g_base, ec);
     WriterAndCri();
     Compose();
     Limits();
     HeaderGrowth();
     Disc();
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
     if (g_failures != 0) {
         std::fprintf(stderr, "%d afs writer check(s) failed\n", g_failures);
         return 1;
