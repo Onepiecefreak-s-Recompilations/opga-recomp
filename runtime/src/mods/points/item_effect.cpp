@@ -13,7 +13,11 @@
 // - AttackExit 80032278(fighter): +0x230 & 0x80 -> cleared, ClearStatus(cp, 3) 80032390; & 0x800 -> ClearStatus(cp, 9)
 //   800323B0 (AttackMain set them when the move used the slot: 800328BC / 80032960 / 800329F4, 800328FC).
 // - CheckCommand 800343DC(fighter, command) -> r3: command 0x25 (guard) refused for GetStatusValue(cp, 4) 8003464C or
-//   (cp, 0) 80034664 and other states; a buffered command equal to it forces 1 (800347E8).
+//   (cp, 0) 80034664 and other states; a buffered command equal to it forces 1 (800347E8). r3 is a bool. With fighter
+//   +0x28 & 0x40 (the pending grab, set by ItemThrowMain 8002E254) and a target (FindTargetExcept 80093E50, 800344A4) a
+//   0x25 query is answered as command 0x30 (r29 = 0x30 at 800344B4, +0x28 |= 0x80 at 800344C0); 0x40 is cleared either
+//   way (800344E4). Its callers are action-table entries only (BattleApi::UpdateJobs 80045684 at 80045804): grab 0x30
+//   entry 802E8BE8 (GrabMain 8002D8B8), guard 0x25 entry 802E8C88 (GuardMain).
 // - GuardMain 80031C20(fighter) -> r3 0 ends the guard: +0x64A2 == 0x28, GetStatusValue(cp, 4) 80031E30 or (cp, 0)
 //   80031E4C.
 // - ResolveHitResult 800543A0: breaks = hitter +0x40 & 0x481 (80054494) or hitter +0x3C & 0x1000000; shielded =
@@ -72,7 +76,7 @@ bool ValidFighter(uint32_t fighter) { return fighter != 0 && Memory::Contains(fi
 
 std::map<uint32_t, std::deque<std::string>> g_events;  // player -> lines
 uint64_t g_probeFrame = 0;
-std::map<uint32_t, uint64_t> g_guardFrame, g_denyFrame;
+std::map<uint32_t, uint64_t> g_guardFrame, g_denyFrame, g_grabFrame;
 
 void Event(uint32_t player, const std::string& text) {
     if (status_probe::Armed()) g_events[player].push_back(text);
@@ -181,11 +185,38 @@ void AttackExitEntry(CpuContext* cpu) {
 
 // ---- item_effect.can_guard ----
 
+// CheckCommand(fighter, 0x25) answers the grab instead of the guard when fighter +0x28 has the pending grab 0x40 and
+// CharaParam::FindTargetExcept 80093E50(fighter, 0) finds a target (800344A4-800344C0): the command register becomes
+// 0x30 (r29, the caller's r4 stays 0x25) and the game sets +0x28 |= 0x80 (the mark GrabMain 8002D8B8 reads); with or
+// without a target it clears 0x40 and +0x10E4. The answer is a bool either way, so the wrap tells the grab answer by
+// that mark: 0x40 before the call and 0x80 newly set after it. A grab answer is not a guard, so the veto passes it,
+// and the GuardMain run it starts (the guard entry's main, action table 802E8C88) passes too while the mark stays.
+std::map<uint32_t, bool> g_grabGuard;  // fighter -> GuardMain runs on a grab answer of CheckCommand(0x25)
+constexpr uint32_t kPendingGrab = 0x40, kGrabMark = 0x80, kGrabCommand = 0x30;
+
 void CheckCommandEntry(CpuContext* cpu) {
     const uint32_t fighter = cpu->gpr[3], command = cpu->gpr[4];
+    const bool valid = ValidFighter(fighter);
+    const uint32_t before = valid ? Memory::Read32(fighter + kFlags28) : 0;
     HookHub::Next(site::game_CharaAction__CheckCommand)(cpu);
-    if (command != kGuardCommand || cpu->gpr[3] == 0 || !canGuard.HasSubscribers() || !ValidFighter(fighter)) return;
+    if (!valid || cpu->gpr[3] == 0) return;
+    if (command == kGrabCommand) {
+        const uint32_t player = PlayerOf(fighter);
+        const auto last = g_grabFrame.find(player);
+        if (last == g_grabFrame.end() || g_probeFrame - last->second > 1) Event(player, "grab: " + Who(player) + " granted (command 0x30)");
+        g_grabFrame[player] = g_probeFrame;
+        return;
+    }
+    if (command != kGuardCommand) return;
+    const uint32_t after = Memory::Read32(fighter + kFlags28);
+    const bool grab = (before & kPendingGrab) != 0 && (before & kGrabMark) == 0 && (after & kGrabMark) != 0;
+    g_grabGuard[fighter] = grab;
+    if (!canGuard.HasSubscribers()) return;
     CanGuard ctx{PlayerOf(fighter), "command"};
+    if (grab) {
+        Event(ctx.player, "can_guard: " + Who(ctx.player) + " passed (grab answer)");
+        return;
+    }
     if (canGuard.Allowed(ctx)) return;
     cpu->gpr[3] = 0;
     const auto last = g_denyFrame.find(ctx.player);
@@ -202,6 +233,12 @@ void GuardMainEntry(CpuContext* cpu) {
     if (seen == g_guardFrame.end() || g_probeFrame - seen->second > 1) Event(player, "guard: " + Who(player) + " in GuardMain");
     g_guardFrame[player] = g_probeFrame;
     if (!canGuard.HasSubscribers()) return next(cpu);
+    if (const auto grab = g_grabGuard.find(fighter); grab != g_grabGuard.end() && grab->second) {
+        // Started by a grab answer: not the veto's guard. Passed while the game keeps the mark and the action runs.
+        next(cpu);
+        if (cpu->gpr[3] == 0 || (Memory::Read32(fighter + kFlags28) & kGrabMark) == 0) grab->second = false;
+        return;
+    }
     CanGuard ctx{player, "guard"};
     if (canGuard.Allowed(ctx)) return next(cpu);
     // The game's own exit for the sword (GetStatusValue(cp, 0) at 80031E4C).

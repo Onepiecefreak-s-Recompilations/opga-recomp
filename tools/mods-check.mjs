@@ -5020,13 +5020,13 @@ gameTest('status-behaviour-identity: item_effect:2:p1 at fight frame 60 with the
 
 // A forced run with several fixture folders (the first through makeGameRoot, the others copied beside it) and an
 // optional OPGA_PAD_SCRIPT (the guard held).
-async function filterRun(name, force, fixtures, enabled, { enter = FORCE_ENTER, input = null } = {}) {
+async function filterRun(name, force, fixtures, enabled, { enter = FORCE_ENTER, input = null, pad = '', probes = {} } = {}) {
   const { userData, mods } = makeGameRoot(name, fixtures[0] ?? null, enabled, { skipLogos: true, skipMovie: true });
   for (const f of fixtures.slice(1)) fs.cpSync(path.join(FIXTURES, f), mods, { recursive: true });
   writeDirectConfig(userData, enabled);
   const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_STATUS_PROBE: '300',
-    ...(input ? { OPGA_PAD_ISOLATE: '0' } : {}) };
-  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', input, killMs: 150000, extraEnv: env });
+    ...(input ? { OPGA_PAD_ISOLATE: '0' } : {}), ...probes };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad, input, killMs: 150000, extraEnv: env });
   fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
   console.log(`      ${name}: ${res.seconds.toFixed(1)} s`);
   return res;
@@ -5093,6 +5093,43 @@ gameTest('effect-filters-identity: item_effect:1:p1 and item_effect:0:p2 at figh
   console.log(`      ${a.length} / ${b.length} lines${a.length === b.length && a.every((l, i) => l === b[i]) ? ', equal' : ''}; ${calls?.[0]?.replace('[mod:effect-vanilla] ', '') ?? '-'}`);
   withMod.seconds += without.seconds;
   return [p, withMod];
+});
+
+// P239: the can_guard veto keys on the guard. CheckCommand(0x30) (the B command, the grab entry 802E8BE8) is never asked,
+// and a CheckCommand(0x25) the game answers as the grab 0x30 (the pending grab +0x28 & 0x40 with a target, the mark
+// +0x28 0x80) passes. The run: effect-add:haste on P1 (effect-script denies guarding while it is on), the guard held
+// (E) first, then P1 walks to the idle P2 and presses B: the guard is refused (denied lines, no GuardMain), the grab is
+// granted ("grab: P1 granted") and P2 takes the grab's damage from P1 (battle probe), the only fighter who attacks.
+const GRAB_LINE = /^\[status-probe\] grab: (?<who>P\d) granted \(command 0x30\) at (?<at>\d+)$/gm;
+// The walk is the keyboard's D (the stick to -x on arb_a's camera, as KEY_A walked P1 to +x in status-behaviour): P1 at
+// x 3.0, P2 at -3.0 at the start.
+const GRAB_GUARD_INPUT = '+2:KEY_E:1.5;+3.8:KEY_D:1.0';
+const GRAB_PAD = '+5.1:B:0.1;+5.6:B:0.1;+6.1:B:0.1;+6.6:B:0.1';
+
+gameTest('effect-filters-grab: with effect-add and effect-script, effect-add:haste on P1 (versus:p1=0,p2=0,p2cpu=0,stage=0xA): the guard held is refused by item_effect.can_guard, then P1 walks to the idle P2 and presses B: CheckCommand(0x30) is granted and P2 takes the grab\'s damage while the veto stays on (P239)', async () => {
+  const p = [];
+  const force = 'item_effect:effect-add:haste:p1:900@frames=60;ko:p2@frames=700';
+  const res = await filterRun('effect-filters-grab', force, ['effect-add', 'effect-script'], ['effect-add', 'effect-script'],
+    { input: GRAB_GUARD_INPUT, pad: GRAB_PAD, probes: { OPGA_TEST_FIGHTER_PROBE: BEHAVIOUR_FRAMES } });
+  forceCommon('effect-filters-grab', res, p);
+  const denied = filterLines(res.output, DENY_LINE).filter((d) => d.who === 'P1');
+  const guards = filterLines(res.output, GUARD_LINE).filter((g) => g.who === 'P1' && g.at > 61 && g.at < 700);
+  const grabs = filterLines(res.output, GRAB_LINE).filter((g) => g.who === 'P1' && g.at > 61 && g.at < 700);
+  const passed = [...res.output.matchAll(/^\[status-probe\] can_guard: P1 passed \(grab answer\) at (\d+)$/gm)].map((m) => Number(m[1]));
+  const damage = probeDamage(res.output);
+  const pos = fighterPositions(res.output);
+  if (!denied.length) p.push('no "can_guard: P1 denied" line with the guard held while effect-add:haste was on');
+  if (guards.length) p.push(`P1 entered GuardMain at ${guards.map((g) => g.at).join(', ')} while can_guard denied it`);
+  if (!grabs.length) p.push('no "grab: P1 granted (command 0x30)" line after the B presses: the grab was not granted');
+  if (denied.length && grabs.length && !(grabs[0].at > denied[0].at)) p.push(`the grab (${grabs[0].at}) came before the denial (${denied[0].at})`);
+  // Damage comes as a negative amount; the ko force's last call takes the rest (hp_taken = max).
+  const p2hits = damage.filter((d) => d.player === 2 && d.applied < 0 && d.taken < d.max);
+  if (!p2hits.length) p.push('P2 took no damage before the ko: the grab did not land');
+  if (grabs.length && p2hits.length && !pos.size) p.push('no fighter positions');
+  console.log(`      denied ${denied.map((d) => `${d.where}@${d.at}`).join(' ') || '-'}; GuardMain ${guards.length}; grab granted ${grabs.map((g) => g.at).join(' ') || '-'}; passed (grab answer) ${passed.join(' ') || '-'}; P2 damage ${p2hits.map((d) => -d.applied).join(' ') || '-'}`);
+  const shown = [...pos.keys()].filter((f) => f % 50 === 0).map((f) => `${f}: P1 ${round3(pos.get(f).p1[0])}/${round3(pos.get(f).p1[2])} P2 ${round3(pos.get(f).p2[0])}/${round3(pos.get(f).p2[2])}`);
+  console.log(`      positions ${shown.join('; ')}`);
+  return [p, res];
 });
 
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----

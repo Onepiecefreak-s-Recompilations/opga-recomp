@@ -1211,6 +1211,19 @@ As built (2027-01-02, branch `mod-p9-s10`, after step 10):
   800323B0); an extended mirror naming one would let step 5's `MirrorBefore` take AttackMain's bit out, so the untimed
   slot 3 would stay on. `item_effect.mirror` takes them out of a filter's answer with a hub note. `status-bad` gains
   `marker80` (0x80) and `marker800` (0x804), each one error in the headless `registries-status`.
+- **P239** (after the step, its own commit): the veto keys on the guard, not on the entry's r4. Ghidra (read-only):
+  `CheckCommand` answers a bool; with fighter +0x28 & 0x40 (a pending grab, set by `ItemThrowMain` 8002E154 at
+  8002E254 when a released item finds a target) and `FindTargetExcept` 80093E50(fighter, 0) != 0 (800344A4) a 0x25 query
+  runs as command 0x30 (r29 = 0x30 at 800344B4, the caller's r4 unchanged) and sets +0x28 |= 0x80 (800344C0, the mark
+  `GrabMain` 8002D8B8 reads at 8002D9B8); 0x40 and +0x10E4 are cleared either way (800344E0-800344E8). The callers are
+  action-table entries only (`BattleApi::UpdateJobs` 80045684, 80045804): the grab entry 802E8BE8 (0x30, `GrabMain`)
+  comes before the guard entry 802E8C88 (0x25, `GuardMain`), and a true answer of the guard entry starts `GuardMain`.
+  The wrap tells the grab answer by 0x40 before the call and 0x80 newly set after it, passes it (probe line `can_guard:
+  P1 passed (grab answer)`) and passes the `GuardMain` run it starts while the mark stays; `CheckCommand(0x30)` was never
+  vetoed and now logs `grab: P1 granted (command 0x30)`. The game case `effect-filters-grab` (haste on P1, E held from
+  2 s for 1.5 s, D from 3.8 s for 1 s to the idle P2, B at 5.1-6.6 s): denied at 125, no `GuardMain`, the grab granted at
+  309 and P2 took 90 damage (seen). The grab answer of a 0x25 query was not seen in a run (no route makes the pending
+  grab meet the guard entry first; Ghidra's reading is that the grab entry uses it up earlier in the same pass).
 - **Not seen in a run:** `free_skill` (no forced support call; the haste run's script freed nothing), `guard_break`,
   `mirror` and `applying` beyond the pass-through of `effect-vanilla`, the Luau `effect_set` / `effect_clear`.
 - **Checks** (this worktree): translate 14.0 s (five new wraps); build 46 s; check-tables 482/482 (1.4 s); check-sites
