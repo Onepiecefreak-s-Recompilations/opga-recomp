@@ -661,7 +661,7 @@ void SetCache() {
     const mods::SetCacheResult first = mods::UpdateSetCache(cache, plan, hash);
     Check(first.directory == cache / hash && fs::is_regular_file(cache / hash / mods::kSetFileName),
           "set cache: the current set has its folder and set.toml");
-    Check(fs::exists(old1) && fs::exists(old2) && !fs::exists(old3) && !fs::exists(bare),
+    Check(fs::exists(old1) && fs::exists(old2) && test::Gone(old3) && test::Gone(bare),
           "set cache: the two most recently used other sets stay, the rest go");
     Check(first.removed.size() == 2 && first.errors.empty(), "set cache: two folders deleted, no error");
     Check(fs::exists(other), "set cache: a folder not named like a set hash is left alone");
@@ -682,7 +682,7 @@ void SetCache() {
     const mods::Plan onlyA = Load(root, {"a"});
     const std::string hashA = mods::SetHash(onlyA);
     mods::UpdateSetCache(cache, onlyA, hashA);
-    Check(fs::exists(cache / hashA) && fs::exists(cache / hash) && fs::exists(old1) && !fs::exists(old2),
+    Check(fs::exists(cache / hashA) && fs::exists(cache / hash) && fs::exists(old1) && test::Gone(old2),
           "set cache: a new set keeps the previous one and the most recent other");
     test::RemoveTree(cache.parent_path());
 }

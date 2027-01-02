@@ -51,6 +51,8 @@ int TestFsync(int descriptor) {
 #include <thread>
 #include <vector>
 
+#include "test_temp_dir.h"
+
 #ifdef _WIN32
 #include <sddl.h>
 #endif
@@ -82,7 +84,7 @@ void CheckFullSync(const std::filesystem::path& path) {
     }
     g_injectSync = false;
     std::fclose(file);
-    std::filesystem::remove(path);
+    { std::error_code ignored; std::filesystem::remove(path, ignored); }
     Require(passed, "full sync did not preserve success, unsupported, or I/O failure semantics");
 }
 #endif
@@ -163,7 +165,7 @@ void CheckFailure(const std::filesystem::path& path) {
     Require(!RuntimeHostFile::WriteAtomically<Operations>(path, "replacement contents"), "failure was reported as success");
     Require(Read(path) == "original contents", "a failed publication changed the destination");
     for (const auto& entry : std::filesystem::directory_iterator(path.parent_path())) {
-        Require(entry.path() == path, "a failed publication left a temporary file");
+        Require(entry.path() == path || test::Gone(entry.path()), "a failed publication left a temporary file");
     }
 }
 } // namespace
@@ -252,7 +254,7 @@ int main() {
         const auto directory = root / "directory";
         std::filesystem::create_directory(directory);
         Require(!RuntimeHostFile::WriteAtomically(directory, "not a file"), "atomic publication replaced a directory");
-        std::filesystem::remove_all(root);
+        test::RemoveTree(root);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         std::error_code ignored;

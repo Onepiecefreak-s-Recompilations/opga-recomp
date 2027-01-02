@@ -14,6 +14,11 @@
 // TestFolder is one test's own folder, RunTempDir(stem) / test: private to the process and to the test, so neither
 // parallel ctest runs nor two tests of one binary share files (P246: a test that defaulted to temp_directory_path()
 // itself). It is emptied and created on construction and removed with RemoveTree when it goes out of scope.
+//
+// Gone tells whether code under test removed a path. A file or folder deleted while a scanner still holds it open is
+// delete-pending: it is already deleted for the program, but it stays listed in its folder and a stat of it fails with
+// "access denied", so the throwing fs::exists ends the test (P246: posix_stat access denied on a Config.toml.tmp-*
+// the writer had just deleted). Gone counts a missing path and a delete-pending one (permission denied) as removed.
 
 #include <algorithm>
 #include <chrono>
@@ -61,6 +66,13 @@ inline void RemoveTree(const std::filesystem::path& path) {
         if (!ec) return;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
+}
+
+inline bool Gone(const std::filesystem::path& path) {
+    std::error_code ec;
+    const auto status = std::filesystem::symlink_status(path, ec);
+    if (status.type() == std::filesystem::file_type::not_found) return true;
+    return ec == std::errc::permission_denied;
 }
 
 class TestFolder {

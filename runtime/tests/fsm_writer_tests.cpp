@@ -504,7 +504,7 @@ void ComposeSynthetic() {
     Check(ComposeApf(input).head == ApfComposeResult::Head::Written, "compose: another stamp rebuilds the head");
     WriteFile(root / "cache" / kApfHeadFile, "broken");
     Check(ComposeApf(input).head == ApfComposeResult::Head::Written, "compose: a changed head file is rebuilt");
-    fs::remove(root / "cache" / kApfHeadFile);
+    { std::error_code ignored; fs::remove(root / "cache" / kApfHeadFile, ignored); }
     Check(ComposeApf(input).head == ApfComposeResult::Head::Written, "compose: a missing head is rebuilt");
     ApfComposeInput memory = input;
     memory.cacheDirectory.clear();
