@@ -1149,6 +1149,49 @@ Goal: the A.10 `item_effect.*` rows for what `acts_as` cannot say.
   - `battle`, `ai-identity`.
 - Fast tier with translate; game cases `effect-filters`, `effect-filters-identity`, `battle`, `ai-identity`.
 
+As built (2027-01-02, branch `mod-p9-s10`, after step 10):
+
+- **Files.** `runtime/src/mods/points/item_effect.{h,cpp}` (the six points, their handlers, `Get` / `Set` / `Clear`, the
+  bindings, the status probe's `armor:` / `guard:` / `can_guard:` / `guard_break:` / `free_skill:` lines);
+  `mods/item_effects*` (step 5's files): `item_effect.applying` in the two setter handlers, `SetMirrorFilter`,
+  `ForceValue` / `HideValue` (one game call's answer of `GetStatusValue` for a vanilla slot); `mods/script_status.cpp`
+  (`opga.status.effect_get` / `effect_set` / `effect_clear`) and `script_api.cpp` (`opga.api.has`); `mods/boot.cpp`
+  (`points::BindItemEffect()` after `status_behaviour::Attach()`); five `[[site]]` rows (users
+  `runtime:item-effect-filters`); the fixture folder `effect-script` (`effect-script`, `effect-vanilla`); the game cases
+  `effect-filters` and `effect-filters-identity`.
+- **Entries.** `AttackCheck` begins at **80033CAC** and `GuardMain` at **80031C20** (MAP.txt; the plan's 80033E4C and
+  80031E30 are inside them). `GuardMain` is reached only through the action table (data word 802E8C94); the wrap sees
+  those calls.
+- **How each point acts** (read in Ghidra for this step, addresses in `mods/points/item_effect.cpp`): `armor` gives or
+  hides the game's own armour for one `TryArmorAbsorb` call (fighter +0x28 bit 0x40000000 set, or that bit cleared and
+  `GetStatusValue(cp, 1)` answering 0, acts_as included), so the game's exclusions (classes 0x18-0x1B, reactions 7, 8,
+  0x10-0x13, 0x15), its damage and its model stay the game's; `guard_break` sets or clears hitter +0x40 bit 1 / 0x481 and
+  +0x3C 0x1000000, defender +0x40 bit 2 and +0x34 0x400000 for one `ResolveHitResult` call (inside step 10's handler);
+  `free_skill` sets or hides +0x230 0x100 / 0x1000 for one `AttackCheck` call and, at `AttackExit`, takes 0x80 / 0x800 out
+  before the game's code so it clears neither slot; `can_guard` makes `CheckCommand(0x25)` answer 0 and runs `GuardMain`
+  with `GetStatusValue(cp, 0)` forced to 1 (the game's own sword exit 80031E4C); `applying` skips the setter (allow) or
+  changes its frames (a vanilla `SetStatusDefaultDuration` of a timed slot gets its frames word written after the game's
+  code); `mirror` filters an extended slot's bits and takes 0x80 / 0x800 out with a hub note (P225). No adapter: every
+  point is fired by an always-attached runtime handler, which is the game's code alone without a subscriber.
+- **`can_guard` with haste, not edge.** `effect-add:edge` acts as the sword, whose guard refusal the game makes itself
+  (`CheckCommand` 80034664 reads `GetStatusValue(cp, 0)`, answered 1 by acts_as), so the veto is never asked while edge
+  is on; the fixture denies guarding while `effect-add:haste` is on.
+- **The guard is the analog R.** `OPGA_PAD_SCRIPT`'s `R` sets the digital bit only, and `CheckCommand(0x25)` answered 0
+  on every call with it (seen, 1565 calls in one run); the keyboard's E (`InputMapping`: R with the trigger at 255)
+  guards. So the guard cases hold `OPGA_INPUT_SCRIPT=+2:KEY_E:6` with `OPGA_PAD_ISOLATE=0`.
+- **Seen in the runs** (`versus:p1=0,p2=0,p2cpu=4,stage=0xA`, effect-add + effect-script, wall on P1 for 900 frames):
+  the script's armour before half ran 899 times (TryArmorAbsorb is called every frame of the pending-hit check), 11 hits
+  absorbed, 8 of them in the probe's window (attack class 0xC, the first at 218). Guard run (`p2cpu=0`, haste on P1, E
+  held from 2 s): one denied episode, P1 never in GuardMain; the same input with `effect-vanilla` entered GuardMain at
+  fight frame 125. `effect-filters-identity` (`p2cpu=0`: two runs of a fighting CPU do not pick alike, see ai-identity):
+  10 / 10 lines equal with 5132 pass-through calls of the six points.
+- **Not seen in a run:** `free_skill` (no forced support call; the haste run's script freed nothing), `guard_break`,
+  `mirror` and `applying` beyond the pass-through of `effect-vanilla`, the Luau `effect_set` / `effect_clear`.
+- **Checks** (this worktree): translate 14.0 s (five new wraps); build 46 s; check-tables 482/482 (1.4 s); check-sites
+  401/401; m1 gate FINISHED (1.2 s); `ctest -R '^opga_'` 54/54 (10.5 s); `mods-check` headless 49/49 (11.9 s); game
+  `effect-filters` 117.9 s (three runs: 43.9 s, 36.6 s, 36.6 s; its first form with `OPGA_PAD_SCRIPT` R failed, see
+  above), `effect-filters-identity` 86.9 s, `battle` 65.3 s, `ai-identity` 72.7 s. No `dotnet test`, no windowed run.
+
 ### Step 12: item behaviour: callbacks, events, touch, use, pick-up, release, damage, break, AI
 
 Goal: the A.11 rows that act on one item once it exists.

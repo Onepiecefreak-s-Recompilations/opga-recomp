@@ -22,6 +22,8 @@ struct Acts {
     std::map<std::pair<uint32_t, uint32_t>, uint64_t> counts;  // (vanilla slot, caller) -> answers
 };
 std::map<std::pair<uint32_t, uint32_t>, Acts> g_acts;         // (cp, id)
+MirrorFilter g_mirrorFilter = nullptr;
+int32_t g_forced = -1, g_hidden = -1;
 
 uint32_t SlotAt(uint32_t cp, uint32_t id) {
     const uint32_t block = BlockOf(cp);
@@ -191,7 +193,8 @@ uint32_t MirrorBits(uint32_t cp) {
     if (BlockOf(cp) == 0) return 0;
     uint32_t bits = 0;
     for (const Definition& d : g_definitions) {
-        if (d.mirror != 0 && Value(cp, d.id) != 0) bits |= d.mirror;
+        if (Value(cp, d.id) == 0) continue;
+        bits |= g_mirrorFilter != nullptr ? g_mirrorFilter(cp, d, d.mirror) : d.mirror;
     }
     return bits;
 }
@@ -214,6 +217,12 @@ void MirrorAfter(uint32_t fighter) {
     g_added[fighter] = bits & ~word;
     Memory::Write32(fighter + kMirror, word | bits);
 }
+
+void SetMirrorFilter(MirrorFilter filter) { g_mirrorFilter = filter; }
+void ForceValue(int32_t slot) { g_forced = slot; }
+void HideValue(int32_t slot) { g_hidden = slot; }
+int32_t ForcedValue() { return g_forced; }
+int32_t HiddenValue() { return g_hidden; }
 
 void Record(uint32_t cp, uint32_t id, uint32_t slot, uint32_t caller) { ++g_acts[{cp, id}].counts[{slot, caller}]; }
 

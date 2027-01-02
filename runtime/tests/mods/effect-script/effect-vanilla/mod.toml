@@ -1,0 +1,12 @@
+[mod]
+id = "effect-vanilla"
+name = "Effect vanilla"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 11, the identity fixture of effect-filters-identity): every item-effect filter passes through; nothing of the game changes."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

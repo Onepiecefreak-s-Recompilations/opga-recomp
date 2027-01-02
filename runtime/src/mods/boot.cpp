@@ -56,6 +56,7 @@
 #include "mods/status_side.h"     // phase 9 step 4
 #include "mods/status_behaviour.h"  // phase 9 step 10
 #include "mods/points/status.h"   // phase 9 step 7
+#include "mods/points/item_effect.h"  // phase 9 step 11
 #include "mods/item_content.h"    // phase 9 step 2
 #include "fiber_manager.h"
 #include "memory.h"
@@ -715,6 +716,7 @@ void Boot(const BootOptions& options) {
     // Phase 9 step 10 (mods/status_behaviour.h): GetMoveSpeedRate, RemapInput (status.input), the ResolveHitResult runtime
     // handler (status.contact) and the status.fx_before / fx_after subscribers.
     status_behaviour::Attach();
+    points::BindItemEffect();  // phase 9 step 11: item_effect.* (mods/points/item_effect.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);

@@ -5013,6 +5013,85 @@ gameTest('status-behaviour-identity: item_effect:2:p1 at fight frame 60 with the
   return [p, withMod];
 });
 
+// ---- phase 9 step 11: item-effect filters (docs/mod-system-phase9.md step 11, mods/points/item_effect.h) ----
+
+// A forced run with several fixture folders (the first through makeGameRoot, the others copied beside it) and an
+// optional OPGA_PAD_SCRIPT (the guard held).
+async function filterRun(name, force, fixtures, enabled, { enter = FORCE_ENTER, input = null } = {}) {
+  const { userData, mods } = makeGameRoot(name, fixtures[0] ?? null, enabled, { skipLogos: true, skipMovie: true });
+  for (const f of fixtures.slice(1)) fs.cpSync(path.join(FIXTURES, f), mods, { recursive: true });
+  writeDirectConfig(userData, enabled);
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_STATUS_PROBE: '300',
+    ...(input ? { OPGA_PAD_ISOLATE: '0' } : {}) };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', input, killMs: 150000, extraEnv: env });
+  fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
+  console.log(`      ${name}: ${res.seconds.toFixed(1)} s`);
+  return res;
+}
+const filterLines = (out, re) => [...out.matchAll(re)].map((m) => ({ ...m.groups, at: Number(m.groups.at) }));
+const ARMOR_LINE = /^\[status-probe\] armor: (?<who>P\d) absorbed \(class (?<cls>0x[0-9A-F]+)[^)]*\) at (?<at>\d+)$/gm;
+const GUARD_LINE = /^\[status-probe\] guard: (?<who>P\d) in GuardMain at (?<at>\d+)$/gm;
+const DENY_LINE = /^\[status-probe\] can_guard: (?<who>P\d) denied \((?<where>command|guard)\) at (?<at>\d+)$/gm;
+// The guard held: the keyboard's E (the pad's R with the analog trigger at 255, input_mapping.cpp) from 2 s for 6 s after
+// the round anchor. OPGA_PAD_SCRIPT's R sets only the digital bit, with which CheckCommand(0x25) never answered 1 (seen):
+// the guard reads the analog trigger (the game's input bit 0x20, 'analog R past 8').
+const GUARD_INPUT = '+2:KEY_E:6';
+
+gameTest('effect-filters: with effect-add and effect-script: effect-add:wall on P1 for 900 frames against a level 4 CPU (versus:p1=0,p2=0,p2cpu=4,stage=0xA): item_effect.armor armours P1 and the CPU\'s hits are absorbed (armor lines, no reaction); effect-add:haste on P1 with the guard held: item_effect.can_guard denies it (denied lines) and P1 never enters GuardMain, where the pass-through effect-vanilla run with the same input guards', async () => {
+  const p = [];
+  const one = await filterRun('effect-filters', 'item_effect:effect-add:wall:p1:900@frames=60;ko:p2@frames=1000', ['effect-add', 'effect-script'],
+    ['effect-add', 'effect-script'], { enter: 'versus:p1=0,p2=0,p2cpu=4,stage=0xA' });
+  forceCommon('effect-filters (armor)', one, p);
+  if (!/^\[mod:effect-script\] loaded: item_effect\.armor true, item_effect\.can_guard true, status\.effect_get true$/m.test(one.output)) p.push('no load line of effect-script');
+  const armors = filterLines(one.output, ARMOR_LINE).filter((a) => a.who === 'P1' && a.at > 61 && a.at <= 961);
+  if (!armors.length) p.push('no "armor: P1 absorbed" line while effect-add:wall was on (the CPU\'s hits)');
+  const count = one.output.match(/^\[mod:effect-script\] battle\.end: armor (\d+) armoured, (\d+) absorbed; can_guard (\d+) denied; free_skill (\d+) freed$/m);
+  if (!count || Number(count[1]) < 1 || Number(count[2]) < 1) p.push(`effect-script counts: ${count ? count[0] : 'no battle.end line'} (armoured and absorbed at least once expected)`);
+  // Run 2: haste on P1, the guard held; the veto denies.
+  const force2 = 'item_effect:effect-add:haste:p1:900@frames=60;ko:p2@frames=600';
+  const two = await filterRun('effect-filters-guard', force2, ['effect-add', 'effect-script'], ['effect-add', 'effect-script'], { input: GUARD_INPUT });
+  forceCommon('effect-filters (can_guard)', two, p);
+  const denied = filterLines(two.output, DENY_LINE).filter((d) => d.who === 'P1');
+  const guards = filterLines(two.output, GUARD_LINE).filter((g) => g.who === 'P1' && g.at > 61 && g.at < 600);
+  if (!denied.length) p.push('no "can_guard: P1 denied" line with the guard held while effect-add:haste was on');
+  if (guards.length) p.push(`P1 entered GuardMain at ${guards.map((g) => g.at).join(', ')} while can_guard denied it`);
+  const count2 = two.output.match(/^\[mod:effect-script\] battle\.end: armor \d+ armoured, \d+ absorbed; can_guard (\d+) denied; free_skill \d+ freed$/m);
+  if (!count2 || Number(count2[1]) < 1) p.push(`effect-script guard run: ${count2 ? count2[0] : 'no battle.end line'} (denied at least once expected)`);
+  // Run 3: the same input with the pass-through fixture: P1 guards.
+  const three = await filterRun('effect-filters-control', force2, ['effect-add', 'effect-script'], ['effect-add', 'effect-vanilla'], { input: GUARD_INPUT });
+  forceCommon('effect-filters (control)', three, p);
+  const guards3 = filterLines(three.output, GUARD_LINE).filter((g) => g.who === 'P1');
+  if (!guards3.length) p.push('control run (effect-vanilla): P1 never entered GuardMain with the guard held');
+  if (filterLines(three.output, DENY_LINE).length) p.push('control run: a can_guard denied line');
+  console.log(`      armor lines P1 ${armors.length} (${armors.slice(0, 4).map((a) => `${a.cls}@${a.at}`).join(' ')}); ${count?.[0]?.replace('[mod:effect-script] ', '') ?? '-'}; guard run: ${denied.length} denied lines, ${guards.length} GuardMain; control: ${guards3.length} GuardMain (first at ${guards3[0]?.at ?? '-'})`);
+  one.seconds += two.seconds + three.seconds;
+  return [p, one];
+});
+
+gameTest('effect-filters-identity: item_effect:1:p1 and item_effect:0:p2 at fight frame 60 (versus:p1=0,p2=0,p2cpu=0,stage=0xA) with effect-vanilla (every item_effect filter passing through) and without a mod: equal effect lines, +0x230 mirror lines and snapshot effects', async () => {
+  const p = [];
+  const force = 'item_effect:1:p1@frames=60;item_effect:0:p2@frames=60;ko:p2@frames=1000';
+  const withMod = await filterRun('effect-filters-identity-mod', force, ['effect-script'], ['effect-vanilla']);
+  forceCommon('effect-filters-identity (effect-vanilla)', withMod, p);
+  const without = await filterRun('effect-filters-identity', force, [], []);
+  forceCommon('effect-filters-identity (no mod)', without, p);
+  const calls = withMod.output.match(/^\[mod:effect-vanilla\] battle\.end: (\d+) pass-through calls$/m);
+  if (!calls || Number(calls[1]) < 1) p.push(`effect-vanilla: ${calls ? calls[0] : 'no battle.end line'} (the filters were asked)`);
+  const lines = (out) => identityLines(out).concat([...out.matchAll(/^\[status-probe\] ((?:armor|guard|can_guard|guard_break|free_skill): .*)$/gm)].map((m) => m[1]));
+  const a = lines(withMod.output), b = lines(without.output);
+  if (a.length < 4) p.push(`only ${a.length} effect / +0x230 / snapshot lines`);
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    if (a[i] !== b[i]) {
+      p.push(`line ${i + 1} differs: with effect-vanilla "${a[i] ?? '(none)'}", without "${b[i] ?? '(none)'}"`);
+      break;
+    }
+  }
+  console.log(`      ${a.length} / ${b.length} lines${a.length === b.length && a.every((l, i) => l === b[i]) ? ', equal' : ''}; ${calls?.[0]?.replace('[mod:effect-vanilla] ', '') ?? '-'}`);
+  withMod.seconds += without.seconds;
+  return [p, withMod];
+});
+
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----
 
 // The page line of the adapter (mods/points/menu.cpp) and the cells it lists ("2:0x1", "7:-").
