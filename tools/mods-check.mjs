@@ -1983,7 +1983,8 @@ function runGame(userData, { headless, until, afterMs = 1500, shots = null, inpu
     if (input) env.OPGA_INPUT_SCRIPT = input;
     const child = spawn(EXE, args, { cwd: path.dirname(EXE), env, windowsHide: headless });
     liveGame = child;
-    let out = '', seen = false, done = false;
+    // `out` is stdout and stderr in the order their chunks came; `err` is stderr by itself (P257: see gameCommon).
+    let out = '', err = '', seen = false, done = false;
     const captured = [];
     const stop = () => { if (!done) { done = true; child.kill(); } };
     const timer = setTimeout(stop, killMs);
@@ -2029,13 +2030,30 @@ function runGame(userData, { headless, until, afterMs = 1500, shots = null, inpu
         stop();
       });
     };
+    // Decoded by a string decoder per stream, so a UTF-8 character cut by a chunk edge stays whole.
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
     child.stdout.on('data', read);
-    child.stderr.on('data', read);
+    child.stderr.on('data', (b) => { err += b; read(b); });
+    // The result waits for the exit and for both pipes to close (their last chunks can come after 'exit'), at most 5 s
+    // after the exit.
+    let status = null, exited = false, closed = 0, late = false, resolved = false, lateTimer = null;
+    const finish = () => {
+      if (resolved || !exited || (closed < 2 && !late)) return;
+      resolved = true;
+      clearTimeout(lateTimer);
+      resolve({ r: { status }, output: out, stderr: err, seen, captured, cues: cueState, seconds: (Date.now() - started) / 1000,
+        report: fs.existsSync(path.join(userData, 'Logs', 'mods-report.md')) ? fs.readFileSync(path.join(userData, 'Logs', 'mods-report.md'), 'utf8') : '' });
+    };
+    child.stdout.on('close', () => { closed++; finish(); });
+    child.stderr.on('close', () => { closed++; finish(); });
     child.on('exit', (code, signal) => {
       clearTimeout(timer);
       liveGame = null;
-      resolve({ r: { status: code ?? signal }, output: out, seen, captured, cues: cueState, seconds: (Date.now() - started) / 1000,
-        report: fs.existsSync(path.join(userData, 'Logs', 'mods-report.md')) ? fs.readFileSync(path.join(userData, 'Logs', 'mods-report.md'), 'utf8') : '' });
+      status = code ?? signal;
+      exited = true;
+      finish();
+      if (!resolved) lateTimer = setTimeout(() => { late = true; finish(); }, 5000);
     });
   });
 }
@@ -2049,9 +2067,13 @@ async function runGameTwice(userData, options) {
   return runGame(userData, options);
 }
 
+// The summary is looked for in stderr by itself (runGame's `stderr`; `output` for a result made without it). P257: the
+// runtime writes a line to its unbuffered stderr a few characters at a time (the CRT's printf on a pipe) and its two tee
+// threads (main.cpp PumpTranscriptPipe) forward stdout and stderr independently, so in `output`, the two pipes merged in
+// the order their chunks came, a stdout chunk can land inside the summary (as console.log showed for other lines).
 function gameCommon(res, problems) {
   for (const f of GAME_FORBID) if (f.test(res.output)) problems.push(`output has ${f}`);
-  if (!hasModsSummary(res.output)) problems.push('no [mods] summary on stderr');
+  if (!hasModsSummary(res.stderr ?? res.output)) problems.push('no [mods] summary on stderr');
 }
 
 // ---- PNG: the solid texture and the screenshots ----
