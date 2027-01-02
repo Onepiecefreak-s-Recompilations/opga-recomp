@@ -17,7 +17,10 @@
 // OPGA_PAD_SCRIPT (testing): timed button presses OR'd into port 0, "seconds:BUTTON[+BUTTON]:duration;..." counted
 // from the first PADRead, e.g. "4:A:0.2;6:START:0.2". Buttons: A B X Y Z L R START UP DOWN LEFT RIGHT. A time written
 // "+seconds" counts from the script anchor instead (OpgaPad::SetScriptAnchor, hle/opga/pad_script.h; the direct test
-// entry OPGA_TEST_ENTER sets it when its scene is up, mods/test_entry.h); such presses wait until it is set.
+// entry OPGA_TEST_ENTER sets it when its scene is up, mods/test_entry.h); such presses wait until it is set. A time
+// ending in 'f' counts game frames instead of seconds ("+120f:R:30f": 120 PADReads after the anchor, held for 30; the
+// game polls once a frame), and so does its duration (its 'f' may be left out): on a loaded machine the game runs slower
+// than the host clock and a press timed in seconds meets another frame of the game.
 // OPGA_PAD_ISOLATE=1 (testing): real devices are ignored; only OPGA_PAD_SCRIPT reaches the game.
 // OPGA_INPUT_SCRIPT (testing): timed host input pushed as real SDL events, so it takes the same path as a keyboard and
 // mouse (input_mapping.h, the F10 page), "seconds:INPUT[:duration];...": KEY_<SDL scancode name> (KEY_W, KEY_Space,
@@ -28,7 +31,11 @@
 // name, settings_overlay.h),
 // MOVE_<x>_<y> (pointer to that place in the window; later MOUSE_ clicks land there, for the F10 pages;
 // the window must not have the focus, else the overlay follows the real pointer). A time written "+seconds" counts from
-// the script anchor, as in OPGA_PAD_SCRIPT (such inputs wait until it is set).
+// the script anchor, as in OPGA_PAD_SCRIPT (such inputs wait until it is set); "<n>f" times and durations count game
+// frames, as there ("+120f:KEY_E:360f"; a frame item's default duration is 6 frames). Each input logs "PAD: input script
+// <input> at <s> s" and "... begins at game frame <n> of the anchor (PADRead <n>)". Keyboard and mouse events reach the
+// game only while nothing holds the input (InputBindings::InputBlocked: the F10 bar, the exit prompt, the mapping wizard,
+// or the startup screen of a windowed run; settings_overlay.cpp logs "PAD: input blocked / free (...)" on each change).
 #include "hle_stubs.h"
 #include "hle/opga/pad_script.h"
 #include "button_prompts.h"
@@ -72,10 +79,35 @@ struct ScriptedPress {
     double duration;
     uint16_t buttons;
     bool anchored = false;  // "+seconds": counted from the script anchor
+    bool frames = false;    // "<n>f": start and duration count game frames (PADReads), not seconds
 };
 
 // The script anchor in seconds of the script clock; negative until OpgaPad::SetScriptAnchor.
 std::atomic<double> g_scriptAnchor{-1.0};
+
+// PADReads so far (the game polls once per frame: the frame clock of "<n>f" times) and the count at the anchor.
+std::atomic<uint64_t> g_padReads{0};
+std::atomic<int64_t> g_anchorRead{-1};
+
+// A script time: seconds, or game frames when it ends in 'f' ("120f").
+double ScriptNumber(const std::string& text, bool& frames)
+{
+    std::string t = text;
+    while (!t.empty() && std::isspace(static_cast<unsigned char>(t.back()))) t.pop_back();
+    frames = !t.empty() && (t.back() == 'f' || t.back() == 'F');
+    if (frames) t.pop_back();
+    return std::atof(t.c_str());
+}
+
+// The frame clock of a frame item: PADReads since the anchor ("+") or since the first PADRead; negative while an anchored
+// item waits for the anchor.
+double FrameClock(bool anchored)
+{
+    const uint64_t reads = g_padReads.load(std::memory_order_relaxed);
+    if (!anchored) return static_cast<double>(reads) - 1.0;
+    const int64_t at = g_anchorRead.load(std::memory_order_relaxed);
+    return at < 0 ? -1.0 : static_cast<double>(static_cast<int64_t>(reads) - at);
+}
 
 uint16_t ButtonByName(const std::string& name)
 {
@@ -110,8 +142,15 @@ std::vector<ScriptedPress> ParseScript(const char* text)
         const size_t c2 = c1 == std::string::npos ? std::string::npos : item.find(':', c1 + 1);
         if (c2 == std::string::npos) continue;
         const bool anchored = c1 > 0 && item[0] == '+';
-        ScriptedPress press{std::atof(item.substr(anchored ? 1 : 0, c1 - (anchored ? 1 : 0)).c_str()),
-                            std::atof(item.substr(c2 + 1).c_str()), 0, anchored};
+        bool frames = false, durationFrames = false;
+        const double start = ScriptNumber(item.substr(anchored ? 1 : 0, c1 - (anchored ? 1 : 0)), frames);
+        // A frame item's duration counts frames too (its 'f' may be left out); a seconds item's duration is seconds.
+        const double duration = ScriptNumber(item.substr(c2 + 1), durationFrames);
+        if (durationFrames && !frames) {
+            RT_LOGF(RT_TAG_HLE, "PAD: OPGA_PAD_SCRIPT item \"%s\": a frame duration needs a frame time; skipped\n", item.c_str());
+            continue;
+        }
+        ScriptedPress press{start, duration, 0, anchored, frames};
         std::string names = item.substr(c1 + 1, c2 - c1 - 1);
         size_t p = 0;
         while (p <= names.size()) {
@@ -142,6 +181,11 @@ uint16_t ScriptedButtons()
     const double anchor = g_scriptAnchor.load(std::memory_order_relaxed);
     uint16_t buttons = 0;
     for (const ScriptedPress& press : script) {
+        if (press.frames) {
+            const double frame = FrameClock(press.anchored);
+            if (frame >= 0.0 && frame >= press.start && frame < press.start + press.duration) buttons |= press.buttons;
+            continue;
+        }
         if (press.anchored && anchor < 0.0) continue;
         const double at = press.anchored ? anchor + press.start : press.start;
         if (now >= at && now < at + press.duration) buttons |= press.buttons;
@@ -150,6 +194,8 @@ uint16_t ScriptedButtons()
     if (buttons != lastLogged) {
         lastLogged = buttons;
         RT_LOGF(RT_TAG_HLE, "PAD: script buttons 0x%04X at %.2f s\n", buttons, now);
+        RT_LOGF(RT_TAG_HLE, "PAD: script buttons 0x%04X at game frame %.0f of the anchor (PADRead %llu)\n", buttons,
+                FrameClock(true), static_cast<unsigned long long>(g_padReads.load(std::memory_order_relaxed)));
     }
     return buttons;
 }
@@ -163,6 +209,7 @@ struct ScriptedInput {
     int stage = 0;
     bool ended = false;
     bool anchored = false;  // "+seconds": counted from the script anchor (start is moved to this clock once it is set)
+    bool frames = false;    // "<n>f": start and duration count game frames (PADReads), not seconds
 };
 
 std::vector<ScriptedInput> ParseInputScript(const char* text)
@@ -179,10 +226,19 @@ std::vector<ScriptedInput> ParseInputScript(const char* text)
         if (c1 == std::string::npos) continue;
         const size_t c2 = item.find(':', c1 + 1);
         const bool anchored = c1 > 0 && item[0] == '+';
-        ScriptedInput in{std::atof(item.substr(anchored ? 1 : 0, c1 - (anchored ? 1 : 0)).c_str()),
-                         c2 == std::string::npos ? 0.1 : std::atof(item.substr(c2 + 1).c_str()),
-                         item.substr(c1 + 1, c2 == std::string::npos ? std::string::npos : c2 - c1 - 1)};
+        bool frames = false, durationFrames = false;
+        const double start = ScriptNumber(item.substr(anchored ? 1 : 0, c1 - (anchored ? 1 : 0)), frames);
+        // A frame item's duration counts frames too (its 'f' may be left out; the default is 6 frames, 0.1 s).
+        double duration = frames ? 6.0 : 0.1;
+        if (c2 != std::string::npos) duration = ScriptNumber(item.substr(c2 + 1), durationFrames);
+        if (durationFrames && !frames) {
+            RT_LOGF(RT_TAG_HLE, "PAD: OPGA_INPUT_SCRIPT item \"%s\": a frame duration needs a frame time; skipped\n",
+                    item.c_str());
+            continue;
+        }
+        ScriptedInput in{start, duration, item.substr(c1 + 1, c2 == std::string::npos ? std::string::npos : c2 - c1 - 1)};
         in.anchored = anchored;
+        in.frames = frames;
         if (!in.what.empty()) inputs.push_back(in);
     }
     return inputs;
@@ -244,14 +300,19 @@ void RunInputScript()
     const double now = std::chrono::duration<double>(Clock::now() - start).count();
     const double anchor = g_scriptAnchor.load(std::memory_order_relaxed);
     for (ScriptedInput& in : script) {
-        if (in.anchored) {
+        // The item's clock: seconds of this script's clock, or game frames (PADReads) for an "<n>f" item.
+        double clock = now;
+        if (in.frames) {
+            clock = FrameClock(in.anchored);
+            if (clock < 0.0) continue;
+        } else if (in.anchored) {
             if (anchor < 0.0) continue;
             // The anchor is on the pad script's clock (ScriptStart); this script's clock started at its first call.
             const double padNow = std::chrono::duration<double>(ScriptClock::now() - ScriptStart()).count();
             in.start += anchor - (padNow - now);
             in.anchored = false;
         }
-        if (in.ended || now < in.start) continue;
+        if (in.ended || clock < in.start) continue;
         const bool wheel = in.what == "WHEEL_UP" || in.what == "WHEEL_DOWN";
         const bool drag = in.what.rfind("DRAG_", 0) == 0;
         Uint8 mouseButton = 0;
@@ -266,6 +327,9 @@ void RunInputScript()
         if (!in.begun) {
             in.begun = true;
             RT_LOGF(RT_TAG_HLE, "PAD: input script %s at %.2f s\n", in.what.c_str(), now);
+            RT_LOGF(RT_TAG_HLE, "PAD: input script %s begins at game frame %.0f of the anchor (PADRead %llu)\n",
+                    in.what.c_str(), FrameClock(true),
+                    static_cast<unsigned long long>(g_padReads.load(std::memory_order_relaxed)));
             if (wheel) {
                 SDL_Event ev{};
                 ev.type = SDL_EVENT_MOUSE_WHEEL;
@@ -293,7 +357,7 @@ void RunInputScript()
         // Scrolled into view, pointed at after 40 % of the duration, pressed after 70 %, released at its end. The pointer
         // has to arrive in a frame before the press.
         if (in.what.rfind("CLICK_", 0) == 0) {
-            const double part = (now - in.start) / in.duration;
+            const double part = (clock - in.start) / in.duration;
             float x = 0, y = 0;
             if (in.stage == 0 && part >= 0.4) {
                 if (settings_overlay::TestItemPosition(in.what.c_str() + 6, x, y)) {
@@ -312,7 +376,7 @@ void RunInputScript()
             }
             continue;
         }
-        if (drag && now < in.start + in.duration) {
+        if (drag && clock < in.start + in.duration) {
             float dx = 0, dy = 0;
             std::sscanf(in.what.c_str() + 5, "%f_%f", &dx, &dy);
             SDL_Event ev{};
@@ -324,7 +388,7 @@ void RunInputScript()
             ev.motion.yrel = dy;
             SDL_PushEvent(&ev);
         }
-        if (now >= in.start + in.duration) {
+        if (clock >= in.start + in.duration) {
             in.ended = true;
             if (mouseButton) PushMouseButton(mouseButton, false);
             else if (pad) VirtualPads::Set(in.what, false);
@@ -364,7 +428,11 @@ void OpgaPad::SetScriptAnchor()
     const ScriptClock::time_point start = ScriptStart();
     const double now = std::chrono::duration<double>(ScriptClock::now() - start).count();
     double expected = -1.0;
-    if (g_scriptAnchor.compare_exchange_strong(expected, now)) RT_LOGF(RT_TAG_HLE, "PAD: script anchor at %.2f s\n", now);
+    if (g_scriptAnchor.compare_exchange_strong(expected, now)) {
+        const uint64_t reads = g_padReads.load(std::memory_order_relaxed);
+        g_anchorRead.store(static_cast<int64_t>(reads), std::memory_order_relaxed);
+        RT_LOGF(RT_TAG_HLE, "PAD: script anchor at %.2f s (PADRead %llu)\n", now, static_cast<unsigned long long>(reads));
+    }
 }
 
 // Vibration switch set from the settings overlay.
@@ -398,6 +466,7 @@ OPGA_PLATFORM(0x80205C2C, PAD__Init_HLE);
 extern "C" uint32_t PAD__Read_HLE(uint32_t statusArray)
 {
     if (statusArray == 0 || !Memory::Contains(statusArray, kGuestPadStatusSize * PAD_CHANMAX)) return 0;
+    g_padReads.fetch_add(1, std::memory_order_relaxed);  // the frame clock of "<n>f" script times
     RunInputScript();
     // The game's own decoded input from the previous poll: 802578D8 (called by the poll 80257BFC after
     // PADRead) turns each PADStatus into a 0x34-byte record at 0x80392430 + port * 0x34 whose +0x4 word holds the game's

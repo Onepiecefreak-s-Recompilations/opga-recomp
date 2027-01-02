@@ -5538,8 +5538,13 @@ gameTest('support-identity: p1support=0x1D (Pearl) called by support:p1, with su
 
 // ---- phase 9 step 10: status behaviour (docs/mod-system-phase9.md step 10, mods/status_behaviour.h) ----
 
-// The forced entry of step 1 with a keyboard script (OPGA_INPUT_SCRIPT, "+seconds" from the round anchor; KEY_A is the
-// stick's left) let in (OPGA_PAD_ISOLATE=0), the fighter probe every 10 fight frames and the status probe.
+// The forced entry of step 1 with a keyboard script (OPGA_INPUT_SCRIPT; KEY_A is the stick's left) let in
+// (OPGA_PAD_ISOLATE=0), the fighter probe every 10 fight frames and the status probe.
+// P247: the fight cases' keyboard scripts count game frames from the round anchor ("+<n>f", pad.cpp), not seconds: on a
+// loaded machine the game runs slower than the host clock, so a key timed in seconds lands at another fight frame than
+// the forced actions (@frames=) it is meant to meet. The stick is held left for 120 frames from fight frame 120 (2 s from
+// 2 s at 60 frames a second).
+const STICK_LEFT_INPUT = '+120f:KEY_A:120f';
 const BEHAVIOUR_FRAMES = Array.from({ length: 40 }, (_, i) => 20 + 10 * i).join(',');
 async function behaviourRun(name, force, input, fixture = null, { enter = FORCE_ENTER, probes = {} } = {}) {
   const enabled = fixture ? [fixture] : [];
@@ -5574,7 +5579,7 @@ const round3 = (v) => (v == null ? '-' : v.toFixed(3));
 // 0.5 none. So the case checks the rate itself on every call and that the slowed P1 covers less than half the distance.
 gameTest('status-speed: with status-add, status:status-add:slow:p1 at fight frame 60 (speed 0.5) and the stick held left for 2 s from 2 s (versus:p1=0,p2=0,p2cpu=0,stage=0xA): GetMoveSpeedRate returns the game\'s rate x 0.5 while the status is on (status probe), and P1 covers less than half the distance of the same run without the status (the game\'s drag: a rate of 0.45 does not move)', async () => {
   const p = [];
-  const input = '+2:KEY_A:2';
+  const input = STICK_LEFT_INPUT;
   const slow = await behaviourRun('status-speed', 'status:status-add:slow:p1@frames=60;ko:p2@frames=400', input, 'status-add');
   forceCommon('status-speed', slow, p);
   const plain = await behaviourRun('status-speed-plain', 'ko:p2@frames=400', input, 'status-add');
@@ -5600,7 +5605,7 @@ gameTest('status-speed: with status-add, status:status-add:slow:p1 at fight fram
 // directions differ by the angle the runtime wrote to +0x6060 (-90, +90 or 180 degrees).
 gameTest('status-input: with status-behaviour, status:status-behaviour:dizzy_spin:p1 at fight frame 60 (input.rotate, 300 frames) and the stick held from 2 s: fighter +0x228 bit 4 on for the status, the angle +0x6060 written (-pi/2, +pi/2 or pi), and P1 moves in a direction turned by at least 60 degrees against the same run without the status', async () => {
   const p = [];
-  const input = '+2:KEY_A:2';
+  const input = STICK_LEFT_INPUT;
   const res = await behaviourRun('status-input', 'status:status-behaviour:dizzy_spin:p1@frames=60;ko:p2@frames=420', input, 'status-behaviour');
   forceCommon('status-input', res, p);
   const plain = await behaviourRun('status-input-plain', 'ko:p2@frames=420', input, 'status-behaviour');
@@ -5655,10 +5660,10 @@ gameTest('status-ai: with status-behaviour, p2cpu=4 and status:status-behaviour:
   return [p, res];
 });
 
-gameTest('status-behaviour-identity: item_effect:2:p1 at fight frame 60 with the stick held left (versus:p1=0,p2=0,p2cpu=0,stage=0xA) with status-behaviour loaded and unused and with no mod: equal positions of P1 (within two frames of walking: the keyboard script runs on the host clock) and no behaviour line', async () => {
+gameTest('status-behaviour-identity: item_effect:2:p1 at fight frame 60 with the stick held left (versus:p1=0,p2=0,p2cpu=0,stage=0xA) with status-behaviour loaded and unused and with no mod: equal positions of P1 (within two frames of walking: a scripted key reaches the game through the SDL event queue) and no behaviour line', async () => {
   const p = [];
   const force = 'item_effect:2:p1@frames=60;ko:p2@frames=400';
-  const input = '+2:KEY_A:2';
+  const input = STICK_LEFT_INPUT;
   const withMod = await behaviourRun('status-behaviour-identity-mod', force, input, 'status-behaviour');
   forceCommon('status-behaviour-identity (status-behaviour)', withMod, p);
   const without = await behaviourRun('status-behaviour-identity', force, input);
@@ -5704,10 +5709,10 @@ const filterLines = (out, re) => [...out.matchAll(re)].map((m) => ({ ...m.groups
 const ARMOR_LINE = /^\[status-probe\] armor: (?<who>P\d) absorbed \(class (?<cls>0x[0-9A-F]+)[^)]*\) at (?<at>\d+)$/gm;
 const GUARD_LINE = /^\[status-probe\] guard: (?<who>P\d) in GuardMain at (?<at>\d+)$/gm;
 const DENY_LINE = /^\[status-probe\] can_guard: (?<who>P\d) denied \((?<where>command|guard)\) at (?<at>\d+)$/gm;
-// The guard held: the keyboard's E (the pad's R with the analog trigger at 255, input_mapping.cpp) from 2 s for 6 s after
-// the round anchor. OPGA_PAD_SCRIPT's R sets only the digital bit, with which CheckCommand(0x25) never answered 1 (seen):
+// The guard held: the keyboard's E (the pad's R with the analog trigger at 255, input_mapping.cpp) for 360 game frames from
+// frame 120 after the round anchor (2 s for 6 s at 60 frames a second; frames, not seconds, since P247). OPGA_PAD_SCRIPT's R sets only the digital bit, with which CheckCommand(0x25) never answered 1 (seen):
 // the guard reads the analog trigger (the game's input bit 0x20, 'analog R past 8').
-const GUARD_INPUT = '+2:KEY_E:6';
+const GUARD_INPUT = '+120f:KEY_E:360f';
 
 gameTest('effect-filters: with effect-add and effect-script: effect-add:wall on P1 for 900 frames against a level 4 CPU (versus:p1=0,p2=0,p2cpu=4,stage=0xA): item_effect.armor armours P1 and the CPU\'s hits are absorbed (armor lines, no reaction); effect-add:haste on P1 with the guard held: item_effect.can_guard denies it (denied lines) and P1 never enters GuardMain, where the pass-through effect-vanilla run with the same input guards', async () => {
   const p = [];
