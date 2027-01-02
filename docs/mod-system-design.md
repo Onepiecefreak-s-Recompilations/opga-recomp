@@ -1791,7 +1791,17 @@ ships the result in a derived `a` pack (`op = "replace"` of `<base>_1p.gmf`). Ru
 Cardass Post-Timeskip Nami on `vanilla:nam` and Law on `vanilla:mhk`, animated by the base banks. Rules found on the
 way (vault references/model-formats): every skin group holds at least two vertices (the transform loops run `n - 1`
 times), and a `.skn2` keeps 4 bytes an entry after its last entry for the pointer table `LMSkin::Relocate` writes there.
-Not covered: face morphs (the card faces stay static), n-bone skinning, the Secret Attack scene model.
+Shape aliases (ledger P250): the composer reads the base's motion bank (every keyframe `.gaf` of `chara/<code>_1p_b.pac`,
+or `--bank`) and finds the track names the base body has and the composed body lacks; a visibility (0x20) name of a
+pose family the composed body has (`objLHand_CShape` next to the FBX's `objLHand_A/BShape`) becomes an extra object of
+that name, a copy of the family member whose base namesake lies nearest (bounding boxes), with its own link, skin entry
+and user lists, so the pose that hides hand A to show hand C shows the FBX's hand. Post-Timeskip Nami on `vanilla:nam`:
+`objLHand_CShape` = `objLHand_AShape`; Law on `vanilla:mhk`: none. The other missing names are reported, not aliased
+(Nami: `SHPFceAShape`, the eye shapes `nam4nShape` / `nam5nShape`, the clima-tact `nam8nShape`; Law: `SHPFceAShape`,
+`mhk14nShape` / `mhk15nShape`, Mihawk's cross `mhk7nShape` / `mhk8nShape` and sword `mhk16nShape`); `--alias
+shape=mesh` adds one by hand. `--check` rebuilds every vanilla body with its bank and finds no missing name.
+Not covered: face morphs (the card faces stay static), n-bone skinning, the Secret Attack scene model, the bank's
+visibility switches of non-hand shapes (the FBX's clima-tact meshes draw in every pose, where `nam8nShape` is switched).
 
 #### 12.2.3 Moveset
 
