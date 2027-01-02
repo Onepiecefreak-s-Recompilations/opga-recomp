@@ -1056,7 +1056,7 @@ test('scripts isolated: script-error stops, script-good in the same set runs', (
 });
 
 // Phase 3 step 5: the script API core at load (no game: no hook fires).
-test('scripts-api: exit 0, the five API fixtures load with their subscriptions; opga.log and opga.options.get at top level', () => {
+test('scripts-api: exit 0, the six API fixtures load with their subscriptions; opga.log and opga.options.get at top level', () => {
   const p = [];
   // script-status (phase 9 step 7): the five status points and opga.status at load.
   const ids = ['script-scenes', 'script-broken', 'script-slow', 'script-options', 'script-status'];
