@@ -10,6 +10,10 @@
 // remove_all of its folder fails with "directory not empty"; the throwing overload then ends the test (P188: 7 of 3,200
 // runs of opga_extended_record_tests 16 at a time). RemoveTree retries for up to about a second and then leaves the
 // rest to RunTempDir's cleanup at exit.
+//
+// TestFolder is one test's own folder, RunTempDir(stem) / test: private to the process and to the test, so neither
+// parallel ctest runs nor two tests of one binary share files (P246: a test that defaulted to temp_directory_path()
+// itself). It is emptied and created on construction and removed with RemoveTree when it goes out of scope.
 
 #include <algorithm>
 #include <chrono>
@@ -58,5 +62,20 @@ inline void RemoveTree(const std::filesystem::path& path) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
+
+class TestFolder {
+public:
+    TestFolder(const std::string& stem, const std::string& test) : path_(RunTempDir(stem) / test) {
+        RemoveTree(path_);
+        std::filesystem::create_directories(path_);
+    }
+    ~TestFolder() { RemoveTree(path_); }
+    TestFolder(const TestFolder&) = delete;
+    TestFolder& operator=(const TestFolder&) = delete;
+    const std::filesystem::path& path() const { return path_; }
+
+private:
+    std::filesystem::path path_;
+};
 
 } // namespace test

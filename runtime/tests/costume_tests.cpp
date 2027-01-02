@@ -126,9 +126,18 @@ VanillaTable Vanilla(const registry::Set& set) {
     return LoadVanilla(registry::EmbeddedRegistryFiles(), set.Of(registry::Kind::Character));
 }
 
-// A costume file's declaration from its text (in a temporary mod folder, so file roles can be checked).
+// The running test's own folder (P246: Parse defaulted to temp_directory_path() itself, shared by every process).
+fs::path g_testFolder;
+struct CostumeFolder : test::TestFolder {
+    explicit CostumeFolder(const std::string& test) : TestFolder("opga-costume-tests", test) { g_testFolder = path(); }
+    ~CostumeFolder() { g_testFolder.clear(); }
+};
+
+// A costume file's declaration from its text (in a mod folder, the running test's own unless given, so file roles can
+// be checked).
 Declaration Parse(const std::string& mod, const std::string& name, const std::string& text, std::vector<ReportLine>& report,
-                  const std::string& defaultCharacter = "", const fs::path& modFolder = fs::temp_directory_path()) {
+                  const std::string& defaultCharacter = "", const fs::path& modFolder = g_testFolder) {
+    Check(!modFolder.empty(), "parse " + name + ": no test folder");
     bool ok = false;
     Declaration d = ParseDeclaration(text, "content/costumes/" + name + ".toml", mod, modFolder / "content" / "costumes",
                                      modFolder, name, defaultCharacter, report, &ok);
@@ -167,6 +176,7 @@ void TestAgainstDol() {
 }
 
 void TestIndexes() {
+    const CostumeFolder folder("indexes");
     const registry::Set set = Registry({{"ext:red", "vanilla:uso"}, {"ext:plain", "vanilla:smk"}, {"ext:none", ""}});
     const VanillaTable vanilla = Vanilla(set);
     std::vector<ReportLine> report;
@@ -229,7 +239,8 @@ void TestIndexes() {
 void TestRefusals() {
     const registry::Set set = Registry({{"ext:red", "vanilla:uso"}});
     const VanillaTable vanilla = Vanilla(set);
-    const fs::path mod = test::RunTempDir("opga-costume-tests");
+    const CostumeFolder folder("refusals");
+    const fs::path& mod = folder.path();
     fs::create_directories(mod / "content" / "costumes");
     std::ofstream(mod / "content" / "costumes" / "a.pac") << "pack";
     std::vector<ReportLine> report;
@@ -281,10 +292,10 @@ void TestRefusals() {
     Check(plan.conflicts.size() == 1 && plan.conflicts[0] == "vanilla:luf/1 model: y, then z (z wins)" &&
               Has(report, "conflict: vanilla:luf/1 model: y, then z", ReportLine::Level::Warning),
           "two model edits of one vanilla costume conflict");
-    fs::remove_all(mod);
 }
 
 void TestOwned() {
+    const CostumeFolder folder("owned");
     const registry::Set set = Registry({{"ext:red", "vanilla:uso"}});
     const VanillaTable vanilla = Vanilla(set);
     std::vector<ReportLine> report;
@@ -349,6 +360,7 @@ void TestOwned() {
 }
 
 void TestRows() {
+    const CostumeFolder folder("rows");
     const registry::Set set = Registry({{"ext:red", "vanilla:uso"}, {"ext:plain", "vanilla:smk"}});
     const VanillaTable vanilla = Vanilla(set);
     std::vector<ReportLine> report;
@@ -381,6 +393,7 @@ void TestRows() {
 // Step 4: the rows WriteBattleRows gives each costume on a buffer, and each reader's answer for indexes 0-4 (the
 // relocated row, the base body) and 5 up (the record); the files under the model numbers.
 void TestBattleRows() {
+    const CostumeFolder folder("battle-rows");
     const registry::Set set = Registry({{"ext:red", "vanilla:uso"}});
     const VanillaTable vanilla = Vanilla(set);
     std::vector<ReportLine> report;
@@ -489,6 +502,7 @@ void TestBattleRows() {
 
 // costume.list / costume.owned / costume.label on the hub, with C++ subscribers.
 void TestPoints() {
+    const CostumeFolder folder("points");
     const registry::Set set = Registry({});
     const VanillaTable vanilla = Vanilla(set);
     std::vector<ReportLine> report;
