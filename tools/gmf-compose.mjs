@@ -43,6 +43,12 @@
 //   --bank <pac|gaf>,...    the base's motion bank (default for vanilla:<code>[_<n>p]: chara/<code>_<n>p_b.pac, every
 //                           keyframe .gaf in it); `none` skips the shape aliases below
 //   --alias shape=mesh,...  extra aliases: the object <shape> (e.g. nam8nShape) as a copy of the FBX mesh <mesh>
+//   --merge shape=m1+m2,... the FBX meshes m1, m2, ... (one material) as one object named <shape> in their place, so the
+//                           bank's visibility tracks of <shape> switch them (Nami: nam8nShape=obj_n_baton_1+obj_n_baton_2+
+//                           obj_n_baton_3, the clima-tact the FBX draws always); a single mesh renames its object
+//   --hide-parts shape,...  objects of the base's other models (parts, effects) drawn as nothing: their positions
+//                           collapse to the node origin (Law on mhk: obj_kokutouShape,mhk_knifeShape,mhk_khandShape,
+//                           Mihawk's Yoru and knife in the parts model, which the base's bank hangs on the hands)
 //   --report                prints the report (nodes added, objects, groups, textures, sizes, aliases)
 //
 // Shape aliases (P250). The bank's visibility tracks (0x20) switch body objects by shape name; a name the base body
@@ -72,7 +78,7 @@ import * as gx from './gxtex.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_APF = G.DEFAULT_APF;
 const USAGE = [
-  'node tools/gmf-compose.mjs --fbx <in.fbx> --base <source> --out <out.gmf> [--textures <dir>] [--rename a=b,...] [--drop m,...] [--keep m,...] [--scale s] [--max-texture n] [--cull none|back|keep] [--bank <pac|gaf>,...|none] [--alias shape=mesh,...] [--report]',
+  'node tools/gmf-compose.mjs --fbx <in.fbx> --base <source> --out <out.gmf> [--textures <dir>] [--rename a=b,...] [--drop m,...] [--keep m,...] [--scale s] [--max-texture n] [--cull none|back|keep] [--bank <pac|gaf>,...|none] [--alias shape=mesh,...] [--merge shape=m1+m2,...] [--hide-parts shape,...] [--report]',
   'node tools/gmf-compose.mjs --check [--apf <oga2.apf>]',
   'node tools/gmf-compose.mjs --selftest [--apf <oga2.apf>] [--fbx <in.fbx> --base <source> [--rename a=b,...]]',
 ];
@@ -314,6 +320,43 @@ export function planAliases(bank, base, composed, manual = {}) {
     }
   }
   return { aliases, missing };
+}
+
+// ---- merged meshes and hidden parts (law-nami mod) ----
+
+// rig.meshes with each --merge group replaced by one mesh named after the shape (its first member's place and flags).
+export function mergeMeshes(rig, merge = {}, log = () => {}) {
+  for (const [shape, list] of Object.entries(merge)) {
+    const names = list.split('+').map((x) => x.trim()).filter(Boolean);
+    const name = shape.replace(/Shape$/, '');
+    const parts = names.map((n) => { const m = rig.meshes.find((x) => x.name === n); assert(m, `--merge ${shape}: the FBX has no mesh ${n}`); return m; });
+    const mats = new Set(parts.map((m) => m.material));
+    assert(mats.size === 1, `--merge ${shape}: the meshes ${names.join(', ')} use ${mats.size} materials (one object has one)`);
+    assert(!rig.meshes.some((m) => m.name === name && !names.includes(m.name)), `--merge ${shape}: an FBX mesh is already named ${name}`);
+    const merged = { ...parts[0], name, tris: parts.flatMap((m) => m.tris) };
+    const at = rig.meshes.indexOf(parts[0]);
+    rig.meshes = rig.meshes.filter((m) => !parts.includes(m));
+    rig.meshes.splice(Math.min(at, rig.meshes.length), 0, merged);
+    log(`  merge ${name}Shape = ${names.join(' + ')} (${merged.tris.length} tris)`);
+  }
+  return rig;
+}
+// Objects of the base's models 1.. (parts, effects) named in `hide`: every position component zero, so each triangle
+// degenerates to its node's origin and draws nothing, whatever the bank's visibility tracks say.
+export function hideParts(gmf, hide = [], log = () => {}) {
+  const want = new Set(hide), seen = new Set();
+  gmf.models.forEach((M, mi) => {
+    if (mi === 0) return;
+    const gpl = M.members.find((m) => m.ext === 'gpl2')?.parsed;
+    for (const ob of gpl?.objs ?? []) {
+      if (!want.has(ob.name) || !ob.pos) continue;
+      ob.pos.data = Buffer.alloc(ob.pos.data.length);
+      seen.add(ob.name);
+      log(`  hidden ${ob.name} (model ${mi}, ${ob.pos.cnt} positions)`);
+    }
+  });
+  for (const n of want) assert(seen.has(n), `--hide-parts ${n}: no object of that name in the base's models 1..${gmf.models.length - 1}`);
+  return gmf;
 }
 
 // ---- the composer ----
@@ -873,7 +916,7 @@ function main(argv) {
   const fbx = opt('--fbx'), base = opt('--base'), out = opt('--out'), textures = opt('--textures');
   const rename = parseMap(opt('--rename')), drop = parseList(opt('--drop')), keep = parseList(opt('--keep'));
   const scale = opt('--scale'), maxTexture = opt('--max-texture'), cull = opt('--cull');
-  const bankOpt = opt('--bank'), alias = parseMap(opt('--alias'));
+  const bankOpt = opt('--bank'), alias = parseMap(opt('--alias')), merge = parseMap(opt('--merge')), hideList = parseList(opt('--hide-parts')) ?? [];
   const report = flag('--report');
   const [mode] = argv;
   if (mode === '--check') return check(apf).ok ? 0 : 1;
@@ -892,10 +935,12 @@ function main(argv) {
     const pel = bact.nodes.find((n) => n.name === 'Body_Pelvis');
     assert(pel, `${base}: the body has no Body_Pelvis`);
     const rig = rigFromFbx(fbx, { rename, drop: drop ?? undefined, keep, textures, scale: scale ? Number(scale) : null, pelvisHeight: G.decodeRest(pel.rt).pos[1], log });
+    mergeMeshes(rig, merge, log);
     const bank = bankOpt === 'none' ? null : loadBank(base, apf, parseList(bankOpt));
     if (!bank && bankOpt !== 'none') log(`  no motion bank for ${base} (give --bank): no shape aliases`);
     else if (bank) log(`  bank ${bank.label}: ${bank.names.size} track names`);
     const res = compose(rig, bg, { maxTexture: maxTexture ? Number(maxTexture) : 256, cull: cull ?? 'none', log, bank: bank?.names ?? null, alias });
+    hideParts(res.gmf, hideList, log);
     const buf = G.writeGmf(res.gmf);
     const bad = checkComposed(buf, bact.nodes.map((n) => n.name));
     fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
