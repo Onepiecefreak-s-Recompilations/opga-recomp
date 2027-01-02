@@ -1,9 +1,9 @@
 # Mod system: design
 
-Status: phases 0-6 are built: phase 0 (the substrate, 18.1), phase 1 (the frame), phase 2 (data) (2026-12-31), phase 3
-(scripts and services), phase 4 (saves and ids), phase 5 (stages) and phase 6 (characters) (2027-01-01), branch
-`feature/mod-system`; where they differ from the sections below, 17.4, 17.5, 17.6, 17.7, 17.8, 17.9 and 17.10 list it.
-Phase 9 is being built (`docs/mod-system-phase9.md`); phases 7 and 8 are design only. The reverse-engineering research
+Status: phases 0-6 and 9 are built: phase 0 (the substrate, 18.1), phase 1 (the frame), phase 2 (data) (2026-12-31),
+phase 3 (scripts and services), phase 4 (saves and ids), phase 5 (stages) and phase 6 (characters) (2027-01-01) and
+phase 9 (status effects and items, 2027-01-02), branch `feature/mod-system`; where they differ from the sections below,
+17.4, 17.5, 17.6, 17.7, 17.8, 17.9, 17.10 and 17.11 list it. Phases 7 and 8 are design only (deferred by the user). The reverse-engineering research
 is closed (18.2): its results are in the body, in `projects/opga/tables.toml` and in the hook catalogue of Appendix A;
 the checks it leaves for the implementation are listed in 18.2. It answers STATUS item I8 ("optional launcher with
 settings and mods") for the mod half.
@@ -4192,6 +4192,151 @@ fighter, vanilla or added.
     `character.support_class` (the Duck Race) and `character.entrant_masks`, `fighter.special.release`
     (`ReleaseFighter` did not run before the case ended).
 
+### 17.11 Phase 9 as built
+
+Phase 9 was built on branch `feature/mod-system` in the 17 steps of `docs/mod-system-phase9.md` (2027-01-01 / 02; plan
+`e4c88d4` merged in `a380c4a`; each step's "As built" note there, the merges below on `feature/mod-system`). It follows
+phase 6 directly: phases 7 and 8 are deferred by the user (18.1). Where the result differs from sections 8.1
+(`status`, `item_effect`, `item`, `hazard`, `support`), 8.2, 8.3 ("Status and item-effect slots stay fixed", R10e),
+12.2.7, 12.8 items 1-5 and Appendix A.4 (`select.supports`), A.10, A.11 and A.17 (`status.route`,
+`item_effect.route`, `status.effect_banks`, `item.types`, `item.find_hit_type`) above, this list wins (decisions L1-L13
+of the phase 9 plan, then what the steps found). Phase 9 adds statuses, item effects, battle items, hazards and
+supports of their own to Grand Battle play (Versus, Training and the battle types that run the same code): registries
+with extended ids, side blocks for the fixed slots, appended type records, a translator remap for type-keyed code, the
+A.10 / A.11 hook points, a runtime HUD layer and the support select pages.
+
+1. **No memory fitting** (phase 3 F15 holds): side blocks, appended records and rows, attack copies, the remap and bit
+   tables, thunks and icons take what they need.
+2. **Test switches and probes** (L12; step 1, `55a69fc`, merge `8cd1871`; P224 `8c2667f`). `OPGA_TEST_FORCE` gains
+   `status:`, `hit:`, `item_effect:`, `item:`, `pickup:`, `release:` (modes 0-6), later `support:` (step 9), `seed:`
+   (MSL `srand` 80226D4C, P240), `hp:` and `handler:` (step 12), each once per round, a number or a string id of its
+   registry, in `mods/test_forces.{h,cpp}` (not `test_entry.cpp`); the frames, dx and mode go before the `@`.
+   `OPGA_TEST_STATUS_PROBE` and `OPGA_TEST_ITEM_PROBE` (`mods/status_probe.*`, `mods/item_probe.*`) log every change
+   the checks assert (step 14 adds `OPGA_TEST_HUD_PROBE`, the HUD layer's placements); the internal event
+   `fighter.param_reset` (`CharaParam::Create` 800936B4 / `Reset` 8009333C) carries the side blocks. RQ7 seen: a touch
+   item on an idle fighter applies through `OnHitReceived`. `item:` refuses a type whose record keeps its desc (flags
+   +0x14 bit 0x200000, P224).
+3. **Four registries** (L1; step 2, `2a2d9d6`, merge `378dda5`). `status` (18 entries: slots 0-7, 9, 0xC-0x12 and the
+   read-only `vanilla:dizzy` 0x1E / `vanilla:invincible` 0x1F; extended 0x20-0xFF), `item_effect` (slots 0-9; extended
+   0x10-0x3F), `item` (23 types of categories 2-5; 0x102B left out) and `hazard` (0x1100-0x1109), the last two sharing
+   0x1300-0x1FFF (`SharesIds`); sparse embedded tables checked against `main.dol` by `opga_registry_tests`.
+   `content/statuses|item_effects|items|hazards/*.toml` add, edit and hide; an added status's hit type is its own id
+   (a free vanilla value 4, 5 or 0xB may be named once). The report's "Statuses and items" and "Items" sections.
+   (P222: item-effect slots 4-8 are untimed, set with frames 0; the registry matches.)
+4. **`tools/spd.mjs`** (L11; step 3, `55011cb`, P202 `90746f1` + `398248a`, merge `7e33f21`). The Node port of
+   spd.py: `.spd` <-> a TOML with an `[spd]` table (`from = "<source>"` lists only the changes), the 56 vanilla files
+   byte for byte, the layout limits as refusals, truncated or damaged files refused with their own messages (P202).
+   12.2.7's `support.toml` compiler is this offline tool: the runtime takes the mod's `.spd`.
+5. **The status side block** (L2; step 4, `396b4d1`; merged with step 5 and step 14 in `1ec4731`). Six always-attached
+   runtime wraps (`CharaStatus::Set` 800921F0, `Clear`, `GetActive`, `GetOrder`, `UpdateTimedEffects` 800922DC,
+   `ApplyStatusEffect` 8003B178; owner `runtime:status`), the base body alone while nothing is live. 8 bytes per added
+   status per CHARAPARAM in mod RAM; one order across both arrays (the game's running max starts at 1, so a first set
+   gets 2); the data tick through `ChangeHp` (flag 2, or 0 with `can_ko`); `blocks`, `group`, `ends_on` and a hidden
+   vanilla status's refused `Set`. No `tables.toml` row: `status.route` keeps `no_mod`.
+6. **The item-effect side block, `acts_as` and mirror bits** (L3; step 5, `617039e`, in `1ec4731`). Seven runtime
+   handlers (`SetStatusForDuration` 8009276C, `SetStatusDefaultDuration`, `ClearStatus`, `GetStatusValue`,
+   `GetStatusTimer`, `CharaParam::Update`, `CharaStateFx::Update` 80082BE4) and the events `status.fx_before` /
+   `status.fx_after`; an added effect without `duration` gets the game's 900 frames; `acts_as` answers every
+   `GetStatusValue` caller but `CharaStateFx::Update`'s loop, so the vanilla slot's particle, icon and end path stay
+   off; mirror bits are ORed in after the game's code and taken out before its next call. P225 (`83e4418`, in
+   `9bcfcda`): `mirror` may not name `AttackMain`'s 0x80 / 0x800.
+7. **Appended item and hazard types** (L7; step 6, `161a5ce`; merged with step 8 in `7998a87`). Records behind the 117
+   rows of the `item.type_records` copy and hit rows behind the 225 of `item.hit_types` (attack copies in mod RAM with
+   the content's `attacks`); the count spaces of `registry::PlanWords` widen 80126040 / 80124800 / 801260A0 (0x75 ->
+   0x78, 0xE1 -> 0xE6 with `item-add`); `item.find_hit_type` on `FindInfo` 801248EC (runtime tier, internal); model
+   keys 0x29-0x2F and motion keys 9-0x1F, the models composed into the 62 stage packs with the vanilla item set (not
+   `db5_a`, `dbg5_0`). The design's `item.types` action on `LoadStageTable` is not built: the records are data (L7).
+8. **Based items and the `remap` quirk** (L8; step 8, `35a3648`, merge `7998a87`). The translator's `test = "remap"`
+   (key `object_type`, `flag = "base"`): a compare or subi of a register with an immediate 0x1000-0x12FF reads
+   `base_of(id)` from a 0x10000-halfword table in the tables region (entry 0 the identity), so a based type takes its
+   base's case in every switch and test. The census (check-tables `RemapCensus`): 283 instructions, 89 rows, 71
+   rewritten (231 instructions: 215 compares, 16 subi switches) and 18 kept; `mods/object_remap.*` writes the bases.
+   P226 (`8bf7ddf`, merge `b59d634`): the remap table 0x818F45A0 (+0x20000) and step 9's bit table 0x819145A0 (+0x2000)
+   are disjoint; P227 (`d14ea48`, merge `2d3a11f`): `item-types-identity` compares rows, not random drop counts.
+9. **Extended supports in battle** (L11; step 9, `ab6bec9`, merge `b59d634`). `content/supports/<name>/support.toml`
+   (`base` required, `vanilla:kjg` refused; `files` a whole pack or `{ from, edits }` with the mod's `.spd`); the object
+   type is 0x203F + (id - 0x40) (`supports::ObjectType`, no ids.toml row), the canonical code `s<id>`, the pack
+   `support/s40.pac` with every entry's key 3 retyped; `support.entry` / `support.object_type` rows; the eight R10e
+   `support_actor` trees are rewritten to read an `object_type` bit table (TQ2; `TablesWords.BitTables`,
+   `supports::FillActorFlags`); `p1support=<mod>:<name>` and the force `support:p<n>` (`SpawnSupportActor` 80041A3C).
+   P229 (`2e42bec` + `9974417`, merge `1977f72`): `tools/build.ps1` rebuilds a stale translator.
+10. **Status hook points and `opga.status`** (step 7, `7955465`, merge `30a93a1`). `status.get`, `status.set` /
+    `status.clear`, `status.from_hit` (phased), `status.applying` (veto), `status.applied` / `status.ended` (with a
+    cause), `status.tick` (provider; L4's hide-and-run of `UpdateTimedEffects`, proven by `status-script-identity`);
+    vanilla edits of `duration`, `tick`, `scaled_by_stat` run through them; capability `status`. Fired by step 4's
+    wraps (no adapters, `points::BindStatus` from `mods::Boot`).
+11. **Status behaviour** (step 10, `515b72a`; merged with step 11 in `9bcfcda`). `status.speed` (a factor of
+    `GetMoveSpeedRate` 8002FE40's rate, not of the distance), `status.input` (`RemapInput` begins at 80034844;
+    `input.rotate` = bit 4 plus the runtime's angle), `status.contact` (in the `ResolveHitResult` handler),
+    `status.environment` (`ends_on = ["water"]`), `status.cleanse`, the AI mirror bits (`ai = { mirror }`), on
+    `status.fx_after`. P232 (`d2bbe9c`, branch `mod-p9-fixes`, not yet merged) corrects the step's notes (water,
+    mash flag, cleanse, contact, speed).
+12. **Item-effect filters** (step 11, `b5c2a91`, in `9bcfcda`). `item_effect.get` / `set` / `clear`
+    (`opga.status.effect_*`), `item_effect.applying`, `item_effect.mirror`, `item_effect.guard_break`,
+    `item_effect.armor` (`TryArmorAbsorb` 8003E220), `item_effect.free_skill` (`AttackCheck` begins at 80033CAC),
+    `item_effect.can_guard` (`GuardMain` begins at 80031C20; the guard is the analog R). P239 (`51bb82c` + `7b58230`,
+    branch `mod-p9-fixes`, not yet merged): the veto no longer denies `CheckCommand`'s grab answer 0x30.
+13. **Item behaviour** (step 12, `9e68813`, P211 `55686a9`, merge `d663cfb`). `item.callback.*` and `item.event`
+    (an init thunk in the type's row of the `item.type_records` copy takes over the object's words and event handlers;
+    P211: the game's own `RemoveHandler` / `SetHandler` are mirrored), `item.touch` (data: heal, gauge, item effect,
+    status, coins, support), `item.use`, `item.pickup` / `item.picked_up`, `item.release` (mode, speed),
+    `item.damage`, `item.break`, `item.ai`; `opga.item` (`get`, `held`, `release`; capability `item`).
+14. **The look** (step 13, `78ee19f`, P212 `b4fe12e`, merge `475b1a7`). `look = { tint, particles, model,
+    model_parts, icon }` and `sound = { start, end }`: the tint a runtime handler of `UpdateTint` 800822DC by priority
+    against the game's modes (P212: a defined 30-frame fade back when a look tint ends), particles and models in
+    BattleEffect slots on vanilla banks (L5), mod models at the free common numbers 4, 8, 9, 0x2D, 0x2E composed into
+    `battle/battle.pac`; points `status.tint` (filter) and `status.look` (provider).
+15. **The runtime HUD layer** (L6; step 14, `f13b7ee`, merge `1ec4731`). RQ11 settled: the game draws no status or
+    item-effect icon (`BtlWndChrMan::Draw`'s list at block +0x3C is the win marks; P228 `6ac8b01` corrects the note), so
+    the layer draws every icon a mod gives (`look.icon` PNG, providers `status.icon` / `item_effect.icon`) in a row
+    under the skill gauges, hidden while the windows slide out.
+16. **Spawning and appear lists** (L10; step 15, `1ae4603`, P242 `bced2d0`, merge `ba80d65`). `appear` rows and
+    `content/items/appear.toml` removes applied in the `StageTable::SetData` 80129AA8 wrap to entries 0-2 (adds into 0
+    and 1, the capacities A 4, B 8, C 8); `[training] items = "entry0"`; points `item.appear`, `item.drop_level`,
+    `item.odds_blend`, `item.spawning` / `item.spawned`, `item.contents`, `item.can_spawn`, and the actions
+    `item.spawn` / `hazard.spawn` (`opga.item.spawn`, `spawn_hazard`). P242: `SetData` runs on the stage loader's
+    thread (its site row says `thread = "job"`), so the script points run at the next `SetDropLevel` on the game fiber.
+17. **Support pages and the chart icon** (step 16, `5a18127` with P223, merge `5ac7a42`). Runtime lists of visible
+    extended supports on the character select's All Support list (Z steps the ring, an indicator), `[support] icon`
+    and `[unlock] default`, the provider `support.icon` for the names and the Command Chart's support row. P223: no
+    group 5 index is taken (an extended row uses its base's picture indexes and keyed sprites).
+18. **Cases made reproducible** (P240 `006a6e1`, open while `support-identity` is reworked): `item-type`,
+    `support-add` and `support-identity` run with both fighters idle on Eden Rock day (0xC) and `seed:1@frames=1`.
+    Phase 6 cases fixed during phase 9: P230 `voice-set` and P231 `costume-picker` (`084865d` / `87df1c4`, merge
+    `8f5e8b1`). P233 (`opga_script_api_tests` on a fake clock, `7017251`) and P246 (private temp folders in the unit
+    tests, `1bf8b12` / `ff16af2`) are on `mod-p9-fixes`, not yet merged.
+19. **Checks.** New ctest programs `opga_status_tests`, `opga_item_effect_tests`, `opga_support_tests`,
+    `opga_status_behaviour_tests`, `opga_status_look_tests`, `opga_status_hud_tests`, `opga_support_pages_tests`;
+    headless cases `registries-status`, `spd-tool`, `hud-icons`, `support-pages`, `status-look-report`; the game cases
+    `force-*`, `status-*`, `effect-*`, `item-*`, `support-*`, `chart-support-icon` and **`guard-items`** (the guard
+    build with `item-add`, `status-add` and `support-add` on `item-type`'s two entries and `support-add`'s, 0 misses).
+    After step 16: check-tables 571 / 571 (282 quirks: 251 rewritten, 31 kept; 537 instructions; one remap and one bit
+    table; region `0x81800000` +0x1165A0), check-sites 436 / 436. Each step ran the fast tier; the phase tier ran once
+    in step 17 (ledger P216, `docs/mod-system-phase9.md` step 17).
+20. **Supersedes** (P241). Three statements of earlier as-built sections no longer hold:
+    - 17.10 item 4: a fighter's `supports` are no longer "at most 6 vanilla supports": since step 9 any entry of the
+      support registry, extended ones included (`mods/chara_content.cpp`, the check "is no entry of the support
+      registry"); the limit of 6 stays (`kMaxOwnSupports = kOwnSupportWords - 2`, `mods/chara_content.h`). 17.10 item
+      20's "extended supports (phase 9)" is items 9 and 17 here.
+    - 17.8 items 13 and 24: the 8 `object_type` trees are no longer kept as code and did not come with phase 6: since
+      step 9 they are rewritten `tree` rows with the flag `support_actor` (`projects/opga/tables.toml` section R10e);
+      there is no `object_type` registry, an extended support's type is a function of its id (item 9).
+    - 17.7 item 20: `treasure.voice_group` did not come with phase 6: 17.10 item 20 moved it to phase 8, deferred
+      (no wrap of `GetWaveGroupId` 801F15E0 in `projects/opga/sites.toml` or the runtime).
+21. **Not built, still design.** Luau bindings of `status.tint`, `status.look`, `status.icon`, `item_effect.icon` and
+    `support.icon` (C++ and bundled owners only); mod particle files (L5: BattleEffect holds 14 banks, all bound; a
+    larger work and a `.ptc` writer are a later piece); more than 7 item models per stage pack; a vanilla item's
+    `model` / `motion` / `attacks` edit (a warning); the item keys `use`, `life`, `uses`, `contents` (kept, no
+    reader), debris and the break sound, `item.ai` for `SeekRecoveryItem`; adds into appear entry 2 (the special-game
+    entry, phase 8) and `item.appear` for a table loaded between two round starts; a mouse-menus view of the support
+    lists and a support portrait of its own (group 7 keeps the base's); a runtime `support.toml` compiler (item 4).
+    The n-bone skin group of the model composer (R3d) is not phase 9's: it belongs to the FBX to `.gmf` converter
+    (ledger P243). Deferred with phase 7: the adventure item rules and conditions, belongings and ITM for extended
+    entries, `adventure.party_supports`; with phase 8: `item.box_rain`, the special-game drop entry, the Treasure and
+    Card support pictures, direct entries for the Tournament and the Arena. Not covered by a run: contact passing,
+    water and the cleanse (unit tests only, 18.2), `item_effect.free_skill`, `guard_break`, `mirror` and `applying`
+    beyond the pass-through, the Luau `effect_set` / `effect_clear`, a second human picker's support list.
+
 ## 18. Implementation plan
 
 ### 18.1 Phases
@@ -4205,9 +4350,9 @@ fighter, vanilla or added.
 | **4. Saves and ids** | registries with extended ids, `tables.toml` and table relocation in the translator, widened bounds, quirk flags, the extended record, mod save store (including the owned bits of extended costumes as store fields, 12.2.8), sanitising. Done 2027-01-01, as built in 17.8 | R5 |
 | **5. Stages** | reskinned stages, scripted stage slots, gimmicks, stage select pages. Done 2027-01-01, as built in 17.9 | R4 for new collision (R4b, R4d settled in phase 5) |
 | **6. Characters** | fighters with their own ids and optional bases, file roles, voice sets, AI providers, command chart, character select pages; costumes for any fighter with the `costume.*` hook points, the five-slot row readers (`fighter.model`, `fighter.head_offset`, `fighter.part_records`, `fighter.costume_branch`) and the scrolling pickers (12.2.8). Done 2027-01-01, as built in 17.10 | R2, R3, R5 |
-| **7. Grand Adventure** | event rows, dialogue, conditions, rewards; then campaigns | R8 |
-| **8. Modes and extras** | special games, arena, tournament, cards, treasure | schemas as documented |
-| **9. Status effects and items** | status, item effect, item and hazard registries, side blocks for extended statuses, appended item types, the A.10 / A.11 hook points | R10, R11 |
+| **7. Grand Adventure** | event rows, dialogue, conditions, rewards; then campaigns. Deferred by the user (2027-01-01) | R8 |
+| **8. Modes and extras** | special games, arena, tournament, cards, treasure. Deferred by the user (2027-01-01) | schemas as documented |
+| **9. Status effects and items** | status, item effect, item and hazard registries, side blocks for extended statuses, appended item types, the A.10 / A.11 hook points; extended supports (moved from phase 6). Done 2027-01-02, as built in 17.11 | R10, R11 |
 
 **Open after phase 6** (what phase 6 answered is in 17.10: optional bases, canonical files, costumes of any fighter,
 the pickers of the character select, voices, AI providers, the Command Chart and the character select pages; what it
@@ -4222,9 +4367,8 @@ left, with the phase that takes it):
   `8016647C`), `arena/<code>_%02d.pac` (`801D966C`) and the Treasure files (`gallery_s_`, `char_a_`, `bel_m_`,
   `voice_`, `%s/%s_%s_%s.pac`: `801DF088`, `801EC344`, `801F065C`, `801F0FF8`, `801F1FBC`); an extended fighter there
   opens missing files until each has a rule or a role.
-- **Support name indexes** (P223, phase 9 step 16): the support list draws names at group 5 index 0x85 + support id
-  (`BuildOwnSupportItems` `801BBAD0`), so an extended support id of 0x50 or more reaches 0xD5, the character pages'
-  face range; extended support names need their own indexes or a `texman_runtime` module.
+- **Support name indexes** (P223): settled in phase 9 step 16 (17.11 item 17): an extended support row draws its
+  base's picture indexes and the runtime answers the keyed name sprite, so no group 5 index is taken.
 - **The Duck Race support class**: `character.support_class` is read only there (`Support::Init` `80123AC4`, battle
   type 0x10); its wrap is unit-tested, no run reaches it until the Duck Race has a direct entry (phase 8).
 - **`ReleaseFighter` timing**: `fighter.special.release` did not run within 1.5 s of `battle.end` in a Versus case
@@ -4233,6 +4377,18 @@ left, with the phase that takes it):
   select opens (801AE330 calls `SuspendForStageSelect`; docs/mod-system-phase5.md RQ8, `mods/test_entry.cpp`). Open is whether the
   runtime character pages' texture groups 0x48 + i are closed or kept across that suspend: their close in
   `ReleaseResources` is not checked by a case, and a Restart back from the stage select onto a runtime page was not run.
+
+**Open after phase 9** (what phase 9 built is in 17.11; what it left, 17.11 item 21):
+
+- **Phase 7 and phase 8 rows of statuses, items and supports**: the adventure item rules, belongings and ITM,
+  `adventure.party_supports`; `item.box_rain`, the special-game drop entry (appear entry 2), the Treasure and Card
+  support pictures, the Tournament and Arena entries.
+- **Luau bindings** of `status.tint`, `status.look`, `status.icon`, `item_effect.icon` and `support.icon`; mod
+  particle files (a larger BattleEffect work and a `.ptc` writer); more than 7 item models per stage pack.
+- **Unmerged fixes**: P232, P233, P239 and P246 are verified on branch `mod-p9-fixes`; P240 (`support-identity`) is
+  being reworked.
+- **Checks without a direct entry**: contact passing, water and the cleanse of status behaviour (unit tests only;
+  18.2).
 
 ### 18.2 Reverse-engineering tasks (Ghidra project `opga`, results filed in the vault)
 
@@ -4342,8 +4498,12 @@ or a short code check when the system is built; until then the fallback named in
   writes them as numbers copied from the base move (12.2.3; vault: references/moveset-files).
 - **R10c**: which binding of particle bank 0x6A wins (the stage's file against player 2's second fighter bank) and
   whether particle 3 of every `<stage>_efc.ptc` is the same frozen shell (12.8; vault: entities/status-effects).
-- **R10f**: a support rebuilt by `spd.py` with an added state, attack record and node name runs like vanilla; the
+- **R10f**: a support rebuilt by `spd.py` with an added state, attack record and node name runs like vanilla (phase 9
+  built the writer, `tools/spd.mjs`, and ran a retyped `.spd` with an edited hit type; no run adds a state); the
   unread `.spd` fields stay base copies (12.2.7; vault: entities/support-data).
+- **Status behaviour without a direct entry** (phase 9 step 10, 17.11 item 11): `contact` passing a status by a
+  melee hit, `ends_on = ["water"]` and the cleanse (fighter +0x64D8, Chopper's command 0x17) are unit-tested
+  (`opga_status_behaviour_tests`); a game run needs a `training` entry on a water stage and a forced cleanse.
 - **R6f**: the mod RAM prototype and `opga_mod_ram_tests` on macOS (11.3; vault: entities/main-dol-layout).
 - **R8e**: the records `adventure.area_pictures` rewrites show the runtime's picture, the draw path reads no record
   field besides those it writes, and `TexMan::Close` leaves the picture alone (12.5, A.17; vault:

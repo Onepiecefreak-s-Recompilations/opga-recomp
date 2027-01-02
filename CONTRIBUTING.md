@@ -69,6 +69,19 @@ Project rules that every change follows:
   `OPGA_TEST_CHARA_PROBE` (`docs/test-entry.md`). A change to `tools/chara-status.mjs` runs the headless
   `chara-status-tool` case. A new character quirk row or table also needs check-tables and the translate stage, and
   runs `mods-check guard` (with `guard-chara`).
+- The statuses, items and supports of phase 9 (design 17.11): the registries and content (`status_content`,
+  `item_content`, `support_content`, `runtime/src/mods/registries/{status,item_effect,item,hazard}.toml`), the side
+  blocks (`status_side*`, `item_effects*`), status behaviour and look (`status_behaviour*`, `status_look*`), the HUD
+  layer (`status_hud*`, `points/hud`), item types, remap, behaviour and spawning (`item_types*`, `object_remap`,
+  `item_behaviour*`, `item_appear*`), the support pages (`support_pages*`), their points (`points/status`,
+  `points/item_effect`, `points/item`, `points/item_spawn`, `script_status`, `script_item`) and the forces and probes
+  (`test_forces`, `status_probe`, `item_probe`). Their game cases are the `force-*`, `status-*`, `effect-*`, `item-*`,
+  `support-*` and `chart-support-icon` cases; each enters `versus` or `training` directly with the forces of
+  `docs/test-entry.md` (`status:`, `hit:`, `item_effect:`, `item:`, `pickup:`, `release:`, `support:`, `seed:`, `hp:`)
+  and `OPGA_TEST_STATUS_PROBE` / `OPGA_TEST_ITEM_PROBE`, and an identity case compares a run with the fixture loaded and
+  one without. A change to `tools/spd.mjs` runs the headless `spd-tool` case. A new remap or `support_actor` row, or a
+  change to which table rows the game reads, needs check-tables (the remap census), the translate stage,
+  `dotnet test` for translator changes and `mods-check guard` (with `guard-items`).
 - Checks come in tiers. Each change runs the fast tier: build, ctest, `dotnet test` when the translator changed,
   check-tables, check-sites, `node tools/m1-gate.mjs`, the headless `mods-check` cases and the game cases on what it
   touches. A finished phase of the mod system runs the phase tier once: the fast tier, every game case the phase
