@@ -30,6 +30,10 @@
 //                                      (fighter +0x14); skipped while one is out (fighter +0x6450)
 //   hp:p<n>:<amount>                   P211: CharaParam::ChangeHp 80092F88(cp, -amount, 0, 0, 0), amount 1-9999
 //   seed:<n>                           P240: MSL srand 80226D4C(n) (no player): rand 80226D54's state word r13-0x7918
+//   contact:p<n>                       P240: the next object a support spawns (StageObj::Create's result with an allocated
+//                                      hit type carrying attack records, Support::SpawnActionObject 8011BDAC) is placed
+//                                      on fighter n's body: its Hit (*(obj +0x194) +0x10) +0x178 and obj +0xE0 get the
+//                                      body Hit's +0x178; its velocity stays, the game's hit test does the rest
 //   handler:remove:<event>:<handler>   P211 (phase 9 step 12): StageObjEvent::RemoveHandler 80117EDC, SetHandler
 //   handler:set:<event>:<handler>:<n> 80117F7C(obj, event, handler, nth) or Dispatch 801180E0(obj, event, -1, -1) on the
 //   handler:dispatch:<event>           last forced object, through their wraps (the item.event thunks' kept

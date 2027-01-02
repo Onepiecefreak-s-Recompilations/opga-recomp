@@ -110,6 +110,115 @@ std::string HeldText(uint32_t entry) {
     return "object " + Hex(obj) + " type " + Hex(obj ? Word(obj + 0x18) : 0) + " (entry " + Hex(entry) + ")";
 }
 
+// P240: the vanilla supports' rows where the game reads them (the relocated copies, else the DOL tables), so a run with an
+// extended support loaded can be compared with a run without a mod: FNV-1a over support.entry rows 0-53 (code, group,
+// flag word; GetSupportEntry 80073770), over the record of each vanilla id 0-0x35 that the searches of support.object_type
+// and support.enemy_health find (the first row with that word 0: SetupSupportEntries 80125848, UpdateEnemySpawner
+// 80060ADC), and over the set types of the bit table object_type.support_actor without the extended types (0x203F-0x20FE);
+// then each fighter's support (fighter +0x14) with its rows and its type's support_actor bit.
+constexpr uint32_t kVanillaSupports = 54, kFighterSupportId = 0x14;
+uint32_t Fnv(uint32_t hash, uint8_t byte) { return (hash ^ byte) * 0x01000193u; }
+uint32_t FnvWord(uint32_t hash, uint32_t word) {
+    for (int shift = 24; shift >= 0; shift -= 8) hash = Fnv(hash, static_cast<uint8_t>(word >> shift));
+    return hash;
+}
+struct SupportTable {
+    const char* name;
+    uint32_t vanilla, stride, rows;  // the DOL table (tables.toml) when no copy is linked
+};
+constexpr SupportTable kSupportTables[] = {{"support.entry", 0x802EF508, 0xC, 54},         // tables: vanilla (no layout linked)
+                                           {"support.object_type", 0x8030E6B8, 8, 54},    // tables: vanilla (no layout linked)
+                                           {"support.enemy_health", 0x8033B308, 8, 55}};  // tables: vanilla (no layout linked)
+// Row 0 and row count of a support table as the game reads it.
+void SupportTableRows(const SupportTable& t, uint32_t& base, uint32_t& rows) {
+    const tables::TableCopy* copy = tables::FindCopy(t.name);
+    base = copy != nullptr ? copy->copy : t.vanilla;
+    rows = copy != nullptr ? copy->capacity : t.rows;
+}
+// The record of support `id` in a searched table (word 0), 0 when none.
+uint32_t SearchedRecord(const SupportTable& t, uint32_t id) {
+    uint32_t base = 0, rows = 0;
+    SupportTableRows(t, base, rows);
+    for (uint32_t r = 0; r < rows; ++r) {
+        if (Word(base + r * t.stride) == id) return base + r * t.stride;
+    }
+    return 0;
+}
+std::string CodeText(uint32_t row) {
+    std::string code;
+    for (uint32_t i = 0; i < 4 && Memory::Contains(row + i, 1); ++i) {
+        const uint8_t c = Memory::Read8(row + i);
+        if (c == 0) break;
+        code += (c >= 0x20 && c < 0x7F) ? static_cast<char>(c) : '?';
+    }
+    return code;
+}
+void SupportRows() {
+    std::string line = "support rows:";
+    {
+        uint32_t base = 0, rows = 0, hash = 0x811C9DC5u;
+        SupportTableRows(kSupportTables[0], base, rows);
+        for (uint32_t at = base; at < base + kVanillaSupports * kSupportTables[0].stride; at += 4) hash = FnvWord(hash, Word(at));
+        line += " support.entry rows 0-53 " + Hex(hash);
+    }
+    for (size_t t = 1; t < 3; ++t) {
+        // The record the game's search finds for each vanilla id (the first with that word 0), in id order.
+        uint32_t hash = 0x811C9DC5u, found = 0;
+        for (uint32_t id = 0; id < kVanillaSupports; ++id) {
+            const uint32_t record = SearchedRecord(kSupportTables[t], id);
+            if (record == 0) continue;
+            ++found;
+            for (uint32_t at = record; at < record + kSupportTables[t].stride; at += 4) hash = FnvWord(hash, Word(at));
+        }
+        line += std::string(", ") + kSupportTables[t].name + " " + std::to_string(found) + " vanilla ids " + Hex(hash);
+    }
+    // The bit table the support_actor blocks read (0x2000 bytes, bit = object type; tables::Words::bitTables).
+    const tables::FlagTable* actor = nullptr;
+    if (const tables::Words* words = tables::LinkedWords()) {
+        for (uint32_t i = 0; i < words->bitTableCount; ++i) {
+            const tables::FlagTable& table = words->bitTables[i];
+            if (table.key != nullptr && table.field != nullptr && std::string(table.key) == "object_type" &&
+                std::string(table.field) == "support_actor") {
+                actor = &table;
+            }
+        }
+    }
+    if (actor != nullptr) {
+        uint32_t hash = 0x811C9DC5u, set = 0;
+        for (uint32_t type = 0; type <= 0xFFFF; ++type) {
+            if (type >= 0x203F && type <= 0x20FE) continue;
+            const bool on = (Memory::Read8(actor->address + (type >> 3)) >> (type & 7)) & 1u;
+            if (!on) continue;
+            ++set;
+            hash = FnvWord(hash, type);
+        }
+        line += ", object_type.support_actor " + std::to_string(set) + " vanilla type(s) " + Hex(hash);
+    } else {
+        line += ", object_type.support_actor none";
+    }
+    Line(line);
+    for (uint32_t p = 0; p < 2; ++p) {
+        const uint32_t fighter = Word(kFighterTable + 4 * p);
+        if (fighter == 0) continue;
+        const uint32_t id = Word(fighter + kFighterSupportId);
+        uint32_t base = 0, rows = 0;
+        SupportTableRows(kSupportTables[0], base, rows);
+        std::string text = "support row: P" + std::to_string(p + 1) + " support " + Hex(id);
+        if (id < rows) {
+            const uint32_t row = base + id * kSupportTables[0].stride;
+            text += " code '" + CodeText(row) + "' group " + Hex(Word(row + 4)) + " flags " + Hex(Word(row + 8));
+        }
+        const uint32_t type = SearchedRecord(kSupportTables[1], id), health = SearchedRecord(kSupportTables[2], id);
+        text += "; object type " + (type != 0 ? Hex(Word(type + 4)) : std::string("none")) + "; enemy health " +
+                (health != 0 ? Hex(Word(health + 4)) : std::string("none"));
+        if (actor != nullptr && type != 0) {
+            const uint32_t t = Word(type + 4);
+            if (t <= 0xFFFF) text += "; support_actor " + std::to_string((Memory::Read8(actor->address + (t >> 3)) >> (t & 7)) & 1u);
+        }
+        Line(text);
+    }
+}
+
 void Anchor(const CpuContext& cpu) {
     const uint32_t r13 = cpu.gpr[13];
     const uint32_t table = Word(r13 - kTypeTable);
@@ -126,6 +235,7 @@ void Anchor(const CpuContext& cpu) {
             Line(std::string("copy: ") + name + " none");
         }
     }
+    SupportRows();  // P240
     // Phase 9 step 6 (mods/item_types.h): each appended type, its record in the heap type table and its model slot.
     // DataBank (RQ6a, Ghidra opga read-only): a static block at 0x803E2F48 whose word b points at bank b's slots of 0x14
     // bytes (Initialize 802C3568, 802C3638); bank 0 = models; a slot holds the model at +8 (Register 802C2F9C, 802C3008)
@@ -277,7 +387,7 @@ void Arm() {
     }
     const OwnerId owner = HookHub::RegisterOwner("runtime:item-probe", Tier::Runtime);
     battle::tick.Subscribe(owner, &OnTick);
-    item_appear::SetCreateObserver(&CreateObserve);  // phase 9 step 15 (was a runtime handler of StageObj::Create)
+    item_appear::AddCreateObserver(&CreateObserve);  // phase 9 step 15 (was a runtime handler of StageObj::Create)
     item_behaviour::SetTouchObserver(&TouchObserve);  // phase 9 step 12 (was a runtime handler of ApplyItemEffect)
     HookHub::AttachRuntime(site::game_StageObj__Destroy, &DestroyEntry, "runtime:item-probe destroy");
     HookHub::AttachRuntime(site::game_Support__Update, &SupportUpdateEntry, "runtime:item-probe support");
