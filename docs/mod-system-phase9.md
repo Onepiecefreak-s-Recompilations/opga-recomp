@@ -927,6 +927,14 @@ As built (2027-01-01, branch `mod-p9-s6`):
   (the content's damage on attack set 0; Item rule x 1.0), then breaks into its base's blast 0x1100 at 436 (P2 burns from 453, inferred from the blast; a spore cloud of the crate's toadstool poisons P2 at 440);
   its hit type 0x21 gives no status before step 4 (RQ8). Release mode 1 (the plan's "thrown") dropped both items without
   a hit in this entry, so the case uses mode 3 (the strong swing of `ItemAttackStrongMain`).
+- **P240: `item-type` throws each item in its own run on Eden Rock day** (`stage=0xC`, no tornado): with the crate first
+  its random contents (a bat 0x1021 among them) lay where P2 stood and the firepot thrown after them missed P2, so the
+  case read the KO's 2500 instead of the 120. On 0xC (P1 at (-3, -2), P2 at (3, -2) in x / z) a second throw misses
+  as well: the firepot's hit moves P2 to (3.784, -2.616) and venom ticks 52 every 20 frames until 384 (seen). Each run
+  now spawns its item at 60, P1 holds it from 81 and throws it at 120: the firepot hits P2 for 120 at 144, the crate
+  hits P2 at 144 and breaks at 142 into its contents (three coins 0x101F and a bat 0x1021 or a bomb 0x1006 in the
+  runs seen); the break is read from the crate's destroy line. Both runs start with `seed:1@frames=1` (below), so the
+  contents are the same in every run.
 - **`item-types-identity` changed from the plan**: the fight's drops are random between runs (two runs without a mod
   spawned a barrel and a box, then a chest 0x101A and a box, at other spawn points), so equal create lines cannot be
   asserted. The case asserts equal setup create lines (31 stage objects: types, positions, hit rows), as many fight-time
@@ -1334,6 +1342,15 @@ cases `support-add` and `support-identity` of `tools/mods-check.mjs`):
   hit (a miss after that is a note, not a failure); `support-identity` compares the support lines (the create line and
   first update at 60, the anchor's words and copies, the fighter lines at 1) exactly and the update counts at 120 within
   5.
+- **P240: both cases run with both fighters idle on Eden Rock day** (`versus:p1=0,p2=0,p2cpu=0,stage=0xC`,
+  `ko:p2@frames=900`): Pearl's and hotpearl's fire reach the idle P2 in every run seen (the first spawned object at 303,
+  P2's status at 467, 48 objects of type 0x1108), so `support-add` has no second run and requires P2 spun (status 2),
+  and `support-identity` requires P2 to burn as often in both runs, the first burn within 5 frames. Pearl's transitions
+  are condition 2 (`rand()` against a threshold), and `rand`'s state at the fight depends on the loading before it: in
+  one run under load the mod run of `support-identity` threw every burst from where Pearl appeared and P2 never burned
+  (seen). The new force `seed:<n>` (`mods/test_forces.cpp`) calls MSL `srand` 80226D4C (`stw r3,-0x7918(r13)`;
+  `rand` 80226D54: `next = next * 0x41C64E6D + 0x3039`, returns `(next >> 16) & 0x7FFF`, read from main.dol), and both
+  cases start with `seed:1@frames=1`.
 - **For later.** The widened `CommandList DrawRow` bound 80162A58 (0x36 -> 0x41) lets the chart ask for icon 0x40 +
   0x86 = 0xC6, which `cmpwi 0xBD` at 80162A3C turns into 0xBC (step 16's `support.icon`). P223: the select names at group 5
   index 0x85 + id reach the chara pages' faces 0xD5-0xF4 from id 0x50; step 9 hands out 0x40 first, so a mod's first 16

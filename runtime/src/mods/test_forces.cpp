@@ -68,6 +68,11 @@ constexpr uint32_t kFighterSupportId = 0x14, kFighterSupportObject = 0x6450;
 constexpr uint32_t kRemoveHandler = 0x80117EDC, kSetHandler = 0x80117F7C, kDispatch = 0x801180E0;
 // P211: hp:p<n>:<amount> takes HP with CharaParam::ChangeHp 80092F88(cp, -amount, 0, 0, 0), as the ko force does.
 constexpr uint32_t kChangeHp = 0x80092F88;
+// P240: seed:<n> calls MSL srand 80226D4C(n) (stw r3,-0x7918(r13); blr), the state rand 80226D54 steps (next = next *
+// 0x41C64E6D + 0x3039, returns (next >> 16) & 0x7FFF), so the random choices after it (a support's condition-2
+// transitions, the item drops) follow the seed and not the loading time before the fight.
+constexpr uint32_t kSrand = 0x80226D4C;
+constexpr uint32_t kRandNext = 0x7918;  // r13 - 0x7918: rand's state word
 constexpr uint32_t kDescSize = 0x588;
 constexpr uint32_t kHeld = 0x10D4;
 constexpr uint32_t kStatusLast = 0x12;      // the last CharaStatus slot (Set accepts 0x13: the order bytes at +0x104)
@@ -78,7 +83,7 @@ constexpr uint32_t kRecordSize = 0xD0, kRecordFlags = 0x14;
 // StageObjType::CloneToList's tables, in its search order: base and count words.
 constexpr uint32_t kTypeTables[3][2] = {{0x803F8728, 0x803F872C}, {0x803F8720, 0x803F8724}, {0x803F8718, 0x803F871C}};
 
-enum class Kind { Status, Hit, ItemEffect, Item, Pickup, Release, Support /* phase 9 step 9 */, Handler /* P211 */, Hp /* P211 */ };
+enum class Kind { Status, Hit, ItemEffect, Item, Pickup, Release, Support /* phase 9 step 9 */, Handler /* P211 */, Hp /* P211 */, Seed /* P240 */ };
 
 struct Action {
     Kind kind = Kind::Status;
@@ -318,6 +323,14 @@ std::string EventNodes(uint32_t obj, uint32_t event) {
 
 void Act(const CpuContext& cpu, Action& a, uint32_t fighter, uint32_t cp, const std::string& head) {
     switch (a.kind) {
+    case Kind::Seed: {
+        const uint32_t seed = static_cast<uint32_t>(a.number);
+        const uint32_t word = cpu.gpr[13] - kRandNext;
+        const uint32_t before = Memory::Read32(word);
+        OpgaGuest::Call(cpu, kSrand, {seed});
+        Line(head + ": srand(" + Hex(seed) + "): rand state " + Hex(word) + " " + Hex(before) + " -> " + Hex(Memory::Read32(word)));
+        break;
+    }
     case Kind::Hp: {
         const int32_t amount = static_cast<int32_t>(a.number);
         const int16_t before = static_cast<int16_t>(Memory::Read16(cp + 0x122));
@@ -452,6 +465,7 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
     else if (name == "support") a.kind = Kind::Support;  // phase 9 step 9
     else if (name == "handler") a.kind = Kind::Handler;
     else if (name == "hp") a.kind = Kind::Hp;
+    else if (name == "seed") a.kind = Kind::Seed;  // P240
     else return false;
     a.text = action;
     a.condition = condition;
@@ -471,6 +485,15 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
                          (t[1] == "set" && t.size() == 5 && Number(t[3]) && Number(t[4])) || (t[1] == "dispatch" && t.size() == 3));
         if (!ok) return refuse("expected handler:remove:<event>:<handler>, handler:set:<event>:<handler>:<nth> or handler:dispatch:<event>");
         for (size_t i = 1; i < t.size(); ++i) a.id += (i > 1 ? ":" : "") + t[i];
+        g_actions.push_back(a);
+        return true;
+    }
+    if (a.kind == Kind::Seed) {
+        // seed:<n> (no player; P240): n one number, decimal or 0x hex.
+        const auto n = t.size() == 2 ? Number(t[1]) : std::nullopt;
+        if (!n) return refuse("expected seed:<n> (one number)");
+        a.number = static_cast<double>(*n);
+        a.hasNumber = true;
         g_actions.push_back(a);
         return true;
     }
@@ -519,7 +542,7 @@ void Tick(const CpuContext& cpu, const Clock& clock) {
         if (!fighter || (Memory::Read32(fighter + 0x38) & 5u) != 5u) continue;
         const uint32_t cp = Memory::Read32(fighter + 0x1E8);
         if (!cp || !Memory::Contains(cp, 0x138)) continue;
-        if (a.kind != Kind::Pickup && a.kind != Kind::Release && a.kind != Kind::Support && a.kind != Kind::Handler && a.kind != Kind::Hp && !a.resolved) {
+        if (a.kind != Kind::Pickup && a.kind != Kind::Release && a.kind != Kind::Support && a.kind != Kind::Handler && a.kind != Kind::Hp && a.kind != Kind::Seed && !a.resolved) {
             a.resolved = Resolve(a);
             if (!a.resolved) {
                 a.dead = true;

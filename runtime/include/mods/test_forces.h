@@ -29,6 +29,7 @@
 //                                      (ApplyItemEffect case 0x1023, 8003C37C / 8003C384), the fighter's own support
 //                                      (fighter +0x14); skipped while one is out (fighter +0x6450)
 //   hp:p<n>:<amount>                   P211: CharaParam::ChangeHp 80092F88(cp, -amount, 0, 0, 0), amount 1-9999
+//   seed:<n>                           P240: MSL srand 80226D4C(n) (no player): rand 80226D54's state word r13-0x7918
 //   handler:remove:<event>:<handler>   P211 (phase 9 step 12): StageObjEvent::RemoveHandler 80117EDC, SetHandler
 //   handler:set:<event>:<handler>:<n> 80117F7C(obj, event, handler, nth) or Dispatch 801180E0(obj, event, -1, -1) on the
 //   handler:dispatch:<event>           last forced object, through their wraps (the item.event thunks' kept

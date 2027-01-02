@@ -5199,13 +5199,23 @@ const ITEM_HELD = /^\[item-probe\] held: (?<who>P\d) (?<what>none|object (?<obj>
 const ITEM_TYPE = /^\[item-probe\] item type: (?<id>0x[0-9A-F]+) (?<sid>\S+) record (?<record>0x[0-9A-F]+) in the type table (?<inTable>0x[0-9A-F]+|missing) category (?<cat>0x[0-9A-F]+) hit rows (?<rows>\d+)(?: from \(row (?<first>\d+) of item\.hit_types\))? model key (?<key>0x[0-9A-F]+|the base's)(?: slot (?<slot>0x[0-9A-F]+) (?<state>registered \(model 0x[0-9A-F]+\)|queued for release|empty))?$/gm;
 const ITEM_WORDS = /^\[item-probe\] words: 80126040 (?<count>\S+) 80124800 (?<typeCount>\S+) 801260A0 (?<end>\S+)$/m;
 
-gameTest('item-type: item-add:crate (a container on the box) and item-add:firepot (the brazier with its own model key 0x29 and a venom attack of 120) spawned on P1, picked up and swung at P2 (release mode 3; fixtures item-add + status-add): the count 80126040 = 0x75 + 3, the hit-type words 225 + 5, each type in the heap type table with its hit rows behind the 225, the firepot model registered in DataBank slot 0x19F; the crate hits P2 and breaks into its contents, the firepot hits for 120', async () => {
+// P240: each item is thrown in its own run on Eden Rock day (0xC, mrj_a: no traps, no tornado), at a P2 nothing has
+// touched. On arb_a with the crate first and the firepot after it, the crate's random contents (a bat 0x1021 among
+// them) lay where P2 stood and the firepot missed P2, so the first P2 hp line after its throw was the KO's; arb_a's
+// tornado (3-9 s into the round) could carry P2 or the items away. On 0xC a second throw misses too: the firepot's hit
+// moves P2 off the throw line (seen in a run: (3.000, -2.000) -> (3.784, -2.616) in x / z, P1 throwing along z -2).
+// Each run seeds rand at fight frame 1 (seed:1, so the crate's contents are the same in every run), spawns the item at
+// 60, P1 picks it up at 80 and throws it at 120 (release mode 3).
+const ITEM_TYPE_ENTER = 'versus:p1=0,p2=0,p2cpu=0,stage=0xC';
+const itemTypeForce = (item) => `seed:1@frames=1;item:${item}:p1:1.5@frames=60;pickup:p1@frames=80;release:p1:3@frames=120;ko:p2@frames=600`;
+gameTest('item-type: item-add:firepot (the brazier with its own model key 0x29 and a venom attack of 120) and item-add:crate (a container on the box), each in its own run spawned on P1, picked up and thrown at P2 (release mode 3; fixtures item-add + status-add; Eden Rock day 0xC): the count 80126040 = 0x75 + 3, the hit-type words 225 + 5, each type in the heap type table with its hit rows behind the 225, the firepot model registered in DataBank slot 0x19F; the firepot hits for 120, the crate hits P2 and breaks into its contents', async () => {
   const p = [];
-  const force = 'item:item-add:crate:p1:1.5@frames=60;pickup:p1@frames=80;release:p1:3@frames=120;' +
-    'item:item-add:firepot:p1:1.5@frames=300;pickup:p1@frames=320;release:p1:3@frames=360;ko:p2@frames=900';
-  const res = await forceRun('item-type', force, { OPGA_TEST_STATUS_PROBE: '600', OPGA_TEST_ITEM_PROBE: '100,340' }, 'item-add',
-    { fixtures: ['status-add'], prepare: writeItemAddModel });
+  const options = { fixtures: ['status-add'], prepare: writeItemAddModel, enter: ITEM_TYPE_ENTER };
+  const res = await forceRun('item-type', itemTypeForce('item-add:firepot'), { OPGA_TEST_STATUS_PROBE: '300', OPGA_TEST_ITEM_PROBE: '100' }, 'item-add', options);
+  const crateRun = await forceRun('item-type-crate', itemTypeForce('item-add:crate'), { OPGA_TEST_STATUS_PROBE: '300', OPGA_TEST_ITEM_PROBE: '100' }, 'item-add', options);
   forceCommon('item-type', res, p);
+  forceCommon('item-type-crate', crateRun, p);
+  res.seconds += crateRun.seconds;
   const out = res.output;
   const words = out.match(ITEM_WORDS)?.groups;
   if (!words || words.count !== '0x78' || words.typeCount !== '0xE6' || words.end !== '0xE6') p.push(`words: ${words ? `80126040 ${words.count} 80124800 ${words.typeCount} 801260A0 ${words.end}` : 'no words line'} (0x78, 0xE6, 0xE6 expected)`);
@@ -5227,32 +5237,36 @@ gameTest('item-type: item-add:crate (a container on the box) and item-add:firepo
       if (!report.includes(`\n${row}\n`)) p.push(`the report has no Items row ${row}`);
     }
   }
-  const creates = probeLines(out, ITEM_CREATE), held = probeLines(out, ITEM_HELD);
-  const crateObj = creates.find((c) => c.type === '0x1300' && c.at === 60);
-  const firepotObj = creates.find((c) => c.type === '0x1302' && c.at === 300);
-  if (!crateObj || crateObj.cat !== '0x2' || !(Number(crateObj.rowIndex) >= 225 && Number(crateObj.rowIndex) <= 226)) p.push(`crate create: ${crateObj ? `category ${crateObj.cat} row ${crateObj.rowIndex}` : 'no create line of 0x1300 at 60'} (category 0x2, row 225 or 226 expected)`);
-  if (!firepotObj || firepotObj.cat !== '0x5' || !(Number(firepotObj.rowIndex) >= 228 && Number(firepotObj.rowIndex) <= 229)) p.push(`firepot create: ${firepotObj ? `category ${firepotObj.cat} row ${firepotObj.rowIndex}` : 'no create line of 0x1302 at 300'} (category 0x5, row 228 or 229 expected)`);
-  const pickCrate = held.find((h) => h.who === 'P1' && crateObj && h.obj === crateObj.obj);
-  const pickPot = held.find((h) => h.who === 'P1' && firepotObj && h.obj === firepotObj.obj);
-  if (!pickCrate || !near(pickCrate.at, 81, 1)) p.push(`P1 held the crate: ${pickCrate ? `at ${pickCrate.at}` : 'no held line'} (at 81 expected)`);
-  if (!pickPot || !near(pickPot.at, 321, 1)) p.push(`P1 held the firepot: ${pickPot ? `at ${pickPot.at}` : 'no held line'} (at 321 expected)`);
-  for (const [what, at] of [['crate', 120], ['firepot', 360]]) {
-    if (!new RegExp(`^\\[test-entry\\] force: release:p1:3 P1 \\(frames ${at}, [^)]*\\): ReleaseHeldItem\\(0x[0-9A-F]+, 3\\) = 1;`, 'm').test(out)) p.push(`no "force: release:p1:3 ... = 1" line for the ${what} at ${at}`);
+  const thrown = (run, type) => {
+    const creates = probeLines(run.output, ITEM_CREATE), held = probeLines(run.output, ITEM_HELD);
+    const obj = creates.find((c) => c.type === type && c.at === 60);
+    const pick = held.find((h) => h.who === 'P1' && obj && h.obj === obj.obj);
+    const released = new RegExp(`^\\[test-entry\\] force: release:p1:3 P1 \\(frames 120, [^)]*\\): ReleaseHeldItem\\(0x[0-9A-F]+, 3\\) = 1;`, 'm').test(run.output);
+    const hp2 = probeLines(run.output, HP_LINE).filter((h) => h.who === 'P2' && h.at > 120);
+    return { creates, obj, pick, released, hp2 };
+  };
+  const pot = thrown(res, '0x1302'), box = thrown(crateRun, '0x1300');
+  if (!pot.obj || pot.obj.cat !== '0x5' || !(Number(pot.obj.rowIndex) >= 228 && Number(pot.obj.rowIndex) <= 229)) p.push(`firepot create: ${pot.obj ? `category ${pot.obj.cat} row ${pot.obj.rowIndex}` : 'no create line of 0x1302 at 60'} (category 0x5, row 228 or 229 expected)`);
+  if (!box.obj || box.obj.cat !== '0x2' || !(Number(box.obj.rowIndex) >= 225 && Number(box.obj.rowIndex) <= 226)) p.push(`crate create: ${box.obj ? `category ${box.obj.cat} row ${box.obj.rowIndex}` : 'no create line of 0x1300 at 60'} (category 0x2, row 225 or 226 expected)`);
+  for (const [what, t] of [['firepot', pot], ['crate', box]]) {
+    if (!t.pick || !near(t.pick.at, 81, 1)) p.push(`P1 held the ${what}: ${t.pick ? `at ${t.pick.at}` : 'no held line'} (at 81 expected)`);
+    if (!t.released) p.push(`no "force: release:p1:3 ... = 1" line for the ${what} at 120`);
   }
-  // The crate hits P2 and breaks: its contents (the box's hit row: break flag bit 0) appear where it broke, before 300.
-  const hp2 = probeLines(out, HP_LINE).filter((h) => h.who === 'P2');
-  const crateHit = hp2.find((h) => h.at > 120 && h.at < 300);
-  const contents = creates.filter((c) => c.at !== 'setup' && c.at > 120 && c.at < 300);
-  if (!crateHit) p.push('P2 takes no damage from the swung crate (120-300)');
-  if (!contents.length) p.push('no create line after the crate was swung (its contents when it breaks)');
-  // The firepot's attack set 0 does the content's 120 (Item rule x 1.0 at the default); its hit type 0x21 gives no status
-  // before step 4 (ApplyStatusEffect 8003B240: above 0x12 is no status).
-  const potHit = hp2.find((h) => h.at > 360);
-  if (!potHit || Number(potHit.to) - Number(potHit.from) !== 120) p.push(`the firepot's hit on P2: ${potHit ? `${potHit.from} -> ${potHit.to} at ${potHit.at}` : 'no hp line after 360'} (120 expected)`);
-  const after = contents.map((c) => `${c.type}@${c.at}`);
-  const hits = hp2.filter((h) => h.at > 120).slice(0, 3).map((h) => `${h.from}->${h.to}@${h.at}`);
-  console.log(`      words ${words?.count} ${words?.typeCount} ${words?.end}; crate ${crateObj?.obj} row ${crateObj?.rowIndex} held ${pickCrate?.at}; after the throw: ${after.join(' ') || 'no create'}; ` +
-    `firepot ${firepotObj?.obj} row ${firepotObj?.rowIndex} held ${pickPot?.at} slot ${firepot?.slot} ${firepot?.state}; P2 hp: ${hits.join(' ') || 'none'}`);
+  // The firepot's attack set 0 does the content's 120 (Item rule x 1.0 at the default): P2's first hp line after the throw
+  // (venom's ticks come after it).
+  const potHit = pot.hp2[0];
+  if (!potHit || potHit.at >= 600 || Number(potHit.to) - Number(potHit.from) !== 120) p.push(`the firepot's hit on P2: ${potHit ? `${potHit.from} -> ${potHit.to} at ${potHit.at}` : 'no hp line after 120'} (120 before the KO at 600 expected)`);
+  // The crate hits P2 and breaks (the box's hit row: break flag bit 0): it is destroyed and its contents are created in
+  // the same frame (the hp line of the hit is logged a frame or two later: break at 142, hp at 144).
+  const crateHit = box.hp2.find((h) => h.at < 600);
+  const broke = box.obj && probeLines(crateRun.output, ITEM_DESTROY).find((d) => d.obj === box.obj.obj && d.at > 120 && d.at < 600);
+  const contents = box.creates.filter((c) => c.at !== 'setup' && broke && near(c.at, broke.at, 1));
+  if (!crateHit) p.push('P2 takes no damage from the thrown crate (120-600)');
+  if (!broke) p.push('no destroy line of the crate after its throw (it did not break)');
+  else if (!contents.length) p.push(`no create line where the crate broke at ${broke.at} (its contents)`);
+  const hits = (t) => t.hp2.slice(0, 3).map((h) => `${h.from}->${h.to}@${h.at}`).join(' ') || 'none';
+  console.log(`      words ${words?.count} ${words?.typeCount} ${words?.end}; firepot ${pot.obj?.obj} row ${pot.obj?.rowIndex} held ${pot.pick?.at} slot ${firepot?.slot} ${firepot?.state}, P2 hp ${hits(pot)}; ` +
+    `crate ${box.obj?.obj} row ${box.obj?.rowIndex} held ${box.pick?.at}, P2 hp ${hits(box)}, broke at ${broke?.at ?? '-'}, contents ${contents.map((c) => `${c.type}@${c.at}`).join(' ') || 'none'}`);
   return [p, res];
 });
 
@@ -5367,23 +5381,27 @@ gameTest('item-based: item-add:tonic (a touch item on vanilla:meat) spawned on b
 });
 
 // ---- phase 9 step 9: extended supports in battle (mods/support_content.h; fixture support-add) ----
-//   - support-add (headless): versus:p1=0,p2=0,p2cpu=0,stage=0xA,p1support=support-add:hotpearl with support:p1@frames=60
-//     and ko:p2@frames=1800 (P2 the CPU, so it walks into the fire), the status and item probes: the support 0x40 gets code s40 and type 0x203F, the composed
+//   - support-add (headless): versus:p1=0,p2=0,p2cpu=0,stage=0xC,p1support=support-add:hotpearl with support:p1@frames=60
+//     and ko:p2@frames=900, the status and item probes: the support 0x40 gets code s40 and type 0x203F, the composed
 //     oga2.apf serves support/s40.pac (the derived pack: prl.spd replaced, every entry retyped) and the game reads it,
 //     the support object is created with type 0x203F and updated every frame (Support::Update counted by the item
 //     probe: the eight support_actor blocks read the bit table), and P2 gets status 2 (spin: hit type 3 of hotpearl.spd's
-//     attack record 0) when Pearl's fire lands; no status 0 (burning, Pearl's own hit type 1) on P2.
+//     attack record 0) when Pearl's fire lands (P240: it must land); no status 0 (burning, Pearl's own hit type 1) on P2.
 //   - support-identity (headless, identity): p1support=0x1D (Pearl) with the same forces, once with support-add loaded
 //     (and nothing of it used) and once without a mod: the support lines of the item probe (the anchor's words and
 //     copies, the support object's create line and its first update) and the fighter lines at frame 1 are equal (object
 //     addresses and positions masked), the update counts at 120 within 5 (hit stops pause the stage objects), the support
-//     object has Pearl's type 0x201D and P2 gets no status but 0 (burning; spin is hotpearl's). The hits themselves are
-//     not compared: the CPU's moves, Pearl's random transitions and the item drops differ from run to run with or without
-//     a mod, and in some runs the CPU never walks into the fire.
-// P1 idle at x 3, the CPU P2 (from x -3) walks into the support's fire; Pearl's transitions are random (condition 2),
-// so the frame of the first hit differs between runs.
-const SUPPORT_ENTER = 'versus:p1=0,p2=0,p2cpu=1,stage=0xA';
-const SUPPORT_FORCE = 'support:p1@frames=60;ko:p2@frames=1800';
+//     object has Pearl's type 0x201D and P2 burns (status 0, Pearl's hit type 1) as often in both runs, the first burn
+//     within 5 frames, and gets no status but 0 (spin is hotpearl's).
+// P240: both fighters idle on Eden Rock day (0xC, mrj_a: no traps, no tornado), P1 at (-3, -2) and P2 at (3, -2) in x / z.
+// With the CPU P2 on arb_a (p2cpu=1, stage 0xA) the fire hit only when the CPU walked into it, and the CPU's own brazier
+// and support hits gave other statuses; support-add ran a second time when P2 was not spun. Idle, the fire reaches P2
+// in most runs (the support's first spawned object at 303, P2's status at 467, with hotpearl and with Pearl alike), but
+// Pearl's transitions are condition 2, rand() against a threshold, and rand's state at the fight depends on the loading
+// before it: in a run under load the mod run of support-identity threw its bursts from where it appeared and P2 never
+// burned. seed:1 at fight frame 1 (srand) fixes the sequence from there.
+const SUPPORT_ENTER = 'versus:p1=0,p2=0,p2cpu=0,stage=0xC';
+const SUPPORT_FORCE = 'seed:1@frames=1;support:p1@frames=60;ko:p2@frames=900';
 const SUPPORT_PROBES = { OPGA_TEST_STATUS_PROBE: '300,600', OPGA_TEST_ITEM_PROBE: '120,300,600' };
 // hotpearl.spd from the fixture's hotpearl.spd.toml and the disc's prl.spd (no game bytes in the repository).
 function writeSupportAdd(mods) {
@@ -5426,7 +5444,7 @@ function supportCommon(label, res, type, spdId, statusWanted, statusNot, p, shot
   const spawn = out.match(/^\[test-entry\] force: support:p1 P1 \(frames 60, fight frame 60, round 0\): SpawnSupportActor\(0x[0-9A-F]+, 0\): support (0x[0-9A-F]+) handle (0x[0-9A-F]+);/m);
   if (!spawn || spawn[2] === '0x0') p.push(`${label}: force line ${spawn ? `support ${spawn[1]} handle ${spawn[2]}` : 'missing'} (a support handle expected)`);
   const created = [...out.matchAll(/^\[item-probe\] create: type (0x20[0-9A-F]{2}) category (0x[0-9A-F]+) [^\n]* at (\d+)$/gm)].map((m) => ({ type: m[1], cat: m[2], at: Number(m[3]) }));
-  // Later supports: the CPU P2 calls its own (0x12, type 0x2012) and a Den Den Mushi from a box calls its toucher's.
+  // Later supports: a Den Den Mushi from a box would call its toucher's (no fighter moves here).
   if (created[0]?.type !== type || created[0]?.at !== 60) p.push(`${label}: support objects created ${created.map((c) => `${c.type}@${c.at}`).join(', ') || 'none'} (the first of type ${type} at 60 expected)`);
   const first = probeLines(out, SUPPORT_FIRST).filter((l) => l.type === type);
   if (!first.length || first[0].id !== spdId || !near(first[0].at, 61, 2)) p.push(`${label}: first update of type ${type}: ${first[0] ? `spd id ${first[0].id} at ${first[0].at}` : 'none'} (spd id ${spdId} at 61 expected)`);
@@ -5441,18 +5459,10 @@ function supportCommon(label, res, type, spdId, statusWanted, statusNot, p, shot
 
 gameTest('support-add: p1support=support-add:hotpearl (0x40, base prl) is called by support:p1: support/s40.pac (prl.spd replaced, entries retyped to 0x203F) is read, the object of type 0x203F is updated every frame (support_actor bit table), and its fire gives P2 spin (status 2), not burning', async () => {
   const p = [];
-  let res = await supportRun('support-add', 'support-add:hotpearl', 'support-add');
-  // The CPU P2 may not reach the fire within 1800 frames (its moves and Pearl's transitions are random): once more. The
-  // fire's attack records carry hit type 3 in every run (the create lines); a hit is then seen, or said to be missing.
-  const spun = (r) => probeLines(r.output, STATUS_SET).some((s) => s.who === 'P2' && s.id === '2');
-  if (!spun(res)) {
-    console.log('      support-add: P2 was not hit by the fire in this run; once more');
-    const again = await supportRun('support-add-2', 'support-add:hotpearl', 'support-add');
-    again.seconds += res.seconds;
-    res = again;
-  }
+  const res = await supportRun('support-add', 'support-add:hotpearl', 'support-add');
   supportCommon('support-add', res, '0x203F', '0x1D', '2', '0', p, '0x3');
-  if (!spun(res)) console.log('      support-add: note: the CPU P2 did not walk into the fire in either run (no status 2 line); the hit type 0x3 of the fire is checked on its attack records');
+  // P240: idle P2 stands in the fire's reach: it is spun (status 2) in every run.
+  if (!probeLines(res.output, STATUS_SET).some((s) => s.who === 'P2' && s.id === '2')) p.push('support-add: P2 was not spun by the fire (no status 2 line)');
   const out = res.output;
   for (const text of ['[test-entry] p1support support-add:hotpearl = 0x40',
     '[mods] support 0x40 support-add:hotpearl: code s40, type 0x203F; base vanilla:prl; pack support/s40.pac (from vanilla:prl + hotpearl.pack.toml)',
@@ -5467,13 +5477,18 @@ gameTest('support-add: p1support=support-add:hotpearl (0x40, base prl) is called
   return [p, res];
 });
 
-gameTest('support-identity: p1support=0x1D (Pearl) called by support:p1, with support-add loaded and without a mod: equal support probe lines (object addresses masked), type 0x201D, P2 gets no status but burning', async () => {
+gameTest('support-identity: p1support=0x1D (Pearl) called by support:p1, with support-add loaded and without a mod: equal support probe lines (object addresses masked), type 0x201D, P2 burns as often in both runs and gets no status but burning', async () => {
   const p = [];
   const bare = await supportRun('support-identity', '0x1D', null);
   supportCommon('support-identity no mod', bare, '0x201D', '0x1D', null, '2', p, '0x1');
   const mod = await supportRun('support-identity-mod', '0x1D', 'support-add');
   supportCommon('support-identity support-add', mod, '0x201D', '0x1D', null, '2', p, '0x1');
-  const burns = [bare, mod].map((r) => probeLines(r.output, STATUS_SET).filter((s) => s.who === 'P2' && s.id === '0').length);
+  const burnLines = [bare, mod].map((r) => probeLines(r.output, STATUS_SET).filter((s) => s.who === 'P2' && s.id === '0'));
+  const burns = burnLines.map((l) => l.length);
+  // P240: idle P2 burns in both runs, as often and first within 5 frames.
+  if (!burns[0] || burns[0] !== burns[1] || !near(burnLines[0][0]?.at ?? -99, burnLines[1][0]?.at ?? 99, 5)) {
+    p.push(`P2 burned ${burns[0]} time(s) without a mod (first at ${burnLines[0][0]?.at ?? '-'}), ${burns[1]} with support-add (first at ${burnLines[1][0]?.at ?? '-'}) (as often, at least once, within 5 frames expected)`);
+  }
   if (!/^\[mods\] bit tables: object_type\.support_actor at 0x[0-9A-F]{8}: 60 vanilla type\(s\), 0 extended support type\(s\)$/m.test(bare.output)) p.push('no mod: no "bit tables: ... 60 vanilla type(s), 0 extended" line');
   const lines = (out) => out.split(/\r?\n/)
     .filter((l) => /^\[item-probe\] (words|copy|type table)/.test(l) || /^\[item-probe\] (create: type 0x20[0-9A-F]{2} |support: object ).* at 60$/.test(l) ||
