@@ -1,0 +1,6 @@
+# The .spd of support/prl.pac replaced by the one tools/spd.mjs built (mods/pack_edit.h; the key words stay prl.spd's,
+# key 3 is retyped by the composition).
+[[entry]]
+name = "prl.spd"
+op = "replace"
+file = "hotpearl.spd"

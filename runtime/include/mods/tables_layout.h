@@ -180,9 +180,13 @@ struct Words {
     uint32_t maskCount;
     uint32_t instructions;    // bound and quirk instructions the translator rewrote
     uint32_t quirks;          // quirk rows rewritten
-    uint32_t keptQuirks;      // quirk rows checked only (encoding, paired tests, object types, kept remap census lines)
+    uint32_t keptQuirks;      // quirk rows checked only (encoding, paired tests, kept remap census lines)
     const RemapTable* remaps = nullptr;  // phase 9 step 8 (absent in a product translated before it: nullptr, 0)
     uint32_t remapCount = 0;
+    // Phase 9 step 9 (docs/mod-system-phase9.md TQ2): the bit tables of the object_type fields, 0x2000 bytes each: bit
+    // id & 7 of byte id >> 3 is the field of object type id (support_actor; mods/support_content.h fills it).
+    const FlagTable* bitTables = nullptr;
+    uint32_t bitTableCount = 0;
 };
 struct WordsRegistrar {
     explicit WordsRegistrar(const Words* words);

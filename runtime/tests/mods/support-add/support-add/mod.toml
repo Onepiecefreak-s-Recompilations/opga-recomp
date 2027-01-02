@@ -1,0 +1,6 @@
+[mod]
+id = "support-add"
+name = "Support add"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 9): an extended support on Pearl, hotpearl (0x40, type 0x203F, support/s40.pac), whose .spd gives spin (hit type 3) instead of burning (hit type 1)."

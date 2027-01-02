@@ -1,0 +1,8 @@
+# The source of hotpearl.spd (tools/spd.mjs --from-toml hotpearl.spd.toml hotpearl.spd): Pearl's .spd with attack
+# record 0's hit type 3 (spin, status 2) instead of 1 (burning, status 0). Every other field is vanilla:prl's.
+[spd]
+from = "vanilla:prl"
+
+[[attack]]
+row = 0
+hit_type = 3

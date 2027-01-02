@@ -28,12 +28,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 
 OPGA_SITE(game_StageObj__Create)               // 800D1F70
 OPGA_SITE(game_CharaDamage__ApplyItemEffect)  // 8003BD20
 OPGA_SITE(game_StageObj__Destroy)              // 800CE3B4 (phase 9 step 8)
+OPGA_SITE(game_Support__Update)               // 8011DA6C, phase 9 step 9
 
 namespace mods::item_probe {
 
@@ -48,6 +50,9 @@ constexpr uint32_t kCountSite = 0x80126040, kTypeCountSite = 0x80124800, kEndSit
 constexpr uint32_t kDataBank = 0x803E2F48;  // phase 9 step 6: DataBank's bank pointers (bank 0: the model slots)
 
 std::set<int64_t> g_snapshots;
+// Phase 9 step 9: Support::Update 8011DA6C(obj) calls per object type (obj +0x18), and the objects seen.
+std::map<uint32_t, uint64_t> g_supportUpdates;
+std::set<uint32_t> g_supportObjects;
 bool g_fight = false;
 int64_t g_fightFrames = 0;
 uint32_t g_held[2] = {0, 0};
@@ -187,7 +192,14 @@ void OnTick(battle::Tick& tick) {
         g_coins[p] = coins;
         snapshot += (snapshot.empty() ? "" : "; ") + who + " held " + HeldText(held) + " coins " + std::to_string(coins);
     }
-    if (running && g_snapshots.count(g_fightFrames) != 0) Line("snapshot at " + std::to_string(g_fightFrames) + ": " + snapshot);
+    if (running && g_snapshots.count(g_fightFrames) != 0) {
+        Line("snapshot at " + std::to_string(g_fightFrames) + ": " + snapshot);
+        std::string updates;
+        for (const auto& [type, calls] : g_supportUpdates) {
+            updates += (updates.empty() ? "" : ", ") + Hex(type) + " " + std::to_string(calls);
+        }
+        Line("support updates at " + std::to_string(g_fightFrames) + ": " + (updates.empty() ? std::string("none") : updates));
+    }
 }
 
 void CreateEntry(CpuContext* cpu) {
@@ -201,8 +213,19 @@ void CreateEntry(CpuContext* cpu) {
         return;
     }
     const uint32_t row = Memory::Read32(obj + 0x198);
+    // Phase 9 step 9: an allocated hit type (word 1 bit 31, StageObjHitType::IsAllocated 800F5B4C) with its attack records
+    // (flag 0x1000: +0x18 the records, +0x14 their count; SetExtraData 800F5B78), as Support::SpawnActionObject 8011BDAC
+    // gives the objects of a support's steps (the .spd's record of the step's attack index): the first record's hit type.
+    std::string attacks;
+    const uint32_t rowFlags = Word(row + 4);
+    if (row != 0 && (rowFlags & 0x80001000u) == 0x80001000u) {
+        const uint32_t records = Word(row + 0x18);
+        if (records != 0) {
+            attacks = " attacks " + std::to_string(Word(row + 0x14)) + " at " + Hex(records) + " hit type " + Hex(Word(records + 8));
+        }
+    }
     Line("create: type " + Hex(Memory::Read32(obj + 0x18)) + " category " + Hex(Memory::Read32(obj + 0x1C)) + " at " + where +
-         " object " + Hex(obj) + " hit row " + Hex(row) + HitRow(row) + " desc type " + Hex(descType) + At());
+         " object " + Hex(obj) + " hit row " + Hex(row) + HitRow(row) + attacks + " desc type " + Hex(descType) + At());
 }
 
 void TouchEntry(CpuContext* cpu) {
@@ -221,6 +244,21 @@ void DestroyEntry(CpuContext* cpu) {
     const uint32_t type = obj != 0 && Memory::Contains(obj + 0x18, 4) ? Memory::Read32(obj + 0x18) : 0;
     if (type >= 0x1000u && type < 0x2000u) Line("destroy: type " + Hex(type) + " object " + Hex(obj) + At());
     HookHub::Next(site::game_StageObj__Destroy)(cpu);
+}
+
+// Phase 9 step 9: Support::Update 8011DA6C (r3 = the support object; +0x3A0 its .spd copy, +0x3A0 +0x02 the .spd's id).
+void SupportUpdateEntry(CpuContext* cpu) {
+    const uint32_t obj = cpu->gpr[3];
+    const uint32_t type = Word(obj + 0x18);
+    ++g_supportUpdates[type];
+    if (g_supportObjects.insert(obj).second) {
+        const uint32_t data = Word(obj + 0x3A0);
+        // +0x196C of the copy: the file's attack records (relocated by SupportData::RelocatePointers 80124694).
+        Line("support: object " + Hex(obj) + " type " + Hex(type) + " first update (spd " + Hex(data) + " id " +
+             Hex(data != 0 && Memory::Contains(data + 2, 1) ? Memory::Read8(data + 2) : 0) + " attacks " +
+             Hex(data != 0 ? Word(data + 0x196C) : 0) + ")" + At());
+    }
+    HookHub::Next(site::game_Support__Update)(cpu);
 }
 
 }  // namespace
@@ -242,6 +280,7 @@ void Arm() {
     HookHub::AttachRuntime(site::game_StageObj__Create, &CreateEntry, "runtime:item-probe create");
     HookHub::AttachRuntime(site::game_CharaDamage__ApplyItemEffect, &TouchEntry, "runtime:item-probe touch");
     HookHub::AttachRuntime(site::game_StageObj__Destroy, &DestroyEntry, "runtime:item-probe destroy");
+    HookHub::AttachRuntime(site::game_Support__Update, &SupportUpdateEntry, "runtime:item-probe support");
     Line("armed: OPGA_TEST_ITEM_PROBE=" + text);
 }
 

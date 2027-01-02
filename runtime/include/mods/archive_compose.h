@@ -81,6 +81,9 @@ struct ApfStageFile {
     std::filesystem::path fromHost;       // derived from a mod file
     std::filesystem::path edits;          // derived: the edits file (pack.toml format); empty: a plain copy
     std::string shown;                    // "content/stages/docks/stage.toml files.main", for messages
+    // Phase 9 step 9 (mods/support_content.h): not 0 for a support pack: key word 3 of every file node that holds a
+    // vanilla support type (0x2000-0x203B) becomes this type, after the edits (a whole pack is rebuilt for it).
+    uint32_t supportType = 0;
 };
 
 // What became of a stage file.

@@ -549,6 +549,7 @@ Declaration ParseDeclaration(std::string_view text, const std::string& shown, co
             continue;
         }
         if (character && (key == "name" || key == "code" || key == "supports")) continue;  // phase 6 step 2
+        if (kind == Kind::Support && (key == "code" || key == "files")) continue;  // phase 9 step 9 (mods/support_content.h)
         warn(ValueLine(value), stage ? "'" + key + "' is not a key of [stage] (ignored)"
                                      : std::string("'") + key + "' is read by " + info.phase + " (ignored in phase 4)");
     }

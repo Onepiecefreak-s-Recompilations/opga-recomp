@@ -241,6 +241,20 @@ int32_t CharacterKey(const Entry& e, const char* key, int32_t fallback) {
     return static_cast<int32_t>(entry->id);
 }
 
+// Phase 9 step 9 (docs/mod-system-phase9.md): p1support=<mod>:<name> / p2support=... (or vanilla:<code>) is a string id of
+// the support registry; a number stays the id as it is.
+int32_t SupportKey(const Entry& e, const char* key, int32_t fallback) {
+    const auto text = e.texts.find(key);
+    if (text == e.texts.end()) return e.Key(key, fallback);
+    const registry::Entry* entry = registry::Live().Of(registry::Kind::Support).Find(text->second);
+    if (entry == nullptr) {
+        Line(std::string(key) + " '" + text->second + "' is no entry of the support registry; " + Hex(static_cast<uint32_t>(fallback)) + " used");
+        return fallback;
+    }
+    Line(std::string(key) + " " + text->second + " = " + Hex(entry->id));
+    return static_cast<int32_t>(entry->id);
+}
+
 // Phase 6 step 4 (I16): p1costume=<costume id> ("costume-add:sun-vest", "vanilla:luf/1") is a string id of the costume
 // registry (mods/costumes.h) and gives the costume's index; it must be a costume of the side's fighter. A number is the
 // index as before.
@@ -274,7 +288,7 @@ void WriteVersusSettings(uint32_t root, const Entry& e) {
     Memory::Write32(s + 0x0, kResultVersus);
     const int32_t chars[2] = {CharacterKey(e, "p1", 0), CharacterKey(e, "p2", 9)};
     const int32_t cpus[2] = {e.Key("p1cpu", 0), e.Key("p2cpu", 1)};
-    const int32_t supports[2] = {e.Key("p1support", 0), e.Key("p2support", 0x12)};
+    const int32_t supports[2] = {SupportKey(e, "p1support", 0), SupportKey(e, "p2support", 0x12)};
     const int32_t costumes[2] = {CostumeKey(e, "p1costume", chars[0]), CostumeKey(e, "p2costume", chars[1])};
     for (uint32_t i = 0; i < 2; ++i) {
         const uint32_t side = s + 4 + 0x64 * i;

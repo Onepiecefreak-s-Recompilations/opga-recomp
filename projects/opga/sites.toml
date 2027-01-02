@@ -1257,6 +1257,19 @@ thread    = "game"
 users     = ["runtime:item-probe"]
 vault     = "entities/battle-items"
 
+# Phase 9 step 9: the item probe's support update count (mods/item_probe.h; entities/support-data).
+[[site]]
+address   = 0x8011DA6C
+name      = "game.Support::Update"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_probe.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-probe"]
+vault     = "entities/support-data"
+
 # Phase 9 step 1: the item probe's create line (mods/item_probe.h).
 [[site]]
 address   = 0x800D1F70

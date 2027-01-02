@@ -23,7 +23,8 @@ the game's damage call.
 | `dump` | nothing changes; each Grand Battle result (6-10) logs the settings block: record what the menus write before adding a new entry | none |
 
 Keys of `versus`, `fighter_select` and `stage_select`: `p1`, `p2` (character ids), `p1cpu`, `p2cpu` (0 human, 1-4), `p1support`,
-`p2support`, `p1costume`, `p2costume`, `wins` (1-3), `time` (60, 99, 0 none, 10, 30), `stage` (an id, decimal or `0x..`; the stage
+`p2support` (a support id, or since phase 9 step 9 a string id of the support registry: `p1support=support-add:hotpearl`,
+`vanilla:prl`), `p1costume`, `p2costume`, `wins` (1-3), `time` (60, 99, 0 none, 10, 30), `stage` (an id, decimal or `0x..`; the stage
 mode becomes 0, fixed; for `fighter_select` and `stage_select` a vanilla stage the save has locked, state 2 or more from
 `GetStageState` 801936BC, is refused: the stage select lists no cell for it and its `StateSetupCursor` 801C9FE4 would
 put the cursor on item -1 (P196; its first reader, `StateWaitFirstCursor` 801C9E4C, would pass that item's float to
@@ -83,6 +84,7 @@ above; `test_entry.cpp` hands them to `mods/test_forces.cpp`, whose actions of a
 | `item:<type>[:p<n>[:<dx>]]` | the `SpawnItem` 800BCD80 sequence (`StageObjDesc::Clear` 8010F318, `SetType` 8010F148(desc, type, -1, -1, -1), `SetPosition` 8010EE34, `GetRotationForWrite` 8010ED34 with yaw 0, `StageObj::Create` 800D1F70) at the fighter's body position (Chara +0x200 -> Hit +0x178) plus dx along x; P1 and dx 0 by default (on the fighter: a touch item is touched); the object is kept for the next two actions. A type with a record whose flags (+0x14) have 0x200000 is refused with a line (P224): `StageObj::Create` would keep the stack desc at obj +0x4D4 (800D29CC) and read it later; none of the 117 built-in records has it, a stage file's record can. The line ends with `flags +0x24 <obj +0x24> (record <record +0x14>)` |
 | `pickup:p<n>` | `CharaAction::PickUpItem` 8002EEA8(fighter, *(obj +0x194) +0x2E8, *(obj +0x194) +0x10) with the last forced object: the object's hit-container entry and its Hit, as `OnEffectCommand` passes them (80029148) |
 | `release:p<n>:<mode>` | `CharaAction::ReleaseHeldItem` 8002E2DC(fighter, mode), modes 0-6 (its switch, `cmplwi r29,6` at 8002E62C; entities/battle-items "Use") |
+| `support:p<n>` | phase 9 step 9: `CharaScene::SpawnSupportActor` 80041A3C(fighter, 0) and `UpdateSupportCameraMode` 800419D8(fighter), as the Den Den Mushi calls them (`ApplyItemEffect` case 0x1023, 8003C37C / 8003C384; its voice and sound are left out): the fighter's own support (fighter +0x14). Skipped with a line while one is out (fighter +0x6450, the support's handle). The line names the support id, the handle and both fighters' body positions; the item probe's `create:` and `support:` lines name the object and its type |
 
 The frames, dx and mode go before the `@`: `item_effect:0:p2:120@frames=60`. `<id>`, `<hit type>`, `<slot>` and
 `<type>` take a number or a string id of the registries `status`, `item_effect`, `item` / `hazard` (a hit type by its
@@ -188,7 +190,13 @@ item points on the same two sites. Phase 9 step 6: at the anchor one line per ap
 DataBank bank 0 (the static block 0x803E2F48: its word 0 points at the model slots of 0x14 bytes; +8 the model, +0 = 0
 unless the slot waits in the release queue). Phase 9 step 8: a third wrap, `StageObj::Destroy` 800CE3B4 (r3 = the
 object), logs `destroy: type 0x1301 object <obj> at 1220` for every item or hazard type 0x1000-0x1FFF, for example
-when a pick-up item's life timer (`InitPickupItemTimer`, 14.98 s) ends.
+when a pick-up item's life timer (`InitPickupItemTimer`, 14.98 s) ends. Phase 9 step 9 adds a fourth wrap, `Support::Update` 8011DA6C (r3 the support object):
+`support: object <obj> type 0x203F first update (spd <obj +0x3A0> id 0x1D attacks <copy +0x196C>) at 60` once per
+object (the .spd copy's header +0x02, the id its readers see, and its attack records), and at each listed frame `support
+updates at 300: 0x203F 241` (the calls per object type so far). A `create:` line whose hit row is an allocated hit type
+with attack records (word 1 bits 31 and 0x1000, `StageObjHitType::SetExtraData` 800F5B78) adds `attacks <n> at
+<records> hit type <record +8>`: the objects a support's steps spawn (`Support::SpawnActionObject` 8011BDAC) carry the
+.spd's record of the step's attack index.
 
 `OPGA_TEST_HUD_PROBE=1` (`mods/points/hud.h`, phase 9 step 14) logs the runtime HUD layer's placements from its
 `battle.tick` reader (the game thread, so also headless; nothing is read while no icon is planned and no
@@ -235,6 +243,7 @@ the status probe (ticks with battle parameter +0x180 bit 0).
 | status-side | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with `status-add`: `status:status-add:soaked:p2@frames=60;hit:status-add:venom:p1@frames=60;status:0:p2@frames=120;ko:p2@frames=700`, then `...,wins=2` with `status:status-add:soaked:p2:0@frames=60;ko:p2@frames=200`, `OPGA_TEST_STATUS_PROBE`, `OPGA_TEST_BATTLE_PROBE=1`, headless | (new in phase 9 step 4) | about 38 s and 44 s |
 | status-icons-lines, status-icons | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (status-icons `p2=1`) with the fixtures `status-add`, `effect-add` and `hud-icons` (its PNGs written by the check): `status:status-add:soaked:p2@frames=30;item_effect:effect-add:haste:p1@frames=30`, status-icons-lines also `status:1:p2@frames=60;item_effect:0:p1:300@frames=90;ko:p2@frames=700` with the pad script `+3:START:0.2;+6:START:0.2` (pause and back), `OPGA_TEST_HUD_PROBE=1`; status-icons-lines headless, status-icons windowed (three runs and one without forces, a capture 1.5 s after the round runs) | (new in phase 9 step 14) | about 39 s; about 15 s a run |
 | status-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA`, `hit:1:p2@frames=60;hit:2:p1@frames=60;hit:6:p2@frames=400;ko:p2@frames=1000` with `status-add` and with no mod, equal status probe lines (addresses aside, mirror words on their status bits), headless | (new in phase 9 step 4) | about 43 s a run |
+| support-add, support-identity | `versus:p1=0,p2=0,p2cpu=1,stage=0xA` with `p1support=support-add:hotpearl` (fixture `support-add`, hotpearl.spd written by `tools/spd.mjs` at test time) or `p1support=0x1D` (with `support-add` and without a mod), `support:p1@frames=60;ko:p2@frames=1800`, `OPGA_TEST_STATUS_PROBE=300,600`, `OPGA_TEST_ITEM_PROBE=120,300,600`, headless; the CPU P2 walks into the support's fire (support-add runs once more when it did not) | (new in phase 9 step 9) | about 55 s a run |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, captures 1, 1.5 and 2 s after the round runs (before arb_a's tornado, which spawns 3-9 s into the round; P186), windowed | (new in phase 5) | about 17 s a run |
 | stage-random, stage-various, stage-training, stage-pool-identity | `versus:stage_mode=2` / `versus:stage_mode=3,wins=2` (fixture `stage-random`), `training` (fixture `stage-training`) and both without a mod, `ko:p2@frames=300` (Training: until the KO line), `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5 step 10) | 33 s, 46 s, 19 s, 50 s |
