@@ -37,6 +37,7 @@
 
 #include "hle/opga/guest_call.h"
 #include "memory.h"
+#include "mods/item_appear.h"  // P240: the contact force observes StageObj::Create
 #include "mods/item_effects.h"
 #include "mods/registry.h"
 #include "mods/status_content.h"
@@ -83,7 +84,19 @@ constexpr uint32_t kRecordSize = 0xD0, kRecordFlags = 0x14;
 // StageObjType::CloneToList's tables, in its search order: base and count words.
 constexpr uint32_t kTypeTables[3][2] = {{0x803F8728, 0x803F872C}, {0x803F8720, 0x803F8724}, {0x803F8718, 0x803F871C}};
 
-enum class Kind { Status, Hit, ItemEffect, Item, Pickup, Release, Support /* phase 9 step 9 */, Handler /* P211 */, Hp /* P211 */, Seed /* P240 */ };
+// P240: contact:p<n> places the next object a support spawns (an allocated hit type with attack records, as
+// Support::SpawnActionObject 8011BDAC gives them; obj +0x198 the hit row, row +4 bits 0x80001000, +0x18 the records) on
+// fighter n's body position (Hit +0x178 / +0x17C / +0x180), from the item spawning's StageObj::Create observer, so the
+// game's own hit test brings its attack record's hit type to that fighter. Ghidra opga (read-only, 2027-01-02): an
+// object with a hit block keeps its position in the Hit *(obj +0x194) +0x10 at +0x178 (Hit::SetPosition 8006C5EC writes
+// it and the model's SRT); StageObj::Update 800CF630 reads it back into obj +0xE0 and takes obj +0xE0 only with obj +0
+// bit 2, and Support::SpawnActionObject writes no position after Create (the flight's velocity, set by
+// StageObj::InitFlightMotion 800C52C4, stays: the fire flies on from P2's body). So the Hit's position is written, and
+// obj +0xE0 with it; the model follows at the next Update's sync.
+constexpr uint32_t kObjPosition = 0xE0, kObjHitBlock = 0x194, kHitBlockHit = 0x10, kHitPosition = 0x178;
+constexpr uint32_t kObjHitRow = 0x198, kRowAllocatedRecords = 0x80001000u, kRowRecords = 0x18;
+
+enum class Kind { Status, Hit, ItemEffect, Item, Pickup, Release, Support /* phase 9 step 9 */, Handler /* P211 */, Hp /* P211 */, Seed /* P240 */, Contact /* P240 */ };
 
 struct Action {
     Kind kind = Kind::Status;
@@ -101,6 +114,9 @@ struct Action {
 
 std::vector<Action> g_actions;
 uint32_t g_lastObject = 0, g_lastType = 0;
+// P240: the armed contact (the player whose body the next support object is placed on) and its action's line head.
+int g_contactPlayer = -1;
+std::string g_contactHead;
 
 void Line(const std::string& text) {
     std::fprintf(stderr, "[test-entry] %s\n", text.c_str());
@@ -130,6 +146,35 @@ void WriteFloat(uint32_t at, float f) {
     uint32_t bits;
     std::memcpy(&bits, &f, 4);
     Memory::Write32(at, bits);
+}
+
+// P240: the item spawning's StageObj::Create observer (mods/item_appear.h), after the call: the first support object
+// (allocated hit type with records) after the contact action acted goes onto the armed fighter's body.
+void ContactObserve(uint32_t descType, float x, float y, float z, uint32_t obj) {
+    if (g_contactPlayer < 0 || obj == 0 || !Memory::Contains(obj + kObjHitRow, 4)) return;
+    const uint32_t row = Memory::Read32(obj + kObjHitRow);
+    if (row == 0 || !Memory::Contains(row + kRowRecords, 4) || (Memory::Read32(row + 4) & kRowAllocatedRecords) != kRowAllocatedRecords) return;
+    const uint32_t records = Memory::Read32(row + kRowRecords);
+    if (records == 0 || !Memory::Contains(records + 8, 4)) return;
+    const uint32_t fighter = Memory::Read32(kFighters + 4u * static_cast<uint32_t>(g_contactPlayer));
+    const uint32_t body = fighter != 0 ? Memory::Read32(fighter + 0x200) : 0;
+    const uint32_t block = Memory::Contains(obj + kObjHitBlock, 4) ? Memory::Read32(obj + kObjHitBlock) : 0;
+    const uint32_t hit = block != 0 ? block + kHitBlockHit : 0;
+    if (body == 0 || !Memory::Contains(body + 0x178, 12) || hit == 0 || !Memory::Contains(hit + kHitPosition, 12) ||
+        !Memory::Contains(obj + kObjPosition, 12)) {
+        return;
+    }
+    const float bx = ReadFloat(body + 0x178), by = ReadFloat(body + 0x17C), bz = ReadFloat(body + 0x180);
+    for (const uint32_t at : {hit + kHitPosition, obj + kObjPosition}) {
+        WriteFloat(at, bx);
+        WriteFloat(at + 4, by);
+        WriteFloat(at + 8, bz);
+    }
+    Line(g_contactHead + ": object " + Hex(obj) + " type " + Hex(Memory::Read32(obj + 0x18)) + " (desc type " + Hex(descType) +
+         ") hit type " + Hex(Memory::Read32(records + 8)) + " placed from (" + FloatText(x) + ", " + FloatText(y) + ", " +
+         FloatText(z) + ") on P" + std::to_string(g_contactPlayer + 1) + "'s body (" + FloatText(bx) + ", " + FloatText(by) + ", " +
+         FloatText(bz) + ")");
+    g_contactPlayer = -1;
 }
 
 std::vector<std::string> Split(const std::string& text) {
@@ -435,6 +480,12 @@ void Act(const CpuContext& cpu, Action& a, uint32_t fighter, uint32_t cp, const 
              Hex(Memory::Read32(fighter + kFighterSupportObject)) + where);
         break;
     }
+    case Kind::Contact: {
+        g_contactPlayer = a.player;
+        g_contactHead = head;
+        Line(head + ": armed: the next object a support spawns goes onto P" + std::to_string(a.player + 1) + "'s body");
+        break;
+    }
     case Kind::Release: {
         const uint32_t mode = static_cast<uint32_t>(static_cast<int32_t>(a.number));
         const uint32_t held = Memory::Read32(fighter + kHeld);
@@ -466,6 +517,7 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
     else if (name == "handler") a.kind = Kind::Handler;
     else if (name == "hp") a.kind = Kind::Hp;
     else if (name == "seed") a.kind = Kind::Seed;  // P240
+    else if (name == "contact") a.kind = Kind::Contact;  // P240
     else return false;
     a.text = action;
     a.condition = condition;
@@ -501,7 +553,7 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
     size_t p = 1;
     while (p < t.size() && !IsPlayer(t[p])) ++p;
     std::string rest;
-    if (a.kind == Kind::Pickup || a.kind == Kind::Release || a.kind == Kind::Support || a.kind == Kind::Hp) {
+    if (a.kind == Kind::Pickup || a.kind == Kind::Release || a.kind == Kind::Support || a.kind == Kind::Hp || a.kind == Kind::Contact) {
         if (p != 1 || p >= t.size()) return refuse("expected " + name + ":p<n>" + (a.kind == Kind::Release ? ":<mode>" : a.kind == Kind::Hp ? ":<amount>" : ""));
     } else {
         for (size_t i = 1; i < p; ++i) a.id += (i > 1 ? ":" : "") + t[i];
@@ -513,7 +565,7 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
         for (size_t i = p + 1; i < t.size(); ++i) rest += (i > p + 1 ? ":" : "") + t[i];
     }
     if (!rest.empty()) {
-        if (a.kind == Kind::Hit || a.kind == Kind::Pickup || a.kind == Kind::Support) return refuse("unexpected '" + rest + "'");
+        if (a.kind == Kind::Hit || a.kind == Kind::Pickup || a.kind == Kind::Support || a.kind == Kind::Contact) return refuse("unexpected '" + rest + "'");
         char* stop = nullptr;
         a.number = a.kind == Kind::Item ? std::strtod(rest.c_str(), &stop) : static_cast<double>(std::strtol(rest.c_str(), &stop, 0));
         if (stop == nullptr || *stop != '\0') return refuse("'" + rest + "' is no number");
@@ -527,6 +579,7 @@ bool Parse(const std::string& action, const std::string& condition, int64_t valu
         // An extended id (0x20-0xFF) waits for the side block's plan (after the registries): checked when it acts.
         if (const auto n = Number(a.id); n && *n > kStatusLast && (*n < kSideFirst || *n > kSideLast)) return refuse(StatusIdRefusal(*n));
     }
+    if (a.kind == Kind::Contact) item_appear::AddCreateObserver(&ContactObserve);
     g_actions.push_back(a);
     return true;
 }
@@ -542,7 +595,7 @@ void Tick(const CpuContext& cpu, const Clock& clock) {
         if (!fighter || (Memory::Read32(fighter + 0x38) & 5u) != 5u) continue;
         const uint32_t cp = Memory::Read32(fighter + 0x1E8);
         if (!cp || !Memory::Contains(cp, 0x138)) continue;
-        if (a.kind != Kind::Pickup && a.kind != Kind::Release && a.kind != Kind::Support && a.kind != Kind::Handler && a.kind != Kind::Hp && a.kind != Kind::Seed && !a.resolved) {
+        if (a.kind != Kind::Pickup && a.kind != Kind::Release && a.kind != Kind::Support && a.kind != Kind::Handler && a.kind != Kind::Hp && a.kind != Kind::Seed && a.kind != Kind::Contact && !a.resolved) {
             a.resolved = Resolve(a);
             if (!a.resolved) {
                 a.dead = true;

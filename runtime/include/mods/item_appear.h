@@ -151,9 +151,11 @@ std::string ListText(const uint8_t* table, uint32_t entry, uint32_t list);
 void Attach();
 // Refusals (a full list) as report lines, once each (mods::Boot: the runtime report).
 void SetReportSink(std::function<void(ReportLine)> sink);
-// Called after every StageObj::Create with the desc's type and position (read before the call) and the result.
+// Called after every StageObj::Create with the desc's type and position (read before the call) and the result, in the
+// order added (P240: the item probe's create lines and the contact force of mods/test_forces.h); one added twice is
+// called once.
 using CreateObserver = void (*)(uint32_t descType, float x, float y, float z, uint32_t object);
-void SetCreateObserver(CreateObserver observer);
+void AddCreateObserver(CreateObserver observer);
 // The item probe's dump at its anchor: "appear: table <addr> stage <id> entries <n> index <i>", then "appear: entry <e>
 // <L> ..." for entries 0-3, lists A, B, C.
 std::vector<std::string> DumpLines();

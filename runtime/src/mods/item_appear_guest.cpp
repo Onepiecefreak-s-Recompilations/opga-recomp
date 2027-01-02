@@ -39,6 +39,7 @@
 #include "mods/registry.h"
 #include "mods/sites.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -77,7 +78,7 @@ constexpr uint32_t kTypeTables[3][2] = {{0x803F8728, 0x803F872C}, {0x803F8720, 0
 bool g_log = false;
 std::function<void(ReportLine)> g_sink;
 std::set<std::string> g_reported;
-CreateObserver g_createObserver = nullptr;
+std::vector<CreateObserver> g_createObservers;
 
 // StageTable::SetData runs on the stage loader's thread (seen in a run: UnpackStageSetupData is not on the game fiber),
 // where scripts must not run: the content's rows are applied there (data only), item.appear and the report lines wait for
@@ -348,7 +349,7 @@ void CreateEntry(CpuContext* cpu) {
     }
     next(cpu);
     const uint32_t obj = cpu->gpr[3];
-    if (g_createObserver) g_createObserver(descType, x, y, z, obj);
+    for (const CreateObserver observer : g_createObservers) observer(descType, x, y, z, obj);
     if (spawner) {
         g_spawn.ctx.object = obj;
         if (obj != 0 && spawn::spawned.HasSubscribers()) spawn::spawned.Fire(g_spawn.ctx);
@@ -440,7 +441,11 @@ CpuContext ScratchContext(const CpuContext& cpu, uint32_t& desc, uint32_t& pos) 
 }  // namespace
 
 void SetReportSink(std::function<void(ReportLine)> sink) { g_sink = std::move(sink); }
-void SetCreateObserver(CreateObserver observer) { g_createObserver = observer; }
+void AddCreateObserver(CreateObserver observer) {
+    if (observer != nullptr && std::find(g_createObservers.begin(), g_createObservers.end(), observer) == g_createObservers.end()) {
+        g_createObservers.push_back(observer);
+    }
+}
 
 void Attach() {
     const char* probe = std::getenv("OPGA_TEST_ITEM_PROBE");

@@ -1351,6 +1351,46 @@ cases `support-add` and `support-identity` of `tools/mods-check.mjs`):
   (seen). The new force `seed:<n>` (`mods/test_forces.cpp`) calls MSL `srand` 80226D4C (`stw r3,-0x7918(r13)`;
   `rand` 80226D54: `next = next * 0x41C64E6D + 0x3039`, returns `(next >> 16) & 0x7FFF`, read from main.dol), and both
   cases start with `seed:1@frames=1`.
+- **P240 rework (verifier FAIL at 006a6e1: support-identity 3/5 under load).** The seed does not make the bursts
+  repeat: the motion phases still drift under load. Seen: both fighters' long idle motion (fighter +0x22C bit 4) at 346
+  in one run and 364 in another, and Pearl's first burst at 303 in one run and 304 (from the positions of the later
+  bursts) in another, with 241 `Support::Update` calls by 300 in both; after that the bursts reach P2 in some runs only.
+  Read in Ghidra (opga, read-only): bit 4 is set and cleared only in `CharaAction::StandMain` 80030C78 (800311D4 /
+  800312C8: 300 counted idle frames at fighter +0x68F4, then the wait motion's next loop, motion 2 and voice 0x10);
+  the motion step `LibObj::GetFrameStep` 802C74F4 is the constant 1.0 (0x803F8548), but `Main::RunGameLoop` 8007F1C0
+  runs one extra update tick before the draw when `VideoSys::GetRetraceDelta` 8025A0A4 (retraces since the last swap,
+  0x803A9580, written by `VideoSys::SwapBuffers` 80259B88 from `VIGetRetraceCount`) is above 1, and draw-side time
+  (0x8036340C, milliseconds times `Main::GetFrameStepCount` 8007F688) feeds effects and particles. ^[inferred: the drift
+  comes from that wall-clock path: the catch-up tick or something timed per draw, not from rand; not traced further]. So
+  the cases no longer count random hits:
+  - New force `contact:p<n>` (`mods/test_forces.cpp`): the next object a support spawns (an allocated hit type with attack
+    records) is placed on fighter n's body through the item spawning's create observers (`item_appear::AddCreateObserver`,
+    was one observer): the Hit `*(obj +0x194) +0x10` +0x178 and obj +0xE0 (Ghidra: `StageObj::Update` 800CF630 reads the
+    Hit back into +0xE0 and takes +0xE0 only with obj +0 bit 2; `Support::SpawnActionObject` writes no position after
+    `Create`; the flight velocity from `StageObj::InitFlightMotion` 800C52C4 stays). Both cases use
+    `contact:p2@frames=300`: the first object of the burst at 303 hits P2 at 305 (spun by hotpearl, burned by Pearl).
+  - The item probe prints `support rows:` (FNV-1a of support.entry rows 0-0x35, of the records the searches of
+    support.object_type and support.enemy_health find for each vanilla id, of the support_actor bit table's set types
+    without 0x203F-0x20FE) and `support row: P<n> ...` (code, group, flags, type, enemy health, support_actor bit).
+  - `support-add`: every spawned object hit type 3 (the hit row), the placed object spins P2 within 5 frames, never
+    burning, the support row 0x40 `s40` / 0x203F with its bit.
+  - `support-identity`: equal row lines, the same support and fighter lines through the first burst (in order; object
+    addresses and positions masked, frames within 3; the +0x22C bit-4 lines left out), the same make-up of the first three
+    bursts (type, category, hit type, attack record; starts within 5), the contact burns P2 as many frames after the
+    placed object's creation in both runs, only status 0.
+  - Scratch defects (uncommitted, reverted, rebuilt): the registration also writing 0x80000000 into Pearl's support.entry
+    flag word -> support-identity FAIL (`vanilla support rows differ`: support.entry 0x467A8944 / 0xC9F571C4; both runs
+    ran to the KO, bursts and lines equal); Pearl's support_actor bit cleared -> support-identity FAIL (`support_actor 0`
+    in both runs; Pearl still updated once a frame and threw the same bursts: seen); the pack edits dropped
+    (`file.edits` empty) -> support-add FAIL (hit 0x1 on every object, the placed object burned P2 at 305, no
+    `s40.pac composed (12 operation(s))` line).
+  - Checks (worktree `programs/Recomp-verify`, branch `mod-p240b` from 3c56f5b): translate 21 s, build 67 s (first) /
+    23 s; headless, no retries, one case at a time: support-identity 5/5 (84, 114 s idle; 149, 125, 112 s with a CPU
+    burn of 24 workers), support-add 5/5 (42, 41 s idle; 47, 56, 49 s with the burn); in every run the placed object was
+    created at 303 (304 in one loaded identity run, whose bursts came at 304 / 430 / 556 against 303 / 429 / 555) and
+    P2's status came two frames later; check-tables 571 ok (1.1 s), check-sites 431/431 (0.9 s), ctest `^opga_` 57/57
+    (6.1 s), `mods-check` headless 51/51 (11 s), m1 gate FINISHED (1.0 s). The last edit after the runs was a comment
+    (`tables: vanilla` on the probe's DOL fallbacks, for check-tables).
 - **For later.** The widened `CommandList DrawRow` bound 80162A58 (0x36 -> 0x41) lets the chart ask for icon 0x40 +
   0x86 = 0xC6, which `cmpwi 0xBD` at 80162A3C turns into 0xBC (step 16's `support.icon`). P223: the select names at group 5
   index 0x85 + id reach the chara pages' faces 0xD5-0xF4 from id 0x50; step 9 hands out 0x40 first, so a mod's first 16

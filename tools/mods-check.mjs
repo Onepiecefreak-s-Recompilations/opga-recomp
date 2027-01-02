@@ -456,7 +456,7 @@
 // an edited vanilla:burning's duration and data tick, L4) and status-script-identity (fixture status-vanilla: every
 // vanilla tick through vanilla(), the probe lines of a run with no mod), on the forced entry of step 1.
 // Phase 9 step 9 (docs/mod-system-phase9.md L11, step 9; fixture support-add with hotpearl.spd written at test time by
-// tools/spd.mjs): support-add and support-identity (headless, versus:p1=0,p2=0,p2cpu=0,stage=0xA with support:p1),
+// tools/spd.mjs): support-add and support-identity (headless, versus:p1=0,p2=0,p2cpu=0,stage=0xC with support:p1 and contact:p2),
 // described where they are defined.
 // Phase 9 step 13 (docs/mod-system-phase9.md L5, step 13, mods/status_look.h; fixture status-look): status-look-lines
 // (headless: the look, tint and sound.play lines), status-look-fade (headless, P212: the frame count of every return of
@@ -5410,28 +5410,37 @@ gameTest('item-based: item-add:tonic (a touch item on vanilla:meat) spawned on b
 });
 
 // ---- phase 9 step 9: extended supports in battle (mods/support_content.h; fixture support-add) ----
-//   - support-add (headless): versus:p1=0,p2=0,p2cpu=0,stage=0xC,p1support=support-add:hotpearl with support:p1@frames=60
-//     and ko:p2@frames=900, the status and item probes: the support 0x40 gets code s40 and type 0x203F, the composed
-//     oga2.apf serves support/s40.pac (the derived pack: prl.spd replaced, every entry retyped) and the game reads it,
-//     the support object is created with type 0x203F and updated every frame (Support::Update counted by the item
-//     probe: the eight support_actor blocks read the bit table), and P2 gets status 2 (spin: hit type 3 of hotpearl.spd's
-//     attack record 0) when Pearl's fire lands (P240: it must land); no status 0 (burning, Pearl's own hit type 1) on P2.
+//   - support-add (headless): versus:p1=0,p2=0,p2cpu=0,stage=0xC,p1support=support-add:hotpearl with seed:1@frames=1,
+//     support:p1@frames=60, contact:p2@frames=300 and ko:p2@frames=900, the status and item probes: the support 0x40 gets
+//     code s40 and type 0x203F (also in the item probe's "support row" line: where the game reads them), the composed
+//     oga2.apf serves support/s40.pac (the derived pack: prl.spd replaced, every entry retyped) and the game reads it, the
+//     support object is created with type 0x203F and updated every frame (Support::Update counted by the item probe: the
+//     eight support_actor blocks read the bit table), every object its steps spawn carries hit type 3 in its hit row
+//     (hotpearl.spd's attack record 0), and the first of them, which the contact force places on P2's body, gives P2
+//     status 2 (spin) within CONTACT_SLACK frames through the game's own hit; P2 never gets status 0 (burning, Pearl's
+//     own hit type 1).
 //   - support-identity (headless, identity): p1support=0x1D (Pearl) with the same forces, once with support-add loaded
-//     (and nothing of it used) and once without a mod: the support lines of the item probe (the anchor's words and
-//     copies, the support object's create line and its first update) and the fighter lines at frame 1 are equal (object
-//     addresses and positions masked), the update counts at 120 within 5 (hit stops pause the stage objects), the support
-//     object has Pearl's type 0x201D and P2 burns (status 0, Pearl's hit type 1) as often in both runs, the first burn
-//     within 5 frames, and gets no status but 0 (spin is hotpearl's).
+//     (and nothing of it used) and once without a mod: equal vanilla support rows (the item probe's "support rows" and
+//     "support row" lines: support.entry, support.object_type, support.enemy_health and the support_actor bit table where
+//     the game reads them), the same probe lines of the support and the fighters through the first burst (the anchor's
+//     words and copies, the support object's create line and first update, the first burst's six objects with their hit
+//     types, the contact's status, order, HP and mirror lines on P2, the fighter lines; object addresses and positions
+//     masked, frames within SUPPORT_FRAME_SLACK), the same make-up of the first SUPPORT_BURSTS bursts (type, category,
+//     hit type and attack record of each object, in order; each start within 5 frames), update counts at 120 within 5,
+//     Pearl's type 0x201D, hit type 1 on every spawned object, the contact burns P2 (status 0) as many frames after the
+//     placed object's creation in both runs, and P2 gets no status but 0 (spin is hotpearl's).
 // P240: both fighters idle on Eden Rock day (0xC, mrj_a: no traps, no tornado), P1 at (-3, -2) and P2 at (3, -2) in x / z.
-// With the CPU P2 on arb_a (p2cpu=1, stage 0xA) the fire hit only when the CPU walked into it, and the CPU's own brazier
-// and support hits gave other statuses; support-add ran a second time when P2 was not spun. Idle, the fire reaches P2
-// in most runs (the support's first spawned object at 303, P2's status at 467, with hotpearl and with Pearl alike), but
-// Pearl's transitions are condition 2, rand() against a threshold, and rand's state at the fight depends on the loading
-// before it: in a run under load the mod run of support-identity threw its bursts from where it appeared and P2 never
-// burned. seed:1 at fight frame 1 (srand) fixes the sequence from there.
+// Whether a burst reaches P2 by itself is chance, so no check counts those hits. seed:1 at fight frame 1 (srand) fixes
+// rand's sequence, but the motion phases still drift under load: both fighters start their long idle motion (fighter
+// +0x22C bit 4, CharaAction::StandMain 80030C78: 300 counted idle frames, then the wait motion's next loop) at 346 in one
+// run and 364 in another, and Pearl's first burst came at 303 in one run and 304 (from other positions) in another, with
+// 241 Support::Update calls by 300 in both; after that the bursts reached P2 in some runs only. The cases check the rows,
+// what the game creates through the first burst (in order, frames within a few), the bursts' make-up and a forced
+// contact (contact:p2 places the first object of the burst at 303 on P2's body).
 const SUPPORT_ENTER = 'versus:p1=0,p2=0,p2cpu=0,stage=0xC';
-const SUPPORT_FORCE = 'seed:1@frames=1;support:p1@frames=60;ko:p2@frames=900';
+const SUPPORT_FORCE = 'seed:1@frames=1;support:p1@frames=60;contact:p2@frames=300;ko:p2@frames=900';
 const SUPPORT_PROBES = { OPGA_TEST_STATUS_PROBE: '300,600', OPGA_TEST_ITEM_PROBE: '120,300,600' };
+const SUPPORT_AFTER_BURST = 10, SUPPORT_FRAME_SLACK = 3, SUPPORT_BURSTS = 3, CONTACT_SLACK = 5;
 // hotpearl.spd from the fixture's hotpearl.spd.toml and the disc's prl.spd (no game bytes in the repository).
 function writeSupportAdd(mods) {
   const folder = path.join(mods, 'support-add', 'content', 'supports', 'hotpearl');
@@ -5448,7 +5457,8 @@ async function supportRun(name, support, fixture) {
   const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 150000, extraEnv: env });
   fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
   console.log(`      ${name}: ${res.seconds.toFixed(1)} s`);
-  for (const m of res.output.matchAll(/^\[test-entry\] (force: support.*)$/gm)) console.log(`        ${m[1]}`);
+  for (const m of res.output.matchAll(/^\[test-entry\] (force: (?:support|contact).*)$/gm)) console.log(`        ${m[1]}`);
+  for (const m of res.output.matchAll(/^\[item-probe\] (support row: P1 .*)$/gm)) console.log(`        ${m[1]}`);
   return res;
 }
 const SUPPORT_FIRST = /^\[item-probe\] support: object (?<obj>0x[0-9A-F]+) type (?<type>0x[0-9A-F]+) first update \(spd 0x[0-9A-F]+ id (?<id>0x[0-9A-F]+) attacks (?<attacks>0x[0-9A-F]+)\) at (?<at>\d+)$/gm;
@@ -5457,16 +5467,53 @@ const supportCalls = (out, type) => probeLines(out, SUPPORT_COUNT).map((l) => ({
 // The objects the support's steps spawn (Support::SpawnActionObject: an allocated hit type with the .spd's attack record):
 // the hit type of their first record, from the item probe's create lines after the call.
 // Only the objects whose record lies in the called support's attack records (its first update line names them): the CPU
-// P2's own support spawns objects too.
-const supportShots = (out, records) => [...out.matchAll(/^\[item-probe\] create: type (0x[0-9A-F]+) category (0x[0-9A-F]+) [^\n]* attacks \d+ at (0x[0-9A-F]+) hit type (0x[0-9A-F]+) desc type [^\n]* at (\d+)$/gm)]
-  .map((m) => ({ type: m[1], cat: m[2], record: parseInt(m[3], 16), hit: m[4], at: Number(m[5]) }))
-  .filter((s) => s.at > 60 && s.record >= records && s.record < records + 8 * 0x50);
+// P2's own support spawns objects too. rel: the record's offset in the .spd's attack records.
+const supportShots = (out, records) => [...out.matchAll(/^\[item-probe\] create: type (0x[0-9A-F]+) category (0x[0-9A-F]+) [^\n]* object (0x[0-9A-F]+) [^\n]* attacks \d+ at (0x[0-9A-F]+) hit type (0x[0-9A-F]+) desc type [^\n]* at (\d+)$/gm)]
+  .map((m) => ({ type: m[1], cat: m[2], obj: m[3], record: parseInt(m[4], 16), hit: m[5], at: Number(m[6]) }))
+  .filter((s) => s.at > 60 && s.record >= records && s.record < records + 8 * 0x50)
+  .map((s) => ({ ...s, rel: s.record - records }));
+const supportShotsOf = (out, type) => {
+  const firstLine = probeLines(out, SUPPORT_FIRST).find((l) => l.type === type);
+  return firstLine ? supportShots(out, parseInt(firstLine.attacks, 16)) : [];
+};
+// The bursts: the spawned objects grouped where more than 10 frames lie between two.
+function supportBursts(shots) {
+  const bursts = [];
+  for (const s of shots) {
+    const last = bursts[bursts.length - 1];
+    if (!last || s.at - last.shots[last.shots.length - 1].at > 10) bursts.push({ start: s.at, shots: [s] });
+    else last.shots.push(s);
+  }
+  return bursts.map((b) => ({ ...b, makeUp: b.shots.map((s) => `${s.type}/${s.cat}/hit ${s.hit}/record +0x${s.rel.toString(16)}`).join(', ') }));
+}
+// P240: the contact force's placed object, its create frame among the support's spawned objects and P2's first status
+// from then on.
+const CONTACT_PLACED = /^\[test-entry\] force: contact:p2 P2 \(frames \d+, fight frame (?<armed>\d+), round \d+\): object (?<obj>0x[0-9A-F]+) type (?<type>0x[0-9A-F]+) \(desc type 0x[0-9A-F]+\) hit type (?<hit>0x[0-9A-F]+) placed from /m;
+function supportContact(label, out, supportType, hit, status, p) {
+  const placed = out.match(CONTACT_PLACED);
+  if (!placed) {
+    p.push(`${label}: no "force: contact:p2 ... placed from ... on P2's body" line`);
+    return null;
+  }
+  const armed = Number(placed.groups.armed);
+  const created = supportShotsOf(out, supportType).find((s) => s.obj === placed.groups.obj && s.at >= armed);
+  const at = created?.at ?? null;
+  if (placed.groups.hit !== hit) p.push(`${label}: the placed object has hit type ${placed.groups.hit} (${hit} expected)`);
+  if (at == null) p.push(`${label}: no create line of the placed object ${placed.groups.obj} among the support's spawned objects after ${armed}`);
+  const set = at == null ? undefined : probeLines(out, STATUS_SET).find((s) => s.who === 'P2' && s.at >= at);
+  if (at != null && (!set || set.id !== status || set.at - at > CONTACT_SLACK)) {
+    p.push(`${label}: the placed object (created at ${at}) gave P2 ${set ? `status ${set.id} at ${set.at}` : 'no status'} (status ${status} within ${CONTACT_SLACK} frames expected)`);
+  }
+  console.log(`      ${label}: contact: object ${placed.groups.type} hit type ${placed.groups.hit} created at ${at ?? '-'}, P2 status ${set ? `${set.id} at ${set.at}` : 'none'}`);
+  return { at, set };
+}
+// The item probe's support row of P1's support.
+const supportRow = (out) => out.match(/^\[item-probe\] support row: P1 support (?<id>0x[0-9A-F]+) code '(?<code>[^']*)' group (?<group>0x[0-9A-F]+) flags (?<flags>0x[0-9A-F]+); object type (?<type>0x[0-9A-F]+|none); enemy health (?<health>0x[0-9A-F]+|none)(?:; support_actor (?<actor>\d))?$/m)?.groups;
 function supportCommon(label, res, type, spdId, statusWanted, statusNot, p, shotHit = null) {
   forceCommon(label, res, p);
   const out = res.output;
   if (shotHit) {
-    const firstLine = probeLines(out, SUPPORT_FIRST).find((l) => l.type === type);
-    const shots = firstLine ? supportShots(out, parseInt(firstLine.attacks, 16)) : [];
+    const shots = supportShotsOf(out, type);
     if (!shots.length || shots.some((s) => s.hit !== shotHit)) p.push(`${label}: the support's spawned objects: ${shots.map((s) => `${s.type} hit ${s.hit}@${s.at}`).slice(0, 6).join(', ') || 'none'} (all with hit type ${shotHit} expected)`);
     else console.log(`      ${label}: ${shots.length} spawned object(s) of type ${[...new Set(shots.map((s) => s.type))].join('/')} with hit type ${shotHit}, the first at ${shots[0].at}`);
   }
@@ -5480,19 +5527,23 @@ function supportCommon(label, res, type, spdId, statusWanted, statusNot, p, shot
   const calls = supportCalls(out, type);
   const at120 = calls.find((c) => c.at === 120)?.calls ?? 0, at300 = calls.find((c) => c.at === 300)?.calls ?? 0;
   if (at120 < 50 || at300 <= at120) p.push(`${label}: Support::Update calls of ${type}: ${at120} at 120, ${at300} at 300 (about one a frame from 61 expected)`);
+  const row = supportRow(out);
+  if (!row || row.type !== type || row.actor !== '1') p.push(`${label}: support row of P1: ${row ? `code '${row.code}' type ${row.type} support_actor ${row.actor ?? '-'}` : 'none'} (type ${type} with its support_actor bit expected)`);
   const sets = probeLines(out, STATUS_SET).filter((s) => s.who === 'P2');
   if (sets.some((s) => s.id !== (statusWanted ?? '0'))) p.push(`${label}: P2 got status ${sets.find((s) => s.id !== (statusWanted ?? '0')).id} (only ${statusWanted ?? '0'} expected)`);
   if (statusNot != null && sets.some((s) => s.id === statusNot)) p.push(`${label}: P2 got status ${statusNot}`);
   console.log(`      ${label}: support ${spawn?.[1]} type ${created[0]?.type} category ${created[0]?.cat} first update ${first[0]?.at} (spd id ${first[0]?.id}); updates ${at120} at 120, ${at300} at 300; P2 statuses ${sets.map((s) => `${s.id}@${s.at} dur ${s.dur}`).join(', ') || 'none'}`);
 }
 
-gameTest('support-add: p1support=support-add:hotpearl (0x40, base prl) is called by support:p1: support/s40.pac (prl.spd replaced, entries retyped to 0x203F) is read, the object of type 0x203F is updated every frame (support_actor bit table), and its fire gives P2 spin (status 2), not burning', async () => {
+gameTest('support-add: p1support=support-add:hotpearl (0x40, base prl) is called by support:p1: support/s40.pac (prl.spd replaced, entries retyped to 0x203F) is read, the object of type 0x203F is updated every frame (support_actor bit table), its spawned objects carry hit type 3 and the one placed on P2 spins P2 (status 2), no burning', async () => {
   const p = [];
   const res = await supportRun('support-add', 'support-add:hotpearl', 'support-add');
   supportCommon('support-add', res, '0x203F', '0x1D', '2', '0', p, '0x3');
-  // P240: idle P2 stands in the fire's reach: it is spun (status 2) in every run.
-  if (!probeLines(res.output, STATUS_SET).some((s) => s.who === 'P2' && s.id === '2')) p.push('support-add: P2 was not spun by the fire (no status 2 line)');
+  // P240: the contact force, not a random hit: the first object of the 303 burst on P2's body.
+  supportContact('support-add', res.output, '0x203F', '0x3', '2', p);
   const out = res.output;
+  const row = supportRow(out);
+  if (row && (row.id !== '0x40' || row.code !== 's40')) p.push(`support-add: support row of P1: support ${row.id} code '${row.code}' (0x40 with code s40 expected)`);
   for (const text of ['[test-entry] p1support support-add:hotpearl = 0x40',
     '[mods] support 0x40 support-add:hotpearl: code s40, type 0x203F; base vanilla:prl; pack support/s40.pac (from vanilla:prl + hotpearl.pack.toml)',
     '[mods] support 0x40 support-add:hotpearl: code s40 in support.entry, type 0x203F in support.object_type (base vanilla:prl type 0x201D); pack support/s40.pac',
@@ -5506,33 +5557,66 @@ gameTest('support-add: p1support=support-add:hotpearl (0x40, base prl) is called
   return [p, res];
 });
 
-gameTest('support-identity: p1support=0x1D (Pearl) called by support:p1, with support-add loaded and without a mod: equal support probe lines (object addresses masked), type 0x201D, P2 burns as often in both runs and gets no status but burning', async () => {
+gameTest('support-identity: p1support=0x1D (Pearl) called by support:p1, with support-add loaded and without a mod: equal vanilla support rows, equal support and fighter probe lines through the first burst, the same burst make-up, type 0x201D, hit type 1, the object placed on P2 burns P2 in both runs', async () => {
   const p = [];
   const bare = await supportRun('support-identity', '0x1D', null);
   supportCommon('support-identity no mod', bare, '0x201D', '0x1D', null, '2', p, '0x1');
   const mod = await supportRun('support-identity-mod', '0x1D', 'support-add');
   supportCommon('support-identity support-add', mod, '0x201D', '0x1D', null, '2', p, '0x1');
-  const burnLines = [bare, mod].map((r) => probeLines(r.output, STATUS_SET).filter((s) => s.who === 'P2' && s.id === '0'));
-  const burns = burnLines.map((l) => l.length);
-  // P240: idle P2 burns in both runs, as often and first within 5 frames.
-  if (!burns[0] || burns[0] !== burns[1] || !near(burnLines[0][0]?.at ?? -99, burnLines[1][0]?.at ?? 99, 5)) {
-    p.push(`P2 burned ${burns[0]} time(s) without a mod (first at ${burnLines[0][0]?.at ?? '-'}), ${burns[1]} with support-add (first at ${burnLines[1][0]?.at ?? '-'}) (as often, at least once, within 5 frames expected)`);
-  }
+  // P240: a forced contact burns P2 in both runs, as many frames after the placed object's creation; later hits are chance.
+  const contacts = [bare, mod].map((r, i) => supportContact(`support-identity ${i ? 'support-add' : 'no mod'}`, r.output, '0x201D', '0x1', '0', p));
+  const lag = contacts.map((c) => (c?.set && c.at != null ? c.set.at - c.at : null));
+  if (lag[0] != null && lag[1] != null && lag[0] !== lag[1]) p.push(`the placed object burned P2 ${lag[0]} frame(s) after its creation without a mod, ${lag[1]} with support-add (as many expected)`);
   if (!/^\[mods\] bit tables: object_type\.support_actor at 0x[0-9A-F]{8}: 60 vanilla type\(s\), 0 extended support type\(s\)$/m.test(bare.output)) p.push('no mod: no "bit tables: ... 60 vanilla type(s), 0 extended" line');
-  const lines = (out) => out.split(/\r?\n/)
-    .filter((l) => /^\[item-probe\] (words|copy|type table)/.test(l) || /^\[item-probe\] (create: type 0x20[0-9A-F]{2} |support: object ).* at 60$/.test(l) ||
-      /^\[status-probe\] fighter: .* at 1$/.test(l))
-    .map((l) => l.replace(/0x[0-9A-F]{7,8}\b/g, 'ADDR').replace(/ at \(-?[0-9.]+, -?[0-9.]+, -?[0-9.]+\)/, ' at (pos)'));
+  // The vanilla support rows where the game reads them (no addresses in these lines: compared as they are).
+  const rows = (out) => out.split(/\r?\n/).filter((l) => /^\[item-probe\] support rows?: /.test(l));
+  const ra = rows(bare.output), rb = rows(mod.output);
+  if (ra.length !== 3 || ra.join('\n') !== rb.join('\n')) {
+    const i = Math.max(0, ra.findIndex((l, k) => l !== rb[k]));
+    p.push(`vanilla support rows differ (${ra.length} / ${rb.length} lines): "${ra[i] ?? '-'}" / "${rb[i] ?? '-'}"`);
+  }
+  // The game's lines of the support and the fighters through the first burst (its last object + SUPPORT_AFTER_BURST
+  // frames), in order, with object addresses and positions masked and the frames compared within SUPPORT_FRAME_SLACK:
+  // Pearl's motion phase, and with it the first burst's frame and positions, drifts by a frame under load, and the
+  // fighters' long idle motion (fighter +0x22C bit 4) by up to 18 frames, so those mirror lines are left out. The item
+  // drops of the round start are rolled before seed:1 acts and are left out too.
+  const lines = (out) => {
+    const firstBurst = supportBursts(supportShotsOf(out, '0x201D'))[0];
+    const until = firstBurst ? firstBurst.shots[firstBurst.shots.length - 1].at + SUPPORT_AFTER_BURST : 0;
+    return out.split(/\r?\n/).flatMap((l) => {
+      if (/^\[item-probe\] (words|copy|type table)/.test(l)) return [{ text: l.replace(/\b0x[89][0-9A-F]{7}\b/g, 'ADDR'), at: null }];
+      const at = l.match(/ at (\d+)$/);
+      if (!at || Number(at[1]) > until) return [];
+      if (!/^\[item-probe\] (create: type 0x(?:20|11)[0-9A-F]{2} |support: object |destroy: type 0x11)/.test(l) &&
+        !/^\[status-probe\] (fighter|mirror|status|order|hp|effect)/.test(l)) return [];
+      const mirror = l.match(/^\[status-probe\] mirror: P\d \+0x22C (0x[0-9A-F]+) -> (0x[0-9A-F]+) at/);
+      if (mirror && ((parseInt(mirror[1], 16) ^ parseInt(mirror[2], 16)) >>> 0) === 0x4) return [];
+      return [{ text: l.slice(0, at.index).replace(/\b0x[89][0-9A-F]{7}\b/g, 'ADDR').replace(/ at \(-?[0-9.]+, -?[0-9.]+, -?[0-9.]+\)/, ' at (pos)'), at: Number(at[1]) }];
+    });
+  };
   const a = lines(bare.output), b = lines(mod.output);
   const n = Math.max(a.length, b.length);
   let first = -1;
-  for (let i = 0; i < n && first < 0; i++) if (a[i] !== b[i]) first = i;
-  if (first >= 0) p.push(`probe lines differ at ${first} of ${a.length} / ${b.length}: "${a[first] ?? '-'}" / "${b[first] ?? '-'}"`);
-  // The update counts: hit stops of the CPU's fight pause the stage objects, so a frame or two apart.
+  for (let i = 0; i < n && first < 0; i++) {
+    if (a[i]?.text !== b[i]?.text || (a[i].at != null && !near(a[i].at, b[i].at, SUPPORT_FRAME_SLACK))) first = i;
+  }
+  if (first >= 0) p.push(`probe lines through the first burst differ at ${first} of ${a.length} / ${b.length}: "${a[first] ? `${a[first].text} at ${a[first].at}` : '-'}" / "${b[first] ? `${b[first].text} at ${b[first].at}` : '-'}"`);
+  // The bursts' make-up (positions drift after the first burst, the make-up does not).
+  const bursts = [bare, mod].map((r) => supportBursts(supportShotsOf(r.output, '0x201D')));
+  for (let i = 0; i < SUPPORT_BURSTS; i++) {
+    const x = bursts[0][i], y = bursts[1][i];
+    if (!x || !y) {
+      p.push(`burst ${i + 1}: ${x ? `at ${x.start}` : 'none'} without a mod, ${y ? `at ${y.start}` : 'none'} with support-add (${SUPPORT_BURSTS} bursts in each run expected)`);
+      continue;
+    }
+    if (x.makeUp !== y.makeUp) p.push(`burst ${i + 1} (at ${x.start} / ${y.start}): ${x.shots.length} object(s) "${x.makeUp}" without a mod, ${y.shots.length} "${y.makeUp}" with support-add`);
+    if (!near(x.start, y.start, 5)) p.push(`burst ${i + 1} started at ${x.start} without a mod, at ${y.start} with support-add (within 5 frames expected)`);
+  }
+  // The update counts: hit stops pause the stage objects, so a frame or two apart.
   const c1 = supportCalls(bare.output, '0x201D').find((c) => c.at === 120)?.calls ?? 0, c2 = supportCalls(mod.output, '0x201D').find((c) => c.at === 120)?.calls ?? 0;
   if (Math.abs(c1 - c2) > 5) p.push(`Support::Update calls at 120: ${c1} without a mod, ${c2} with support-add (within 5 expected)`);
-  console.log(`      support-identity: P2 burned ${burns[0]} / ${burns[1]} time(s); updates at 120 ${c1} / ${c2}`);
-  console.log(`      support-identity: ${a.length} probe lines without a mod, ${b.length} with support-add; ${first < 0 ? 'equal' : `first difference at ${first}`}`);
+  console.log(`      support-identity: bursts ${bursts.map((r) => r.slice(0, SUPPORT_BURSTS).map((x) => `${x.start}x${x.shots.length}`).join('/')).join(' | ')}; updates at 120 ${c1} / ${c2}`);
+  console.log(`      support-identity: ${ra.length} row line(s) ${ra.join('\n') === rb.join('\n') ? 'equal' : 'differ'}; ${a.length} probe lines through the first burst without a mod, ${b.length} with support-add; ${first < 0 ? 'equal' : `first difference at ${first}`}`);
   return [p, { ...bare, seconds: bare.seconds + mod.seconds }];
 });
 
