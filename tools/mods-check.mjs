@@ -1373,7 +1373,7 @@ const statusItemRow = (report, stringId) => {
   return report.slice(at).split('\n').find((l) => l.startsWith(`| \`${stringId}\` | `)) ?? null;
 };
 
-test('registries-status (phase 9 step 2): statuses 0x20-0x22 with their hit types, item effects 0x10-0x12, items 0x1300-0x1302; status-bad refused with one error each; the item count stays vanilla', () => {
+test('registries-status (phase 9 step 2): statuses 0x20-0x22 with their hit types, item effects 0x10-0x12, items 0x1300-0x1302; status-bad refused with one error each; the item count (80126040) counts the 3 appended records (0x75 -> 0x78, phase 9 step 6)', () => {
   const p = [];
   const enabled = ['status-add', 'effect-add', 'item-add', 'status-bad'];
   const { userData, mods } = makeRoot('registries-status', enabled, enabled);
