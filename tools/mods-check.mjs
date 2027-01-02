@@ -5095,10 +5095,9 @@ gameTest('effect-filters-identity: item_effect:1:p1 and item_effect:0:p2 at figh
   return [p, withMod];
 });
 
-// P239: the can_guard veto keys on the guard. CheckCommand(0x30) (the B command, the grab entry 802E8BE8) is never asked,
-// and a CheckCommand(0x25) the game answers as the grab 0x30 (the pending grab +0x28 & 0x40 with a target, the mark
-// +0x28 0x80) passes. The run: effect-add:haste on P1 (effect-script denies guarding while it is on), the guard held
-// (E) first, then P1 walks to the idle P2 and presses B: the guard is refused (denied lines, no GuardMain), the grab is
+// P239: a can_guard veto does not stop a real grab. CheckCommand(0x30) (the B command, the grab entry 802E8BE8) is never
+// asked; a CheckCommand(0x25) the game runs as 0x30 still starts GuardMain (Ghidra), so it stays vetoed. The run:
+// effect-add:haste on P1 (effect-script denies guarding while it is on), the guard held (E) first, then P1 walks to the idle P2 and presses B: the guard is refused (denied lines, no GuardMain), the grab is
 // granted ("grab: P1 granted") and P2 takes the grab's damage from P1 (battle probe), the only fighter who attacks.
 const GRAB_LINE = /^\[status-probe\] grab: (?<who>P\d) granted \(command 0x30\) at (?<at>\d+)$/gm;
 // The walk is the keyboard's D (the stick to -x on arb_a's camera, as KEY_A walked P1 to +x in status-behaviour): P1 at
@@ -5115,7 +5114,6 @@ gameTest('effect-filters-grab: with effect-add and effect-script, effect-add:has
   const denied = filterLines(res.output, DENY_LINE).filter((d) => d.who === 'P1');
   const guards = filterLines(res.output, GUARD_LINE).filter((g) => g.who === 'P1' && g.at > 61 && g.at < 700);
   const grabs = filterLines(res.output, GRAB_LINE).filter((g) => g.who === 'P1' && g.at > 61 && g.at < 700);
-  const passed = [...res.output.matchAll(/^\[status-probe\] can_guard: P1 passed \(grab answer\) at (\d+)$/gm)].map((m) => Number(m[1]));
   const damage = probeDamage(res.output);
   const pos = fighterPositions(res.output);
   if (!denied.length) p.push('no "can_guard: P1 denied" line with the guard held while effect-add:haste was on');
@@ -5126,7 +5124,7 @@ gameTest('effect-filters-grab: with effect-add and effect-script, effect-add:has
   const p2hits = damage.filter((d) => d.player === 2 && d.applied < 0 && d.taken < d.max);
   if (!p2hits.length) p.push('P2 took no damage before the ko: the grab did not land');
   if (grabs.length && p2hits.length && !pos.size) p.push('no fighter positions');
-  console.log(`      denied ${denied.map((d) => `${d.where}@${d.at}`).join(' ') || '-'}; GuardMain ${guards.length}; grab granted ${grabs.map((g) => g.at).join(' ') || '-'}; passed (grab answer) ${passed.join(' ') || '-'}; P2 damage ${p2hits.map((d) => -d.applied).join(' ') || '-'}`);
+  console.log(`      denied ${denied.map((d) => `${d.where}@${d.at}`).join(' ') || '-'}; GuardMain ${guards.length}; grab granted ${grabs.map((g) => g.at).join(' ') || '-'}; P2 damage ${p2hits.map((d) => -d.applied).join(' ') || '-'}`);
   const shown = [...pos.keys()].filter((f) => f % 50 === 0).map((f) => `${f}: P1 ${round3(pos.get(f).p1[0])}/${round3(pos.get(f).p1[2])} P2 ${round3(pos.get(f).p2[0])}/${round3(pos.get(f).p2[2])}`);
   console.log(`      positions ${shown.join('; ')}`);
   return [p, res];
