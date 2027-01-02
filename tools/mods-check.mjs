@@ -5040,13 +5040,22 @@ const DENY_LINE = /^\[status-probe\] can_guard: (?<who>P\d) denied \((?<where>co
 // the guard reads the analog trigger (the game's input bit 0x20, 'analog R past 8').
 const GUARD_INPUT = '+2:KEY_E:6';
 
-gameTest('effect-filters: with effect-add and effect-script: effect-add:wall on P1 for 900 frames against a level 4 CPU (versus:p1=0,p2=0,p2cpu=4,stage=0xA): item_effect.armor armours P1 and the CPU\'s hits are absorbed (armor lines, no reaction); effect-add:haste on P1 with the guard held: item_effect.can_guard denies it (denied lines) and P1 never enters GuardMain, where the pass-through effect-vanilla run with the same input guards', async () => {
+gameTest('effect-filters: with effect-add and effect-script: effect-add:wall on P1 for 1800 frames against a level 4 CPU that does not grab (versus:p1=0,p2=0,p2cpu=4,stage=0xA): item_effect.armor armours P1 and the CPU\'s hits are absorbed (armor lines, no reaction); effect-add:haste on P1 with the guard held: item_effect.can_guard denies it (denied lines) and P1 never enters GuardMain, where the pass-through effect-vanilla run with the same input guards', async () => {
   const p = [];
-  const one = await filterRun('effect-filters', 'item_effect:effect-add:wall:p1:900@frames=60;ko:p2@frames=1000', ['effect-add', 'effect-script'],
-    ['effect-add', 'effect-script'], { enter: 'versus:p1=0,p2=0,p2cpu=4,stage=0xA' });
+  const one = await filterRun('effect-filters', 'item_effect:effect-add:wall:p1:1800@frames=60;ko:p2@frames=1900', ['effect-add', 'effect-script'],
+    ['effect-add', 'effect-script'], { enter: 'versus:p1=0,p2=0,p2cpu=4,stage=0xA', probes: { OPGA_TEST_CHARA_PROBE: '1000' } });
   forceCommon('effect-filters (armor)', one, p);
   if (!/^\[mod:effect-script\] loaded: item_effect\.armor true, item_effect\.can_guard true, status\.effect_get true$/m.test(one.output)) p.push('no load line of effect-script');
-  const armors = filterLines(one.output, ARMOR_LINE).filter((a) => a.who === 'P1' && a.at > 61 && a.at <= 961);
+  // P248: the CPU never grabs (effect-script's ai.choose_command turns its grab pick, AI attack 7 = action 0xD, into
+  // attack 0 step 0xB), so what it lands are hits the armour takes; a grabbing CPU landed none in one of several runs.
+  // The wall lasts 1800 frames (900 until P248): twelve no-grab runs absorbed 1 to 31 hits in 900 frames.
+  const cpuPicks = aiProbe(one.output).p2;
+  const grabPicks = cpuPicks.filter((k) => k.attack === '0x7');
+  if (!cpuPicks.length) p.push('the level 4 CPU made no pick (no "[chara-probe] ai pick: P2" line)');
+  if (grabPicks.length) p.push(`the CPU picked the grab (AI attack 0x7) ${grabPicks.length} times (at updates ${grabPicks.slice(0, 5).map((k) => k.update).join(', ')})`);
+  const aiCount = one.output.match(/^\[mod:effect-script\] battle\.end: ai\.choose_command (\d+) picks, (\d+) grabs replaced$/m);
+  if (!aiCount || Number(aiCount[1]) < 1) p.push(`effect-script: ${aiCount ? aiCount[0] : 'no ai.choose_command count line at battle.end'} (picks expected)`);
+  const armors = filterLines(one.output, ARMOR_LINE).filter((a) => a.who === 'P1' && a.at > 61 && a.at <= 1861);
   if (!armors.length) p.push('no "armor: P1 absorbed" line while effect-add:wall was on (the CPU\'s hits)');
   const count = one.output.match(/^\[mod:effect-script\] battle\.end: armor (\d+) armoured, (\d+) absorbed; can_guard (\d+) denied; free_skill (\d+) freed$/m);
   if (!count || Number(count[1]) < 1 || Number(count[2]) < 1) p.push(`effect-script counts: ${count ? count[0] : 'no battle.end line'} (armoured and absorbed at least once expected)`);
@@ -5066,7 +5075,7 @@ gameTest('effect-filters: with effect-add and effect-script: effect-add:wall on 
   const guards3 = filterLines(three.output, GUARD_LINE).filter((g) => g.who === 'P1');
   if (!guards3.length) p.push('control run (effect-vanilla): P1 never entered GuardMain with the guard held');
   if (filterLines(three.output, DENY_LINE).length) p.push('control run: a can_guard denied line');
-  console.log(`      armor lines P1 ${armors.length} (${armors.slice(0, 4).map((a) => `${a.cls}@${a.at}`).join(' ')}); ${count?.[0]?.replace('[mod:effect-script] ', '') ?? '-'}; guard run: ${denied.length} denied lines, ${guards.length} GuardMain; control: ${guards3.length} GuardMain (first at ${guards3[0]?.at ?? '-'})`);
+  console.log(`      armor lines P1 ${armors.length} (${armors.slice(0, 4).map((a) => `${a.cls}@${a.at}`).join(' ')}); ${count?.[0]?.replace('[mod:effect-script] ', '') ?? '-'}; CPU picks ${cpuPicks.length}, ${aiCount ? `${aiCount[2]} grabs replaced` : '-'}; guard run: ${denied.length} denied lines, ${guards.length} GuardMain; control: ${guards3.length} GuardMain (first at ${guards3[0]?.at ?? '-'})`);
   one.seconds += two.seconds + three.seconds;
   return [p, one];
 });
