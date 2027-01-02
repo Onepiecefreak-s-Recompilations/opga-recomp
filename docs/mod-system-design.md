@@ -1782,6 +1782,17 @@ skeleton needs its own `.gaf` motion bank with all 198 slots the moveset uses (1
 has been run in the game (later, implementation check R3a), the shipped fallback is retextures and reuse /
 recombination of vanilla models and animations.
 
+**As built (ledger P243, 2027-01-02).** `tools/gmf.mjs` reads and writes `.gmf` in the canonical layout (a port of the
+R3 reader / writer; `--check` over the 1,307 fighter-pack `.gmf`) and `tools/gmf-compose.mjs` builds a fighter body from
+a skinned FBX (`tools/fbx.mjs`, textures through `tools/gxtex.mjs`): the base's `.gmf` with its body model replaced,
+the base's other models kept; the base's body nodes plus the FBX bones (renamed, scaled to the base's pelvis height);
+skinned objects with two-influence vertices, unskinned objects (state 4, `GX_VA_PNMTXIDX`) for one-bone meshes. A mod
+ships the result in a derived `a` pack (`op = "replace"` of `<base>_1p.gmf`). Run in the game (Versus, windowed): the
+Cardass Post-Timeskip Nami on `vanilla:nam` and Law on `vanilla:mhk`, animated by the base banks. Rules found on the
+way (vault references/model-formats): every skin group holds at least two vertices (the transform loops run `n - 1`
+times), and a `.skn2` keeps 4 bytes an entry after its last entry for the pointer table `LMSkin::Relocate` writes there.
+Not covered: face morphs (the card faces stay static), n-bone skinning, the Secret Attack scene model.
+
 #### 12.2.3 Moveset
 
 A fighter's moveset is six entries of its `_a` pack, type 0x28 (key word 2 = slot) and 0x29, unpacked by
