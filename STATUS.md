@@ -73,7 +73,7 @@ two Xbox pads; window sizes between 854x480 and 1920x1017, and from run 3804 on 
 | I5 | From the logs, not reported: long stretches at 14-49 FPS | software part fixed in 1.0.4; a new player log is needed | Run 3804: 300 seconds below 50 FPS, all but a few before t=673. It is the only log that starts with `frame_interpolation_fps=120` (at `resolution_multiplier=4`). Likely cause (inferred, the log does not name it): the GPU was asked for more than it can do, and the recompilation did not back off; see "Slow stretches with frame interpolation" below. 4x alone is not too much for this PC: the five runs at 4x without interpolation, all but two in a larger window, hold 60 | a player log of a build with the `[opga] slow` line shows 60 FPS with interpolation on, or names what the slow seconds wait for |
 | I6 | Request 1: keyboard, mouse and controller mapping, port choice | done, released in 1.2.0 | F10 > Controls maps every control for the keyboard, mouse and gamepads and moves devices between ports; the game's prompts show the mapped buttons. Found on the way: in 1.1.0 a gamepad on port 1 did nothing. See "Controls" below | the player confirms on 1.2.0 |
 | I7 | Request 3: skippable credits | done in 1.0.3 | A click of the left mouse button ends them; see "Skipping the credits" below. Since 2026-12-23 also the pad button mapped to the same control as the left mouse button (A by default) | the player confirms on 1.2.0 |
-| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`; since phase 1, 2026-12-31, folder mods in `mods/` with `[mods] enabled` and F10 > Mods; since phase 2, the same day, archive entries, pack edits, table patches and hidden menu entries; since phase 3, 2027-01-01, Luau scripts, options, text and sound services; since phase 4, the same day, hidden fighters, stages and supports with extended ids, the id map and the mod save store beside a card that stays vanilla; since phase 5, the same day, playable mod stages: reskins, scripted hook slots, gimmicks, stage select pages, pools and the Training stage; since phase 6, the same day, playable mod fighters with their own ids, files and optional bases, costumes for any fighter, voice sets, AI providers, the Command Chart and character select pages), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
+| I8 | Request 2: optional launcher with settings and mods | open | `Config.toml` holds the settings; mods come with the planned mod system (`docs/mod-system-design.md`; since phase 1, 2026-12-31, folder mods in `mods/` with `[mods] enabled` and F10 > Mods; since phase 2, the same day, archive entries, pack edits, table patches and hidden menu entries; since phase 3, 2027-01-01, Luau scripts, options, text and sound services; since phase 4, the same day, hidden fighters, stages and supports with extended ids, the id map and the mod save store beside a card that stays vanilla; since phase 5, the same day, playable mod stages: reskins, scripted hook slots, gimmicks, stage select pages, pools and the Training stage; since phase 6, the same day, playable mod fighters with their own ids, files and optional bases, costumes for any fighter, voice sets, AI providers, the Command Chart and character select pages; since phase 9, 2027-01-02, mod status effects, item effects, battle items, hazards and supports in Grand Battle play, their hook points, looks and HUD icons, the stages' drop lists and the support select pages), the disc overlay `[paths] overlay_roots` was removed on 2026-12-30; the game must keep starting without it. Largest item, so last | settings and a mod folder set in the launcher are active in the game, and the game starts alone as before |
 
 **Freezes while shaders are built (I2, 2026-12-22).** A copy of the screen into a texture waits until every shader its
 pass uses is built (`requireReadyPipelines`: a skipped draw would stay missing in the copy). At the start of a battle the
@@ -922,7 +922,41 @@ P192 `2614b38`, P194 `7d7d4d7`, P196 `5651124`, then the step 13 docs commit. Wh
   Treasure paths (P193) with phase 8, the party select (P221) with phase 7, the support name index overlap (P223) with
   phase 9 step 16; the AI profile data, the MusyX bank writer and the moveset compilers are not built.
 
-Next: phase 9 of the design (18.1, in progress), status effects and items; phases 7 and 8 wait for the user's go.
+### Mod system, phase 9: status effects and items (2027-01-01 / 02, branch `feature/mod-system`)
+
+Plan and as-built notes per step: `docs/mod-system-phase9.md`; design `docs/mod-system-design.md` (17.11 lists where
+the build differs and what phase 9 supersedes in 17.7, 17.8 and 17.10; 18.1 what it left). Merges on
+`feature/mod-system`: `a380c4a` (plan), `7e33f21` (step 3, `tools/spd.mjs`), `378dda5` (step 2, registries),
+`8cd1871` (step 1, test switches and probes; P224 `8c2667f`), `1ec4731` (steps 4, 5 and 14: side blocks and the HUD
+layer), `30a93a1` (step 7, status points), `7998a87` (steps 6 and 8: appended and based items, the remap quirk),
+`b59d634` (step 9, extended supports), `1977f72` (P229), `9bcfcda` (steps 10, 11, P225), `d663cfb` (step 12 with
+P211), `2d3a11f` (P227), `8f5e8b1` (P230, P231), `ba80d65` (step 15 with P242), `475b1a7` (step 13 with P212),
+`5ac7a42` (step 16 with P223), then the step 17 docs commit. What exists now:
+
+- **Registries and content**: `status` (extended 0x20-0xFF, each with its own hit type), `item_effect` (0x10-0x3F),
+  `item` and `hazard` (0x1300-0x1FFF) with `content/statuses|item_effects|items|hazards/*.toml`; side blocks in mod
+  RAM for the fixed slots (`mods/status_side*`, `mods/item_effects*`), `acts_as` and mirror bits; appended type
+  records and hit rows behind the relocated copies (`mods/item_types*`), their models in the stage packs.
+- **Based items**: the translator's `remap` quirk (key `object_type`, 71 rewritten rows and 18 kept census lines) sends
+  an added type down its base's case of every type test (`mods/object_remap`).
+- **Supports**: `content/supports/<name>/support.toml` with the mod's `.spd` (`tools/spd.mjs`), type 0x203F + (id -
+  0x40), the `support_actor` bit table for the eight R10e trees, runtime lists on the All Support list and the chart
+  icon (`mods/support_content`, `mods/support_pages*`).
+- **Hook points**: `status.*` (queries, actions, filters, veto, events, tick provider, speed, input, contact,
+  environment, cleanse), `item_effect.*`, `item.*` (callbacks, events, touch, use, pick-up, release, damage, break, AI,
+  appear lists, drop level, spawning, contents), `opga.status` and `opga.item`; the look (`status.tint`,
+  `status.look`) and the runtime HUD icon layer (`status.icon`, `item_effect.icon`; RQ11: the game draws none).
+- **Checks.** New ctest programs `opga_status_tests`, `opga_item_effect_tests`, `opga_support_tests`,
+  `opga_status_behaviour_tests`, `opga_status_look_tests`, `opga_status_hud_tests`, `opga_support_pages_tests`;
+  headless cases `registries-status`, `spd-tool`, `hud-icons`, `support-pages`, `status-look-report`; the `force-*`,
+  `status-*`, `effect-*`, `item-*`, `support-*` and `chart-support-icon` game cases and `guard-items`; the probes
+  `OPGA_TEST_STATUS_PROBE`, `OPGA_TEST_ITEM_PROBE`, `OPGA_TEST_HUD_PROBE` (`docs/test-entry.md`). Each step ran the
+  fast tier; the **phase tier** ran once at step 17 (ledger P216): see `docs/mod-system-phase9.md` step 17.
+- **Left** (design 17.11 item 21, 18.1): Luau bindings of the tint, look and icon points, mod particle files, more than
+  7 item models per stage pack, appear entry 2 and the other phase 7 / 8 rows; the verified fixes P232, P233, P239 and
+  P246 wait on branch `mod-p9-fixes`.
+
+Next: phases 6 and 9 are built; phases 7 and 8 stay deferred (the user's decision of 2027-01-01).
 
 ## Current blocker
 

@@ -1,6 +1,6 @@
 # Mod system phase 9: status effects and items
 
-Status: plan (2027-01-01). Written after phase 6 (design `docs/mod-system-design.md` 18.1, plan
+Status: built (2027-01-02; as built in design 17.11, the phase tier in step 17). Plan of 2027-01-01, written after phase 6 (design `docs/mod-system-design.md` 18.1, plan
 `docs/mod-system-phase6.md`); phases 7 (Grand Adventure) and 8 (modes and extras) are deferred by the user, so phase 9
 follows phase 6 directly. The decisions below are taken (the user asked that the phases run back to back); see
 "Decisions taken". Each step gets an "As built" note when it is committed.
@@ -2129,6 +2129,48 @@ case `support-pages` and the game cases `support-select-list`, `support-select-p
   (the guard build with `item-add`, `status-add` and `support-add` on the `item-type` and `support-add` entries, 0
   misses), because the item steps change which rows of the relocated tables the game reads. Credits, cli, controls, m3
   and m10 only if a step changed what they cover (none planned).
+
+As built (2027-01-02, branch `mod-p9-s17` from `5ac7a42`, worktree `programs/Recomp-p5`; ledger P216 and P241):
+
+- **Docs.** Design 17.11 "Phase 9 as built" (one item per step with its commits and merges, the fix points, what is
+  not built, and the "Supersedes" item of P241: 17.10 item 4, 17.8 items 13 / 24, 17.7 item 20, each checked against
+  `mods/chara_content.{h,cpp}`, `projects/opga/tables.toml` R10e and `projects/opga/sites.toml`), the design's status
+  line, 18.1 (phase 9 done, phases 7 and 8 deferred by the user, "Open after phase 9", P223 settled) and 18.2 (R10f's
+  writer, the status behaviour checks without a direct entry); `README.md` (the phase 9 content, points, tools and test
+  switches), `STATUS.md` (the I8 row, the phase 9 section, "Next"), `CONTRIBUTING.md` (the phase 9 files and their
+  checks). The body pointers the plan lists for 8.1-8.3, 12.2.7, 12.8, A.4, A.10, A.11 and A.17 are 17.11's opening
+  sentence ("where the result differs ... this list wins"), as 17.10 did for phase 6. The shared and OPGA vaults are
+  not edited by this step (the orchestrator files them from the report).
+- **`guard-items`** (`tools/mods-check.mjs`, guard mode): one root with `item-add`, `status-add` and `support-add`, the
+  guard build runs `item-type`'s firepot and crate entries (spawned on P1, picked up, thrown at P2 on Eden Rock day) and
+  `support-add`'s hotpearl call; each run asserts its create / held / support lines and 0 guard misses.
+- **`item-based` updated.** The case still expected the meat's 5 % heal from the tonic (step 8, before step 12); since
+  step 12's data defaults the tonic's own `touch = { heal = 0.2 }` answers the touch in place of the meat's case, so the
+  merged tree heals 20 % (seen: 195 -> 0 of 2600, clamped to the HP taken). The remap proof is the touch itself (the
+  unmodified build has no touch line) and the shared pick-up timer; the heal check now expects the tonic's 20 %. Step
+  8's "Not built" line about the 5 % is out of date since step 12.
+- **The phase tier** (the user's rule: the fast tier, every phase 9 game case and `guard-items`, no whole suite). Not
+  run: `dotnet test` (no translator change since step 9's, which ran it), `mods-check all`, credits, cli, controls, m3,
+  m10, cheats-check, mouse-menus-check, adventure-save-check, m6-m9, i5-check, the other guard cases and the phase 6
+  area cases of the plan's list beyond those named below. Times are wall times of one `mods-check` process per case
+  (`OPGA_MODS_CHECK_ONLY`), one at a time; the first six headless cases ran beside the guard compile and every case beside
+  other workers' runs (CPU at 80-100 %), so times are above the steps' own.
+
+| Check | What | Result | Time |
+|--|--|--|--|
+| translate, build | `tools/build.ps1 -Stage translate` (translator rebuilt, stale), `build/all.ps1 build` | exit 0 | 25 s + 106 s |
+| check-tables | `node tools/check-tables.mjs` | 571/571 (84 tables, 71 relocated, 282 quirks: 251 rewritten, 31 kept; 537 instructions; remap census 283), 0 unlisted, runtime literals 21 (0 open), region `0x81800000` +0x1165A0 | 1.5 s |
+| check-sites, m1 gate | `node tools/check-sites.mjs`, `node tools/m1-gate.mjs` | 436/436 (226 platform, 210 wrap); FINISHED | 1.1 s, 1.0 s |
+| ctest | `ctest --test-dir build/native -R '^opga_'` | 59/59 | 14 s |
+| `mods-check` headless | every headless case | 53/53 (before and after the step's edits) | 70 s / 37 s |
+| game cases phase 9 added (headless) | `force-status` 112.3, `force-effect` 75.0, `force-item` 71.1, `status-side` 83.1, `status-identity` 87.1, `status-script` 41.2, `status-edit` 40.0, `status-script-identity` 86.9, `effect-side` 77.8, `effect-identity` 86.5, `status-icons-lines` 38.6, `item-type` 84.1, `item-types-identity` 126.3, `item-based` 79.5 / 66.1, `support-add` 64.7, `support-identity` 112.2 / 83.2, `status-speed` 82.3 / 67.3, `status-input` 67.1, `status-ai` 53.7, `status-behaviour-identity` 99.2, `effect-filters` 116.8, `effect-filters-identity` 86.6, `item-behaviour` 41.7, `item-behaviour-identity` 82.5, `item-appear` 46.9, `item-training` 53.8, `item-appear-identity` 122.7, `support-select-pick` 52.6, `chart-support-icon` 19.7, `status-look-lines` 57.1, `status-look-fade` 94.4 | 31/31 pass after one rerun each of three: **`item-based`** failed on its stale 5 % expectation (above) and passed with the update; **`support-identity`** failed once (P2 burned 0 times without the mod, once at 467 with it; the known P240 case, being reworked) and passed on the rerun; **`status-speed`** failed once (no `speed: P1 rate` line in the slowed run, so P1 never asked `GetMoveSpeedRate`: the keyboard script had no effect there, the P247 symptom) and passed on the rerun (rate 1 -> 0.5 at 124, dx 0 against 6.079) | 2,560 s (2,344 s and 217 s of reruns) |
+| cases of the touched areas (headless) | `stage-hazard` 106.4, `stage-random` 50.9, `stage-training` 30.9, `registry-probe` 45.8, `sound-battle` 51.9 | 5/5 pass | 286 s |
+| game cases phase 9 added and `chara-look` (windowed, under the lock) | first batch (CPU at 100 % from other workers): `status-icons` 124.9, `status-look` 137.6, `status-look-identity` 59.3, `support-select-list` 121.6, `support-names` 71.7, `chara-look` 122.4; rerun (CPU at 15-33 %): 60.5, 87.2, 33.1, 56.9, 40.1, 61.5 | 6/6 pass on the rerun. In the first batch all six failed on black captures: the windows still showed the runtime's "Compiling shaders, please hold on" screen (939-1497 pipelines remaining) at 1.5-2 s after the round ran, in some runs and not others (status-icons run 1 drew both icons, runs 2 and 3 nothing; chara-look 10188, 9875, 0 magenta pixels): a load flake of the capture timing, not of the cases. Rerun: status-icons 441 / 441 in both boxes on three runs (difference 0.0), status-look P2 b - r -55.2 / -53.4 / -54.0 against -75.1, the 60-frame glow's tint back at 2.5-7 s, status-look-identity within 1.7, chara-look 9971 / 9969 / 9969 magenta and 0 for vanilla | 977 s (638 s and 339 s) |
+| the guard build | `tools/build.ps1 -TableGuard -Stage translate` / `configure` / `compile` | exit 0 | 31.7 s + 134.9 s + 693.6 s (a fresh guard tree) |
+| `mods-check guard` | **`guard-items`** (new; headless): firepot 0x1302 row 228 held at 81, crate 0x1300 row 225 held at 81, hotpearl 0x203F created at 60 with 241 updates by 300 | pass, 0 guard misses in all three runs; `build/guard/native/UserData` untouched | 119 s |
+
+The developer's memory card (`programs/Recomp/build/native/UserData/USA`, main checkout) was not used: every run had its
+own user data folder under `programs/Recomp-p5/build/mods-check-tmp/`.
 
 ## Uncertainties
 

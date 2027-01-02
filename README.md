@@ -150,8 +150,8 @@ one run. A `Config.toml` of an earlier version keeps its choices: the runtime mo
 `cheats_menu`, `mouse_menus`, `auto_load_save`, `skip_logos`, `skip_opening_movie`, `adventure_auto_save`, `[video]`
 `model_outline`) to `[mods]` / `[mods.<id>]` the first time it reads the file.
 
-**Your own mods** (phases 1 to 6 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5 to
-17.10). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
+**Your own mods** (phases 1 to 6 and 9 of the mod system, branch `feature/mod-system`; `docs/mod-system-design.md` 17.5
+to 17.11). A mod is a folder `mods/<id>/` beside the executable with a `mod.toml` that says `id = "<id>"`;
 `[paths] mods_root` in `Config.toml` moves the folder (relative to `Config.toml`). `enabled = ["id", ...]` under
 `[mods]` lists the mods that are on, in load order (a later mod wins); a mod it does not list is new and off. So far a
 mod can replace or add whole disc files (`files/`, by disc path), entries of `oga2.apf` (`files/oga2.apf/<path>`),
@@ -181,8 +181,8 @@ voices), a disc track or a game sound id. Examples: the fixtures in `runtime/tes
 **Content ids and mod saves** (phase 4; design 17.8). A mod can add fighters, stages and supports
 (`content/characters/<name>/character.toml` with `[character] base = "vanilla:luf"`, the same under `stages/` and
 `supports/`) and edit the flags of any entry (`content/characters/zor.toml` with `edit = "vanilla:zor"`). Added
-supports are hidden for now: they get their own ids and rows in the game's tables, but no menu shows them until a later
-phase of the design; stages can be shown since phase 5 and fighters since phase 6 (below). Their ids (characters 0x20-0x3F, then 0x60-0x7F; stages and supports 0x40-0x7F) are kept by name in
+entries get their own ids and rows in the game's tables and stay hidden unless `visible = true`: stages can be shown
+since phase 5, fighters since phase 6 and supports since phase 9 (below). Their ids (characters 0x20-0x3F, then 0x60-0x7F; stages and supports 0x40-0x7F) are kept by name in
 `USA/ModSaves/ids.toml`, so they stay the same across starts; a removed mod's ids stay reserved for it, and deleting a
 line of that file frees one. Table patches can name them (`"<mod>:<name>"` as a row key). The memory card stays a
 vanilla card: before every save the runtime writes a vanilla value into each save field that holds a mod id and keeps
@@ -237,6 +237,25 @@ vanilla page and the pages of visible mod fighters. `node tools/chara-status.mjs
 `status.toml` and back. Examples: the fixtures `chara-base`, `chara-files`, `chara-flag`, `chara-pages`,
 `chara-select-list`, `chara-special`, `chart-own`, `costume-add`, `costume-picker`, `voice-set` and `ai-script` in
 `runtime/tests/mods/`.
+
+**Statuses, items and supports** (phase 9; design 17.11). `content/statuses/*.toml` and `content/item_effects/*.toml`
+add status effects (ids 0x20-0xFF, each with its own hit type for moves, items and supports) and item effects (0x10-0x3F)
+or edit and hide vanilla ones: `duration`, `tick` (a share of max HP every N frames), `blocks`, `ends_on`, `group`,
+`speed`, `input`, `contact`, `cleansed`, `ai`, an item effect's `acts_as` (the vanilla slots it counts as) and `mirror`
+bits, and a `look` (tint, particles on fighter parts, a model, an icon for the runtime HUD row) with start / end
+sounds. `content/items/*.toml` and `content/hazards/*.toml` add battle items and hazards (0x1300-0x1FFF) on a vanilla
+`base` whose behaviour they take in every type test of the game, with their own `model`, `attacks` (damage, hit type),
+`touch` (heal, gauge, item effect, status, coins, support call), `ai` and `appear` rows (the stages' drop lists;
+`content/items/appear.toml` removes vanilla ones and can give Training drops). `content/supports/<name>/support.toml`
+adds a support (0x40-0x7F) on a vanilla `base` with its own `.spd` in its pack, an `icon` and `visible = true` (shown on
+a runtime list of the All Support list, Z switches). Scripts hook the `status.*` points (`get`, `set`, `clear`,
+`from_hit`, `applying`, `applied`, `ended`, `tick`, `speed`, `input`, `contact`, `environment`, `cleanse`), the
+`item_effect.*` filters (`applying`, `mirror`, `guard_break`, `armor`, `free_skill`, `can_guard`) and the `item.*`
+points (callbacks and events, `touch`, `use`, `pickup`, `release`, `damage`, `break`, `ai`, `appear`, `drop_level`,
+`odds_blend`, `spawning`, `contents`, `can_spawn`), with `opga.status` and `opga.item` (capabilities `status` and
+`item`); the tint, look and icon points are C++ only. `node tools/spd.mjs` writes a support's `.spd` as TOML and
+back. Examples: the fixtures `status-add`, `effect-add`, `item-add`, `item-appear`, `status-script`, `effect-script`,
+`item-script`, `status-look`, `hud-icons` and `support-add` in `runtime/tests/mods/`.
 
 **F10 > Mods** turns bundled and installed mods on and off, sets the bundled mods' options, your mods' options and the
 load order, and opens the mods folder; changes apply at the next start, options at once. Every start writes
@@ -348,7 +367,8 @@ pause item, mod sounds at the title and in a battle, the relocated tables and qu
 extended record and the mod save store, a card written with mod entries that must stay vanilla, mod stages: reskins,
 slot scripts, hazards, gimmicks and new object types, a generated collision, the stage select pages, pools and Training,
 mod fighters: own ids, files and costumes in battle, the costume picker, the character select pages, voice sets, AI
-providers, the Command Chart, special slots and the Secret Attack scene)
+providers, the Command Chart, special slots and the Secret Attack scene, mod statuses, item effects, items, hazards and
+supports in battle, their looks and HUD icons, the appear lists and the support select pages)
 and checks the log, the report and captures of the window (`OPGA_MODS_CHECK_ONLY=<case>` runs one of them); `page`
 drives F10 > Mods (with the options of a user mod) and checks the `Config.toml` it writes; `all` runs every case. The
 test switches the game cases use (`OPGA_TEST_MODRAM`, `OPGA_TEST_THUNKS`, `OPGA_TEST_BATTLE_PROBE`,
@@ -357,7 +377,9 @@ test switches the game cases use (`OPGA_TEST_MODRAM`, `OPGA_TEST_THUNKS`, `OPGA_
 `OPGA_TEST_RECORD_DUMP`, `OPGA_TEST_CARD_WRITE_FAIL`, `OPGA_TRACE_RECORD`) in 17.8 item 22, those of phase 5
 (`OPGA_TEST_STAGE_PROBE`, `OPGA_TEST_FIGHTER_PROBE`, `OPGA_TEST_GIMMICK_PROBE`) in 17.9 item 15, those of phase 6
 (`OPGA_TEST_CHARA_PROBE`, the entry keys `p1=<mod>:<name>` and `p1costume=<costume id>`, the force
-`esoteric:p1@frames=N`) in 17.10 item 18. A game case starts at
+`esoteric:p1@frames=N`) in 17.10 item 18, those of phase 9 (`OPGA_TEST_STATUS_PROBE`, `OPGA_TEST_ITEM_PROBE`,
+`OPGA_TEST_HUD_PROBE`, `p1support=<mod>:<name>` and the forces `status:`, `hit:`, `item_effect:`, `item:`, `pickup:`,
+`release:`, `support:`, `seed:`, `hp:`) in 17.11 item 2. A game case starts at
 the scene it tests instead of walking the menus: `OPGA_TEST_ENTER=versus` (or `versus:stage=<mod>:<name>`,
 `fighter_select`, `stage_select`, `training`, `main_menu`, `captain_select`) enters it through the game's own scene
 router and `OPGA_TEST_FORCE=ko:p2@p1hits=5` ends the round (`docs/test-entry.md`). Each run uses a user data folder of
@@ -389,7 +411,7 @@ tier** (also `mods-check all`, the credits, cli and controls checks and the m3 /
 | `projects/opga/rebind_overrides.tsv` | manual SDK address overrides (`MKWADDR<TAB>OPGAADDR\|unbound<TAB>note`) |
 | `projects/opga/rebind_report.md` | generated: mapped / unbound / TODO runtime addresses |
 | `projects/mkwii-reference/MAP.txt` | reference SDK symbol map, used only to rebind the runtime's SDK addresses |
-| `tools/` | build, run, map, rebind, status and milestone gate scripts (developer checkout); the mod checks and the modder tools `hsdc.mjs` (stage collision), `objreg.mjs` (stage setup files), `chara-status.mjs` (a fighter's `_status.bin`), `gci-check.mjs` |
+| `tools/` | build, run, map, rebind, status and milestone gate scripts (developer checkout); the mod checks and the modder tools `hsdc.mjs` (stage collision), `objreg.mjs` (stage setup files), `chara-status.mjs` (a fighter's `_status.bin`), `spd.mjs` (a support's `.spd`), `gci-check.mjs` |
 | `launcher/` | the player setup and launcher: GameCube disc check, local build with a bundled toolchain, install, launch |
 | `docs/` | design notes ([reference-study.md](docs/reference-study.md)) and the README banner |
 | `generated/`, `build/` | outputs, never committed: they contain translated game code |

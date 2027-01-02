@@ -250,6 +250,8 @@
 // versus:stage=stage-script:arena (its slot thunks), both fixtures on, 0 misses.
 // Phase 6 step 13 adds guard-chara: the guard build with the chara-base and chara-files fixtures on, a battle of
 // chara-base:luf against the CPU chara-base:uso and one of chara-files:red (its own packs), 0 misses.
+// Phase 9 step 17 adds guard-items: the guard build with item-add, status-add and support-add on, item-type's firepot
+// and crate throws and support-add's hotpearl call, 0 misses.
 //
 // `registry-probe` (phase 4 step 3, docs/mod-system-phase4.md G10 / G11; in `all` and `game`): fixture registry-probe (a
 // hidden character registry-probe:probe based on vanilla:luf, a hidden stage registry-probe:arena based on vanilla:arb_a).
@@ -5373,7 +5375,7 @@ const ITEM_TOUCH = /^\[item-probe\] touch: (?<who>P\d) type (?<type>0x[0-9A-F]+)
 const ITEM_DESTROY = /^\[item-probe\] destroy: type (?<type>0x[0-9A-F]+) object (?<obj>0x[0-9A-F]+) at (?<at>\d+)$/gm;
 const REMAP_LINE = /^\[mods\] object remap: (?<count>\d+) based type\(s\) in the object_type table (?<table>0x[0-9A-F]+)(?<rest>[^\n]*)$/m;
 
-gameTest('item-based: item-add:tonic (a touch item on vanilla:meat) spawned on burning P1 at 300 reaches the meat case of ApplyItemEffect through the remap (HP taken down by 5 % of max HP); a second tonic and a vanilla meat spawned beside P1 at 320 get the meat\'s pick-up timer (InitPickupItemTimer) and vanish at the same frame; the object_type remap table holds 0x1300 -> 0x1007, 0x1301 -> 0x1013, 0x1302 -> 0x1011', async () => {
+gameTest('item-based: item-add:tonic (a touch item on vanilla:meat) spawned on burning P1 at 300 is touched through the remap (the meat\'s touch attack; since step 12 its own touch data heals 20 % of max HP in place of the meat\'s 5 %); a second tonic and a vanilla meat spawned beside P1 at 320 get the meat\'s pick-up timer (InitPickupItemTimer) and vanish at the same frame; the object_type remap table holds 0x1300 -> 0x1007, 0x1301 -> 0x1013, 0x1302 -> 0x1011', async () => {
   const p = [];
   const force = 'status:0:p1@frames=1;item:item-add:tonic:p1@frames=300;item:item-add:tonic:p1:-2@frames=320;item:0x1013:p1:-3.5@frames=320;ko:p2@frames=1500';
   const res = await forceRun('item-based', force, { OPGA_TEST_STATUS_PROBE: '600', OPGA_TEST_ITEM_PROBE: '1300' }, 'item-add',
@@ -5394,9 +5396,12 @@ gameTest('item-based: item-add:tonic (a touch item on vanilla:meat) spawned on b
   const later = touches.filter((t) => t.at > 305);
   if (later.length) p.push(`a later touch (${later.map((t) => `${t.who} ${t.type}@${t.at}`).join(', ')}): the items beside P1 must not be touched`);
   const max = Number(probeLines(out, FIGHTER_LINE).find((f) => f.who === 'P1')?.max ?? 0);
+  // Without the remap the tonic is never touched (step 8: the unmodified build has no touch line). Since phase 9 step 12
+  // (docs/mod-system-phase9.md step 12 "Data defaults") the tonic's own `touch = { heal = 0.2 }` answers the touch in
+  // place of the meat's case (5 %), so the heal is 20 % of max HP, clamped to the HP taken (step 17 found the old 5 %).
   const heal = probeLines(out, HP_LINE).find((h) => h.who === 'P1' && touch && h.at > touch.at && h.at <= touch.at + 2 && Number(h.to) < Number(h.from));
-  if (!heal || Number(heal.from) - Number(heal.to) !== Math.min(Number(heal.from), Math.trunc(max * 0.05))) {
-    p.push(`P1 heal after the tonic: ${heal ? `${heal.from} -> ${heal.to}` : 'no hp line'} (the meat's 5 % of ${max} expected)`);
+  if (!heal || Number(heal.from) - Number(heal.to) !== Math.min(Number(heal.from), Math.trunc(max * 0.2))) {
+    p.push(`P1 heal after the tonic: ${heal ? `${heal.from} -> ${heal.to}` : 'no hp line'} (the tonic's 20 % of ${max}, clamped to the HP taken, expected)`);
   }
   const gone = (obj) => (obj ? destroys.find((d) => d.obj === obj && d.at > 320) : undefined);
   const dTonic = gone(second?.obj), dMeat = gone(meat?.obj);
@@ -8895,6 +8900,49 @@ gameTest('guard-chara: the guard build runs a battle of chara-base:luf against t
   console.log(`      chara-files: red ${red ?? '-'}, P1 ${f1.id} "${f1.code}", requests ${f1.requests.join(', ') || '-'}; ${files.seconds.toFixed(1)} s`);
   guardSummary('chara-files:red battle', files, p);
   return [p, { ...files, seconds: base.seconds + files.seconds }];
+});
+
+// Phase 9 step 17 (docs/mod-system-phase9.md step 17): the item and support steps change which rows of the relocated
+// tables the game reads (appended item.type_records and item.hit_types rows behind the vanilla ones, the widened counts
+// 80126040 / 80124800 / 801260A0, the object_type remap table, the support.entry / support.object_type rows of an
+// extended support and the support_actor bit table), so the guard build runs item-type's two entries (the firepot and
+// the crate, each spawned on P1, picked up and thrown at P2) and support-add's entry (hotpearl called by support:p1) with
+// item-add, status-add and support-add all on. The ids are the fixtures' own: items 0x1300-0x1302, statuses 0x20-0x22,
+// the support 0x40 (type 0x203F).
+gameTest('guard-items: the guard build runs item-type\'s firepot and crate throws and support-add\'s hotpearl call with item-add, status-add and support-add on, without a guard miss', async () => {
+  const p = [];
+  const enabled = ['item-add', 'status-add', 'support-add'];
+  const { userData, mods } = makeGameRoot('guard-items', 'item-add', enabled, { skipLogos: true, skipMovie: true });
+  for (const more of ['status-add', 'support-add']) fs.cpSync(path.join(FIXTURES, more), mods, { recursive: true });
+  writeItemAddModel(mods);
+  writeSupportAdd(mods);
+  writeDirectConfig(userData, enabled);
+  const run = (enter, force, probes) => runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 240000,
+    extraEnv: { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', ...probes, OPGA_TABLE_GUARD_FATAL: '0' } });
+  const itemProbes = { OPGA_TEST_STATUS_PROBE: '300', OPGA_TEST_ITEM_PROBE: '100' };
+  const thrown = async (label, item, type, rows) => {
+    const res = await run(ITEM_TYPE_ENTER, itemTypeForce(item), itemProbes);
+    forceCommon(label, res, p);
+    const obj = probeLines(res.output, ITEM_CREATE).find((c) => c.type === type && c.at === 60);
+    if (!obj || !rows.includes(Number(obj.rowIndex))) p.push(`${label}: ${obj ? `create of ${type} with row ${obj.rowIndex}` : `no create line of ${type} at 60`} (row ${rows.join(' or ')} of item.hit_types expected)`);
+    const held = probeLines(res.output, ITEM_HELD).find((h) => h.who === 'P1' && obj && h.obj === obj.obj);
+    if (!held) p.push(`${label}: P1 never held the ${type} object`);
+    console.log(`      ${label}: ${type} ${obj?.obj ?? '-'} row ${obj?.rowIndex ?? '-'} held ${held?.at ?? '-'}; ${res.seconds.toFixed(1)} s`);
+    guardSummary(`${label} (${item})`, res, p);
+    return res;
+  };
+  const firepot = await thrown('firepot', 'item-add:firepot', '0x1302', [228, 229]);
+  const crate = await thrown('crate', 'item-add:crate', '0x1300', [225, 226]);
+  const support = await run(`${SUPPORT_ENTER},p1support=support-add:hotpearl`, SUPPORT_FORCE, SUPPORT_PROBES);
+  forceCommon('hotpearl', support, p);
+  const created = [...support.output.matchAll(/^\[item-probe\] create: type (0x20[0-9A-F]{2}) category (0x[0-9A-F]+) [^\n]* at (\d+)$/gm)].map((m) => ({ type: m[1], at: Number(m[3]) }));
+  if (created[0]?.type !== '0x203F' || created[0]?.at !== 60) p.push(`hotpearl: support objects created ${created.map((c) => `${c.type}@${c.at}`).join(', ') || 'none'} (the first of type 0x203F at 60 expected)`);
+  if (!support.output.includes('[mods] oga2.apf:/support/s40.pac from support-add')) p.push('hotpearl: support/s40.pac was not read from the mod');
+  const updates = supportCalls(support.output, '0x203F').find((c) => c.at === 300)?.calls ?? 0;
+  if (updates < 200) p.push(`hotpearl: ${updates} Support::Update calls of 0x203F by fight frame 300 (about one a frame from 61 expected)`);
+  console.log(`      hotpearl: first support object ${created[0]?.type ?? '-'} at ${created[0]?.at ?? '-'}, ${updates} updates by 300; ${support.seconds.toFixed(1)} s`);
+  guardSummary('hotpearl (support-add:hotpearl)', support, p);
+  return [p, { ...support, seconds: firepot.seconds + crate.seconds + support.seconds }];
 });
 
 let failed = 0;
