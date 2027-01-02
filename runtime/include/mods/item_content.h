@@ -8,7 +8,8 @@
 // the later steps run the rest.
 //
 // Content: content/items/*.toml and content/hazards/*.toml, adds and edits alike, one entry per [item] / [hazard] table
-// or several in an array of tables ([[item]], in file order); files in name order.
+// or several in an array of tables ([[item]], in file order); files in name order. content/items/appear.toml is not an
+// item file: it holds the appear lists' removals and the Training entry (phase 9 step 15, mods/item_appear.h).
 //
 //   [item]
 //   id = "crate"                       # an added item "<mod>:crate" (default: the file's stem)
@@ -86,6 +87,19 @@ struct Ai {
     bool Set() const { return kind || flags; }
 };
 
+// Phase 9 step 15 (mods/item_appear.h L10): one row of `appear = [{ list = "A" | "B" | "C", stages = "all" | [...],
+// weight = 0.08 }]`: the item goes into that list of appear entries 0 and 1 of the stages named (stage string ids,
+// resolved by mods/item_appear.cpp; default "all").
+struct AppearRow {
+    char list = 'A';
+    bool allStages = true;
+    std::vector<std::string> stages;   // as written
+    double weight = 0.0;               // above 0, at most 1
+    std::string mod;                   // the mod whose file gave the row
+    std::string file;
+    int line = 0;
+};
+
 // One [item] / [hazard] table as read.
 struct Declaration {
     registry::Kind kind = registry::Kind::Item;    // Item or Hazard
@@ -103,6 +117,7 @@ struct Declaration {
     std::vector<Attack> attacks;
     Touch touch;
     Ai ai;                         // phase 9 step 12
+    std::vector<AppearRow> appear; // phase 9 step 15
     std::vector<std::string> given;
     std::string file;
     int line = 0;
@@ -140,6 +155,7 @@ struct Entry {
     Touch touch;
     std::optional<uint32_t> touchStatus, touchEffect;      // ids
     Ai ai;                                                  // phase 9 step 12
+    std::vector<AppearRow> appear;                          // phase 9 step 15: every mod's rows, in load order
     std::vector<std::string> given;
     std::vector<std::string> editedBy;
     std::string file;

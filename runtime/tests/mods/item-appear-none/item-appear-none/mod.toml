@@ -1,0 +1,6 @@
+[mod]
+id = "item-appear-none"
+name = "Item appear none"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 15): an appear.toml with no rows; a run with it equals a run without it."

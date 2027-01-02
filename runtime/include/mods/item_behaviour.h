@@ -130,4 +130,9 @@ std::vector<Installed> Install();
 using TouchObserver = void (*)(const CpuContext& cpu);
 void SetTouchObserver(TouchObserver observer);
 
+// Phase 9 step 15 (mods/item_appear.h, item.contents): called at the start of this module's StageObj::SpawnContents
+// 800C5EF4 wrap, before the base reads the queued contents; it may rewrite the ring slot.
+using ContentsHook = void (*)(CpuContext* cpu);
+void SetContentsHook(ContentsHook hook);
+
 }  // namespace mods::item_behaviour

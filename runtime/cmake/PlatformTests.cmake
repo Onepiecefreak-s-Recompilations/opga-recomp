@@ -326,7 +326,8 @@ set_tests_properties(opga_tables_relocation_tests PROPERTIES TIMEOUT 60)
 # (status_content.cpp, item_content.cpp), the hit types, the shared item / hazard id block and the words left vanilla;
 # phase 9 step 6: the count spaces of PlanWords and the appended types (item_types.cpp: keys, records, rows, attacks);
 # phase 9 step 8: the object_type remap table (object_remap.cpp: the bases, a chain, a loop, the identity); phase 9 step 12:
-# the item behaviour plan (item_behaviour.cpp: touch and ai data, the heal amount).
+# the item behaviour plan (item_behaviour.cpp: touch and ai data, the heal amount); phase 9 step 15: appear rows,
+# appear.toml and the appear-table edit (item_appear.cpp).
 add_executable(opga_registry_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/registry_tests.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/registry.cpp"
@@ -335,6 +336,7 @@ add_executable(opga_registry_tests
     "${MKW_TEST_RUNTIME_DIR}/src/mods/item_types.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/object_remap.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/item_behaviour.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/item_appear.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/tables_relocation.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/tables.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"

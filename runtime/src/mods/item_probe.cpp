@@ -19,6 +19,7 @@
 
 #include "memory.h"
 #include "mods/hook_hub.h"
+#include "mods/item_appear.h"     // phase 9 step 15: the Create wrap is item spawning's, the appear dump
 #include "mods/item_behaviour.h"  // phase 9 step 12: the ApplyItemEffect wrap is item behaviour's
 #include "mods/item_types.h"
 #include "mods/points/battle.h"
@@ -33,7 +34,6 @@
 #include <set>
 #include <string>
 
-OPGA_SITE(game_StageObj__Create)               // 800D1F70
 OPGA_SITE(game_StageObj__Destroy)              // 800CE3B4 (phase 9 step 8)
 OPGA_SITE(game_Support__Update)               // 8011DA6C, phase 9 step 9
 
@@ -72,14 +72,6 @@ std::string Hex(uint32_t v) {
 
 std::string At() { return g_fight ? " at " + std::to_string(g_fightFrames) : std::string(" at setup"); }
 
-std::string Float(uint32_t at) {
-    const uint32_t bits = Memory::Read32(at);
-    float f;
-    std::memcpy(&f, &bits, 4);
-    char b[32];
-    std::snprintf(b, sizeof(b), "%.3f", f);
-    return b;
-}
 
 uint32_t Word(uint32_t at) {
     uint32_t v = 0;
@@ -164,6 +156,8 @@ void Anchor(const CpuContext& cpu) {
              " hit rows " + std::to_string(type.rows.size()) + (type.rows.empty() ? "" : " from" + HitRow(type.rows.front())) +
              " " + model);
     }
+    // Phase 9 step 15 (mods/item_appear.h): the appear lists A / B / C of entries 0-3 of the loaded stage table.
+    for (const std::string& line : item_appear::DumpLines()) Line(line);
 }
 
 void OnTick(battle::Tick& tick) {
@@ -202,12 +196,16 @@ void OnTick(battle::Tick& tick) {
     }
 }
 
-void CreateEntry(CpuContext* cpu) {
-    const uint32_t desc = cpu->gpr[3];
-    const uint32_t descType = Word(desc);
-    const std::string where = "(" + Float(desc + 0xA0) + ", " + Float(desc + 0xA4) + ", " + Float(desc + 0xA8) + ")";
-    HookHub::Next(site::game_StageObj__Create)(cpu);
-    const uint32_t obj = cpu->gpr[3];
+// Phase 9 step 15: an observer of item spawning's always-attached StageObj::Create wrap (mods/item_appear.h), called after
+// the call with the desc's type and position read before it.
+std::string FloatText(float f) {
+    char b[32];
+    std::snprintf(b, sizeof(b), "%.3f", f);
+    return b;
+}
+
+void CreateObserve(uint32_t descType, float x, float y, float z, uint32_t obj) {
+    const std::string where = "(" + FloatText(x) + ", " + FloatText(y) + ", " + FloatText(z) + ")";
     if (obj == 0 || !Memory::Contains(obj + 0x198, 4)) {
         Line("create: desc type " + Hex(descType) + " failed" + At());
         return;
@@ -279,7 +277,7 @@ void Arm() {
     }
     const OwnerId owner = HookHub::RegisterOwner("runtime:item-probe", Tier::Runtime);
     battle::tick.Subscribe(owner, &OnTick);
-    HookHub::AttachRuntime(site::game_StageObj__Create, &CreateEntry, "runtime:item-probe create");
+    item_appear::SetCreateObserver(&CreateObserve);  // phase 9 step 15 (was a runtime handler of StageObj::Create)
     item_behaviour::SetTouchObserver(&TouchObserve);  // phase 9 step 12 (was a runtime handler of ApplyItemEffect)
     HookHub::AttachRuntime(site::game_StageObj__Destroy, &DestroyEntry, "runtime:item-probe destroy");
     HookHub::AttachRuntime(site::game_Support__Update, &SupportUpdateEntry, "runtime:item-probe support");

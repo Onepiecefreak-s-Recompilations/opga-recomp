@@ -1,0 +1,10 @@
+# The appear rows of item-add's crate and tonic (docs/mod-system-phase9.md step 15, L10): into entries 0 and 1 of every
+# stage's appear table.
+
+[[item]]
+edit = "item-add:crate"
+appear = [{ list = "A", stages = "all", weight = 1.0 }]
+
+[[item]]
+edit = "item-add:tonic"
+appear = [{ list = "B", weight = 1.0 }]

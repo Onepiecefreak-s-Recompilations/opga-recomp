@@ -311,6 +311,72 @@ thread    = "game"
 users     = ["runtime:item-behaviour"]
 vault     = "entities/battle-items"
 
+# Phase 9 step 15 (mods/item_appear.h, mods/points/item_spawn.h): appear lists, the spawner and spawning.
+# item.appear: the content's appear rows on the loaded stage table (L10)
+[[site]]
+address   = 0x80129AA8
+name      = "game.StageTable::SetData"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_appear_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "job"
+users     = ["runtime:item-spawn"]
+vault     = "entities/battle-items"
+
+# item.drop_level and [training] items: the appear entry of the round
+[[site]]
+address   = 0x800BC40C
+name      = "game.StageItemDrop::SetDropLevel"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_appear_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-spawn"]
+vault     = "entities/battle-items"
+
+# item.odds_blend: the wait and the blend length, once per round
+[[site]]
+address   = 0x800BC150
+name      = "game.StageItemDrop::UpdateItemOdds"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_appear_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-spawn"]
+vault     = "entities/battle-items"
+
+# item.spawning / item.spawned: the spawner's drops (with the StageObj::Create wrap)
+[[site]]
+address   = 0x800BCD80
+name      = "game.StageItemDrop::SpawnItem"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_appear_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-spawn"]
+vault     = "entities/battle-items"
+
+# item.can_spawn: the pairs of a contents roll
+[[site]]
+address   = 0x800C6728
+name      = "game.StageObj::PickWeightedDrop"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_appear_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-spawn"]
+vault     = "entities/battle-items"
+
 [[site]]
 address   = 0x8003EA30
 name      = "game.CharaDamage::DamageMain"
@@ -1441,17 +1507,18 @@ thread    = "game"
 users     = ["runtime:item-probe"]
 vault     = "entities/support-data"
 
-# Phase 9 step 1: the item probe's create line (mods/item_probe.h).
+# Phase 9 step 1: the item probe's create line (mods/item_probe.h); phase 9 step 15: the wrap is item spawning's
+# (item.spawning, item.spawned), the probe observes it.
 [[site]]
 address   = 0x800D1F70
 name      = "game.StageObj::Create"
 kind      = "wrap"
 provider  = "hub"
-source    = "mods/item_probe.cpp"
+source    = "mods/item_appear_guest.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["runtime:item-probe"]
+users     = ["runtime:item-spawn", "runtime:item-probe"]
 vault     = "entities/battle-items"
 
 [[site]]

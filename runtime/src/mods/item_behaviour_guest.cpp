@@ -81,6 +81,7 @@ constexpr uint32_t kDenDenMushi = 0x1023;
 constexpr uint32_t kVanillaEffectLast = 9;
 
 TouchObserver g_touchObserver = nullptr;
+ContentsHook g_contentsHook = nullptr;  // phase 9 step 15
 bool g_log = false;
 
 // Scopes (game fiber only).
@@ -433,6 +434,7 @@ void BreakEntry(CpuContext* cpu) {
 void SpawnContentsEntry(CpuContext* cpu) {
     const SiteEntry next = HookHub::Next(site::game_StageObj__SpawnContents);
     if (g_inBreak && g_contents >= 0) cpu->gpr[7] = static_cast<uint32_t>(g_contents);
+    if (g_contentsHook) g_contentsHook(cpu);  // phase 9 step 15: item.contents (mods/item_appear.h)
     next(cpu);
 }
 
@@ -614,6 +616,7 @@ uint32_t RecordRow(uint32_t type) {
 }  // namespace
 
 void SetTouchObserver(TouchObserver observer) { g_touchObserver = observer; }
+void SetContentsHook(ContentsHook hook) { g_contentsHook = hook; }
 
 void Attach() {
     const char* probe = std::getenv("OPGA_TEST_ITEM_PROBE");

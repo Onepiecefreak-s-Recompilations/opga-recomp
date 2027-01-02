@@ -1,0 +1,16 @@
+[mod]
+id = "item-appear"
+name = "Item appear"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 15): on every stage list A holds only item-add:crate (weight 1.0) and list B only item-add:tonic; the toadstool is out of every list; Training uses appear entry 0. The script logs the spawning points and spawns a fire patch and a tonic through opga.item.spawn_hazard / opga.item.spawn at the first spawner drop."
+
+[dependencies]
+"item-add" = "^1.0"
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true
+item = true
