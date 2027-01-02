@@ -1185,6 +1185,12 @@ As built (2027-01-02, branch `mod-p9-s10`, after step 10):
   held from 2 s): one denied episode, P1 never in GuardMain; the same input with `effect-vanilla` entered GuardMain at
   fight frame 125. `effect-filters-identity` (`p2cpu=0`: two runs of a fighting CPU do not pick alike, see ai-identity):
   10 / 10 lines equal with 5132 pass-through calls of the six points.
+- **P225** (after the step, its own commit): an added item effect whose `mirror` names 0x80 or 0x800 is refused when the
+  plan is built (`statuses::Screen`, a report error, no id): those are `AttackMain`'s own +0x230 bits (0x80 800328BC /
+  80032960 / 800329F4, 0x800 800328FC), which `AttackExit` clears with `ClearStatus(3)` / `ClearStatus(9)` (80032390 /
+  800323B0); an extended mirror naming one would let step 5's `MirrorBefore` take AttackMain's bit out, so the untimed
+  slot 3 would stay on. `item_effect.mirror` takes them out of a filter's answer with a hub note. `status-bad` gains
+  `marker80` (0x80) and `marker800` (0x804), each one error in the headless `registries-status`.
 - **Not seen in a run:** `free_skill` (no forced support call; the haste run's script freed nothing), `guard_break`,
   `mirror` and `applying` beyond the pass-through of `effect-vanilla`, the Luau `effect_set` / `effect_clear`.
 - **Checks** (this worktree): translate 14.0 s (five new wraps); build 46 s; check-tables 482/482 (1.4 s); check-sites

@@ -1373,6 +1373,9 @@ test('registries-status (phase 9 step 2): statuses 0x20-0x22 with their hit type
     ['error', 'status-bad:nodur refused: an added status needs duration = <frames> (0: no time limit)'],
     ['error', 'status-bad:stolen refused: hit type 0x01 gives vanilla:burning'],
     ['error', "status-bad:noslot refused: acts_as 'vanilla:cape' is no vanilla item-effect slot"],
+    // P225: AttackMain's own +0x230 bits.
+    ['error', "status-bad:marker80 refused: mirror 0x80 names 0x80, AttackMain's own bits of fighter +0x230 (0x80 the jewel's move, 0x800 slot 9's; AttackExit clears them with slots 3 / 9 at 80032390 / 800323B0)"],
+    ['error', "status-bad:marker800 refused: mirror 0x804 names 0x800, AttackMain's own bits of fighter +0x230 (0x80 the jewel's move, 0x800 slot 9's; AttackExit clears them with slots 3 / 9 at 80032390 / 800323B0)"],
     ['error', "status-bad:helper refused: base 'vanilla:kjg' is a support entry, not a vanilla item or hazard"],
   ];
   for (const [level, part] of refusals) if (!reportLine(res.report, level, mod, part)) p.push(`no ${level} "${part}"`);
@@ -1381,7 +1384,7 @@ test('registries-status (phase 9 step 2): statuses 0x20-0x22 with their hit type
   if (badLines.length !== refusals.length) p.push(`status-bad has ${badLines.length} error / warning line(s), not ${refusals.length}: ${badLines.join(' / ')}`);
   const others = lines.filter((l) => /^- \*\*(error|warning)\*\* /.test(l) && !l.includes('`status-bad`'));
   if (others.length) p.push(`errors or warnings of the other mods: ${others.join(' / ')}`);
-  for (const sid of ['status-bad:nodur', 'status-bad:stolen', 'status-bad:noslot', 'status-bad:helper']) {
+  for (const sid of ['status-bad:nodur', 'status-bad:stolen', 'status-bad:noslot', 'status-bad:helper', 'status-bad:marker80', 'status-bad:marker800']) {
     if (statusItemRow(res.report, sid) || entryRow(res.report, sid)) p.push(`the refused ${sid} has a row`);
   }
   const ids = idRows(res.report)?.map((r) => r.join(' ')).join('; ');

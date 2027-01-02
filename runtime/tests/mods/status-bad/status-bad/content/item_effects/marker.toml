@@ -1,0 +1,11 @@
+# Refused (P225): added item effects whose mirror names AttackMain's own bits of fighter +0x230, 0x80 and 0x800.
+
+[[item_effect]]
+id = "marker80"
+duration = 600
+mirror = 0x80
+
+[[item_effect]]
+id = "marker800"
+duration = 600
+mirror = 0x804

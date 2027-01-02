@@ -362,6 +362,11 @@ std::vector<Declaration> Screen(std::vector<Declaration> declarations, const reg
                 claimed[hit] = d.StringId();
             }
         }
+        if (d.kind == Kind::ItemEffect && d.edit.empty() && d.mirror && (*d.mirror & kAttackMirrorBits) != 0) {
+            refuse("mirror " + Hex(*d.mirror) + " names " + Hex(*d.mirror & kAttackMirrorBits) + ", AttackMain's own bits of fighter "
+                   "+0x230 (0x80 the jewel's move, 0x800 slot 9's; AttackExit clears them with slots 3 / 9 at 80032390 / 800323B0)");
+            continue;
+        }
         if (d.kind == Kind::ItemEffect) {
             std::string wrong;
             for (const std::string& name : d.actsAs) {

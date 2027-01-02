@@ -44,7 +44,9 @@
 // Refusals (report errors, the entry is not declared): an added status without duration; a hit type that is not one
 // of the free vanilla values 4, 5, 0xB (0, 0x13-0x1F and above 0xFF are no hit types, a vanilla status's value is its
 // own, 0x20-0xFF are assigned) or that an earlier status took; an acts_as that names no vanilla item-effect slot; an
-// edit of a read-only entry (vanilla:dizzy, vanilla:invincible); an edit with id, or neither id nor edit in an array.
+// edit of a read-only entry (vanilla:dizzy, vanilla:invincible); an edit with id, or neither id nor edit in an array;
+// (P225) an added item effect whose mirror names 0x80 or 0x800, CharaAction::AttackMain's own bits of fighter +0x230
+// (kAttackMirrorBits).
 // Other problems drop the key with an error or a warning (a wrong type; a name in blocks / ends_on that is no status).
 // A key no step reads yet is kept and listed in the report with the step that reads it.
 
@@ -65,6 +67,12 @@ namespace mods::statuses {
 inline constexpr uint32_t kFreeVanillaHitTypes[] = {0x04, 0x05, 0x0B};
 inline constexpr uint32_t kVanillaHitTypeLast = 0x12;      // the jump table's last case
 inline constexpr uint32_t kExtendedHitTypeFirst = 0x20;    // 0x13-0x1F stay unassigned (L1)
+// P225: the bits AttackMain 80032708 ORs into fighter +0x230 itself, 0x80 when a move uses the jewel (slot 3: 800328BC,
+// 80032960, 800329F4) and 0x800 when move 0x15 uses slot 9 (800328FC); AttackExit 80032278 clears them and calls
+// ClearStatus(3) / ClearStatus(9) (80032390 / 800323B0). An extended mirror naming one would let the runtime's
+// MirrorBefore (mods/item_effects.h) take AttackMain's bit out again, so AttackExit would skip the ClearStatus and the
+// untimed slot 3 would stay on: an added item effect may not name them.
+inline constexpr uint32_t kAttackMirrorBits = 0x880;
 
 // A key of a content file and the step of docs/mod-system-phase9.md that reads it (0: this step).
 struct KeyRule {
