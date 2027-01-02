@@ -1,0 +1,7 @@
+# The battle pause menu's words (message group 0xB, index 0x23 + image): image 0 "Command Chart" (184 x 33, C4, 16
+# RGB5A3 colours) at its own size, image 3 "Fighter Select" (168 x 33) at another size (200 x 40). chart.png (plain
+# green) and fighter.png (magenta, a white marker) are written by tools/mods-check.mjs.
+[[entry]]
+name = "eng_str_pausemenu.tpl"
+op = "pictures"
+pictures = [ { image = 0, file = "chart.png" }, { image = 3, file = "fighter.png" } ]

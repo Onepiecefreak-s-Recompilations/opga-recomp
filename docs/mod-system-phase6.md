@@ -562,6 +562,141 @@ headless case `characters` and the game cases `chara-files`, `chara-look` of `to
     1.1 s; check-sites 359/359 0.9 s; m1 gate FINISHED 1.0 s; `mods-check` headless 46/46 7.0 s; `chara-stage-flag` 82 s (five
     windowed runs of about 16 s under the build lock); `chara-stage-sfx` 37 s, `chara-files` 54 s, `chara-base` 73 s
     (headless), each passing as before.
+- **P244: pictures in packs (`op = "pictures"`)** (`mods/gx_texture.{h,cpp}` (pure), `mods/pack_edit.{h,cpp}`;
+  `tools/gxtex.mjs`, `tools/tpl.mjs`; 2027-01-02). A mod ships PNGs for the pictures that live inside packs (the select
+  standing pictures, the versus picture and name, the Grand Battle menu portrait, the Command Chart names) and the
+  runtime encodes them into the pack's GX TPL entry when it composes `oga2.apf`:
+
+  ```toml
+  # packs/oga2.apf/buff/char/char_sel_nam.pac/pack.toml, or the edits file of a role: select_portrait = { from = "vanilla:nam", edits = "sel.pack.toml" }
+  [[entry]]
+  name = "char_sel_nam.tpl"
+  op = "pictures"
+  pictures = [ { image = 0, file = "select0.png" },                        # in the image's own format and palette format
+               { image = 3, file = "sailor.png", format = "c8", fit = true } ] # fit: to the image's size ([w, h]: that size)
+  ```
+
+  - **Why in the runtime's composer, not a build tool.** The mod system already composes packs at load time: phase 2's
+    `pack.toml` rows and the fighter roles' `{ from, edits }` (I3) are applied by `BuildPack` over the pack as the disc
+    (or an earlier mod) has it. A pictures row is one more row kind there, so a mod ships only its own pictures, never a
+    pack built from the game's bytes (the other images of the TPL, the other entries of the pack stay the disc's), two
+    mods can replace different images of one TPL, and a role's derived pack takes pictures the same way as a vanilla
+    pack. The Node tools are the offline side: `tools/tpl.mjs info | decode` shows an entry's images and writes them as
+    PNGs (the sizes and the transparency to match), `encode | replace` writes a TPL for an `op = "replace"` row or the
+    `stage_flag` role (a TPL there is drawn as written), `selftest` is the round-trip check. `tools/gxtex.mjs` is a library
+    without dependencies (PNG, TPL, every GX format) that other tools can share (a `.gmf` converter's `.tpl2` is a TPL).
+  - **The row** (`ParsePackToml`): `pictures` is a non-empty array of `{ image, file, format, palette, fit }`; `image` the
+    index in the TPL (the count appends one image, C8 with an RGB5A3 palette unless given); `file` a `.png` next to
+    `pack.toml` (or the edits file) or below it; `format` one of i4 i8 ia4 ia8 rgb565 rgb5a3 rgba8 c4 c8 c14x2 cmpr (default
+    the image's own); `palette` rgb5a3 rgb565 ia8 (default the image's own); `fit = true` fits the picture to the image's
+    size (area average of premultiplied pixels), `fit = [w, h]` to that size; without `fit` the PNG's own size is written
+    (the report says "(was w x h)"). A pictures row takes no `file`, `type`, `keys` or `patch`. Refused at the build (report
+    error, row skipped, the entry as before): a PNG that cannot be read (not a PNG, interlaced, cut), an entry that is no
+    GX TPL, an image index past the count, a picture over 1024 texels a side. The entry's keys stay; its chunk becomes a
+    stored chunk (method 0) as for a patch, and earlier patches of the entry are dropped with a warning.
+  - **Encoding** (`gx::Encode`, the same in `tools/gxtex.mjs`): C4 / C8 take the picture's colours as palette colours
+    exactly when there are at most 16 / 256 of them after conversion to the palette format, else median cut and eight
+    k-means rounds on premultiplied RGBA, one fully transparent entry kept for fully transparent pixels; the palette is
+    written with 16 / 256 entries. RGB5A3 picks the RGB555 form for 3-bit alpha 7 unless the A3RGB444 form is nearer
+    (a colour that came from that form comes back as it was). I4 / I8 / IA4 / IA8 intensity (77 R + 150 G + 29 B + 128) >> 8.
+    CMPR per 4 x 4 block: the principal-axis and bounding-box endpoint pairs, refined by least squares, both modes tried
+    (the 3-colour mode alone when a texel has alpha < 128); padding texels repeat the edge. The decoder is aurora's
+    (`texture_convert.cpp`: S3TC blends (3 a + 5 b) / 8, the transparent index the midpoint with alpha 0), which is what the
+    recompilation draws. Time: a 424 x 437 picture of many colours in 18 ms (C8) and 11 ms (CMPR).
+  - **TPL layout written** (`gx::WriteTpl`; read from the disc's menu TPLs): header, descriptor table at 0xC, the palette
+    headers, the palette data from a 32-byte boundary (that gap only when there are palettes), the image headers, the image
+    data from a 32-byte boundary, each image on one. Every TPL entry of the eleven sample packs below is written again
+    byte-identical by both writers.
+  - **Which picture the game shows** (seen in the runs of `tpl-pictures`): under the grid cursor the character select
+    shows picture `<character id>` of `buff/char/char_sel_cos_def.pac` `char_sel_cos_def.tpl` (24 images, C8; Nami's is
+    image 2, 208 x 428, byte-identical to `char_sel_nam.tpl` image 0 on the disc); once the fighter is picked, the costume
+    list shows `char_sel_<c>.tpl` image k for costume k, image 0 included. So a vanilla fighter's "select standing picture,
+    costume 0" is two images: `char_sel_cos_def.tpl` image id (grid) and `char_sel_<c>.tpl` image 0 (costume list). What
+    an extended fighter shows under the grid cursor (it has no `char_sel_cos_def` image) is the runtime pages' business
+    (step 7) and was not run here. The versus screen draws `eng_<c>_1p.pac` `<c>_1p.tpl` image 0 (portrait) at once and
+    image 1 (name) about 2.5 s after the pack is read; the Grand Battle menu draws `sp_<c>.pac` when the fighter is one of
+    its six random picks.
+  - Pack sizes grow with the stored chunk (`char_sel_cos_def.pac` 801,118 -> 2,441,248 bytes, `char_sel_nam.pac` 99,351 ->
+    545,024, `eng_nam_1p.pac` 33,188 -> 112,288, `sp_nam.pac` 14,363 -> 70,080); the game loaded and drew each.
+  - Checks (2027-01-02, `programs/Recomp-verify-b` on `mod-tpl-writer` from f35e077): unit `opga_gx_texture_tests` (new:
+    the 65,536 RGB5A3 values, a gradient in every format, palettes of 16 / 20 / 7,617 colours, CMPR, the 424 x 437 timing,
+    the TPL layout and refusals, `ReplacePictures` (fit, append, refusal), PNG colour types 6 / 3 with tRNS at 4 bits / 0 at
+    1 bit / 4 / 2 at 16 bits and the refusals, ten refused rows, a pictures row of two mods on a synthetic pack with three
+    refused rows; on the disc: 51 TPL entries of 11 packs written again byte-identical, decode -> encode -> decode exact for
+    C4 (27 images), C8 (16), IA4 (1), RGB5A3 (127), CMPR (47) worst mean 0.217 / max 7, and a pictures row over
+    `char_sel_nam.pac` keeping images 1-4 byte for byte); headless `tpl-tool` (new: `tools/tpl.mjs selftest`, the same
+    disc figures, and the unit test); game `tpl-pictures` (new, windowed; fixture `tpl-pictures`, its PNGs written by
+    `tools/mods-check.mjs`): five windowed runs under the build lock; on `fighter_select:p1=2` 233,393 red pixels under the
+    cursor at 4 s and, after A, DOWN and UP in the costume list, 216,303 magenta at 8.5 s; on `versus:p1=2` 298,927 cyan
+    (portrait) and 40,743 orange (name); on `captain_select` with DOWN, A and B / A every 8 s, 1.5 s after the first read of
+    `sp_nam.pac`, 153,775 green; the same runs without the mod 0 of each colour. The report lists one `pictures` row per
+    pack. Times: translate 17.4 s; build 85.7 s (new files, CMake reconfigured); ctest `^opga_` 57/57 4.8-7.6 s
+    (`opga_gx_texture_tests` 0.2 s); check-tables 571 ok, 0 bad 1.3 s; check-sites 406/406 0.8 s; m1 gate FINISHED 1.0 s;
+    `mods-check` headless 52/52 11.2 s; `tools/tpl.mjs selftest` 0.6 s; `tpl-pictures` 56.0 s and 56.5 s (two passing runs).
+- **P249: replaced pause-menu pictures** (`mods/text_service.{h,cpp}`, `bundled/cheats-menu.cpp`; 2027-01-02). A mod that
+  changed a picture of `battle/pause/str_pause.pac_eng` `eng_str_pausemenu.tpl` (pictures row or `op = "replace"`)
+  crashed the battle pause menu (`0xC0000005`, active target `g_PauseMenu__BuildItemList`, the cheats labels never
+  made). The cause was the runtime's, not the game's: the text service cuts the cheats menu's letters from the pause
+  menu's pre-rendered words in guest RAM (group 0xB, messages 0x23 + image, 0x59 / 0x5A), the first time the menu is
+  built (`menu.pause`, inside the adapter of `PauseMenu::BuildItemList` 8015F70C). Its builder split the widest part of
+  a word until the count of parts fitted the word's letters, and a picture with no part (a plain colour: every texel
+  below the 0.3 ink threshold) indexed an empty list. A picture that happens to split into the right count gave wrong
+  letters without a crash (a marker block split twelve ways). The game itself draws a replaced word at any size.
+  - **The fix.** Only the game's pictures are letter sources: each of the 28 source words carries the FNV-1a 64
+    fingerprint of its disc picture (`font::Fingerprint`: u16 width, the 33-row C4 indices, the 16 palette words;
+    computed from `data/extract` with `tools/gxtex.mjs`), and a loaded word that is no C4 picture 33 px high or whose
+    fingerprint differs is left out and named: `[mods] text: the game's menu font read from 26 of 28 words of message
+    group 0xB; left out, their pictures are not the game's (a mod changed them): 0x23 "Command Chart", 0x26 "Fighter
+    Select"`. The letters then come from the other words (every letter of the cheats labels is in more than one word,
+    except `P`, only in "Set CPU", which `B` is drawn from); a label whose letters all went is not drawn and the Cheats
+    item stays out, as for a font without a letter. The builder also gives up on a word it cannot split (no part, a part
+    too thin, a cut with no column right of it) and checks the boxes of the letters it synthesises, so no input reads
+    past its rows; the cheats menu asks `text::EnsureFont()` (not the word count) whether the font was read, so a font
+    with no word the game's ends its retries. Nothing is refused at the build: the row is applied and the game draws it.
+  - The Versus pause menu tints its words by row (seen in the runs; P253 corrected this line): the cursor row's word red,
+    the other rows' yellow (the game's own words, with a dark outline). A plain green picture draws black only in the
+    cursor row; white and magenta draw red there; in another row magenta draws red and white yellow.
+  - Checks (2027-01-02, `programs/Recomp-verify-b` on `mod-tpl-writer`): unit `opga_text_service_tests` (new cases: 28
+    different fingerprints; five pictures that are not their word - blank, one block, thin stripes, a marker, dots -
+    left out by the builder with the cheats labels still drawn from the other words; a font of only such a picture or of
+    no word draws nothing; in guest memory a word with changed texels and one 40 px high left out, 26 read; the game's
+    fingerprints against the synthetic font: read, no letter, the label marked failed); game `tpl-pause` (new, windowed;
+    fixture `tpl-pause`, its PNGs written by `tools/mods-check.mjs`: image 0 plain green 184 x 33, image 3 magenta 200 x
+    40): the pack rebuilt with one pictures row, the pause menu opens, about 15,900 of 19,825 pixels of the Command Chart
+    row black and 16,756 of the Fighter Select row red, the font line above and `cheats_menu: 11 labels made from 26
+    words`; without the mod 28 of 28 words (the fingerprints are the RAM words'), about 2,100 black (the outline) and no
+    red. Before the fix a headless run of the same mod crashed at the first pause menu.
+- **P253: tpl-pictures waits for each screen** (`tools/mods-check.mjs`; 2027-01-02). The case's select capture (4 s
+  after the scene line) raced its A press (+4.3 s from the entry's pad anchor, set at the same scene change): in some
+  windowed runs the costume list was already open ("select red: 168 pixels", the grid picture dimmed). Every capture of
+  the case is now a burst (`captureBurst`: `shots` and `cues` take a `stop` function called on each capture as it is
+  written; the burst ends at the capture it accepts) started by the log line of its screen and ended by the picture it
+  waits for, with the pixel thresholds unchanged:
+  - select: a run with no pad input (nothing moves the cursor off Nami); from the grid taking input (the mouse
+    adapter's first `mouse: menu CellListView` line after `[test-entry] scene (3, 0x8) queued`, about 1.2 s after it) to
+    the first capture with 50,000 red pixels; without the mod eight captures of the game's screen, each at most 2,000;
+  - costume list: a run of its own with A, DOWN, UP; from UP's release (`PAD: script buttons 0x0008` then `0x0000`) to
+    the first capture with 50,000 magenta; the case checks that the A came after the grid line;
+  - versus: from the read of `eng_nam_1p.pac` (with the mod the `[mods] ... from tpl-pictures` line; without it the
+    game's `[opga] dvd read #n /oga2.apf off=0x562800`, the pack's offset taken from the disc's listing) until both the
+    portrait (50,000 cyan) and the name (8,000 orange) were seen, never past the battle's music (the first
+    `-> music (stream:` line after the read: the versus screen has gone by then);
+  - Grand Battle menu: from 0.5 s after the first read of `sp_nam.pac` to the first capture with 15,000 green.
+  A capture of the runtime's startup screen (mean brightness below 12) does not count; the versus runs start under it
+  (3-6 captures of 0.2 s). This branch has no `[runtime] startup screen gone` line (P245, commit 3be81da on
+  `mod-p9-s16`, not taken here); after the merge the first burst of each run can wait for it too. The seven runs'
+  outputs are written to the case's root (`output-<run>.txt`, kept when the case fails).
+  - P253 also corrected the P249 tint line above (the Versus pause menu tints by row) and the tpl-pause comments.
+  - Checks (2027-01-02, `programs/Recomp-verify-b` on `mod-tpl-writer` from 9f1cbcb, windowed runs under the build
+    lock): `tpl-pictures` passed 4 of 4 without load (58-154 s; select red about 233,300 on the first capture, costume
+    list magenta about 217,300 on the first, versus cyan about 338,000 and orange 40,741, menu green 60,282-130,381;
+    every no-mod capture 0-1 pixels) and 5 of 6 beside a CPU burner (24 busy node workers on 24 logical CPUs; 149-199
+    s). The failing burner run had every capture in range; one of its seven game runs lacked the `[mods] user mods in`
+    summary in the captured output (not seen which run or why: presumably interleaved console lines, as in P155; its outputs were removed by the next
+    run's stale-root cleanup, not reproduced in the next four burner runs). A scratch defect (R and B swapped in
+    `PaletteEncode`, reverted) fails the case: select red 0 of 40 captures, versus cyan 10,397, orange 1. `tpl-pause`
+    passes (row 0 black 15,886, row 1 red 16,756; without the mod 2,110 black, 0 red; 41 s). check-tables 571 ok 1.1 s,
+    check-sites 406/406 0.8 s, ctest `^opga_` 57/57 4.3 s, `mods-check` headless 52/52 9.5 s, m1 gate FINISHED 0.9 s.
 
 ### Step 3: the costume registry and its list points
 

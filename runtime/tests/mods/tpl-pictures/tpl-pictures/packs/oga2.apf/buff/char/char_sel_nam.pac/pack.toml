@@ -1,0 +1,6 @@
+# The costume list's pictures: image k = costume k (five images, C8; image 0 = 1P, 208 x 428, the same bytes as
+# char_sel_cos_def.tpl image 2 on the disc). select0.png is written by tools/mods-check.mjs.
+[[entry]]
+name = "char_sel_nam.tpl"
+op = "pictures"
+pictures = [ { image = 0, file = "select0.png" } ]

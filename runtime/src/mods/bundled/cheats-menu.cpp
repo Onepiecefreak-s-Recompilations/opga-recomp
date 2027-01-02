@@ -97,7 +97,8 @@ bool EnsureReady() {
     for (uint32_t i = 0; i < kLabelCount; ++i) {
         records[i] = text::Record(g_pictures[i]);
         if (records[i] != 0) continue;
-        if (text::FontWords() == 0) return false;  // the menu font is not loaded yet: try again next time
+        // the menu font is not loaded yet: try again next time (a font read with no word the game's, P249, is read)
+        if (!text::EnsureFont()) return false;
         const std::optional<text::Picture> picture = text::Find(g_pictures[i]);
         RT_LOG(RT_TAG_HLE) << "cheats_menu: no glyph for \"" << (picture ? picture->text : std::string("?"))
                            << "\" in the game's menu font (" << text::FontWords() << " words read); the Cheats item stays out"

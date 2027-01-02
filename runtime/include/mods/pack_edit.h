@@ -21,6 +21,12 @@
 //   keys = [7, 0x30, 0, 12]      # key words 1-4; key word 0, the method letter, is written by the writer
 //   file = "my_extra.tpl"        # next to pack.toml
 //
+//   [[entry]]
+//   name = "char_sel_nam.tpl"    # a GX TPL entry
+//   op = "pictures"              # images re-encoded from PNGs (P244, mods/gx_texture.h)
+//   pictures = [ { image = 0, file = "select0.png" },                          # the image's own format and palette
+//                { image = 1, file = "name.png", format = "c4", fit = true } ] # fit: to the image's size ([w, h]: that)
+//
 // `bytes` is a string of hex digits (spaces allowed) or an array of byte values; `repeat` (default 1) repeats the value
 // of any item. Offsets are in the unpacked entry.
 //
@@ -28,7 +34,12 @@
 // and its directory nodes, writes a stored (method 0) node table, and lays the entries out one after the other on the
 // pack's align in table order. Unchanged entries keep their packed bytes (their chunk, method and chunk byte order);
 // replaced, patched and added entries are stored chunks (method 0, decoder 80251F54), with key word 0 = 'n' (0x6E, in the
-// byte position the entry's old key word 0 used). A patch decodes the entry (methods 0, 3 and 7) first.
+// byte position the entry's old key word 0 used). A patch decodes the entry (methods 0, 3 and 7) first. A pictures row
+// decodes it too, reads each PNG (gx::ReadPng), re-encodes those images (gx::ReplacePictures: the image's format and
+// palette format unless the row names others, its wrap / filter kept) and writes the TPL again in the game's layout; the
+// entry's keys stay. `format` is i4 i8 ia4 ia8 rgb565 rgb5a3 rgba8 c4 c8 c14x2 cmpr, `palette` rgb5a3 rgb565 ia8. Like a
+// replace it drops earlier patches of the entry; another mod's pictures row on the same entry applies over this one's
+// result (different images of one TPL both apply).
 //
 // Order and merging (E3): rows apply in load order, and each mod's rows in file order. A mod's names and indexes name the
 // entries of the pack as the earlier mods left it (its own removes do not shift its indexes). Byte patches of two mods on
@@ -45,6 +56,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace mods {
@@ -81,12 +93,23 @@ uint8_t ItemMethod(const Item& item);
 
 }  // namespace pack
 
-enum class PackOp { Add, Replace, Remove, Patch };
+enum class PackOp { Add, Replace, Remove, Patch, Pictures };
 const char* PackOpName(PackOp op);
 
 struct PackPatchItem {
     uint64_t offset = 0;
     std::vector<uint8_t> bytes;  // the value (big-endian), repeated
+    int line = 0;
+};
+
+// One picture of a pictures row.
+struct PackPicture {
+    uint32_t image = 0;
+    std::string file;                 // a PNG, relative to pack.toml's folder
+    std::optional<uint32_t> format;   // GX format; default the image's own
+    std::optional<uint32_t> palette;  // palette format; default the image's own (RGB5A3 for a new one)
+    bool fit = false;                 // fitted to the image's size
+    std::optional<std::pair<uint32_t, uint32_t>> fitSize;
     int line = 0;
 };
 
@@ -98,6 +121,7 @@ struct PackEditRow {
     std::optional<std::vector<uint32_t>> keys;  // key words 1-4
     std::string file;                           // relative to pack.toml's folder
     std::vector<PackPatchItem> patch;
+    std::vector<PackPicture> pictures;
     int line = 0;
 };
 

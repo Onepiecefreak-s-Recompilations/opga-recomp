@@ -1,0 +1,5 @@
+# The Grand Battle menu portrait (288 x 238, C8). menu.png is written by tools/mods-check.mjs.
+[[entry]]
+name = "char02_nam.tpl"
+op = "pictures"
+pictures = [ { image = 0, file = "menu.png" } ]
