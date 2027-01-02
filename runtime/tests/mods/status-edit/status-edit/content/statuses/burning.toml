@@ -1,0 +1,6 @@
+# An edit of a vanilla status (docs/mod-system-phase9.md L4, step 7): hit type 1 gives 600 frames (x the ITM factor, as
+# vanilla burning is scaled) and the tick deals 1 % of max HP every 20 frames instead of the game's 0.5 %.
+[status]
+edit = "vanilla:burning"
+duration = 600
+tick = { percent = 1.0, interval = 20 }

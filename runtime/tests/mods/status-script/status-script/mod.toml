@@ -1,0 +1,13 @@
+[mod]
+id = "status-script"
+name = "Status script"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 7): status.applying denies burning on player 1, a status.tick provider for vanilla:poison heals 10 HP every 60 frames instead of the game's case, opga.status.get / set / clear, and the applied / ended events logged."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true
+status = true

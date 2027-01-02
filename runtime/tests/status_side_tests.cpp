@@ -1,7 +1,8 @@
 // The status side block (runtime/include/mods/status_side.h; docs/mod-system-phase9.md L2 and step 4) on a buffer that
 // stands for guest RAM: the rules of a plan, the side slots, the one order across both arrays (the base's floor of 1,
 // renumbering past 0xF0), blocks, hidden entries, groups, ends_on, the reset and the tick arithmetic (elapsed first,
-// the end past the duration, a tick on elapsed % interval, the amount as the base's case 0 computes it, flags 2 / 0).
+// the end past the duration, a tick on elapsed % interval, the amount as the base's case 0 computes it, flags 2 / 0);
+// phase 9 step 7: the hit-type answers, the data tick of a vanilla edit and the hide-and-run of L4.
 #include "mods/status_content.h"
 #include "mods/status_side.h"
 
@@ -283,6 +284,82 @@ void TestTick() {
     Check(!none.Active(0x20) && none.Tick().damage.empty(), "no block: inactive");
 }
 
+// Phase 9 step 7: the hit-type answers (the game's cases, vanilla edits, added hit types), the data tick of an edited
+// vanilla status, the hide-and-run of L4 on a buffer, and the side slots a tick pass ran.
+void TestStep7() {
+    Check(GameCase(1) == (HitAnswer{0, 300, true}) && GameCase(0xA) == (HitAnswer{9, 0, true}) &&
+              GameCase(0x11) == (HitAnswer{0x11, 60, false}), "the game's cases of hit types 1, 0xA, 0x11");
+    for (const uint32_t none : {0u, 4u, 5u, 0xBu, 0x13u, 0x20u}) Check(!GameCase(none), "no game case for " + std::to_string(none));
+
+    statuses::Plan plan = FixturePlan();
+    Rules plain = FromPlan(plan);
+    Check(plain.FromHit(2) == (HitAnswer{1, 600, true}), "an unedited vanilla hit type gives the game's case");
+    Check(plain.FromHit(0x21) == (HitAnswer{0x21, 240, true}), "an added hit type gives its status");
+    Check(plain.FromHit(5).status == -1 && plain.FromHit(0x30).status == -1, "a free or unknown hit type gives none");
+    Check(plain.dataTicks.empty(), "no vanilla data tick without an edit");
+
+    // edit = "vanilla:burning", duration = 600, tick = { percent = 1.0, interval = 20 } (the status-edit fixture).
+    statuses::Plan edited = FixturePlan();
+    edited.statuses.resize(edited.statuses.size() - 3);  // vanilla only
+    statuses::Entry& burning = edited.statuses[0];
+    burning.duration = 600;
+    burning.scaledByStat = true;
+    burning.tick.percent = 1.0;
+    burning.tick.interval = 20;
+    burning.given = {"duration", "tick"};
+    const Rules rules = FromPlan(edited);
+    Check(rules.live, "an edited vanilla duration / tick is live");
+    Check(rules.dataTicks == std::vector<uint32_t>{0}, "the edited burning has a data tick");
+    Check(rules.FromHit(1) == (HitAnswer{0, 600, true}), "hit type 1 gives the edited 600 frames, still scaled");
+    const Rule* rule = rules.Find(0);
+    Check(rule && rule->editDuration && rule->editTick && !rule->editScaled, "the edit flags of burning");
+    Check(DataTick(*rule, 20, 2600) == -26 && DataTick(*rule, 21, 2600) == 0 && DataTick(*rule, 40, 2600) == -26,
+          "the data tick: 1 % of 2600 every 20");
+    edited.statuses[0].given = {"scaled_by_stat"};
+    edited.statuses[0].scaledByStat = false;
+    Check(FromPlan(edited).FromHit(1) == (HitAnswer{0, 300, false}), "an edited scaled_by_stat alone keeps the frames");
+
+    // The hide-and-run: burning (0) and poison (1) active, poison taken over.
+    Buffer m(0x80000000, 0x02000000);
+    const uint32_t slot0 = kCp + kSlots, slot1 = kCp + kSlots + 8;
+    m.W16(slot0, 1);
+    m.W16(slot0 + 4, 7);
+    m.W16(slot1, 1);
+    m.W16(slot1 + 2, 600);
+    m.W16(slot1 + 4, 42);
+    const Hidden hidden = Hide(m, kCp, {1, 2});
+    Check(hidden.size() == 1 && hidden[0].first == 1 && hidden[0].second == 1, "Hide takes the active ids only");
+    Check(m.R16(slot1) == 0 && m.R16(slot0) == 1 && m.R16(slot1 + 4) == 42, "Hide zeroes the active word alone");
+    Restore(m, kCp, hidden);
+    Check(m.R16(slot1) == 1, "Restore puts the word back");
+    // After the first base body cleared +0x118's per-frame flags: Isolate hides the others and brings them back.
+    const uint8_t cleared[4] = {0x00, 0x00, 0x10, 0x02};  // 0x1002 (ChangeHp's bits) left, 0x2000 cleared
+    m.Write(kCp + kFrameFlags, cleared, 4);
+    const Hidden others = Isolate(m, kCp, 1, 0x00022000u);
+    uint8_t w[4] = {};
+    m.Read(kCp + kFrameFlags, w, 4);
+    const uint32_t flags = (uint32_t(w[0]) << 24) | (uint32_t(w[1]) << 16) | (uint32_t(w[2]) << 8) | w[3];
+    Check(others.size() == 1 && others[0].first == 0 && m.R16(slot0) == 0, "Isolate hides the other active slots");
+    Check(m.R16(slot1 + 4) == 41, "Isolate takes one off the elapsed count (the base adds it back)");
+    Check(flags == 0x00023002u, "Isolate ORs the frame's cleared flags back and keeps the rest");
+    Restore(m, kCp, others);
+    Check(m.R16(slot0) == 1 && m.R16(slot0 + 4) == 7, "the others come back untouched");
+
+    // A tick pass lists the side slots it ran (not the one that ended).
+    const Rules side = FromPlan(FixturePlan());
+    Buffer m2(0x80000000, 0x02000000);
+    m2.W16(kCp + kMaxHp, 2600);
+    Block b(m2, side, kCp, kBlock);
+    b.SetSide(0x20, 1);
+    b.SetSide(0x22, 0);
+    const Block::TickResult first = b.Tick();
+    Check(first.running == (std::vector<uint32_t>{0x20, 0x22}) && first.ended.empty(), "both side slots ran");
+    const Block::TickResult second = b.Tick();
+    Check(second.running == std::vector<uint32_t>{0x22} && second.ended == std::vector<uint32_t>{0x20},
+          "the ending slot does not run");
+    Check(b.Vanilla(0).active == 0 && b.Vanilla(0x13).active == 0, "Vanilla reads a slot (and nothing past 0x12)");
+}
+
 }  // namespace
 
 int main() {
@@ -290,6 +367,7 @@ int main() {
     TestOrder();
     TestBlocksGroupsEnds();
     TestTick();
+    TestStep7();
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";
         return 1;

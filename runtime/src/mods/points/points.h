@@ -31,6 +31,9 @@
 //   fighter    A.17  fighter.param_reset (800936B4, 8009333C; phase 9 step 1, mods/points/fighter_param.h)
 //   hud        A.10  status.icon, item_effect.icon (providers, no site: the runtime HUD layer's battle.tick reader;
 //                    phase 9 step 14, mods/points/hud.h; attached by mods::Boot, not by BindAll)
+//   status     A.10  status.from_hit, status.applying, status.applied, status.ended, status.tick (phase 9 step 7,
+//                    mods/points/status.h): fired by the status side block's runtime wraps, no site of their own;
+//                    bound for scripts by points::BindStatus (mods::Boot), not by BindAll
 
 namespace mods::points {
 

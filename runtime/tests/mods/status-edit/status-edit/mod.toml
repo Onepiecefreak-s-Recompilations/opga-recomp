@@ -1,0 +1,6 @@
+[mod]
+id = "status-edit"
+name = "Status edit"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 7, L4): an edit of vanilla:burning with duration 600 and a tick of 1 % every 20 frames, which replaces the game's case 0 (0.5 % every 20)."

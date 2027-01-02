@@ -902,6 +902,82 @@ behaviour rows).
   - headless `scripts-api`, `scripts-capability` (the new namespace and capability).
 - Fast tier, no translate; game cases `status-script`, `status-edit`, `status-script-identity`, `status-identity`.
 
+As built (2027-01-02, branch `mod-p9-s7`):
+
+- **Files.** `runtime/src/mods/points/status.{h,cpp}` (the five points, the query `Get` and the actions `Set` / `Clear`,
+  the script bindings `points::BindStatus`), `runtime/src/mods/script_status.cpp` (`opga.status`,
+  `api::InstallStatusApi`); in `mods/status_side.*` the hit-type answers (`GameCase`, `Rules::FromHit`), the vanilla
+  edit flags, `DataTick`, the hide-and-run helpers `Hide` / `Restore` / `Isolate`, `Block::Vanilla` / `WriteVanilla`,
+  `TickResult::running`, `Read`, `Active`; the wraps in `mods/status_side_guest.cpp` fire the points; `mods/boot.cpp`
+  (`points::BindStatus()` after `status_side::Attach()`, `InstallStatusApi()` after the costume API); the capability
+  `status` (`manifest.{h,cpp}`, `script_host.{h,cpp}`, `mods_page.cpp`, `opga.api.has`); fixtures `status-script`,
+  `status-vanilla`, `status-edit`, `scripts-api/script-status`, `scripts-capability/script-capability-status`; the game
+  cases `status-script`, `status-edit`, `status-script-identity` in `tools/mods-check.mjs`. No `sites.toml` or
+  `tables.toml` row (the six wraps of step 4 carry everything), so no translate.
+- **No adapters, no `BindAll` entry.** The points have no site of their own: the always-attached runtime wraps of step 4
+  fire them, so they see vanilla and added statuses alike. Their bindings are registered by `points::BindStatus` from
+  `mods::Boot`, not from `BindAll`, because the group reads the status plan, which the hub's unit tests do not link. The
+  wraps act when `status_side::Active()`: a live rule (now also a vanilla edit of `duration`, `scaled_by_stat` or
+  `tick`), a vanilla data tick, a `status.tick` provider or a subscriber of the five points; otherwise each is the base
+  body alone (`status-identity` unchanged).
+- **`status.from_hit`** (phased, on `ApplyStatusEffect`): the context starts as the plan's answer (`Rules::FromHit`: an
+  added visible status's hit type; a vanilla case with an edit's `duration` / `scaled_by_stat`; else the game's case,
+  `GameCase`, the 0x13 cases of `0x80327058`). Writable `hit_type`, `status` (-1 none), `frames`, `scaled`; a changed
+  `hit_type` with the rest unchanged takes the new type's answer; a status without a slot becomes none with a hub note.
+  The base body always runs with the (new) hit type. When the answer differs from the game's case the game's
+  `Set` at `8003B398` is intercepted (the Set wrap sees LR `8003B39C` and the same CHARAPARAM) and gets the answer's id
+  and frames (or is skipped for -1); a type without a case gets a `Set` after the base body (step 4's path). Scaled
+  frames are `fctiwz(frames x GetDamageStatFactor(player, 6))` from a guest call, only when they differ from the game's.
+  With no change the game's own `Set` runs untouched.
+- **`status.applying`** (veto) in the Set wrap after the rule refusals; "keyed by status" is the context's `status` /
+  `status_id` (the veto kind has no key); re-sets of an active slot are asked too (rule words 8 / 9 every frame). A
+  denial returns without the base; the probe event `refused <id> (denied by status.applying)`.
+- **`status.applied` / `status.ended`** (events) with a cause. Applied (an inactive slot went on): `hit` (LR `8003B39C`
+  or inside the ApplyStatusEffect wrap), `contact` (`8003B1F0`), `rule` (`80034F20` / `80034F40`), `reaction`
+  (`80039A88` / `80039CCC`), `set` (any other caller: forces, `opga.status.set`); the six callers of `Set` were read in
+  Ghidra. Ended: `time` (UpdateTimedEffects: the vanilla slots compared around the base, the side block's and the
+  taken-over slots' own ends), `clear` (Clear wrap), `group`, `ends_on` (the Set wrap compares the active set before and
+  after). Not fired: inline writes of an active halfword outside the wrapped functions and the round reset
+  (`CharaParam::Reset` clears the block as a whole).
+- **`status.tick`** (provider, key = string id, result an HP amount -32768..32767 given to `ChangeHp(cp, amount,
+  can_ko ? 0 : 2, 0, 1)` when non-zero; writable `can_ko`). Asked every pass after elapsed + 1, not on the ending pass.
+  `vanilla()`: an added status's or an edited vanilla status's data tick (its amount, applied by the caller), else the
+  game's case (applies its own damage, returns 0). A provider key that names no status with a slot is a hub note.
+- **TQ3, the hide-and-run of L4** (read in Ghidra for this step: `UpdateTimedEffects` loads the active word at
+  `800922FC` and branches to the loop tail `800926C8` when it is 0, so an inactive slot is not touched; after the loop
+  it clears `+0x118 & 0x36000` at `800926DC`-`800926F0`): the vanilla ids with a data tick or a provider are hidden
+  (active word 0) across the base body, then each counts elapsed and its end itself and asks `status.tick`; the game's
+  case runs alone in a second base body (`Isolate`: the other active words 0, its elapsed - 1, the frame flags the first
+  body cleared ORed back, so the poison tick flag 0x2000 and the shake flags are seen; the words restored after). The
+  `+0x118` word is not restored wholesale, because `ChangeHp` sets 0x1000 / 2 there. **Proven** by
+  `status-script-identity`: with `status-vanilla` every one of the 16 vanilla ticks ran through `vanilla()` (1689 calls)
+  and the 42 status probe lines and the HP-changing damage equal a run with no mod.
+- **`opga.status`** (`get(player, status)`, `set(player, status[, frames])`, `clear(player, status)`; players 0-1 as
+  the points' `player`; a status by id or string id, a bare name of the script's mod). `set` / `clear` call the game's
+  `CharaStatus::Set` / `Clear` at once through the wraps on the caller's guest context (`TryGetCpuContext`), not
+  queued to the frame point: the points' handlers run on the game fiber inside battle code. `get` returns nil without a
+  fighter and for the read-only states. **Capability `status`** guards `set` and `clear` (the check comes before the
+  load check, so a top-level call without it is "capability status not declared"); `get` and the points need none.
+  `opga.api.has`: `status`, `status.get`, and `status.set` / `status.clear` only with the capability.
+- **ChangeHp** (read in Ghidra for this step, `80092F88`): HP taken is clamped to 0..max, so a heal of an undamaged
+  fighter does nothing; a positive amount with fx 1 spawns particle 0x65/0x45. So `status-script` burns P2 from fight
+  frame 30 (`hit:1:p2@frames=30`, beyond the plan's inputs) to give the poison heals something to take back.
+- **Seen in the runs** (`versus:p1=0,p2=0,p2cpu=0,stage=0xA`): `status-script`: P1's burning refused (`applying
+  denied: P1 vanilla:burning (300 frames, cause hit)`, no set line); P2 burning 31-331, poison 61 (600 frames), ten
+  heals of 10 at 120, 180, ..., 660 (each a `battle.damage` line of +10), oil set at 181 by `opga.status.set` (cause
+  `set`) and cleared at 301 by `opga.status.clear` (cause `clear`), burning ended with cause `time` at elapsed 301, HP
+  taken 95 at the KO, `vanilla()` never called. `status-edit`: burning 61-661 (600 frames, factor 1.0), 30 ticks of 26
+  (max 2600) at 80, 100, ..., 660, no 13-HP tick. The idle CPU's 0-damage hits on P2 (and `ApplyStatusEffect` calls: 6
+  and 9 in two runs of `status-vanilla`) vary from run to run, so the identity case compares the damage with a
+  non-zero amount.
+- **Checks** (times of this worktree): build 75.6 s (no translate: no site or table row changed); check-tables
+  482 / 482 (1.5 s); check-sites 387 / 387 (1.2 s); m1 gate FINISHED (1.3 s); `ctest -R '^opga_'` 52 / 52 (5.8 s,
+  `opga_status_tests` with the step 7 checks 0.13 s); `mods-check` headless 49 / 49 (12.8 s; `scripts-api` with
+  `script-status` and `scripts-capability` with `script-capability-status` 0.1 s each); game `status-script` (40.4 s),
+  `status-edit` (39.9 s; its first run 40.0 s failed only on the check itself, which counted the KO force's -2600 as a
+  burning tick), `status-script-identity` (86.3 s; the first run 86.4 s failed only on the idle CPU's 0-damage hits, see
+  above), `status-identity` (86.4 s). No `dotnet test` (no translator change), no windowed case.
+
 ### Step 8: based items, the type-test census and the `remap` quirk
 
 Goal: an item with a base takes its base's case in every type switch and type test of the game (L8).

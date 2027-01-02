@@ -107,6 +107,11 @@ void InstallSoundApi();
 // opga.costume (script_costume.cpp; phase 6 step 3), registered by mods::Boot after Install (it reads the costume
 // registry, mods/costumes.h, which the script API's own tests do not link).
 void InstallCostumeApi();
+// opga.status (script_status.cpp; phase 9 step 7), registered by mods::Boot after Install (it reads the status plan,
+// mods/status_content.h, and the status points, mods/points/status.h): get(player, status), set(player, status[,
+// frames]) and clear(player, status); set and clear need capabilities.status. opga.api.has: "status", "status.get";
+// "status.set" / "status.clear" only with the capability.
+void InstallStatusApi();
 
 // After Host::Load, before HookHub::Freeze: subscribes "runtime:scripts" to `frame` when a VM of `host` runs.
 void Arm(Host& host);

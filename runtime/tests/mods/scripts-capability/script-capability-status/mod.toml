@@ -1,0 +1,12 @@
+[mod]
+id = "script-capability-status"
+name = "Script: undeclared status capability"
+version = "1.0.0"
+api = "1"
+description = "Calls opga.status.set without capabilities.status (phase 9 step 7)."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

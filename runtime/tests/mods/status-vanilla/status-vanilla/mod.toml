@@ -1,0 +1,12 @@
+[mod]
+id = "status-vanilla"
+name = "Status vanilla"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 7, identity): a status.tick provider that returns vanilla() for every vanilla status, a status.from_hit filter and a status.applying veto that pass everything through, and the applied / ended events counted."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true

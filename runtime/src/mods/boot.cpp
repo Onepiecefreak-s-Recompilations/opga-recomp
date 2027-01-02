@@ -58,6 +58,7 @@
 #include "mods/status_side.h"     // phase 9 step 4
 #include "mods/status_hud.h"      // phase 9 step 14
 #include "mods/points/hud.h"      // phase 9 step 14
+#include "mods/points/status.h"   // phase 9 step 7
 #include "mods/item_content.h"    // phase 9 step 2
 #include "fiber_manager.h"
 #include "memory.h"
@@ -612,6 +613,7 @@ void LoadScripts(BootResult& result) {
     // Phase 3 step 5 (mods/script_api.h): the API modules, the game fiber check and its fatal report.
     scripts::api::Install();
     scripts::api::InstallCostumeApi();  // phase 6 step 3: opga.costume (mods/costumes.h)
+    scripts::api::InstallStatusApi();   // phase 9 step 7: opga.status (mods/points/status.h)
     scripts::api::SetFatalHandler([](const std::string& message) { detail::DefaultRegistryBackend().fatal(message); });
     scripts::api::SetFiberCheck([boot = std::this_thread::get_id()](std::string* where) {
         // The game fiber is the default guest thread (the scheduler's own context, which runs Main::RunGameLoop) on the
@@ -725,6 +727,7 @@ void Boot(const BootOptions& options) {
     status_side::Attach();
     // Phase 9 step 14 (mods/points/hud.h): the runtime HUD layer's reader on battle.tick (reads nothing without an icon).
     points::hud::Attach();
+    points::BindStatus();  // phase 9 step 7: status.from_hit / applying / applied / ended / tick (mods/points/status.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);

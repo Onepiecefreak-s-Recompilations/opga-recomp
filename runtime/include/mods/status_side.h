@@ -25,7 +25,14 @@
 //
 // and the lifetime event fighter.param_reset (mods/points/fighter_param.h): Create allocates the block of a new
 // CHARAPARAM address (reused when the address recurs), Create and Reset clear it (RQ9: both clear the vanilla slots).
-// With no mod status rule live (no added status, no hidden or edited vanilla status) every wrap is the base body alone.
+// With no mod status rule live (no added status, no hidden or edited vanilla status) and no subscriber of the step 7
+// points every wrap is the base body alone.
+//
+// Phase 9 step 7 (mods/points/status.h): the wraps fire the status hook points: status.from_hit (phased, on
+// ApplyStatusEffect: a changed answer replaces the game's Set at 8003B398 or adds one after the base body),
+// status.applying (veto on Set, after the rule refusals), status.applied / status.ended (events with a cause),
+// status.tick (provider keyed by string id: an added status's data tick, or a vanilla status's case through the
+// hide-and-run of L4); a vanilla edit's duration, scaled_by_stat and tick run through the same paths.
 //
 // One order across both arrays (L2). The base Set (Ghidra opga, read-only, 2027-01-01) writes order[id] = 1 + max(1, the
 // order bytes of the active slots, its own included), zeroing the byte of each inactive slot as it goes (800922A8), so
@@ -79,17 +86,38 @@ struct Rule {
     std::vector<uint32_t> blocks;  // status ids that cannot be set while this one is on
     std::vector<uint32_t> endsOn;  // status ids whose set ends this one
     std::string group;             // an exclusive set ("0xE-0x10" for the vanilla 0xE-0x10)
+    // Phase 9 step 7 (L4): the keys an edit of a vanilla status gave. An edited duration / scaled_by_stat changes what
+    // its vanilla hit type gives (ApplyStatusEffect's case frames); an edited tick replaces the game's case of
+    // UpdateTimedEffects (the data tick, hide-and-run; vanilla() of a status.tick provider above it is the data tick).
+    bool editDuration = false, editScaled = false, editTick = false;
 };
+
+// What a hit type gives (ApplyStatusEffect 8003B178): the status (-1: none), its frames before the stat scaling and
+// whether GetDamageStatFactor(defender, 6) scales them.
+struct HitAnswer {
+    int32_t status = -1;
+    int64_t frames = 0;
+    bool scaled = false;
+    friend bool operator==(const HitAnswer&, const HitAnswer&) = default;
+};
+// The game's case of a hit type (jump table 0x80327058, 0x13 words; tables: vanilla): hit types 0, 4, 5, 0xB and
+// above 0x12 have none (RQ8). The rows of registries/status.toml are checked against the same table.
+std::optional<HitAnswer> GameCase(uint32_t hitType);
 
 struct Rules {
     std::map<uint32_t, Rule> byId;          // every status entry with a slot (vanilla 0-0x12, added 0x20-0xFF)
     std::vector<uint32_t> side;             // the added statuses' ids, in slot order
     std::map<uint32_t, uint32_t> hitTypes;  // hit type -> added status id
     bool live = false;                      // any rule the base does not do (added status, hidden or edited vanilla)
+    std::vector<uint32_t> dataTicks;        // vanilla ids whose edit gives a tick (step 7, L4), in id order
 
     const Rule* Find(uint32_t id) const;
     int SlotOf(uint32_t id) const;          // the side slot of an added status, -1 otherwise
     uint32_t BlockBytes() const { return static_cast<uint32_t>(side.size()) * kSlotBytes; }
+    // The plan's answer for a hit type (step 7): an added visible status's hit type gives it with its duration and
+    // scaled_by_stat; a vanilla case gives its status, with the edit's duration / scaled_by_stat where an edit gave
+    // them, else the game's values; anything else none.
+    HitAnswer FromHit(uint32_t hitType) const;
 };
 
 // The rules of the live plan (status entries of mods/status_content.h).
@@ -110,6 +138,10 @@ public:
     Slot Side(int slot) const;
     void WriteSide(int slot, const Slot& value);
     bool VanillaActive(uint32_t id) const;
+    // A vanilla slot (CHARAPARAM +0x6C + 8 id; order: the byte +0x104 + id) as stored, and its write (active,
+    // duration, elapsed; +6 and the order byte stay). Ids 0-0x12 (step 7).
+    Slot Vanilla(uint32_t id) const;
+    void WriteVanilla(uint32_t id, const Slot& value);
     uint8_t VanillaOrder(uint32_t id) const;
     bool Active(uint32_t id) const;       // a vanilla or side slot
     uint8_t Order(uint32_t id) const;     // its order while active, else 0
@@ -138,6 +170,8 @@ public:
     struct TickResult {
         std::vector<uint32_t> ended;
         std::vector<Damage> damage;
+        std::vector<uint32_t> running;  // step 7: the side slots whose tick ran this pass (active, not ended); a
+                                        // status.tick provider is asked for each
     };
     TickResult Tick();
 
@@ -165,6 +199,25 @@ private:
 int16_t TickDelta(double percent, int16_t maxHp);
 // ApplyStatusEffect's scaled frames: fctiwz(float(frames) x factor).
 int16_t ScaledFrames(int64_t frames, float factor);
+// The data tick of a rule on one pass (step 7: an edited vanilla tick; the side block's Tick uses the same rule): its
+// amount when elapsed % interval == 0, else 0.
+int16_t DataTick(const Rule& rule, int16_t elapsed, int16_t maxHp);
+
+// The hide-and-run of L4 (step 7, TQ3) over guest memory, for one CHARAPARAM:
+//   Hide(ids)         before the base body of UpdateTimedEffects: the active words of the active ids among `ids` to 0;
+//                     returns {id, word} of each one hidden (the base skips a slot whose word is 0: lha at 800922FC,
+//                     beq to the loop tail 800926C8; it touches nothing of it)
+//   Restore(hidden)   after it: the words back
+//   Isolate(id, flags) before a second base body that runs only id's case (vanilla()): every other active word of the
+//                     19 to 0 (returned for Restore), id's elapsed - 1 (the base adds 1 back), and the per-frame flags
+//                     +0x118 & 0x36000 of `flags` (the word before the first base body, which cleared them at
+//                     800926DC-800926F0) ORed back, so cases 1 / 6 (0x2000) and 3 / 5 (0x20000 / 0x10000) see them
+inline constexpr uint32_t kFrameFlags = 0x118;
+inline constexpr uint32_t kFrameFlagsCleared = 0x36000;  // the two rlwinm clears at 800926E0 / 800926EC
+using Hidden = std::vector<std::pair<uint32_t, int16_t>>;
+Hidden Hide(tables::GuestMemory& memory, uint32_t cp, const std::vector<uint32_t>& ids);
+void Restore(tables::GuestMemory& memory, uint32_t cp, const Hidden& hidden);
+Hidden Isolate(tables::GuestMemory& memory, uint32_t cp, uint32_t id, uint32_t flags);
 
 // ---- the game side (mods/status_side_guest.cpp) ----
 
@@ -181,5 +234,11 @@ std::string SlotsText(uint32_t cp);
 // Phase 9 step 14 (mods/points/hud.h): the active side slots of a CHARAPARAM as {id, order}, in slot order (empty: none,
 // or no block).
 std::vector<std::pair<uint32_t, uint8_t>> ActiveSide(uint32_t cp);
+// Step 7 (status.get): the slot of a status with a slot (vanilla 0-0x12, an added one of the side block) of a
+// CHARAPARAM; nothing for an id without one. A side slot of a CHARAPARAM without a block reads all 0.
+std::optional<Slot> Read(uint32_t cp, uint32_t id);
+// Whether the wraps do more than the base body: a live rule, a vanilla data tick, a status.tick provider or a
+// subscriber of the step 7 points (set by Plan, after the freeze).
+bool Active();
 
 }  // namespace mods::status_side
