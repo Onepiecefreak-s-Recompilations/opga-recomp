@@ -17,6 +17,7 @@
 #include "mods/registry.h"
 #include "mods/sanitiser.h"
 #include "mods/save_store.h"
+#include "mods/support_content.h"
 #include "mods/sites.h"
 
 #include <cstdio>
@@ -372,6 +373,10 @@ void ConfigureForBoot(const std::filesystem::path& userData, const std::vector<s
                 if (const auto state = characters::DefaultState(entry.id)) config.entries.back().defaultState = *state;
                 // Phase 6 step 3: an extended fighter with costumes of its own owns the slots whose condition is "owned".
                 config.entries.back().costumesOwned = costumes::Live().DefaultOwnedByte(entry.id);
+            }
+            // Phase 9 step 16: a support's [unlock] default (mods/support_content.h).
+            if (kind.key == Key::Support) {
+                if (const auto state = supports::DefaultState(entry.id)) config.entries.back().defaultState = *state;
             }
         }
     }

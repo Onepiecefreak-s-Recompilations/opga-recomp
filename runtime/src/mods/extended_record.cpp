@@ -195,6 +195,11 @@ std::vector<uint8_t> EntryDefault(const EntryInfo& entry, Array array, uint32_t 
         break;
     case Array::Support:
         Put32(row, 0, entry.id);
+        // Phase 9 step 16: a visible support's [unlock] default (mods/support_content.h) in both state words.
+        if (entry.visible && entry.defaultState >= 0) {
+            Put32(row, 4, static_cast<uint32_t>(entry.defaultState));
+            Put32(row, 8, static_cast<uint32_t>(entry.defaultState));
+        }
         if (!entry.visible) { Put32(row, 4, kStateHidden); Put32(row, 8, kStateHidden); }
         break;
     case Array::Stage:

@@ -1,0 +1,10 @@
+# A visible test fighter on Zolo (cell 0 of the character select's runtime page, face index 0xD5) whose only own support
+# is support-names:far (0x50). Its face menu/face.png (solid magenta 40 x 47) is written at test time.
+[character]
+base = "vanilla:zor"
+save_fallback = "vanilla:zor"
+visible = true
+supports = ["support-names:far"]
+
+[files.menu]
+face = "menu/face.png"

@@ -1803,6 +1803,29 @@ test('chara-pages (phase 6 step 7): visible = true gives the fixture\'s two figh
   return [p, res];
 });
 
+test('support-pages (phase 9 step 16): visible = true, icon and [unlock] of support-add and support-names are read without an error or warning (the report note lists the two visible supports, support-names:far with its given id 0x50); opga_support_pages_tests (the runtime lists) passes', () => {
+  const p = [];
+  const { userData, mods } = makeRoot('support-pages', ['support-add', 'support-names'], ['support-add', 'support-names']);
+  writeSupportAdd(mods);
+  writeSupportIcons(mods);
+  fs.mkdirSync(path.join(userData, 'USA', 'ModSaves'), { recursive: true });
+  fs.writeFileSync(path.join(userData, ID_MAP), '[format]\nversion = 1\n\n[support]\n"support-names:far" = 0x50\n');
+  const res = run(userData);
+  common(res, 0, p);
+  const note = res.report.split('\n').find((l) => l.includes("support pages: 2 visible extended support(s) on the All Support list's runtime lists (Z): "));
+  if (!note) p.push('no "support pages: 2 visible extended support(s)" note');
+  else if (!/support-add:hotpearl 0x40 \(icon icon\.png\), support-names:far 0x50 \(icon icon\.png\)/.test(note)) p.push(`the note lists ${note}`);
+  if (/stays hidden \(visible = false\)/.test(res.report)) p.push('a support is still noted as hidden');
+  if (/\*\*(error|warning)\*\* `support-(add|names)`/.test(res.report)) p.push('support-add or support-names has errors or warnings');
+  const unit = path.join(path.dirname(EXE), 'opga_support_pages_tests.exe');
+  if (!fs.existsSync(unit)) p.push(`${unit} is missing (build the tests)`);
+  else {
+    const u = spawnSync(unit, [], { encoding: 'utf8', timeout: 30000 });
+    if (u.status !== 0 || !/opga_support_pages_tests: pass/.test(u.stdout)) p.push(`opga_support_pages_tests: ${(u.stdout + u.stderr).trim().split('\n').slice(-3).join(' / ')}`);
+  }
+  return [p, res];
+});
+
 // ---- phase 5 step 6: tools/objreg.mjs on the disc's setup files (docs/mod-system-phase5.md step 6) ----
 test('objreg (phase 5 step 6): --check rebuilds the 128 .obj_reg / .obj_typ of the 64 stage packs byte for byte, also through the TOML form, and no pack type is in 0xF80-0xFFF; --selftest: an added type and object record round trip', () => {
   const p = [];
@@ -6003,6 +6026,181 @@ gameTest('item-appear-identity: item-types-identity\'s inputs (versus, both figh
   console.log(`      dumps equal: ${da.join('\n') === db.join('\n')} (${da.length} lines); drops off ${spawnerDrops(none.output).map((d) => d.type).join(' ')}; on ${spawnerDrops(mod.output).map((d) => d.type).join(' ')}`);
   none.seconds += mod.seconds;
   return [p, none];
+});
+
+// ---- phase 9 step 16: the support lists of the character select and the chart's support row (mods/support_pages.h) ----
+// docs/mod-system-phase9.md step 16, P215 / P223. Fixtures support-add (hotpearl 0x40, visible, open, icon.png) and
+// support-names (support-names:far with id 0x50 from a given ids.toml, the only own support of the visible fighter
+// support-names:zoro); the icons are solid white 128 x 24 PNGs written here (the select tints a name: 7F,60,00 off the
+// cursor, 7F,00,00 on it).
+//   - support-select-list (windowed, three runs and one without the fixture): fighter_select, A on Luffy, A (costume 1P),
+//     DOWN onto "All Support", A (the list opens on its page 0), Z: runtime list 1, page 1 (Gun Type: Pearl's type) with
+//     hotpearl on line 0 drawn from its icon (a solid red block: the cursor's line); without the fixture Z does nothing.
+//   - support-select-pick (headless): the same presses, A on hotpearl: the settings block's support 0x40, the CPU's
+//     picks, the stage select's A; in the battle support:p1 calls it: create type 0x203F.
+//   - chart-support-icon (headless): versus:p1=0,p1support=support-add:hotpearl, the pause menu's Command Chart: the
+//     support row's lookup of group 0xB index 0xBC is answered from support.icon (the provider's line).
+//   - support-names (windowed, P223): Z, UP x2 onto cell 0 (support-names:zoro), A, A (costume): the own list's row 0 is
+//     support-names:far (0x50); its name sprite gets index 0x85 + 0x1D (Pearl's) and draws the icon, not cell 0's
+//     magenta face (index 0xD5); the face of cell 0 stays magenta; three runs.
+const SUPPORT_SELECT_PAD = '+5.5:A:0.15;+6.5:A:0.15;+7.3:DOWN:0.1;+7.8:A:0.15;+9.5:Z:0.1';
+const SUPPORT_SELECT_TIMES = [9.2, 11.2];
+const SUPPORT_PICK_PAD = `${SUPPORT_SELECT_PAD};+11:A:0.15;+12.2:A:0.15;+13.2:A:0.15;+14.2:A:0.15;+15.2:A:0.15;+18:A:0.15;+19:A:0.15`;
+const SUPPORT_LIST_LINE = /^\[mods\] support pages: P1 list (\d+) of (\d+): page (\d+);(.*)$/m;
+const WHITE_ICON = [255, 255, 255, 255];
+// The middle of line 0's name in the side-0 All Support list (the name is drawn at x 0.025, y 0.35 of the picture,
+// KSSupportList::Init; measured on the captures, which hold the window: the icon fills 92 % of the box, the vanilla
+// "????" 8 %).
+const SUPPORT_LINE0_BOX = [0.045, 0.35, 0.125, 0.39];
+function writeSupportIcons(mods) {
+  const add = path.join(mods, 'support-add', 'content', 'supports', 'hotpearl');
+  if (fs.existsSync(add)) fs.writeFileSync(path.join(add, 'icon.png'), solidPng(128, 24, WHITE_ICON));
+  const far = path.join(mods, 'support-names', 'content', 'supports', 'far');
+  if (fs.existsSync(far)) {
+    fs.writeFileSync(path.join(far, 'icon.png'), solidPng(128, 24, WHITE_ICON));
+    const face = path.join(mods, 'support-names', 'content', 'characters', 'zoro', 'menu');
+    fs.mkdirSync(face, { recursive: true });
+    fs.writeFileSync(path.join(face, 'face.png'), solidPng(40, 47, [255, 0, 255, 255]));
+  }
+}
+function supportPagesRoot(name, fixture) {
+  const root = makeGameRoot(name, fixture, fixture ? [fixture] : [], { skipLogos: true, skipMovie: true });
+  if (fixture === 'support-add') writeSupportAdd(root.mods);
+  writeSupportIcons(root.mods);
+  if (fixture === 'support-names') {
+    fs.mkdirSync(path.join(root.userData, 'USA', 'ModSaves'), { recursive: true });
+    fs.writeFileSync(path.join(root.userData, ID_MAP), '[format]\nversion = 1\n\n[support]\n"support-names:far" = 0x50\n');
+  }
+  writeDirectConfig(root.userData, fixture ? [fixture] : []);
+  return root;
+}
+// Red pixels of a tinted solid name (the cursor's line: 7F,00,00 modulates white to red).
+const redCount = (file, box) => boxCount(file, box, (r, g, b) => r >= 170 && g <= 70 && b <= 70);
+const orangeCount = (file, box) => boxCount(file, box, (r, g, b) => r >= 170 && g >= 110 && g <= 220 && b <= 70);
+
+gameTest('support-select-list: in the All Support list Z opens runtime list 1 of support-add (page 1, Gun Type: hotpearl on line 0, drawn from its icon), the same on three runs; without the fixture Z does nothing', async () => {
+  const p = [];
+  const root = supportPagesRoot('support-select-list', 'support-add');
+  const options = (prefix) => ({ headless: false, until: DIRECT_SELECT, shots: { prefix, times: SUPPORT_SELECT_TIMES }, pad: SUPPORT_SELECT_PAD,
+    killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'fighter_select' } });
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(root.userData, options(`supportlist_${i}_`)));
+  const bare = supportPagesRoot('support-select-list-off', null);
+  const off = await runGameTwice(bare.userData, options('supportlist_off_'));
+  const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
+  for (const [label, res] of [...runs.map((r, i) => [`run ${i + 1}`, r]), ['no mod', off]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: the character select was not entered`);
+  }
+  for (const [i, r] of runs.entries()) {
+    const out = r.output;
+    const list = out.match(SUPPORT_LIST_LINE);
+    console.log(`      run ${i + 1}: ${out.match(/^\[mods\] support pages: P1 Z: .*$/m)?.[0] ?? 'no Z line'}; ${list?.[0] ?? 'no list line'}`);
+    if (!list || list[1] !== '1' || list[3] !== '1' || !/^ 1:0x40\/1$/.test(list[4])) p.push(`run ${i + 1}: runtime list line ${list?.[0] ?? 'missing'} (list 1, page 1, " 1:0x40/1" expected)`);
+    if (!/^\[mods\] support pages: support-add:hotpearl: icon .*icon\.png 128 x 24 drawn \d+ x \d+ as the select name/m.test(out)) p.push(`run ${i + 1}: no "icon ... drawn ... as the select name" line`);
+  }
+  if (!/^\[mods\] support pages: 1 visible extended support\(s\) on the All Support list's runtime lists \(Z\): support-add:hotpearl 0x40 \(icon icon\.png\)$/m.test(runs[0].output)) p.push('no boot line of the support pages');
+  if (/\[mods\] support pages:/.test(off.output)) p.push('no mod: a support pages line');
+  const files = runs.map((r, i) => SUPPORT_SELECT_TIMES.map((t) => shot(r, `supportlist_${i}_`, t)));
+  const offFiles = SUPPORT_SELECT_TIMES.map((t) => shot(off, 'supportlist_off_', t));
+  if (files.flat().some((x) => !x) || offFiles.some((x) => !x)) p.push('a capture is missing');
+  else {
+    const offRed = redCount(offFiles[1], SUPPORT_LINE0_BOX);
+    for (const [i, f] of files.entries()) {
+      const before = redCount(f[0], SUPPORT_LINE0_BOX), after = redCount(f[1], SUPPORT_LINE0_BOX);
+      console.log(`      run ${i + 1}: line 0 red pixels ${before.n} of ${before.all} before Z, ${after.n} after (no mod after Z ${offRed.n}); vanilla list before Z vs no mod ${boxDifference(f[0], offFiles[0], SUPPORT_LINE0_BOX)?.toFixed(1)}`);
+      if (after.n < after.all * 0.7 || offRed.n > after.all * 0.3) p.push(`run ${i + 1}: line 0 is not the icon's red block after Z (${after.n} of ${after.all}; no mod ${offRed.n})`);
+      const d = boxDifference(f[0], offFiles[0], SUPPORT_LINE0_BOX);
+      if (d === null || d > 12) p.push(`run ${i + 1}: the vanilla list before Z differs from the no-mod list at line 0 by ${d?.toFixed(1)}`);
+    }
+    const between = [1, 2].map((k) => boxDifference(files[0][1], files[k][1], SUPPORT_LINE0_BOX));
+    console.log(`      after Z, run 1 vs runs 2 / 3 at line 0: ${between.map((d) => d?.toFixed(1)).join(' / ')}`);
+    if (between.some((d) => d === null || d > 10)) p.push('the runs disagree at line 0 after Z');
+  }
+  return [p, { ...runs[0], seconds: [...runs, off].reduce((t, r) => t + r.seconds, 0) }];
+});
+
+gameTest('support-select-pick: A on hotpearl on runtime list 1 picks support 0x40 for P1; the battle calls it (support:p1): the object of type 0x203F', async () => {
+  const p = [];
+  const { userData } = supportPagesRoot('support-select-pick', 'support-add');
+  const env = { OPGA_TEST_ENTER: 'fighter_select', OPGA_TEST_FORCE: 'support:p1@frames=60;ko:p2@frames=300', OPGA_TEST_BATTLE_PROBE: '1',
+    OPGA_TEST_ITEM_PROBE: '120' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1000, pad: SUPPORT_PICK_PAD, killMs: 150000, extraEnv: env });
+  gameCommon(res, p);
+  const out = res.output;
+  const pick = out.match(/^\[mods\] support pages: P1 picks support-add:hotpearl \(0x40\) on runtime list 1$/m);
+  const a = out.match(/^\[mods\] support pages: P1 A on page (\d+) line (\d+) \((0x[0-9A-F]+)[^)]*\)$/m);
+  const spawn = out.match(/^\[test-entry\] force: support:p1 P1 [^\n]*SpawnSupportActor\(0x[0-9A-F]+, 0\): support (0x[0-9A-F]+) handle (0x[0-9A-F]+);/m);
+  const created = [...out.matchAll(/^\[item-probe\] create: type (0x20[0-9A-F]{2}) category (0x[0-9A-F]+) [^\n]* at (\d+)$/gm)].map((m) => `${m[1]}@${m[3]}`);
+  console.log(`      ${out.match(SUPPORT_LIST_LINE)?.[0] ?? 'no list line'}; ${a?.[0] ?? 'no A line'}; ${pick?.[0] ?? 'no pick line'}`);
+  console.log(`      force ${spawn ? `support ${spawn[1]} handle ${spawn[2]}` : 'none'}; support objects ${created.join(', ') || 'none'}; ${res.seconds.toFixed(1)} s`);
+  if (!a || a[1] !== '1' || a[2] !== '0' || a[3] !== '0x40') p.push(`A line ${a?.[0] ?? 'missing'} (page 1 line 0, 0x40 expected)`);
+  if (!pick) p.push('no "P1 picks support-add:hotpearl (0x40) on runtime list 1" line');
+  if (!spawn || spawn[1] !== '0x40' || spawn[2] === '0x0') p.push(`the force called ${spawn ? `support ${spawn[1]} handle ${spawn[2]}` : 'nothing'} (support 0x40 with a handle expected)`);
+  if (created[0] !== '0x203F@60') p.push(`support objects ${created.join(', ') || 'none'} (the first of type 0x203F at 60 expected)`);
+  if (!/^\[mods\] oga2\.apf:\/support\/s40\.pac from support-add$/m.test(out)) p.push('support/s40.pac was not read');
+  if (!res.seen) p.push('no battle.end (ko:p2@frames=300)');
+  return [p, res];
+});
+
+gameTest('chart-support-icon: the Command Chart of P1 with support-add:hotpearl draws its support row from support.icon (group 0xB index 0xBC answered with icon.png)', async () => {
+  const p = [];
+  const { userData } = supportPagesRoot('chart-support-icon', 'support-add');
+  const answer = /^\[mods\] support\.icon: P1 support-add:hotpearl \(0x40\): (.*) \(chart row, group 0xB index 0xBC from 0x80162A50; record (0x[0-9A-F]+)\)$/m;
+  const res = await runGameTwice(userData, { headless: true, until: answer, afterMs: 1500, pad: DIRECT_CHART_PAD, killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: 'versus:p1=0,p1support=support-add:hotpearl,p2=1,p2cpu=0,stage=0xA' } });
+  gameCommon(res, p);
+  const out = res.output;
+  const m = out.match(answer);
+  console.log(`      ${m?.[0] ?? 'no support.icon line'}; ${out.match(/^\[mods\] support pages: support-add:hotpearl: icon .* as the chart name .*$/m)?.[0] ?? 'no chart record line'}; ${res.seconds.toFixed(1)} s`);
+  if (!/^\[test-entry\] p1support support-add:hotpearl = 0x40$/m.test(out)) p.push('no "[test-entry] p1support support-add:hotpearl = 0x40" line');
+  if (!m) p.push('no support.icon answer line for the chart row');
+  else {
+    if (!/icon\.png$/.test(m[1])) p.push(`the answer is ${m[1]} (the content's icon.png expected)`);
+    if (m[2] === '0x0') p.push('the answer has no record');
+  }
+  if (!/^\[mods\] support pages: support-add:hotpearl: icon .*icon\.png 128 x 24 drawn \d+ x \d+ as the chart name/m.test(out)) p.push('no "icon ... drawn ... as the chart name" line');
+  return [p, res];
+});
+
+// Z, UP x2 onto cell 0 (support-names:zoro), A, A (costume 0), the own list opens; captures 1.2 s after it.
+const SUPPORT_NAMES_PAD = '+4.5:Z:0.1;+5.2:UP:0.1;+5.6:UP:0.1;+6.2:A:0.15;+8.5:A:0.15';
+const SUPPORT_NAMES_TIMES = [7.5, 10.5];
+// The middle of the own list's row 0 name (measured: the icon fills 98 %) and the middle of cell 0's face.
+const SUPPORT_OWN_ROW0_BOX = [0.05, 0.49, 0.13, 0.535];
+const SUPPORT_NAMES_FACE_BOX = [0.345, 0.17, 0.40, 0.24];
+gameTest('support-names: support-names:far (id 0x50) in the own support list of support-names:zoro draws its icon, not the runtime page\'s face 0xD5 (P223); the face of cell 0 stays magenta; three runs', async () => {
+  const p = [];
+  const root = supportPagesRoot('support-names', 'support-names');
+  const options = (prefix) => ({ headless: false, until: DIRECT_SELECT, shots: { prefix, times: SUPPORT_NAMES_TIMES }, pad: SUPPORT_NAMES_PAD,
+    killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'fighter_select' } });
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await runGameTwice(root.userData, options(`supportnames_${i}_`)));
+  const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
+  for (const [i, r] of runs.entries()) {
+    gameCommon(r, p);
+    const out = r.output;
+    const row = out.match(/^\[mods\] support pages: P1 own list row 0: support-names:far \(0x50\) as vanilla:prl's pictures \(name (0x[0-9A-F]+) -> (0x[0-9A-F]+), portrait 0x50 -> 0x1D\)$/m);
+    console.log(`      run ${i + 1}: ${row?.[0] ?? 'no own list line'}; ${out.match(/^\[mods\] registry support 0x50 = support-names:far.*$/m)?.[0] ?? out.match(/registry support .*support-names:far.*$/m)?.[0] ?? 'no registry line'}`);
+    if (!row || row[1] !== '0xD5' || row[2] !== '0xA2') p.push(`run ${i + 1}: own list line ${row?.[0] ?? 'missing'} (name 0xD5 -> 0xA2 expected)`);
+    if (!/^\[mods\] support pages: the name sprite 0x[0-9A-F]+ of support-names:far draws its icon/m.test(out)) p.push(`run ${i + 1}: the keyed name sprite did not draw the icon`);
+    if (!/chara pages: A on cell 0 \(0x[0-9A-F]+\) of page 1/.test(out)) p.push(`run ${i + 1}: no A on cell 0 of the runtime page`);
+  }
+  const files = runs.map((r, i) => SUPPORT_NAMES_TIMES.map((t) => shot(r, `supportnames_${i}_`, t)));
+  if (files.flat().some((x) => !x)) p.push('a capture is missing');
+  else {
+    const magenta = (r, g, b) => r >= 170 && b >= 170 && g <= 80;
+    for (const [i, [grid, own]] of files.entries()) {
+      const red = redCount(own, SUPPORT_OWN_ROW0_BOX), pink = boxCount(own, SUPPORT_OWN_ROW0_BOX, magenta);
+      const faceBefore = boxCount(grid, SUPPORT_NAMES_FACE_BOX, magenta), faceAfter = boxCount(own, SUPPORT_NAMES_FACE_BOX, magenta);
+      const faceDiff = boxDifference(grid, own, SUPPORT_NAMES_FACE_BOX);
+      console.log(`      run ${i + 1}: own list row 0 red ${red.n} / magenta ${pink.n} of ${red.all}; cell 0 magenta ${faceBefore.n} before the list, ${faceAfter.n} with it (of ${faceAfter.all}), difference ${faceDiff?.toFixed(1)}`);
+      if (red.n < red.all * 0.7) p.push(`run ${i + 1}: the own list's row 0 is not the icon's red block (${red.n} of ${red.all})`);
+      if (pink.n > red.all * 0.02) p.push(`run ${i + 1}: the own list's row 0 shows the magenta face (${pink.n} pixels)`);
+      if (faceAfter.n < faceAfter.all * 0.9 || faceDiff === null || faceDiff > 5) p.push(`run ${i + 1}: cell 0's face changed with the own list (${faceAfter.n} of ${faceAfter.all} magenta, difference ${faceDiff?.toFixed(1)})`);
+    }
+  }
+  return [p, { ...runs[0], seconds: runs.reduce((t, r) => t + r.seconds, 0) }];
 });
 
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----

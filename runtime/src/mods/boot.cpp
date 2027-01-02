@@ -70,6 +70,7 @@
 #include "mods/points/item.h"     // phase 9 step 12
 #include "mods/item_appear.h"      // phase 9 step 15
 #include "mods/points/item_spawn.h"  // phase 9 step 15
+#include "mods/support_pages.h"   // phase 9 step 16
 #include "fiber_manager.h"
 #include "memory.h"
 #include "runtime_config.h"
@@ -801,6 +802,8 @@ void Boot(const BootOptions& options) {
     // Phase 9 step 13 (mods/status_look.h): the UpdateTint handler (status.tint), the status.fx_after subscriber
     // (particles, models, sounds, status.look) and its fighter.param_reset subscriber.
     status_look::Attach();
+    // Phase 9 step 16 (mods/support_pages.h): the support lists of the character select and the chart's support row.
+    support_pages::Attach();
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -875,6 +878,8 @@ void Boot(const BootOptions& options) {
     PlanStages(result);
     PlanCharacters(result);  // phase 6 step 2: the fighters' keys (their stats are table patch rows)
     PlanSupports(result);    // phase 9 step 9: the extended supports' code, type and pack
+    // Phase 9 step 16 (mods/support_pages.h): the visible extended supports on the All Support list's runtime lists.
+    if (const std::string note = support_pages::Configure(); !note.empty()) result.plan.report.push_back({ReportLine::Level::Note, "", note});
     // Phase 6 step 3: the costume registry over the live character registry (before the extended record's defaults).
     PlanCostumes(result);
     // Phase 6 step 10 (I8, I11): the AI points route a fighter by the live character registry: its own provider key,

@@ -1,0 +1,11 @@
+# An extended support whose id is 0x50 (tools/mods-check.mjs writes USA/ModSaves/ids.toml with
+# "support-names:far" = 0x50 before the run): the game's name index 0x85 + 0x50 = 0xD5 is the face of cell 0 of the
+# character select's runtime page (phase 6 step 7), so without its own name picture the own list would draw that face
+# (P223). Its icon.png (solid white 128 x 24) is written at test time. A plain copy of Pearl's pack.
+[support]
+base = "vanilla:prl"
+visible = true
+icon = "icon.png"
+
+[unlock]
+default = "open"

@@ -11,10 +11,15 @@
 //                        (group 0xD + id, or an extended fighter's pack group 0x48 + i; phase 6 step 5, P198, P219)
 //   mods::chara_pages    the character select's runtime pages: the faces 0xD5 + cell and the name plates 0xED + side
 //                        of extended fighters (group 5, phase 6 step 7)
+//   mods::support_pages  the names of extended supports in the character select's support lists (group 5, keyed by
+//                        the sprite DrawPicture draws) and the Command Chart's support row (group 0xB 0xBC; phase 9
+//                        step 16)
 //
 // A handler runs on the game thread for every TexMan::Get call, so it returns 0 at once for a group it does not serve.
 
 #include <cstdint>
+
+struct CpuContext;
 
 namespace mods::texman_runtime {
 
@@ -24,5 +29,10 @@ using Handler = uint32_t (*)(int32_t group, int32_t index, uint32_t caller);
 
 // Before HookHub::Freeze (mods::Boot's Attach calls). The first call attaches the runtime-tier handler.
 void Add(Handler handler, const char* name);
+
+// The register file of the TexMan::Get call a handler is answering (the caller's callee-saved registers, for a handler
+// keyed by the caller's state, e.g. the sprite KSSprite::DrawPicture draws in r29); null outside a handler (phase 9
+// step 16).
+const CpuContext* CurrentCpu();
 
 }  // namespace mods::texman_runtime
