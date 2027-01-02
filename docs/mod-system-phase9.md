@@ -1495,8 +1495,10 @@ As built (2027-01-02, branch `mod-p9-s14`, on step 5 with step 4 merged):
   the list at block +0x3C that `BtlWndMan::SetWinMark` 800B05A8 fills with pictures 0x1F-0x26 (0x1F the empty slot, not
   drawn; `Create` fills `GetWinsNeeded` slots with 0x1F), at X 0.4 + 0.03 i / 0.6 - 0.03 i, Y 0.15 (0x803FA2C4-
   0x803FA2D4, tables: vanilla). `SetItemEffectIcon` 800B0520 writes block +0x34 + 2 slot (0x27-0x2A on, 0xFFFF off): the
-  four halfwords end right before the win marks and no BtlWnd function reads +0x24-+0x3B (the only halfword loads at
-  those offsets in 800AE000-800B3500 are 800AFC6C and SetItemEffectIcon's own 800B0590). The four "item anchors"
+  four halfwords end right before the win marks and no draw or update function (`BtlWndChrMan::Update` / `Draw`,
+  `BtlWndFace`) reads +0x24-+0x3B; only the BtlWndMan setters `SetPlayerIconActive` 800B0648 / `ClearPlayerBlinkFlag`
+  800B0624 read-modify-write the masks at +0x28 / +0x2C (P228; the only halfword loads at those offsets in
+  800AE000-800B3500 are 800AFC6C and SetItemEffectIcon's own 800B0590). The four "item anchors"
   (sub-parts 14-17 of the chr work, anchor 1 at (40, 424) visible / (40, 464) hidden, 0x803FA230 / 0x803FA238, tables:
   vanilla) move every frame but no draw uses their matrices. Seen in a windowed run (no mod,
   `versus:p1=0,p2=1,p2cpu=0,stage=0xA`, `item_effect:0:p1`, `:2:p2` at fight frame 30, `:1:p1`, `:3:p2` at 150, captures
@@ -1526,11 +1528,13 @@ As built (2027-01-02, branch `mod-p9-s14`, on step 5 with step 4 merged):
   it).
 - **Reader and visibility.** Each battle.tick, while the round runs (battle parameter +0x180 bit 0) and a fighter's
   window shows (the word at HUD block + 0x44, HUD = `*(0x803F8590) + 0x1F4`: `SlideBars` 800B079C stores its argument at
-  hud + 0x4C / + 0xDC for P1 / P2, so it is 0 from the moment the bars start to slide out, in pause and at the end of a
-  round, and 1 from the moment they start back), the active statuses (vanilla slots with their order bytes, side slots)
+  hud + 0x4C / + 0xDC for P1 / P2, so it is 0 from the moment the bars start to slide out in pause, and 1 from the moment
+  they start back), the active statuses (vanilla slots with their order bytes, side slots)
   and item effects (vanilla slots 0-9, extended side slots) with a picture are placed and published; the overlay draws
   the last frame while it is at most 200 ms old and the F10 bar or a prompt is not open. The icons do not follow the 500
-  ms slide (they go and come at its start). With no icon planned and no provider key nothing is read.
+  ms slide (they go and come at its start). At the end of a round the icons follow the game's HUD: they vanish with it at
+  the WIN screen (P228: the word at +0x44 did not change from the KO to `battle.end`). With no icon planned and no
+  provider key nothing is read.
 - **Layout.** A row under the skill gauges, right of the support portrait: centre y 0.205, x 0.13 + 0.04 i (P1) / 0.87 -
   0.04 i (P2, the game mirrors P2's window), side 0.035 of the picture's height; statuses by order byte (L2, ties by
   id), then item effects by id. RQ11's constants are the win marks' and are not used.

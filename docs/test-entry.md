@@ -201,8 +201,8 @@ with attack records (word 1 bits 31 and 0x1000, `StageObjHitType::SetExtraData` 
 `OPGA_TEST_HUD_PROBE=1` (`mods/points/hud.h`, phase 9 step 14) logs the runtime HUD layer's placements from its
 `battle.tick` reader (the game thread, so also headless; nothing is read while no icon is planned and no
 `status.icon` / `item_effect.icon` provider holds a key): `[status-hud] shown: P1 1 -> 0 at 184` when a fighter
-window's word (HUD block `*(0x803F8590) + 0x1F4 + 8 + 0x90 p` + 0x44, set by SlideBars 800B079C: 0 in pause and at the
-end of a round) changes, and `[status-hud] icon: P2 status-add:soaked (0x20) order 2 at (0.870, 0.205) size 0.035
+window's word (HUD block `*(0x803F8590) + 0x1F4 + 8 + 0x90 p` + 0x44, set by SlideBars 800B079C: 0 in pause; unchanged from
+the KO to `battle.end`, P228) changes, and `[status-hud] icon: P2 status-add:soaked (0x20) order 2 at (0.870, 0.205) size 0.035
 picture icons/drop.png at 31` (centre and side as fractions of the game's picture; a content icon named from its folder)
 or `[status-hud] icons: P2 none at 184` when a fighter's placed icons change. The frame count is the fight frames of
 the status probe (ticks with battle parameter +0x180 bit 0).
