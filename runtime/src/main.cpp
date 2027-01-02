@@ -1373,6 +1373,7 @@ int RuntimeMain(int argc, char** argv) {
     const bool modsCheck = std::any_of(argv + 1, argv + argc,
                                        [](const char* arg) { return std::string_view(arg) == "--mods-check"; });
     if (modsCheck) g_headless = true;
+    settings_overlay::SetHeadless(g_headless);
 
     // `--disable-mod <id>` (or `--disable-mod=<id>`, repeatable): turns a bundled mod off for this run, on top of
     // Config.toml [mods] disabled (mods/bundled.h; test runs).

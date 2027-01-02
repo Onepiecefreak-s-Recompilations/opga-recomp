@@ -137,6 +137,7 @@ constexpr std::array<std::string_view, 3> kDisplayModeConfigNames = {
 };
 
 uint64_t g_presentedFrame = 0;
+bool g_headlessRun = false;  // --headless (SetHeadless): the startup screen does not hold the input
 std::atomic_bool g_strapInputAccepted = false;
 std::atomic_uint64_t g_startupDismissFrame = UINT64_MAX;
 constexpr uint64_t kStrapTransitionCoverFrames = 60;
@@ -1133,8 +1134,23 @@ void PersistDisplayModeIfChanged() {
 }
 
 void ApplyInputBlockState() {
+    const bool startup = StartupScreenVisible();
+    // Headless, the startup screen does not hold the input: nobody sees it, and it stays up until the boot pipeline list
+    // has compiled (kBootShaderWaitLimit), which on a loaded machine outlasts a direct test entry's fight, so a keyboard
+    // script (OPGA_INPUT_SCRIPT) reached the game in one run and not in the next (P247). OPGA_PAD_SCRIPT is OR'd in after
+    // the block and never saw it.
     const bool blocked = controller_mapping_wizard::IsActive() || g_rebind.active ||
-                         g_exitPromptOpen || g_topBarVisible || StartupScreenVisible();
+                         g_exitPromptOpen || g_topBarVisible || (startup && !g_headlessRun);
+    // Logged on change: the keyboard, mouse and gamepads reach the game only while nothing holds the input (P247).
+    static int logged = -1;
+    if (static_cast<int>(blocked) != logged) {
+        logged = blocked;
+        RT_LOGF(RT_TAG_HLE, "PAD: input %s (startup screen %d, shaders ready %d, top bar %d, exit prompt %d, wizard %d, "
+                "rebind %d, presented frame %llu)\n", blocked ? "blocked" : "free", startup ? 1 : 0,
+                g_bootShadersReady.load(std::memory_order_relaxed) ? 1 : 0, g_topBarVisible ? 1 : 0,
+                g_exitPromptOpen ? 1 : 0, controller_mapping_wizard::IsActive() ? 1 : 0, g_rebind.active ? 1 : 0,
+                static_cast<unsigned long long>(g_presentedFrame));
+    }
     InputBindings::SetInputBlocked(blocked);
 }
 } // namespace
@@ -1262,6 +1278,8 @@ bool StartupScreenVisible() noexcept {
            !g_bootShadersReady.load(std::memory_order_acquire) ||
            g_presentedFrame < g_startupDismissFrame.load(std::memory_order_relaxed);
 }
+
+void SetHeadless(bool headless) noexcept { g_headlessRun = headless; }
 
 void NotifyStrapInputAccepted() noexcept {
     bool expected = false;
