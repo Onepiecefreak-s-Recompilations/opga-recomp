@@ -230,11 +230,13 @@ ApfComposeResult ComposeApf(const ApfComposeInput& input) {
     // Pack edits (step 3): every pack.toml of the sources' packs/oga2.apf/.
     std::vector<PackLayer> packLayers;
     for (size_t layer = 0; layer < input.sources.size(); ++layer) {
-        if (input.sources[layer].packsDirectory.empty()) continue;
+        if (input.sources[layer].packsDirectory.empty() && input.sources[layer].packEdits.empty()) continue;
         for (PackEditFile& file :
              CollectPackEdits(input.sources[layer].packsDirectory, input.sources[layer].id, result.report)) {
             packLayers.push_back({layer, input.sources[layer].id, std::move(file)});
         }
+        // Phase 9 step 13: the runtime's rows for the mod (mods/status_look.h), after its own.
+        for (const PackEditFile& file : input.sources[layer].packEdits) packLayers.push_back({layer, input.sources[layer].id, file});
     }
     bool stageFiles = false;  // phase 5 step 2: the canonical files of extended stages
     for (const ApfSource& source : input.sources) {

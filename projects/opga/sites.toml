@@ -5664,3 +5664,18 @@ effects   = "full"
 thread    = "game"
 users     = ["runtime:item-effect-filters"]
 vault     = "entities/status-effects"
+
+# Phase 9 step 13 (docs/mod-system-phase9.md step 13, mods/status_look.h): the look of statuses and item effects.
+# UpdateTint (status.tint; a runtime-tier handler: after the game's body the look tints compete with the game's mode and
+# the winner goes through Battle::FadeFighterTint 8004B9A8). Particles, models and sounds run on status.fx_after.
+[[site]]
+address   = 0x800822DC
+name      = "game.CharaStateFx::UpdateTint"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/status_look_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status-look"]
+vault     = "entities/status-effects"

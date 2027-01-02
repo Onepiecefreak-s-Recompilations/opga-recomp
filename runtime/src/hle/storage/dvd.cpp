@@ -19,6 +19,7 @@
 #include "mods/costumes.h"
 #include "mods/item_types.h"
 #include "mods/support_content.h"  // phase 9 step 9
+#include "mods/status_look.h"
 
 // Defined in hle/gx/gx_objects.cpp. DVD reads are DMA-class writes to guest
 // RAM: the game brackets them with DCInvalidateRange (not a flush), so the GX
@@ -592,10 +593,12 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
     const auto itemModels = mods::item_types::ArchiveModels(mods::item_types::Live());
     // Phase 9 step 9 (mods/support_content.h): the extended supports' packs under their canonical codes.
     const auto supportFiles = mods::supports::ArchiveFiles(mods::supports::Live());
+    // Phase 9 step 13 (mods/status_look.h): the look models' battle/battle.pac rows, per mod.
+    const auto lookEdits = mods::status_look::PackEdits(mods::status_look::LiveModels());
     std::set<std::string> stageComposed;
     std::vector<mods::ApfStageResult> stageResults;
     if (folders.empty() && packFolders.empty() && soundArchives.empty() && stageFiles.empty() && charaFiles.empty() &&
-        costumeFiles.empty() && itemModels.empty() && supportFiles.empty()) {
+        costumeFiles.empty() && itemModels.empty() && supportFiles.empty() && lookEdits.empty()) {
         if (!lines.empty()) {
             mods::RecordArchiveEntries({}, std::move(lines));
         }
@@ -604,7 +607,8 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
     std::map<std::string, std::vector<const mods::ArchiveFolder*>> byArchive;
     for (const mods::ArchiveFolder& folder : folders) byArchive[NormalizePath(folder.dvdPath)].push_back(&folder);
     const std::string apfKey = NormalizePath(std::string("/") + mods::kApfName);
-    if (!packFolders.empty() || !stageFiles.empty() || !charaFiles.empty() || !costumeFiles.empty() || !itemModels.empty() || !supportFiles.empty()) {
+    if (!packFolders.empty() || !stageFiles.empty() || !charaFiles.empty() || !costumeFiles.empty() || !itemModels.empty() ||
+        !supportFiles.empty() || !lookEdits.empty()) {
         byArchive[apfKey];
     }
     for (const std::string& archive : soundArchives) byArchive[NormalizePath("/" + archive)];
@@ -675,6 +679,13 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
                     source.charaFiles.insert(source.charaFiles.end(), files.begin(), files.end());
                 }
             }
+            for (const auto& [mod, edits] : lookEdits) {
+                for (size_t layer = 0; layer < sources.size(); ++layer) {
+                    if (sources[layer].id != mod) continue;
+                    byLayer[layer].id = mod;
+                    byLayer[layer].packEdits.push_back(edits);
+                }
+            }
         }
         std::string archiveKey = input.name;  // the sound service's archive names: "oga_bgm.afs", "eventeng.afs"
         std::transform(archiveKey.begin(), archiveKey.end(), archiveKey.begin(),
@@ -734,6 +745,7 @@ static void ComposeModArchives(const std::vector<mods::ArchiveFolder>& folders,
             }
             for (mods::ReportLine& line : result.report) lines.push_back(std::move(line));
             for (mods::ArchiveEntry& archiveEntry : result.entries) entries.push_back(std::move(archiveEntry));
+            if (result.file && !lookEdits.empty()) mods::status_look::ConfirmComposed(result.packEdits);
             for (mods::PackEdit& edit : result.packEdits) packEdits.push_back(std::move(edit));
             if (result.file) {
                 for (const mods::ApfRebuiltPack& rebuilt : result.packs) {

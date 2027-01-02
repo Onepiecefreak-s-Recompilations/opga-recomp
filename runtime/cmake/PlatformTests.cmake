@@ -1163,3 +1163,14 @@ if(MKW_PLATFORM_WINDOWS)
         endif()
     endforeach()
 endif()
+
+# The look of statuses and item effects (runtime/include/mods/status_look.h; docs/mod-system-phase9.md step 13) without
+# the game: the tint priority, the flicker, the model parts, the mod models' numbers and battle.pac rows, the rules.
+add_executable(opga_status_look_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/status_look_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/status_look.cpp")
+target_include_directories(opga_status_look_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_status_look_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_status_look_tests PRIVATE cxx_std_20)
+add_test(NAME opga_status_look_tests COMMAND opga_status_look_tests)
+set_tests_properties(opga_status_look_tests PROPERTIES TIMEOUT 60)

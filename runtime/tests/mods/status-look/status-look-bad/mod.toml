@@ -1,0 +1,6 @@
+[mod]
+id = "status-look-bad"
+name = "Status look: refusals"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 13): looks the runtime refuses part by part, one report error each: a particle bank that is not a vanilla bank of L5, an unknown common model, a model file the mod does not have, a tint without a colour, an unknown tint priority."

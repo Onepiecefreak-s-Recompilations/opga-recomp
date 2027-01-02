@@ -458,6 +458,11 @@
 // Phase 9 step 9 (docs/mod-system-phase9.md L11, step 9; fixture support-add with hotpearl.spd written at test time by
 // tools/spd.mjs): support-add and support-identity (headless, versus:p1=0,p2=0,p2cpu=0,stage=0xA with support:p1),
 // described where they are defined.
+// Phase 9 step 13 (docs/mod-system-phase9.md L5, step 13, mods/status_look.h; fixture status-look): status-look-lines
+// (headless: the look, tint and sound.play lines), status-look-fade (headless, P212: the frame count of every return of
+// the tint), status-look and status-look-identity (windowed: P2 blue under the glow and back after it; burning looks the
+// same with the fixture loaded and unused), described where they are defined; the headless
+// status-look-report (the rows, the mod model's number, status-look-bad's refusals).
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -6001,6 +6006,273 @@ gameTest('item-appear-identity: item-types-identity\'s inputs (versus, both figh
 });
 
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----
+
+// ---- phase 9 step 13: the look of statuses and item effects (docs/mod-system-phase9.md L5, step 13; fixture status-look) ----
+//   - status-look-lines (headless, versus:p1=0,p2=1,p2cpu=0,stage=0xA, status probe): status:status-look:glow:p2,
+//     status:status-look:shell:p1 and item_effect:status-look:shine:p1 at fight frame 30: P2's glow turns its tint on
+//     over the game's mode 0 (FadeFighterTint, fade 30), makes the poison particle 100/0x19 on part 0x10 and the frozen
+//     shell's model 0xD on parts 0x10 and 0x11, plays its start cue (status-look:glint, sound.play) and at its end (300 frames,
+//     the force's default) gives
+//     the tint back to the game (P212: a written status mode, the stage light sent on the next frame with fade 30); P1's shell makes the mod model 4 (mod_e_04.gmf, added to battle/battle.pac) on part 0x12
+//     and plays the end cue; P1's shine (an item effect) makes particle 0x65/0x2F.
+//   - status-look (windowed, three runs and one without the force, stage 0xA, P2 Zolo idle): a capture 1.5 s after the
+//     glow was set: Zolo's box (P2_BOX) has blue pixels and a mean b - r 10 above the run without it, on the three runs
+//     (which agree). P212: a fifth run with a 60-frame glow: the P2 box at 2.5, 3.5, 5 and 7 s within a small margin of the
+//     run without the force (captured then too), no blue, and the stage light sent with fade 30.
+//   - status-look-fade (headless, P212): two level 4 CPUs, the glow set 25 times on each fighter for 45 frames: every end
+//     of the tint is followed by the game's send with UpdateTint's own frame count (FadeFighterTint's frames left).
+//   - status-look-identity (windowed): hit:1:p2 (burning) at fight frame 30 with status-look loaded and without a mod:
+//     captures at 1.5, 2 and 2.5 s, the P2 box's mean b - r equal within a small margin (the flicker of modes 3 / 4
+//     may be on either colour in a capture), and no tint / look line.
+const LOOK_ENTER = 'versus:p1=0,p2=1,p2cpu=0,stage=0xA';
+// Zolo (P2) idle at his start on stage 0xA, in the window capture (title bar included).
+const P2_BOX = [0.74, 0.46, 0.88, 0.70];
+function writeStatusLookAssets(mods) {
+  const dir = path.join(mods, 'status-look');
+  fs.writeFileSync(path.join(dir, 'content', 'sounds', 'glint.wav'), soundWav(22050, 1, 0.5, (t) =>
+    Math.exp(-6 * t) * (0.5 * Math.sin(2 * Math.PI * 1568 * t) + 0.2 * Math.sin(2 * Math.PI * 2349 * t))));
+  const apf = path.join(ROOT, 'data', 'extract', 'files', 'oga2.apf');
+  const pack = fsm.readApfFile(apf, 'battle/battle.pac');
+  const entry = pack && fsm.pacEntries(pack).find((e) => e.name === 'com_e_ice.gmf');
+  if (!entry) throw new Error('no com_e_ice.gmf in battle/battle.pac of the disc');
+  fs.mkdirSync(path.join(dir, 'models'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'models', 'shell.gmf'), fsm.entryData(pack, entry));
+}
+function lookRoot(name, enabled) {
+  const root = makeGameRoot(name, 'status-look', enabled, { skipLogos: true, skipMovie: true });
+  writeStatusLookAssets(root.mods);
+  writeDirectConfig(root.userData, enabled);
+  return root;
+}
+// The mean of b - r over a box of a capture, and the blue pixels (b > r + 40 and b > g + 10).
+function boxBlue(file, [fx0, fy0, fx1, fy1]) {
+  const { width, height, channels, pixels } = readPng(file);
+  const x0 = Math.floor(width * fx0), x1 = Math.ceil(width * fx1), y0 = Math.floor(height * fy0), y1 = Math.ceil(height * fy1);
+  let sum = 0, count = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * width + x) * channels, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      sum += b - r;
+      if (b > r + 40 && b > g + 10) count++;
+    }
+  }
+  return { blue: sum / ((x1 - x0) * (y1 - y0)), count, size: (x1 - x0) * (y1 - y0), width };
+}
+
+test('status-look-report (phase 9 step 13): the looks of status-look in the "Statuses and items" rows, the mod model takes common model 4; status-look-bad: one error per refused look part', () => {
+  const p = [];
+  const enabled = ['status-look', 'status-look-bad'];
+  const { userData, mods } = makeRoot('status-look-report', ['status-look'], enabled);
+  writeStatusLookAssets(mods);
+  const res = run(userData);
+  common(res, 0, p);
+  for (const id of enabled) expectRow(res.report, id, 'on', p);
+  for (const [sid, row] of [
+    ['status-look:glow', '| `status-look:glow` | `status` | `0x20` | `0x20` | - | duration 600 (step 4); look tint (80, 140, 255) fade 30 priority order particle 0x64/0x19 on part 0x10 model 0x0D com_e_ice on parts 0x10 0x11 (step 13); sound start glint (step 13) | added | `status-look` |'],
+    ['status-look:shell', '| `status-look:shell` | `status` | `0x21` | `0x21` | - | duration 300 (step 4); look model 0x04 = models/shell.gmf on parts 0x12 (step 13); sound end glint (step 13) | added | `status-look` |'],
+    ['status-look:shine', '| `status-look:shine` | `item_effect` | `0x10` | - | - | duration 300 (step 5); look particle 0x65/0x2F on part 0x10 (step 13) | added | `status-look` |'],
+  ]) {
+    const got = statusItemRow(res.report, sid);
+    if (got !== row) p.push(`row of ${sid}: ${got ?? 'missing'}`);
+  }
+  const mod = 'status-look-bad';
+  const refusals = [
+    'look.particles bank must be a vanilla bank: 100 (0x64), 0x65, 0x66 (the fighter\'s own), 0x6A-0x6D (stage and items), 0x6E or 0x6F (mod particle files are not built, L5; skipped)',
+    'look.model must be a common model of battle.pac ("vanilla:nothing" is none) (ignored)',
+    'look file models/missing.gmf of status-look-bad:nofile is not in the mod folder (ignored)',
+    'look.tint needs colour = [r, g, b] (ignored)',
+    'look.tint.priority must be none, order, burning, burst or flash (ignored)',
+  ];
+  for (const part of refusals) if (!reportLine(res.report, 'error', mod, part)) p.push(`no error "${part}"`);
+  const lines = res.report.split('\n');
+  const badLines = lines.filter((l) => /^- \*\*(error|warning)\*\* `status-look-bad`: /.test(l));
+  if (badLines.length !== refusals.length) p.push(`status-look-bad has ${badLines.length} error / warning line(s), not ${refusals.length}: ${badLines.join(' / ')}`);
+  const others = lines.filter((l) => /^- \*\*(error|warning)\*\* /.test(l) && !l.includes('`status-look-bad`'));
+  if (others.length) p.push(`errors or warnings of status-look: ${others.join(' / ')}`);
+  const badprio = statusItemRow(res.report, 'status-look-bad:badprio');
+  if (!badprio?.includes('look tint (1, 2, 3) fade 30 priority order (step 13)')) p.push(`row of status-look-bad:badprio: ${badprio ?? 'missing'} (the tint kept with priority order)`);
+  for (const sid of ['status-look-bad:badbank', 'status-look-bad:badmodel', 'status-look-bad:nofile', 'status-look-bad:notint']) {
+    const row = statusItemRow(res.report, sid);
+    if (!row || row.split(' | ')[5]?.includes('look')) p.push(`row of ${sid}: ${row ?? 'missing'} (no look expected)`);
+  }
+  const plan = res.output.match(/^\[mods\] status look: .*$/m)?.[0];
+  if (!plan?.includes('; model 0x4 mod_e_04.gmf from status-look')) p.push(`no "[mods] status look: ... model 0x4 mod_e_04.gmf from status-look" line (${plan ?? 'none'})`);
+  return [p, res];
+});
+
+gameTest('status-look-lines: status:status-look:glow:p2, status:status-look:shell:p1, item_effect:status-look:shine:p1 at fight frame 30 (versus:p1=0,p2=1,p2cpu=0,stage=0xA): the glow tint over the game\'s mode 0 and back, its particle and two ice models, its start cue through sound.play; the mod model 4 on P1\'s head and the end cue; the item effect\'s particle', async () => {
+  const p = [];
+  const name = 'status-look-lines';
+  const { userData } = lookRoot(name, ['status-look']);
+  const env = { OPGA_TEST_ENTER: LOOK_ENTER, OPGA_TEST_FORCE: 'status:status-look:glow:p2@frames=30;status:status-look:shell:p1@frames=30;item_effect:status-look:shine:p1@frames=30;ko:p2@frames=800',
+    OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_STATUS_PROBE: '200' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 150000, extraEnv: env });
+  fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
+  forceCommon(name, res, p);
+  const out = res.output;
+  const line = (re) => { const m = out.match(re); return m ? { ...m.groups, at: Number(m.groups.at) } : null; };
+  const near = (a, b, d = 2) => a !== undefined && b !== undefined && Math.abs(a - b) <= d;
+  if (!/^\[mods\] status look: model 0x4 mod_e_04\.gmf added to battle\/battle\.pac for status-look:shell$/m.test(out)) p.push('no "status look: model 0x4 mod_e_04.gmf added to battle/battle.pac" line');
+  const on = line(/^\[status-probe\] look: P2 status-look:glow on \(1 particle\(s\), 2 model\(s\)\) at (?<at>\d+)$/m);
+  if (!on || !near(on.at, 31)) p.push(`P2 glow on: ${on ? `at ${on.at}` : 'no line'} (at 31 expected)`);
+  for (const [re, what] of [
+    [/^\[status-probe\] look: P2 status-look:glow particle 0x64\/0x19 on part 0x10 created at (?<at>\d+)$/m, 'P2 glow particle 0x64/0x19 created'],
+    [/^\[status-probe\] look: P2 status-look:glow model 0xD on part 0x10 created at (?<at>\d+)$/m, 'P2 glow model 0xD on part 0x10 created'],
+    [/^\[status-probe\] look: P2 status-look:glow model 0xD on part 0x11 created at (?<at>\d+)$/m, 'P2 glow model 0xD on part 0x11 created'],
+    [/^\[status-probe\] tint: P2 mode ext status-look:glow \(80, 140, 255\) fade 30 over game mode 0 at (?<at>\d+)$/m, 'P2 tint: mode ext status-look:glow (80, 140, 255) fade 30'],
+    [/^\[status-probe\] sound\.play: P2 status-look:glow start status-look:glint playing(?: slot \d+)? at (?<at>\d+)$/m, 'P2 sound.play start status-look:glint playing'],
+    [/^\[status-probe\] look: P1 status-look:shell model 0x4 on part 0x12 created at (?<at>\d+)$/m, 'P1 shell model 0x4 (the mod model) created'],
+    [/^\[status-probe\] look: P1 status-look:shine particle 0x65\/0x2F on part 0x10 created at (?<at>\d+)$/m, 'P1 shine particle 0x65/0x2F created'],
+  ]) {
+    const m = line(re);
+    if (!m || !near(m.at, on?.at ?? 31)) p.push(`${what}: ${m ? `at ${m.at}` : 'no line'}`);
+  }
+  const off = line(/^\[status-probe\] look: P2 status-look:glow off after (?<frames>\d+) frames \((?<creates>\d+) creates\) at (?<at>\d+)$/m);
+  if (!off || !near(off.at, (on?.at ?? 31) + 300, 3)) p.push(`P2 glow off: ${off ? `at ${off.at} after ${off.frames}` : 'no line'} (300 frames after it went on: the force's frames)`);
+  const back = line(/^\[status-probe\] tint: P2 mode game (?<mode>\d+) again \(status-look:glow off\) at (?<at>\d+)$/m);
+  if (!back || !off || !near(back.at, off.at, 1)) p.push(`P2 tint back to the game: ${back ? `mode ${back.mode} at ${back.at}` : 'no line'}`);
+  // P212: the game (mode 0 kept, nothing sent) gets a status mode written and sends the stage light on the next frame by
+  // its own path: FadeFighterTint's frames left 30 (li r29,0x1e 80082628), not UpdatePreAction's r29.
+  const sent = line(/^\[status-probe\] tint: P2 game mode 0 sent after mode (?<prev>[5-7]), fade (?<fade>-?\d+) \(UpdateTint's (?<table>[^)]*)\) at (?<at>\d+)$/m);
+  if (!sent || !back || sent.at !== back.at + 1 || sent.fade !== '30' || sent.table !== '30') p.push(`P2 stage light sent back: ${sent ? `after mode ${sent.prev} fade ${sent.fade} (${sent.table}) at ${sent.at}` : 'no line'} (fade 30 on the frame after ${back?.at} expected)`);
+  const shellOff = line(/^\[status-probe\] look: P1 status-look:shell off after (?<frames>\d+) frames \(\d+ creates\) at (?<at>\d+)$/m);
+  const endCue = line(/^\[status-probe\] sound\.play: P1 status-look:shell end status-look:glint (?<state>playing(?: slot \d+)?|busy) at (?<at>\d+)$/m);
+  if (!shellOff || !near(shellOff.at, (on?.at ?? 31) + 300, 3)) p.push(`P1 shell off: ${shellOff ? `at ${shellOff.at}` : 'no line'} (300 frames after it went on)`);
+  if (!endCue || !shellOff || endCue.at !== shellOff.at) p.push(`P1 shell end cue: ${endCue ? `${endCue.state} at ${endCue.at}` : 'no line'}`);
+  if (/not created|not composed|not found/.test(out.match(/^\[status-probe\] (look|sound\.play): .*$/gm)?.join('\n') ?? '')) p.push('a look line says not created / not composed / not found');
+  if (/^\[status-probe\] tint: P1 /m.test(out)) p.push('P1 got a tint (shell and shine have none)');
+  const looks = out.match(/^\[status-probe\] (look|tint|sound\.play): .*$/gm) ?? [];
+  console.log(`      ${looks.length} look lines; glow ${on?.at}-${off?.at} (${off?.creates} creates), tint back ${back?.at}, stage light sent at ${sent?.at} fade ${sent?.fade}; shell off ${shellOff?.at}, end cue ${endCue?.state}; ${res.seconds.toFixed(1)} s`);
+  for (const l of looks) console.log(`        ${l}`);
+  return [p, res];
+});
+
+// P212: every end of a look's tint gives FadeFighterTint a frame count of UpdateTint's own table (GameFade), never the
+// register UpdatePreAction left (80034E94 / 80034EA8). Two level 4 CPUs with the glow set 25 times on each, 45 frames
+// long every 90 frames from fight frame 30 (P2 20 frames later): an end where the game kept its mode (the glow's time
+// ran out) gets a status mode written and the game's send on the next frame; a hit flash (mode 1) or burning (3 / 4)
+// that takes over ends the look on a frame the game sent its mode itself. The frame count is FadeFighterTint's frames
+// left in the Battle work, read right after the game's send.
+const LOOK_FADE_SETS = Array.from({ length: 25 }, (_, k) => 30 + 90 * k);
+gameTest('status-look-fade: status-look:glow on P1 and P2 for 45 frames every 90 frames, two level 4 CPUs (versus:p1=0,p1cpu=4,p2=1,p2cpu=4,stage=0xA): each end of the tint is followed by the game\'s send with a frame count of UpdateTint\'s table (no leftover r29), at least 40 ends', async () => {
+  const p = [];
+  const name = 'status-look-fade';
+  const { userData } = lookRoot(name, ['status-look']);
+  const env = { OPGA_TEST_ENTER: 'versus:p1=0,p1cpu=4,p2=1,p2cpu=4,stage=0xA',
+    OPGA_TEST_FORCE: [...LOOK_FADE_SETS.flatMap((f) => [`status:status-look:glow:p1:45@frames=${f}`, `status:status-look:glow:p2:45@frames=${f + 20}`]), 'ko:p2@frames=2400'].join(';'),
+    OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_STATUS_PROBE: '600' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 180000, extraEnv: env });
+  fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
+  forceCommon(name, res, p);
+  const lines = [...res.output.matchAll(/^\[status-probe\] tint: (P[12]) (.*) at (\d+)$/gm)].map((m) => ({ who: m[1], text: m[2], at: Number(m[3]) }));
+  let ends = 0, sameFrame = 0, nextFrame = 0, rewritten = 0, resumed = 0;
+  const fades = {};
+  for (const who of ['P1', 'P2']) {
+    const own = lines.filter((l) => l.who === who);
+    for (let i = 0; i < own.length; i++) {
+      if (!/^mode game \d+ again \(status-look:glow off\)$/.test(own[i].text)) continue;
+      ends++;
+      let j = i + 1;
+      while (j < own.length && /not sent; mode [5-7] written again$/.test(own[j].text)) { rewritten++; j++; }
+      const s = own[j];
+      const m = s?.text.match(/^game mode (\d+) sent after mode (\d+), fade (-?\d+) \(UpdateTint's ([^)]*)\)( \(fade disabled\))?$/);
+      if (!m) {
+        // The look went on again before the game's send (a fresh tint line), or the battle ended.
+        if (s && /^mode ext /.test(s.text)) { resumed++; continue; }
+        if (!s) continue;
+        p.push(`${who} end at ${own[i].at}: next tint line "${s.text}" at ${s.at} (the game's send expected)`);
+        continue;
+      }
+      if (s.at === own[i].at) sameFrame++; else nextFrame++;
+      if (m[4] === 'leftover r29' || m[3] !== m[4]) p.push(`${who} end at ${own[i].at}: mode ${m[1]} sent at ${s.at} after mode ${m[2]} with fade ${m[3]} (UpdateTint's ${m[4]})`);
+      if (s.at > own[i].at + 1 + (j - i - 1)) p.push(`${who} end at ${own[i].at}: the game's send came at ${s.at}`);
+      const key = `${m[2]}->${m[1]}:${m[3]}`;
+      fades[key] = (fades[key] ?? 0) + 1;
+    }
+  }
+  if (lines.some((l) => /leftover/.test(l.text))) p.push('a tint line names a leftover r29');
+  if (ends < 40) p.push(`only ${ends} ends of the tint (40 or more expected: 50 sets)`);
+  console.log(`      ${ends} ends: ${sameFrame} sent by the game on the same frame, ${nextFrame} on the next after a written mode, ${rewritten} written again, ${resumed} back on before a send; fades (prev->mode:frames) ${JSON.stringify(fades)}; ${res.seconds.toFixed(1)} s`);
+  return [p, res];
+});
+
+gameTest('status-look: the glow (status-look:glow:p2 at fight frame 30) makes P2 bluer in a capture 1.5 s later on three runs than in a run without the force; a glow of 60 frames gives the tint back (P212): the P2 box at 2.5, 3.5, 5 and 7 s as in the run without the force, the stage light sent with fade 30', async () => {
+  const p = [];
+  const { userData } = lookRoot('status-look', ['status-look']);
+  const options = (prefix, force, times = [2]) => ({ headless: false, until: ROUND_RUNS, shots: { prefix, times }, pad: '', killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: LOOK_ENTER, OPGA_TEST_STATUS_PROBE: '200', ...(force ? { OPGA_TEST_FORCE: force } : {}) } });
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push([`run ${i + 1}`, await runGameTwice(userData, options(`status_look_${i}_`, 'status:status-look:glow:p2@frames=30')), `status_look_${i}_`]);
+  runs.push(['no force', await runGameTwice(userData, options('status_look_base_', null, [2, ...LOOK_END_TIMES])), 'status_look_base_']);
+  const short = await runGameTwice(userData, options('status_look_end_', 'status:status-look:glow:p2:60@frames=30', LOOK_END_TIMES));
+  const blue = [];
+  for (const [label, res, prefix] of runs) {
+    gameCommon(res, p);
+    const file = res.captured.find((f) => f.endsWith(`${prefix}2.png`));
+    if (!res.seen || !file) { p.push(`${label}: no capture 2 s after the round runs`); blue.push(null); continue; }
+    const b = boxBlue(file, P2_BOX);
+    if (b.width < 640) p.push(`${label}: the capture is ${b.width} px wide (the window was not captured)`);
+    blue.push(b);
+    console.log(`      ${label}: P2 box mean b - r ${b.blue.toFixed(2)}, ${b.count} blue of ${b.size} pixels; ${file}; ${res.seconds.toFixed(1)} s`);
+  }
+  const base = blue[3];
+  if (base && base.count > 100) p.push(`no force: ${base.count} blue pixels in the P2 box`);
+  for (let i = 0; i < 3; i++) {
+    const b = blue[i];
+    if (!b || !base) continue;
+    if (b.count < 1000) p.push(`run ${i + 1}: only ${b.count} blue pixels in the P2 box`);
+    if (b.blue - base.blue < LOOK_BLUE_MARGIN) p.push(`run ${i + 1}: mean b - r ${b.blue.toFixed(2)}, not ${LOOK_BLUE_MARGIN} above the run without the force (${base.blue.toFixed(2)})`);
+  }
+  const counts = blue.slice(0, 3).filter(Boolean).map((b) => b.count);
+  if (counts.length === 3 && Math.max(...counts) - Math.min(...counts) > 0.25 * Math.max(...counts)) p.push(`the three runs disagree: ${counts.join(', ')} blue pixels`);
+  // The end (P212): the glow's 60 frames end at about fight frame 91; the game sends the stage light on the next frame
+  // with fade 30 (a written status mode), so from 2.5 s on the P2 box is the run without the force again.
+  gameCommon(short, p);
+  const sent = short.output.match(/^\[status-probe\] tint: P2 game mode 0 sent after mode [5-7], fade (?<fade>-?\d+) \(UpdateTint's (?<table>[^)]*)\) at (?<at>\d+)$/m)?.groups;
+  if (!sent || sent.fade !== '30' || sent.table !== '30') p.push(`60-frame glow: the stage light sent ${sent ? `with fade ${sent.fade} (${sent.table}) at ${sent.at}` : 'not (no line)'} (fade 30 expected)`);
+  const baseRes = runs[3][1];
+  for (const t of LOOK_END_TIMES) {
+    const fa = short.captured.find((f) => f.endsWith(`status_look_end_${t}.png`)), fb = baseRes.captured.find((f) => f.endsWith(`status_look_base_${t}.png`));
+    if (!fa || !fb) { p.push(`no capture at ${t} s in ${fa ? 'the run without the force' : 'the 60-frame glow run'}`); continue; }
+    const ba = boxBlue(fa, P2_BOX), bb = boxBlue(fb, P2_BOX);
+    console.log(`      end ${t} s: P2 box mean b - r ${ba.blue.toFixed(2)}, ${ba.count} blue (60-frame glow) / ${bb.blue.toFixed(2)}, ${bb.count} blue (no force)`);
+    if (ba.count > 100) p.push(`end ${t} s: ${ba.count} blue pixels in the P2 box after the glow ended`);
+    if (Math.abs(ba.blue - bb.blue) > LOOK_IDENTITY_MARGIN) p.push(`end ${t} s: mean b - r ${ba.blue.toFixed(2)} after the glow, ${bb.blue.toFixed(2)} without it (more than ${LOOK_IDENTITY_MARGIN} apart)`);
+  }
+  console.log(`      60-frame glow: stage light sent at ${sent?.at} with fade ${sent?.fade}; ${short.seconds.toFixed(1)} s`);
+  return [p, { ...runs[0][1], seconds: runs.reduce((s, r) => s + r[1].seconds, 0) + short.seconds }];
+});
+// P212: captures after a 60-frame glow (on at fight frame 31, off at about 91, faded back by about 122).
+const LOOK_END_TIMES = [2.5, 3.5, 5, 7];
+const LOOK_BLUE_MARGIN = 10;
+
+gameTest('status-look-identity: hit:1:p2 (burning) at fight frame 30 with status-look loaded and without a mod: the P2 box\'s mean b - r at 1.5, 2 and 2.5 s within a small margin, no look line', async () => {
+  const p = [];
+  const times = [1.5, 2, 2.5];
+  const options = (prefix) => ({ headless: false, until: ROUND_RUNS, shots: { prefix, times }, pad: '', killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: LOOK_ENTER, OPGA_TEST_FORCE: 'hit:1:p2@frames=30', OPGA_TEST_STATUS_PROBE: '200' } });
+  const withMod = lookRoot('status-look-identity', ['status-look']);
+  const a = await runGameTwice(withMod.userData, options('status_look_id_mod_'));
+  const none = makeGameRoot('status-look-identity-none', null, [], { skipLogos: true, skipMovie: true });
+  writeDirectConfig(none.userData, []);
+  const b = await runGameTwice(none.userData, options('status_look_id_none_'));
+  for (const [label, res] of [['mod', a], ['no mod', b]]) gameCommon(res, p);
+  if (/^\[status-probe\] (look|tint|sound\.play): /m.test(a.output)) p.push('the run with status-look has a look line');
+  if (!/^\[status-probe\] status: P2 set 0 dur 300/m.test(a.output) || !/^\[status-probe\] status: P2 set 0 dur 300/m.test(b.output)) p.push('P2 burning was not set in both runs');
+  for (const t of times) {
+    const fa = a.captured.find((f) => f.endsWith(`status_look_id_mod_${t}.png`)), fb = b.captured.find((f) => f.endsWith(`status_look_id_none_${t}.png`));
+    if (!fa || !fb) { p.push(`no capture at ${t} s in ${fa ? 'the run without a mod' : 'the run with status-look'}`); continue; }
+    const ba = boxBlue(fa, P2_BOX), bb = boxBlue(fb, P2_BOX);
+    console.log(`      ${t} s: P2 box mean b - r ${ba.blue.toFixed(2)} (status-look) / ${bb.blue.toFixed(2)} (no mod)`);
+    if (ba.count > 100 || bb.count > 100) p.push(`${t} s: ${ba.count} / ${bb.count} blue pixels in the P2 box (none expected while burning)`);
+    if (Math.abs(ba.blue - bb.blue) > LOOK_IDENTITY_MARGIN) p.push(`${t} s: mean b - r ${ba.blue.toFixed(2)} with status-look, ${bb.blue.toFixed(2)} without (more than ${LOOK_IDENTITY_MARGIN} apart)`);
+  }
+  return [p, { ...a, seconds: a.seconds + b.seconds }];
+});
+// The flames of status 0 are animated and modes 3 / 4 alternate every 2 frames, and two direct runs are not frame-alike:
+// the captures of two runs differ by up to about 5.3 (seen; one run alone moves by 9 between its captures). The glow
+// shifts the box by about 21 and gives it about 3,500 blue pixels, which burning never has (none seen).
+const LOOK_IDENTITY_MARGIN = 10;
 
 // The page line of the adapter (mods/points/menu.cpp) and the cells it lists ("2:0x1", "7:-").
 const CHARA_PAGE_LINE = /^\[mods\] select\.characters: (\d+) of 24 fighters shown \(hidden: ([^)]*)\); cells (.*)$/m;

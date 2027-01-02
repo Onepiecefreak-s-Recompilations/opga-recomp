@@ -59,6 +59,7 @@
 #include "mods/status_hud.h"      // phase 9 step 14
 #include "mods/points/hud.h"      // phase 9 step 14
 #include "mods/status_behaviour.h"  // phase 9 step 10
+#include "mods/status_look.h"  // phase 9 step 13
 #include "mods/points/status.h"   // phase 9 step 7
 #include "mods/points/item_effect.h"  // phase 9 step 11
 #include "mods/item_content.h"    // phase 9 step 2
@@ -321,6 +322,9 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
         return statuses::Live().Find(kind, stringId) != nullptr;
     }, result.plan.report));
     status_behaviour::Plan(statuses::Live());  // phase 9 step 10: speed, input, contact, water, cleanse, ai (mods/status_behaviour.h)
+    // Phase 9 step 13 (mods/status_look.h): the mod models' common numbers (before the rows and the archive composition)
+    // and the look rules.
+    status_look::Plan(statuses::Live(), result.plan.report);
     items::Live() = items::BuildPlan(registry::Live(), statuses::Live(), itemDeclarations, result.plan.report);
     result.statusItems = statuses::Rows(statuses::Live());
     for (StatusItemRow& row : items::Rows(items::Live())) result.statusItems.push_back(std::move(row));
@@ -794,6 +798,9 @@ void Boot(const BootOptions& options) {
     // each wrap is the base body); the item probe observes its StageObj::Create wrap.
     item_appear::Attach();
     points::BindItemSpawn();   // item.appear ... item.can_spawn (mods/points/item_spawn.h)
+    // Phase 9 step 13 (mods/status_look.h): the UpdateTint handler (status.tint), the status.fx_after subscriber
+    // (particles, models, sounds, status.look) and its fighter.param_reset subscriber.
+    status_look::Attach();
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);

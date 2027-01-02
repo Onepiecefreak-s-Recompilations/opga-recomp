@@ -45,6 +45,7 @@
 
 #include "mods/composed_file.h"
 #include "mods/fsm_writer.h"
+#include "mods/pack_edit.h"
 #include "mods/report.h"
 
 #include <cstdint>
@@ -133,6 +134,9 @@ struct ApfSource {
     std::vector<ApfStageFile> charaFiles;  // phase 6 step 2: the role files of its fighters (after the stage files)
     std::vector<ApfAliasRule> aliases;     // phase 6 step 2: the base files of its fighters under canonical names
     std::vector<ApfItemModel> itemModels;  // phase 9 step 6: the model and motion entries of its added items
+    // Phase 9 step 13 (mods/status_look.h): pack edits the runtime made for the mod (its look models' rows of
+    // battle/battle.pac), applied after its packs/oga2.apf/ edits.
+    std::vector<PackEditFile> packEdits;
 };
 
 // A pack the composition rebuilt from pack edits (step 3).

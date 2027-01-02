@@ -1,0 +1,16 @@
+# Two added statuses (glow 0x20, shell 0x21; their hit types are their ids). Step 13 runs look and sound
+# (runtime/include/mods/status_look.h).
+
+[[status]]
+id = "glow"
+duration = 600
+# Blue, faded in over 30 frames, above poison (priority "order": the newest status wins among statuses 1, 2, 4, 6).
+look = { tint = { colour = [80, 140, 255], fade = 30, priority = "order" }, particles = [{ bank = 100, index = 0x19, part = 0x10 }], model = "vanilla:com_e_ice", model_parts = [0x10, 0x11] }
+sound = { start = "glint" }
+
+[[status]]
+id = "shell"
+duration = 300
+# A mod model: a free common model number (4, the first of 4, 8, 9, 0x2D, 0x2E) in battle/battle.pac.
+look = { model = "models/shell.gmf", model_parts = [0x12] }
+sound = { end = "glint" }

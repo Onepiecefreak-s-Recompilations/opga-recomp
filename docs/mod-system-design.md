@@ -2722,8 +2722,18 @@ speed = 0.85
 ends_on = ["vanilla:burning"]     # setting burning clears it ...
 blocks = ["vanilla:burning"]      # ... and while soaked, burning cannot be set
 tick = { percent = 0.0 }
-look = { tint = [80, 140, 255], fade = 30, particle = "storm:drips", parts = [0x10, 0x11], icon = "icons/soaked.png" }
-sound = { start = "storm:splash" }
+
+[status.look]                     # phase 9 step 13: a tint over the game's, vanilla particles on parts, a model
+tint = { colour = [80, 140, 255], fade = 30, flicker = [200, 230, 255], flicker_frames = 4, priority = "order" }
+particles = [{ bank = 100, index = 0x19, part = 0x10 }, { bank = 100, index = 0x19, part = 0x11 }]
+model = "models/drips.gmf"        # a mod model (a free common model number) or "vanilla:com_e_ice"
+motion = "models/drips.gaf"
+model_parts = [0x10]
+icon = "icons/soaked.png"
+
+[status.sound]                    # cues of this mod's content/sounds
+start = "splash"
+end = "drip"
 
 # content/items/water_bucket.toml: a new carried item that applies it
 [item]

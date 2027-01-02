@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 #include <sstream>
@@ -63,6 +64,206 @@ int StepOf(Kind kind, std::string_view key) {
 bool IsNumber(const TomlValue& value) { return value.is_integer() || value.is_floating(); }
 double AsNumber(const TomlValue& value) {
     return value.is_integer() ? static_cast<double>(value.as_integer()) : value.as_floating();
+}
+
+// ---- phase 9 step 13: look and sound (mods/status_look.h) ----
+
+// battle/battle.pac's type 0x21 entries (key word 2 the number), read from the disc's pack; 4, 8, 9, 0x2D, 0x2E
+// have none (vault entities/status-effects "Common models").
+const char* const kCommonModels[] = {
+    "com_e_sp1", "com_e_sp2", "com_e_sp3", "com_e_spline", nullptr, "com_e_strike", "com_e_spstart", "com_e_rush",
+    nullptr, nullptr, "com_e_gbreak", "com_e_ispn", "com_e_iline", "com_e_ice", "com_e_block", "com_e_spline01",
+    "com_e_spdush", "com_e_gardcrash", "com_e_ukemi", "com_e_charge", "com_e_charge_ok", "com_e_hidash_a",
+    "com_e_hidash_b", "com_e_hidash_c", "com_e_swing", "com_e_swhit", "com_e_lpress", "com_e_heat1", "com_e_heat2",
+    "com_e_heat3", "com_e_heatring", "com_e_shield", "com_e_heatsmk2a", "com_e_heatsmk2b", "com_e_heatsmk2c",
+    "com_e_heatsmk2d", "com_e_heatsmk2e", "com_e_heatsmk3a", "com_e_heatsmk3b", "com_e_heatsmk3c", "com_e_heatsmk3d",
+    "com_e_heatsmk3e", "com_e_swingbld", "com_e_sptturn", "com_e_trwbrd", nullptr, nullptr, "wipe",
+};
+// The banks a look may name (L5): 100, 0x65, the fighter's own 0x66, the stage and item banks 0x6A-0x6D, 0x6E, 0x6F.
+constexpr uint32_t kLookBanks[] = {0x64, 0x65, 0x66, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F};
+constexpr uint32_t kLastPart = 0x4F;   // Chara +0x10E8 + 4 part, up to +0x1228 (GetPartPosition 8009440C)
+
+const char* const kPriorityNames[] = {"none", "order", "burning", "burst", "flash"};
+
+bool Rgb(const TomlValue& value, uint8_t out[3]) {
+    if (!value.is_array() || value.as_array().size() != 3) return false;
+    for (size_t i = 0; i < 3; ++i) {
+        const TomlValue& c = value.as_array()[i];
+        if (!c.is_integer() || c.as_integer() < 0 || c.as_integer() > 255) return false;
+        out[i] = static_cast<uint8_t>(c.as_integer());
+    }
+    return true;
+}
+
+bool SafeRelative(const std::string& path) {
+    if (path.empty() || path.front() == '/' || path.front() == '\\' || path.find(':') != std::string::npos) return false;
+    for (const fs::path& part : fs::path(path)) {
+        if (part == "..") return false;
+    }
+    return true;
+}
+
+// look = { tint, particles, model, motion, model_parts, icon }: false when nothing usable was given.
+bool ParseLook(const TomlValue& value, Look& look, const std::function<void(int, const std::string&, bool)>& say) {
+    if (!value.is_table()) {
+        say(ValueLine(value), "look must be a table { tint, particles, model, motion, model_parts, icon } (ignored)", true);
+        return false;
+    }
+    bool any = false;
+    for (const auto& [part, field] : value.as_table()) {
+        const int at = ValueLine(field);
+        const auto bad = [&](const std::string& what) { say(at, "look." + part + " must be " + what + " (ignored)", true); };
+        if (part == "icon") {
+            look.icon = any = true;   // phase 9 step 14 reads it (mods/status_hud.h)
+        } else if (part == "tint") {
+            if (!field.is_table()) {
+                bad("a table { colour, fade, flicker, flicker_frames, priority }");
+                continue;
+            }
+            LookTint tint;
+            bool colour = false, ok = true;
+            for (const auto& [key, v] : field.as_table()) {
+                const int line = ValueLine(v);
+                if (key == "colour" || key == "color") {
+                    colour = Rgb(v, tint.colour);
+                    if (!colour) say(line, "look.tint." + key + " must be [r, g, b], each 0-255", true), ok = false;
+                } else if (key == "fade") {
+                    if (v.is_integer() && v.as_integer() >= 0 && v.as_integer() <= 0x7FFF) tint.fade = static_cast<int32_t>(v.as_integer());
+                    else say(line, "look.tint.fade must be frames 0-0x7FFF (ignored)", true);
+                } else if (key == "flicker") {
+                    tint.flicker = Rgb(v, tint.flickerColour);
+                    if (!tint.flicker) say(line, "look.tint.flicker must be [r, g, b], each 0-255 (ignored)", true);
+                } else if (key == "flicker_frames") {
+                    if (v.is_integer() && v.as_integer() >= 1 && v.as_integer() <= 600) tint.flickerFrames = static_cast<int32_t>(v.as_integer());
+                    else say(line, "look.tint.flicker_frames must be frames 1-600 (ignored)", true);
+                } else if (key == "priority") {
+                    int found = -1;
+                    if (v.is_string()) {
+                        for (int i = 0; i < 5; ++i) {
+                            if (v.as_string() == kPriorityNames[i]) found = i;
+                        }
+                    } else if (v.is_integer() && v.as_integer() >= 0 && v.as_integer() <= 4) {
+                        found = static_cast<int>(v.as_integer());
+                    }
+                    if (found < 0) say(line, "look.tint.priority must be none, order, burning, burst or flash (ignored)", true);
+                    else tint.priority = found;
+                } else {
+                    say(line, "'look.tint." + key + "' is not a key of tint (colour, fade, flicker, flicker_frames, priority; ignored)", false);
+                }
+            }
+            if (!colour) {
+                if (ok) say(at, "look.tint needs colour = [r, g, b] (ignored)", true);
+                continue;
+            }
+            look.tint = tint;
+            any = true;
+        } else if (part == "particles") {
+            std::vector<TomlValue> items;
+            if (field.is_table()) items.push_back(field);
+            else if (field.is_array()) items.assign(field.as_array().begin(), field.as_array().end());
+            else {
+                bad("an array of { bank, index, part }");
+                continue;
+            }
+            std::vector<LookParticle> out;
+            for (const TomlValue& item : items) {
+                const int line = ValueLine(item);
+                if (!item.is_table()) {
+                    say(line, "look.particles holds tables { bank, index, part } (skipped)", true);
+                    continue;
+                }
+                LookParticle p;
+                bool ok = true, index = false;
+                for (const auto& [key, v] : item.as_table()) {
+                    const int64_t n = v.is_integer() ? v.as_integer() : -1;
+                    if (key == "bank") {
+                        if (std::find(std::begin(kLookBanks), std::end(kLookBanks), static_cast<uint32_t>(n)) == std::end(kLookBanks)) {
+                            say(ValueLine(v), "look.particles bank must be a vanilla bank: 100 (0x64), 0x65, 0x66 (the fighter's own), "
+                                              "0x6A-0x6D (stage and items), 0x6E or 0x6F (mod particle files are not built, L5; skipped)", true);
+                            ok = false;
+                        } else {
+                            p.bank = static_cast<uint32_t>(n);
+                        }
+                    } else if (key == "index") {
+                        if (n < 0 || n > 0xFF) say(ValueLine(v), "look.particles index must be 0-0xFF (skipped)", true), ok = false;
+                        else p.index = static_cast<uint32_t>(n), index = true;
+                    } else if (key == "part") {
+                        if (n < 0 || n > kLastPart) say(ValueLine(v), "look.particles part must be a fighter part 0-0x4F (skipped)", true), ok = false;
+                        else p.part = static_cast<uint32_t>(n);
+                    } else {
+                        say(ValueLine(v), "'" + key + "' is not a key of a look particle (bank, index, part; ignored)", false);
+                    }
+                }
+                if (ok && !index) say(line, "a look particle needs index (skipped)", true), ok = false;
+                if (ok) out.push_back(p);
+            }
+            if (!out.empty()) {
+                look.particles = std::move(out);
+                any = true;
+            }
+        } else if (part == "model") {
+            if (field.is_integer()) {
+                const int64_t n = field.as_integer();
+                if (n < 0 || n > 0xFF || CommonModelName(static_cast<uint32_t>(n)).empty()) bad("a common model of battle.pac (vanilla:<name> or its number)");
+                else look.model = static_cast<uint32_t>(n), look.modelFile.clear(), any = true;
+            } else if (field.is_string() && field.as_string().rfind("vanilla:", 0) == 0) {
+                const std::optional<uint32_t> n = CommonModelNumber(std::string_view(field.as_string()).substr(8));
+                if (!n) bad("a common model of battle.pac (\"" + field.as_string() + "\" is none)");
+                else look.model = *n, look.modelFile.clear(), any = true;
+            } else if (field.is_string() && SafeRelative(field.as_string()) && fs::path(field.as_string()).extension() == ".gmf") {
+                look.modelFile = field.as_string();
+                look.model.reset();
+                any = true;
+            } else {
+                bad("vanilla:<common model>, its number, or a .gmf file inside the mod folder");
+            }
+        } else if (part == "motion") {
+            if (field.is_string() && SafeRelative(field.as_string()) && fs::path(field.as_string()).extension() == ".gaf") look.motionFile = field.as_string(), any = true;
+            else bad("a .gaf file inside the mod folder");
+        } else if (part == "model_parts") {
+            if (field.is_string() && field.as_string() == "frozen") {
+                look.frozenParts = true;
+                look.modelParts.clear();
+                any = true;
+                continue;
+            }
+            std::vector<uint32_t> parts;
+            bool ok = field.is_array() && !field.as_array().empty() && field.as_array().size() <= 20;
+            if (ok) {
+                for (const TomlValue& v : field.as_array()) {
+                    if (!v.is_integer() || v.as_integer() < 0 || v.as_integer() > kLastPart) ok = false;
+                    else parts.push_back(static_cast<uint32_t>(v.as_integer()));
+                }
+            }
+            if (!ok) bad("\"frozen\" or an array of 1-20 fighter parts 0-0x4F");
+            else look.modelParts = std::move(parts), look.frozenParts = false, any = true;
+        } else {
+            say(at, "'look." + part + "' is not a key of look (tint, particles, model, motion, model_parts, icon; ignored)", false);
+        }
+    }
+    return any;
+}
+
+// sound = { start, end }: cue names (mods/sound_service.h Find).
+bool ParseSound(const TomlValue& value, Look& look, const std::function<void(int, const std::string&, bool)>& say) {
+    if (!value.is_table()) {
+        say(ValueLine(value), "sound must be a table { start, end } of cue names (ignored)", true);
+        return false;
+    }
+    bool any = false;
+    for (const auto& [part, field] : value.as_table()) {
+        if (part != "start" && part != "end") {
+            say(ValueLine(field), "'sound." + part + "' is not a key of sound (start, end; ignored)", false);
+            continue;
+        }
+        if (!field.is_string() || field.as_string().empty()) {
+            say(ValueLine(field), "sound." + part + " must be a cue name (ignored)", true);
+            continue;
+        }
+        (part == "start" ? look.startCue : look.endCue) = field.as_string();
+        any = true;
+    }
+    return any;
 }
 
 // One [status] / [item_effect] table.
@@ -185,8 +386,15 @@ std::optional<Declaration> ParseTable(const TomlValue& head, const std::string& 
                 }
                 ok = d.aiMirror.has_value() || d.aiMirror22c.has_value();
             }
+        } else if (key == "look" || key == "sound") {
+            // Phase 9 step 13 (mods/status_look.h).
+            const auto say = [&](int at, const std::string& text, bool isError) {
+                if (isError) error(at, text);
+                else warn(at, text);
+            };
+            ok = key == "look" ? ParseLook(value, d.look, say) : ParseSound(value, d.look, say);
+            (key == "look" ? d.lookGiven : d.soundGiven) = ok;
         }
-        // look, sound: kept for their steps.
         if (ok) d.given.push_back(key);
     }
     if (!d.edit.empty()) {
@@ -307,6 +515,18 @@ std::vector<Declaration> CollectContent(const fs::path& modFolder, const std::st
             std::ostringstream text;
             text << stream.rdbuf();
             for (Declaration& d : ParseFile(text.str(), shownFolder + leaf, mod, kind, Utf8(file.stem()), report)) {
+                // Phase 9 step 13: a look.model / look.motion file must be in the mod folder.
+                d.folder = modFolder;
+                for (std::string* rel : {&d.look.modelFile, &d.look.motionFile}) {
+                    if (rel->empty() || fs::is_regular_file(modFolder / fs::path(*rel), ec)) continue;
+                    report.push_back({ReportLine::Level::Error, mod, At(d.file, d.line) + ": look file " + *rel + " of " + d.StringId() +
+                                                                        " is not in the mod folder (ignored)"});
+                    rel->clear();
+                }
+                if (d.lookGiven && !d.look.Any() && !d.look.icon) {
+                    d.lookGiven = false;
+                    d.given.erase(std::remove(d.given.begin(), d.given.end(), "look"), d.given.end());
+                }
                 out.push_back(std::move(d));
             }
         }
@@ -459,6 +679,27 @@ Plan BuildPlan(const registry::Set& set, const std::vector<Declaration>& declara
         if (d.cleansed) e.cleansed = *d.cleansed;
         if (d.aiMirror) e.aiMirror = *d.aiMirror;
         if (d.aiMirror22c) e.aiMirror22c = *d.aiMirror22c;
+        // Phase 9 step 13: the look, part by part (a later mod's tint, particles, model or cue replaces the earlier).
+        if (d.lookGiven || d.soundGiven) {
+            Look& l = e.look;
+            const Look& n = d.look;
+            if (n.tint) l.tint = n.tint;
+            if (!n.particles.empty()) l.particles = n.particles;
+            if (n.model || !n.modelFile.empty()) {
+                l.model = n.model;
+                l.modelFile = n.modelFile;
+                l.motionFile = n.motionFile;
+                e.lookMod = d.mod;
+                e.lookFolder = d.folder;
+            }
+            if (!n.modelParts.empty() || n.frozenParts) {
+                l.modelParts = n.modelParts;
+                l.frozenParts = n.frozenParts;
+            }
+            if (!n.startCue.empty() || !n.endCue.empty()) e.soundMod = d.mod;
+            if (!n.startCue.empty()) l.startCue = n.startCue;
+            if (!n.endCue.empty()) l.endCue = n.endCue;
+        }
         if (e.kind == Kind::ItemEffect && d.duration) e.timed = *d.duration != 0;
         const auto statuses = [&](const std::vector<std::string>& names, std::vector<uint32_t>& ids, const char* key,
                                   std::vector<std::string>* words) {
@@ -558,6 +799,7 @@ std::string FieldsText(const Plan& plan, const Entry& e) {
         else if (key == "contact") text += e.contact ? " true" : " false";
         else if (key == "cleansed") text += e.cleansed ? " true" : " false";
         else if (key == "ai") text += " mirror " + Hex(e.aiMirror) + (e.aiMirror22c ? " mirror_22c " + Hex(e.aiMirror22c) : "");
+        else if (key == "look" || key == "sound") text += LookText(e.look, key == "look");
         const int step = StepOf(e.kind, key);
         if (step > 0) text += " (step " + std::to_string(step) + ")";
         parts.push_back(text);
@@ -565,6 +807,55 @@ std::string FieldsText(const Plan& plan, const Entry& e) {
     std::string out;
     for (const std::string& part : parts) out += (out.empty() ? "" : "; ") + part;
     return out;
+}
+
+// ---- phase 9 step 13: common models and the look's text ----
+
+std::optional<uint32_t> CommonModelNumber(std::string_view name) {
+    for (uint32_t i = 0; i < std::size(kCommonModels); ++i) {
+        if (kCommonModels[i] != nullptr && name == kCommonModels[i]) return i;
+    }
+    return std::nullopt;
+}
+
+std::string CommonModelName(uint32_t number) {
+    return number < std::size(kCommonModels) && kCommonModels[number] != nullptr ? kCommonModels[number] : "";
+}
+
+std::string LookText(const Look& l, bool look) {
+    std::string text;
+    const auto add = [&](const std::string& part) { text += " " + part; };
+    if (!look) {
+        if (!l.startCue.empty()) add("start " + l.startCue);
+        if (!l.endCue.empty()) add("end " + l.endCue);
+        return text;
+    }
+    if (l.tint) {
+        const LookTint& t = *l.tint;
+        char s[128];
+        std::snprintf(s, sizeof(s), "tint (%u, %u, %u) fade %d priority %s", t.colour[0], t.colour[1], t.colour[2], t.fade,
+                      kPriorityNames[std::clamp(t.priority, 0, 4)]);
+        std::string part = s;
+        if (t.flicker) {
+            std::snprintf(s, sizeof(s), " flicker (%u, %u, %u) every %d", t.flickerColour[0], t.flickerColour[1], t.flickerColour[2], t.flickerFrames);
+            part += s;
+        }
+        add(part);
+    }
+    for (const LookParticle& p : l.particles) add("particle " + Hex(p.bank) + "/" + Hex(p.index) + " on part " + Hex(p.part));
+    if (l.model || !l.modelFile.empty()) {
+        std::string part = "model " + (l.model ? Hex(*l.model) + (CommonModelName(*l.model).empty() ? "" : " " + CommonModelName(*l.model)) : std::string());
+        if (!l.modelFile.empty()) part += (l.model ? " = " : "") + l.modelFile;
+        if (l.frozenParts) part += " on the frozen shell's parts";
+        else {
+            std::string parts;
+            for (const uint32_t n : l.modelParts.empty() ? std::vector<uint32_t>{0x11} : l.modelParts) parts += (parts.empty() ? "" : " ") + Hex(n);
+            part += " on parts " + parts;
+        }
+        add(part);
+    }
+    if (text.empty()) add(l.icon ? "icon" : "none");   // look.icon alone (phase 9 step 14)
+    return text;
 }
 
 std::vector<StatusItemRow> Rows(const Plan& plan) {

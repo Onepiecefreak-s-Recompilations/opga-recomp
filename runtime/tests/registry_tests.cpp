@@ -1079,7 +1079,7 @@ void TestPhase9Content() {
     WriteText(root / "status-add/content/statuses/statuses.toml",
               "[[status]]\nid = \"soaked\"\nduration = 300\ntick = { percent = 1.0, interval = 30 }\nblocks = [\"vanilla:burning\"]\n\n"
               "[[status]]\nid = \"venom\"\nduration = 240\nscaled_by_stat = true\ntick = { percent = 2.0, interval = 20, can_ko = true }\n\n"
-              "[[status]]\nid = \"slow\"\nduration = 600\nspeed = 0.5\nlook = { tint = [1, 2, 3] }\n");
+              "[[status]]\nid = \"slow\"\nduration = 600\nspeed = 0.5\nlook = { tint = { colour = [1, 2, 3] } }\n");
     WriteText(root / "status-add/content/statuses/fire.toml",
               "[status]\nedit = \"vanilla:burning\"\nduration = 600\ntick = { percent = 1.0 }\nwobble = 1\n");
     WriteText(root / "status-add/content/statuses/poison.toml", "[status]\nedit = \"vanilla:poison\"\nhidden = true\n");
@@ -1180,7 +1180,7 @@ void TestPhase9Content() {
               soakedRow->fields == "duration 300 (step 4); tick 1% every 30 (step 4); blocks vanilla:burning (step 4)",
           "phase 9: soaked's row: " + (soakedRow ? soakedRow->fields : std::string("none")));
     const StatusItemRow* slowRow = row(rows, "status-add:slow");
-    Check(slowRow != nullptr && slowRow->fields == "duration 600 (step 4); speed 0.5 (step 10); look (step 13)",
+    Check(slowRow != nullptr && slowRow->fields == "duration 600 (step 4); speed 0.5 (step 10); look tint (1, 2, 3) fade 30 priority order (step 13)",
           "phase 9: slow's row: " + (slowRow ? slowRow->fields : std::string("none")));
     Check(row(rows, "vanilla:poison") != nullptr && row(rows, "vanilla:poison")->state == "hidden by `status-add`" &&
               row(rows, "vanilla:frozen") == nullptr,
