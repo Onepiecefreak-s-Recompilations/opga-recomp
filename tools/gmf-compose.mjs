@@ -40,7 +40,17 @@
 //   --scale <s>             rig units -> game units (default: the base's pelvis height / the FBX pelvis height)
 //   --max-texture <n>       largest texture side (default 256; vanilla bodies use 32-256)
 //   --cull none|back|keep   object cull bits 0x100 / 0x200 / none (default none: two-sided)
-//   --report                prints the report (nodes added, objects, groups, textures, sizes)
+//   --bank <pac|gaf>,...    the base's motion bank (default for vanilla:<code>[_<n>p]: chara/<code>_<n>p_b.pac, every
+//                           keyframe .gaf in it); `none` skips the shape aliases below
+//   --alias shape=mesh,...  extra aliases: the object <shape> (e.g. nam8nShape) as a copy of the FBX mesh <mesh>
+//   --report                prints the report (nodes added, objects, groups, textures, sizes, aliases)
+//
+// Shape aliases (P250). The bank's visibility tracks (0x20) switch body objects by shape name; a name the base body
+// has and the composed body lacks is a track with no target (LibObj skips it), so a pose that hides the FBX's hand A
+// to show a hand C the FBX does not have shows no hand. Each such name of a pose family (`<family>_<letter>Shape`, as
+// objLHand_CShape) whose family the composed body has becomes an alias: an extra object of that name with the
+// geometry of the family member whose base namesake lies nearest the missing base object (bounding boxes), its own
+// link, skin entry and user lists. Other missing bank names (weapons, face shapes) are reported, not aliased.
 //
 // --check     every vanilla fighter body (chara/*_1p_a.pac *_1p.gmf, model 0) decoded to the composer's input
 //             (bones, triangles with bind-space positions, normals, UVs and weights, the textures), composed again
@@ -62,7 +72,7 @@ import * as gx from './gxtex.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_APF = G.DEFAULT_APF;
 const USAGE = [
-  'node tools/gmf-compose.mjs --fbx <in.fbx> --base <source> --out <out.gmf> [--textures <dir>] [--rename a=b,...] [--drop m,...] [--keep m,...] [--scale s] [--max-texture n] [--cull none|back|keep] [--report]',
+  'node tools/gmf-compose.mjs --fbx <in.fbx> --base <source> --out <out.gmf> [--textures <dir>] [--rename a=b,...] [--drop m,...] [--keep m,...] [--scale s] [--max-texture n] [--cull none|back|keep] [--bank <pac|gaf>,...|none] [--alias shape=mesh,...] [--report]',
   'node tools/gmf-compose.mjs --check [--apf <oga2.apf>]',
   'node tools/gmf-compose.mjs --selftest [--apf <oga2.apf>] [--fbx <in.fbx> --base <source> [--rename a=b,...]]',
 ];
@@ -223,6 +233,87 @@ export function rigFromModel(model) {
   const meshes = mv.objects.map((o) => ({ name: o.name.replace(/Shape$/, ''), material: o.tex !== null ? o.tex & 0x1FFF : -1, flags: o.flags, wrap: o.tex !== null ? o.tex >>> 16 : 0x11,
     tris: o.tris.map((t) => t.map((c) => ({ p: c.p, n: c.n ?? [0, 1, 0], uv: c.uv[0] ?? [0, 0], w: c.w.map(([b, w]) => [mv.nodes[b].name, w]) }))) }));
   return { bones, materials, meshes, scale: 1 };
+}
+
+// ---- the base's motion bank: the names its tracks target (P250) ----
+
+const GAF_MAGIC = 0x02403146;
+// Keyframe .gaf -> Map(name -> { props, tracks }). Header +4 sequence table, +0xC track count; tracks of 0x6C bytes
+// after the 12-byte sequences: +0x14 property bits, +0x24 char[32] node name (text before a `:` dropped, as the game
+// does; vault references/menu-asset-formats ".gaf: animation bank").
+export function bankNames(gaf, into = new Map()) {
+  if (gaf.length < 0x18 || gaf.readUInt32BE(0) !== GAF_MAGIC) return into;
+  const so = gaf.readUInt32BE(4), ns = gaf.readUInt16BE(0xA), nt = gaf.readUInt16BE(0xC), tb = so + 12 * ns;
+  assert(tb + 0x6C * nt <= gaf.length, 'a .gaf track table past the end of the file');
+  for (let i = 0; i < nt; i++) {
+    const q = tb + 0x6C * i;
+    let s = '';
+    for (let k = 0; k < 32 && gaf[q + 0x24 + k]; k++) s += String.fromCharCode(gaf[q + 0x24 + k]);
+    const name = s.includes(':') ? s.slice(s.indexOf(':') + 1) : s;
+    if (!name) continue;
+    const x = into.get(name) ?? { props: 0, tracks: 0 };
+    x.props |= gaf.readUInt32BE(q + 0x14); x.tracks++;
+    into.set(name, x);
+  }
+  return into;
+}
+// The bank of a base source: --bank files (a .pac: every keyframe .gaf entry; else a .gaf), or for vanilla:<code>
+// chara/<code>_<n>p_b.pac. -> { names: Map, label } | null
+export function loadBank(base, apf = DEFAULT_APF, bank = null) {
+  const names = new Map(), labels = [];
+  const addPac = (pac, label) => { for (const e of pacEntries(pac)) if (e.name.endsWith('.gaf')) { bankNames(entryData(pac, e), names); labels.push(`${label}:${e.name}`); } };
+  if (bank) {
+    for (const f of bank) {
+      const d = fs.readFileSync(f);
+      if (d.readUInt32BE(0) === GAF_MAGIC) { bankNames(d, names); labels.push(f); } else addPac(d, f);
+    }
+    return { names, label: labels.join(' ') };
+  }
+  const v = /^vanilla:([a-z0-9]+)(?:_(\dp))?$/i.exec(String(base));
+  if (!v || !fs.existsSync(apf)) return null;
+  const inner = `chara/${v[1].toLowerCase()}_${(v[2] ?? '1p').toLowerCase()}_b.pac`;
+  const pac = G.readApf(apf, inner);
+  if (!pac) return null;
+  addPac(pac, inner);
+  return { names, label: labels.join(' ') };
+}
+
+const bbox = (o) => {
+  const ps = o.tris.flat().map((c) => c.p);
+  if (!ps.length) return null;
+  return [0, 1, 2].map((i) => Math.min(...ps.map((p) => p[i]))).concat([0, 1, 2].map((i) => Math.max(...ps.map((p) => p[i]))));
+};
+const family = (name) => /^(.+_)[A-Z]Shape$/.exec(name)?.[1] ?? null;
+
+// Which bank names the composed body lacks, and which to alias. base: the base .gmf (parsed); composed: the composed
+// object names; -> { aliases: [{ name, from, tracks, props }], missing: [{ name, props, tracks, nodes, near }] }
+export function planAliases(bank, base, composed, manual = {}) {
+  const body = base.models[0];
+  const bact = body.members.find((m) => m.ext === 'act2').parsed;
+  let mv = null;
+  try { mv = G.meshView(body); } catch { mv = null; }
+  const baseBox = new Map((mv?.objects ?? []).map((o) => [o.name, bbox(o)]));
+  const baseLinks = new Set(bact.links.map((l) => l.name));
+  const have = new Set(composed);
+  const aliases = [], missing = [];
+  for (const [name, mesh] of Object.entries(manual)) aliases.push({ name, from: `${mesh}Shape`, tracks: bank?.get(name)?.tracks ?? 0, props: bank?.get(name)?.props ?? 0, why: '--alias' });
+  const manualNames = new Set(Object.keys(manual));
+  for (const [name, t] of bank ?? []) {
+    if (!baseLinks.has(name) || have.has(name) || manualNames.has(name)) continue;
+    const fam = family(name);
+    const sibs = fam && t.props & 0x20 ? composed.filter((n) => n !== name && family(n) === fam) : [];
+    if (sibs.length) {
+      // the sibling whose base namesake lies nearest the missing base object; else the first (A before B)
+      const want = baseBox.get(name);
+      const dist = (n) => { const b = baseBox.get(n); return want && b ? b.reduce((s, v, i) => s + Math.abs(v - want[i]), 0) : Infinity; };
+      const from = [...sibs].sort((a, b) => dist(a) - dist(b) || (a < b ? -1 : 1))[0];
+      aliases.push({ name, from, tracks: t.tracks, props: t.props, why: Number.isFinite(dist(from)) ? `nearest base namesake (${dist(from).toFixed(3)})` : 'first of the family' });
+    } else {
+      const nodes = bact.nodes.filter((n) => n.users.includes(name)).map((n) => n.name);
+      missing.push({ name, props: t.props, tracks: t.tracks, nodes });
+    }
+  }
+  return { aliases, missing };
 }
 
 // ---- the composer ----
@@ -455,18 +546,38 @@ export function compose(rig, base, opts = {}) {
   });
   assert(imgs.length <= 255, 'more than 255 textures (one byte per tag-1 index)');
   // objects
-  const objs = [], ents = [], links = [], users = new Map(), stats = [];
-  for (const mesh of rig.meshes) {
-    if (!mesh.tris.length) continue;
-    const alpha = mesh.material >= 0 && alphaOf[mesh.material];
-    const flags = mesh.flags ?? ((alpha ? 0x010824 : 0x018014) | cull);
+  const objs = [], ents = [], links = [], users = new Map(), stats = [], meshOf = new Map();
+  const add = (mesh, flags, alias = null) => {
     const so = skinnedObject({ ...mesh, flags }, nodeIndex, { flags, tplName: `${stem}.tpl2`, color: opts.color ?? (bcol ? [...bcol] : undefined), frac: opts.frac });
+    assert(!meshOf.has(so.ob.name), `two objects named ${so.ob.name}`);
     const k = objs.length;
     objs.push(so.ob);
     if (so.entry) ents.push(so.entry);
     links.push({ name: so.ob.name, geo: k, skin: so.entry ? ents.length - 1 : 0xFFFF });
     for (const b of so.used) { if (!users.has(b)) users.set(b, []); users.get(b).push(so.ob.name); }
-    stats.push({ name: so.ob.name, ...so.stats, flags, skinned: !!so.entry });
+    stats.push({ name: so.ob.name, ...so.stats, flags, skinned: !!so.entry, alias });
+    meshOf.set(so.ob.name, { mesh, flags, used: so.used });
+  };
+  for (const mesh of rig.meshes) {
+    if (!mesh.tris.length) continue;
+    const alpha = mesh.material >= 0 && alphaOf[mesh.material];
+    add(mesh, mesh.flags ?? ((alpha ? 0x010824 : 0x018014) | cull));
+  }
+  // shape aliases (P250): bank names the base body has and the composed body lacks
+  const plan = opts.bank ? planAliases(opts.bank, base, [...meshOf.keys()], opts.alias ?? {}) : { aliases: [], missing: [] };
+  const baseFlags = new Map(bact.links.map((l) => [l.name, bgpl.objs[l.geo]?.flags ?? 0]));
+  for (const a of plan.aliases) {
+    const src = meshOf.get(a.from);
+    assert(src, `alias ${a.name}: the composed body has no object ${a.from}`);
+    assert(/Shape$/.test(a.name), `alias ${a.name}: a shape name ends in Shape`);
+    // the source's material and flags, plus the base object's hidden-at-load bits (0x2 / 0x8)
+    add({ ...src.mesh, name: a.name.replace(/Shape$/, '') }, src.flags | ((baseFlags.get(a.name) ?? 0) & 0xA), a.from);
+    log(`  alias ${a.name} = ${a.from} (${a.tracks} bank tracks, properties ${hex(a.props)}; ${a.why})`);
+  }
+  for (const m of plan.missing) {
+    // the composed objects moved by the missing object's base nodes (candidates for a manual --alias)
+    m.near = [...meshOf].filter(([, v]) => [...v.used].some((n) => m.nodes.includes(n))).map(([k]) => k);
+    log(`  bank name ${m.name} missing (${m.tracks} tracks, properties ${hex(m.props)}, base nodes ${m.nodes.join(',') || '-'}; composed objects on them: ${m.near.join(',') || '-'}): not aliased`);
   }
   assert(ents.length <= 35, `${ents.length} skinned objects (limit 35)`);
   assert(ents.length <= 32, `${ents.length} skin entries (limit 32)`);
@@ -481,7 +592,7 @@ export function compose(rig, base, opts = {}) {
     { name: `${stem}.tpl2`, ext: 'tpl2', parsed: tpl }, { name: `${stem}.skn2`, ext: 'skn2', parsed: skn }] };
   const models = opts.bodyOnly ? [newBody] : [newBody, ...base.models.slice(1)];
   const added = nodes.filter((n) => n.from === 'base').map((n) => n.name), fbxOnly = nodes.filter((n) => n.from === 'fbx').map((n) => n.name);
-  return { gmf: { models, tail: Buffer.alloc(0) }, report: { nodes: nodes.length, baseOnly: added, rigOnly: fbxOnly, objects: stats, textures: imgs.map((im) => G.imageInfo(im)) } };
+  return { gmf: { models, tail: Buffer.alloc(0) }, report: { nodes: nodes.length, baseOnly: added, rigOnly: fbxOnly, objects: stats, textures: imgs.map((im) => G.imageInfo(im)), aliases: plan.aliases, missing: plan.missing, bank: !!opts.bank } };
 }
 
 // Structure checks of a composed (written) .gmf: parses, fixed point, display lists, skin blocks, limits, names.
@@ -546,13 +657,15 @@ function compareRigs(a, b, fracTol = 1 / 1024) {
   return { problems: p, corners, worst, worstW, worstUv };
 }
 
-function roundTrip(data, label) {
+function roundTrip(data, label, bank = null) {
   const g = G.parseGmf(data);
   const rig = rigFromModel(g.models[0]);
   // vanilla rigid (3-component) objects become skinned ones with weight 1 on their matrix node
-  const { gmf } = compose(rig, g, { cull: 'keep' });
+  const { gmf, report } = compose(rig, g, { cull: 'keep', bank });
   const out = G.writeGmf(gmf);
   const p = checkComposed(out, g.models[0].members.find((m) => m.ext === 'act2').parsed.nodes.map((n) => n.name));
+  // the vanilla body has every shape its bank names: nothing to alias
+  for (const x of [...report.aliases, ...report.missing]) p.push(`bank name ${x.name} missing from the rebuilt body`);
   const back = rigFromModel(G.parseGmf(out).models[0]);
   const cmp = compareRigs(rig, back);
   // textures are copied as they are
@@ -576,7 +689,7 @@ function codecError(im) {
 export function check(apf = DEFAULT_APF, log = console.log) {
   assert(fs.existsSync(apf), `${apf} does not exist`);
   const listing = (await_listing(apf));
-  let files = 0, failed = 0, corners = 0, worst = 0;
+  let files = 0, failed = 0, corners = 0, worst = 0, banks = 0, bankNamesSeen = 0;
   const codec = { 14: [], 5: [] };
   for (const f of listing) {
     const m = /^chara\/([a-z0-9]+)_1p_a\.pac$/.exec(f.path);
@@ -585,20 +698,23 @@ export function check(apf = DEFAULT_APF, log = console.log) {
     try { src = G.loadSource(`vanilla:${m[1]}`, apf); } catch { continue; }
     files++;
     let r;
-    try { r = roundTrip(src.data, src.label); } catch (e) { r = { problems: [`${src.label}: ${e.message}`], corners: 0, worst: 0, textures: [] }; }
+    let bank = null;
+    try { bank = loadBank(`vanilla:${m[1]}`, apf); } catch { bank = null; }
+    if (bank) { banks++; bankNamesSeen += bank.names.size; }
+    try { r = roundTrip(src.data, src.label, bank?.names ?? null); } catch (e) { r = { problems: [`${src.label}: ${e.message}`], corners: 0, worst: 0, textures: [] }; }
     corners += r.corners; worst = Math.max(worst, r.worst);
     for (const im of r.textures) { const e = codecError(im); if (e && !e.size) codec[e.format].push(e.mean); else if (e?.size) r.problems.push(`${src.label}: codec size`); }
     if (r.problems.length) { failed++; for (const x of r.problems.slice(0, 3)) log(`FAIL ${x}`); }
   }
   const mean = (l) => (l.length ? (l.reduce((s, v) => s + v, 0) / l.length) : 0);
   const cm = mean(codec[14]), rm = mean(codec[5]), cx = Math.max(0, ...codec[14]), rx = Math.max(0, ...codec[5]);
-  log(`gmf-compose --check: ${files} vanilla bodies, ${files - failed} round trips pass; ${corners} triangle corners, largest position change ${worst.toExponential(2)}; ` +
+  log(`gmf-compose --check: ${files} vanilla bodies, ${files - failed} round trips pass (${banks} banks, ${bankNamesSeen} track names: no shape to alias); ${corners} triangle corners, largest position change ${worst.toExponential(2)}; ` +
     `codecs: CMPR ${codec[14].length} images mean error ${cm.toFixed(2)} (largest ${cx.toFixed(2)}), RGB5A3 ${codec[5].length} mean ${rm.toFixed(2)} (largest ${rx.toFixed(2)}) per channel`);
   if (cx > 4) { log('FAIL the CMPR re-encode error is over 4 per channel'); failed++; }
   if (rx > 1) { log('FAIL the RGB5A3 re-encode error is over 1 per channel'); failed++; }
   return { ok: files > 0 && failed === 0, files, failed, corners };
 }
-import { apfListing } from './fsm.mjs';
+import { apfListing, pacEntries, entryData } from './fsm.mjs';
 function await_listing(apf) { return apfListing(apf); }
 
 // ---- self test ----
@@ -623,6 +739,53 @@ function syntheticBase() {
     { name: 'Head_End', parent: 2, rt: G.encodeRest({ pos: [0, 0.6, 0] }), geo: -1, id: 3, inh: 1, draw: 0, users: [] }]);
   return { models: [{ flag: 0, hdr: Buffer.alloc(0x1C), members: [{ name: 'syn.act2', ext: 'act2', parsed: { id: 0, c: 0xC, root: 0, u1: 0, u2: 0, nodes, links: [], pool0: '' } },
     { name: 'syn.gpl2', ext: 'gpl2', parsed: { objs: [], user: null } }] }, { flag: 1, hdr: Buffer.alloc(0x1C), members: [{ name: 'syn_dhit.act2', ext: 'act2', parsed: { id: 0, c: 0xC, root: 0, u1: 0, u2: 0, nodes: G.relinkNodes([{ name: 'atk_dumy', parent: -1, rt: G.encodeRest({}), geo: -1, id: 0, inh: 1, draw: 0, users: [] }]), links: [], pool0: '' } }] }], tail: Buffer.alloc(0) };
+}
+// A keyframe .gaf of one sequence whose tracks target `tracks` ([name, property bits]); no keys.
+function syntheticGaf(tracks) {
+  const so = 0x18, tb = so + 12, d = Buffer.alloc(tb + 0x6C * tracks.length);
+  d.writeUInt32BE(GAF_MAGIC, 0); d.writeUInt32BE(so, 4); d.writeUInt16BE(1, 0xA); d.writeUInt16BE(tracks.length, 0xC);
+  d.writeUInt32BE(tb, so + 4); d.writeUInt16BE(tracks.length, so + 8);
+  tracks.forEach(([name, prop], i) => { const q = tb + 0x6C * i; d.writeUInt32BE(prop, q + 0x14); d.write(name, q + 0x24, 'latin1'); });
+  return d;
+}
+// Shape aliases: a base body with hands A / B / C and a weapon, a rig with hands A / B only, a bank switching all.
+function selftestAliases(log) {
+  const p = [];
+  const bones = [{ name: 'origin', parent: null, pos: [0, 0, 0], rot: [0, 0, 0] }, { name: 'Body_Pelvis', parent: 'origin', pos: [0, 0.7, 0], rot: [0, 0, 0] },
+    { name: 'LHand_Plam', parent: 'Body_Pelvis', pos: [0.5, 0.3, 0], rot: [0, 0, 0] }, { name: 'Baton_1', parent: 'Body_Pelvis', pos: [-0.5, 0.3, 0], rot: [0, 0, 0] }];
+  // a box mesh on one bone
+  const box = (name, bone, [x0, y0, z0], [x1, y1, z1]) => {
+    const c = (x, y, z) => ({ p: [x, y, z], n: [0, 1, 0], uv: [0, 0], w: [[bone, 1]] });
+    const v = [c(x0, y0, z0), c(x1, y0, z0), c(x1, y1, z0), c(x0, y1, z0), c(x0, y0, z1), c(x1, y0, z1), c(x1, y1, z1), c(x0, y1, z1)];
+    const f = [[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6], [0, 4, 5], [0, 5, 1], [3, 2, 6], [3, 6, 7], [1, 5, 6], [1, 6, 2], [0, 3, 7], [0, 7, 4]];
+    return { name, material: -1, tris: f.map((t) => t.map((i) => v[i])) };
+  };
+  // base: C has the shape of B (so the alias must pick B, not the first of the family)
+  const baseRig = { bones, materials: [], meshes: [box('body', 'Body_Pelvis', [-0.2, 0.5, -0.1], [0.2, 1.2, 0.1]), box('objLHand_A', 'LHand_Plam', [0.5, 0.9, -0.1], [0.7, 1.1, 0.1]),
+    box('objLHand_B', 'LHand_Plam', [0.5, 0.95, -0.05], [0.6, 1.05, 0.05]), box('objLHand_C', 'LHand_Plam', [0.5, 0.95, -0.05], [0.61, 1.05, 0.05]), box('bat8n', 'Baton_1', [-0.8, 1, -0.9], [-0.7, 1.1, 0.9])] };
+  const base = G.parseGmf(G.writeGmf(compose(baseRig, syntheticBase(), { bodyOnly: true }).gmf));
+  const rig = { bones, materials: [], meshes: [box('body', 'Body_Pelvis', [-0.2, 0.5, -0.1], [0.2, 1.2, 0.1]), box('objLHand_A', 'LHand_Plam', [0.5, 0.9, -0.1], [0.72, 1.1, 0.1]),
+    box('objLHand_B', 'LHand_Plam', [0.5, 0.95, -0.05], [0.62, 1.05, 0.05]), box('obj_baton', 'Baton_1', [-0.8, 1, -0.9], [-0.7, 1.1, 0.9])] };
+  const bank = bankNames(syntheticGaf([['objLHand_AShape', 0x20], ['objLHand_BShape', 0x20], ['objLHand_CShape', 0x20], ['objLHand_CShape', 0x20], ['bat8nShape', 0x20],
+    ['luf_shape:bodyShape', 0x200], ['Ntkt_oneShape', 0x20], ['Body_Pelvis', 0x5]]));
+  if (bank.get('objLHand_CShape')?.tracks !== 2 || !bank.has('bodyShape') || bank.get('Body_Pelvis')?.props !== 5) p.push('aliases: the .gaf track reader');
+  const res = compose(rig, base, { bank });
+  const out = G.writeGmf(res.gmf);
+  p.push(...checkComposed(out, ['origin', 'Body_Pelvis', 'LHand_Plam']).map((x) => `aliases: ${x}`));
+  const al = res.report.aliases.map((a) => `${a.name}=${a.from}`).join(' '), mi = res.report.missing.map((m) => `${m.name}:${m.near.join(',')}`).join(' ');
+  if (al !== 'objLHand_CShape=objLHand_BShape') p.push(`aliases: ${al || 'none'} (objLHand_CShape=objLHand_BShape expected)`);
+  if (mi !== 'bat8nShape:obj_batonShape') p.push(`aliases: not aliased ${mi || 'none'} (bat8nShape:obj_batonShape expected)`);
+  const g = G.parseGmf(out), act = g.models[0].members.find((m) => m.ext === 'act2').parsed;
+  const mv = G.meshView(g.models[0]);
+  const C = mv.objects.find((o) => o.name === 'objLHand_CShape'), B = mv.objects.find((o) => o.name === 'objLHand_BShape');
+  if (!C || !B || JSON.stringify(bbox(C)) !== JSON.stringify(bbox(B)) || C.tris.length !== B.tris.length) p.push('aliases: objLHand_CShape is not a copy of objLHand_BShape');
+  if (!act.nodes.find((n) => n.name === 'LHand_Plam')?.users.includes('objLHand_CShape')) p.push('aliases: objLHand_CShape not in LHand_Plam\'s user list');
+  // a manual alias
+  const res2 = compose(rig, base, { bank, alias: { bat8nShape: 'obj_baton' } });
+  if (res2.report.aliases.map((a) => `${a.name}=${a.from}`).join(' ') !== 'bat8nShape=obj_batonShape objLHand_CShape=objLHand_BShape' || res2.report.missing.length) p.push('aliases: --alias');
+  p.push(...checkComposed(G.writeGmf(res2.gmf), []).map((x) => `aliases (--alias): ${x}`));
+  log(`      aliases: ${al}; not aliased ${mi}; --alias bat8nShape=obj_baton`);
+  return p;
 }
 export function selftest({ apf = DEFAULT_APF, fbx = null, base = null, rename = {}, log = console.log } = {}) {
   const p = [];
@@ -656,11 +819,14 @@ export function selftest({ apf = DEFAULT_APF, fbx = null, base = null, rename = 
   let err5 = 0; for (let i = 0; i < d5.rgba.length; i++) err5 = Math.max(err5, Math.abs(d5.rgba[i] - png.rgba[i]));
   if (e5.length !== 512 || err5 > 8) p.push(`RGB5A3 error ${err5}`);
   log(`      synthetic: ${buf.length} bytes, ${E.R.length} rigid + ${E.B.length} two-bone groups, ${cmp.corners} corners; PNG, CMPR (max ${err}), RGB5A3 (max ${err5})`);
+  p.push(...selftestAliases(log));
   if (fs.existsSync(apf)) {
     const src = G.loadSource('vanilla:nam', apf);
-    const r = roundTrip(src.data, src.label);
+    const bank = loadBank('vanilla:nam', apf);
+    if (!bank?.names.get('objLHand_CShape')) p.push('vanilla:nam: the bank names no objLHand_CShape');
+    const r = roundTrip(src.data, src.label, bank?.names ?? null);
     p.push(...r.problems);
-    log(`      ${src.label}: round trip ${r.corners} corners, largest position change ${r.worst.toExponential(2)}; ${r.bytes[0]} -> ${r.bytes[1]} bytes`);
+    log(`      ${src.label}: round trip ${r.corners} corners, largest position change ${r.worst.toExponential(2)}; ${r.bytes[0]} -> ${r.bytes[1]} bytes; bank ${bank?.names.size ?? 0} track names, none missing`);
   } else log(`      ${apf} not found: the disc part skipped`);
   if (fbx && base) {
     const b = G.loadSource(base, apf);
@@ -668,8 +834,22 @@ export function selftest({ apf = DEFAULT_APF, fbx = null, base = null, rename = 
     const bact = bg.models[0].members.find((m) => m.ext === 'act2').parsed;
     const bp = G.decodeRest(bact.nodes.find((n) => n.name === 'Body_Pelvis').rt).pos[1];
     const frig = rigFromFbx(fbx, { pelvisHeight: bp, rename });
-    const out = G.writeGmf(compose(frig, bg, {}).gmf);
+    const bank = loadBank(base, apf);
+    const res = compose(frig, bg, { bank: bank?.names ?? null });
+    const out = G.writeGmf(res.gmf);
     p.push(...checkComposed(out, bact.nodes.map((n) => n.name)).map((x) => `${path.basename(fbx)}: ${x}`));
+    // every bank visibility name of a pose family the composed body has is there (its own object, link and users)
+    if (bank) {
+      const cg0 = G.parseGmf(out), cact0 = cg0.models[0].members.find((m) => m.ext === 'act2').parsed;
+      const objNames = cg0.models[0].members.find((m) => m.ext === 'gpl2').parsed.objs.map((o) => o.name);
+      const baseLinks = new Set(bact.links.map((l) => l.name));
+      for (const [name, t] of bank.names) {
+        if (!baseLinks.has(name) || !(t.props & 0x20) || !family(name) || !objNames.some((n) => n !== name && family(n) === family(name))) continue;
+        if (!objNames.includes(name)) p.push(`${path.basename(fbx)}: ${name} (${t.tracks} visibility tracks) not in the composed body`);
+        else if (!cact0.nodes.some((n) => n.users.includes(name))) p.push(`${path.basename(fbx)}: ${name} in no node's user list`);
+      }
+      log(`      ${path.basename(fbx)} on ${base}: aliases ${res.report.aliases.map((a) => `${a.name}=${a.from}`).join(' ') || 'none'}; not aliased ${res.report.missing.map((m) => m.name).join(' ') || 'none'}`);
+    }
     // the pelvis stands at the base's height, and the mesh on the floor (its lowest vertex within 5 cm of y = 0)
     const cg = G.parseGmf(out), cact = cg.models[0].members.find((m) => m.ext === 'act2').parsed;
     const cp = G.decodeRest(cact.nodes.find((n) => n.name === 'Body_Pelvis').rt).pos[1];
@@ -693,6 +873,7 @@ function main(argv) {
   const fbx = opt('--fbx'), base = opt('--base'), out = opt('--out'), textures = opt('--textures');
   const rename = parseMap(opt('--rename')), drop = parseList(opt('--drop')), keep = parseList(opt('--keep'));
   const scale = opt('--scale'), maxTexture = opt('--max-texture'), cull = opt('--cull');
+  const bankOpt = opt('--bank'), alias = parseMap(opt('--alias'));
   const report = flag('--report');
   const [mode] = argv;
   if (mode === '--check') return check(apf).ok ? 0 : 1;
@@ -711,19 +892,23 @@ function main(argv) {
     const pel = bact.nodes.find((n) => n.name === 'Body_Pelvis');
     assert(pel, `${base}: the body has no Body_Pelvis`);
     const rig = rigFromFbx(fbx, { rename, drop: drop ?? undefined, keep, textures, scale: scale ? Number(scale) : null, pelvisHeight: G.decodeRest(pel.rt).pos[1], log });
-    const res = compose(rig, bg, { maxTexture: maxTexture ? Number(maxTexture) : 256, cull: cull ?? 'none', log });
+    const bank = bankOpt === 'none' ? null : loadBank(base, apf, parseList(bankOpt));
+    if (!bank && bankOpt !== 'none') log(`  no motion bank for ${base} (give --bank): no shape aliases`);
+    else if (bank) log(`  bank ${bank.label}: ${bank.names.size} track names`);
+    const res = compose(rig, bg, { maxTexture: maxTexture ? Number(maxTexture) : 256, cull: cull ?? 'none', log, bank: bank?.names ?? null, alias });
     const buf = G.writeGmf(res.gmf);
     const bad = checkComposed(buf, bact.nodes.map((n) => n.name));
     fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
     fs.writeFileSync(out, buf);
     const r = res.report;
     console.log(`gmf-compose: ${out} ${buf.length} bytes (base ${b.label} ${b.data.length}); body ${r.nodes} nodes (${r.baseOnly.length} from the base only, ${r.rigOnly.length} from the FBX only), ` +
-      `${r.objects.length} objects, ${r.objects.reduce((s, o) => s + o.tris, 0)} triangles, ${r.objects.reduce((s, o) => s + o.verts, 0)} vertices (${r.objects.filter((o) => o.skinned).length} skinned objects), ${r.textures.length} textures; ${bad.length ? `${bad.length} problem(s)` : 'checks pass'}`);
+      `${r.objects.length} objects, ${r.objects.reduce((s, o) => s + o.tris, 0)} triangles, ${r.objects.reduce((s, o) => s + o.verts, 0)} vertices (${r.objects.filter((o) => o.skinned).length} skinned objects), ${r.textures.length} textures; ` +
+      `${r.bank ? `${r.aliases.length} shape alias(es)${r.aliases.map((a) => ` ${a.name}=${a.from}`).join('')}, ${r.missing.length} bank name(s) not aliased` : 'no bank'}; ${bad.length ? `${bad.length} problem(s)` : 'checks pass'}`);
     if (report) {
       for (const l of lines) console.log(l);
       console.log(`  base-only nodes: ${r.baseOnly.join(' ')}`);
       console.log(`  fbx-only nodes: ${r.rigOnly.join(' ')}`);
-      for (const o of r.objects) console.log(`  ${o.name}: ${o.tris} tris, ${o.verts} vertices, ${o.uvs} uvs, ${o.skinned ? `skinned: ${o.slots} slots, ${o.rigid} rigid + ${o.two} two-bone groups` : `unskinned on ${o.nodes} node(s)`}, frac ${o.frac}, flags ${hex(o.flags, 6)}`);
+      for (const o of r.objects) console.log(`  ${o.name}: ${o.tris} tris, ${o.verts} vertices, ${o.uvs} uvs, ${o.skinned ? `skinned: ${o.slots} slots, ${o.rigid} rigid + ${o.two} two-bone groups` : `unskinned on ${o.nodes} node(s)`}, frac ${o.frac}, flags ${hex(o.flags, 6)}${o.alias ? `, alias of ${o.alias}` : ''}`);
       r.textures.forEach((t, i) => console.log(`  texture ${i}: ${t.width}x${t.height} format ${t.format}`));
     }
     for (const x of bad) console.log(`PROBLEM ${x}`);
