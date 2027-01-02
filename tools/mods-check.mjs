@@ -463,7 +463,8 @@
 // PNGs this script writes): tpl-tool (headless: tools/tpl.mjs selftest on synthetic pictures and the disc's TPLs, and
 // opga_gx_texture_tests) and tpl-pictures (windowed: Nami's select, costume-list, versus and Grand Battle menu pictures
 // re-encoded from PNGs by pack.toml op = "pictures", captured on fighter_select:p1=2, versus:p1=2 and captain_select with
-// the menu opened until Nami is drawn; without the mod none of the colours).
+// the menu opened until Nami is drawn; without the mod none of the colours; P253: each capture a burst started by the
+// log line of its screen and ended by its picture, see TPL_SELECT_TIMES).
 //
 // P249 (docs/mod-system-phase6.md "P249"; fixture tpl-pause whose PNGs this script writes): tpl-pause (windowed, versus
 // and START: two words of the battle pause menu replaced by pack.toml op = "pictures", a plain picture at the word's size
@@ -1955,14 +1956,47 @@ function snapshot(dir) {
 let liveGame = null;
 process.on('exit', () => { if (liveGame && liveGame.exitCode === null) liveGame.kill(); });
 
+// Captures the window of process `pid` at `times` (seconds after the capture script starts) as <prefix><t>.png. With
+// `stop` (P253: a burst that ends at the picture it waits for) each capture is handed to stop(file) in time order once
+// it is written (a later capture exists or the script ended); true ends the burst there, the later captures are not
+// taken. done(files): the captures taken, in time order, up to the one stop accepted.
+function captureBurst(pid, prefix, times, stop, done) {
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const sorted = [...times].sort((a, b) => a - b);
+  const files = sorted.map((t) => path.join(SHOTS, `${prefix}${t}.png`));
+  for (const f of files) fs.rmSync(f, { force: true });
+  const cap = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'capture-window.ps1'),
+    '-Id', String(pid), '-Times', sorted.join(','), '-Prefix', path.join(SHOTS, prefix)], { stdio: 'ignore', windowsHide: true });
+  const taken = [];
+  let next = 0, ended = false, exited = false;
+  const judge = () => {
+    let last = -1;
+    for (let k = files.length - 1; k >= next && !exited; k--) if (fs.existsSync(files[k])) { last = k; break; }
+    const upto = exited ? files.length : last;
+    while (!ended && next < upto) {
+      const f = files[next++];
+      if (!fs.existsSync(f)) continue;
+      taken.push(f);
+      let accept = false;
+      try { accept = stop ? stop(f) : false; } catch (error) { console.log(`      ${path.basename(f)}: ${error.message ?? error}`); }
+      if (accept) { ended = true; cap.kill(); }
+    }
+  };
+  const poll = stop ? setInterval(judge, 100) : null;
+  cap.on('exit', () => { if (poll) clearInterval(poll); exited = true; judge(); done(taken); });
+}
+
 // One game run: ends `afterMs` after `until` (a RegExp, or a function of the output so far) shows in the output (and
 // after the captures, if any), or at `killMs` (GAME_KILL_MS). `pad` is the OPGA_PAD_SCRIPT (default CARD_ROUTE);
-// `extraEnv` adds environment variables (the table case's OPGA_TEST_TABLE_PROBE).
+// `extraEnv` adds environment variables (the table case's OPGA_TEST_TABLE_PROBE). `shots` { prefix, times, stop }:
+// captures from `until` on (captureBurst; with `stop` the burst ends at the capture it accepts).
 // `cues` (P191): captures started by the log instead of a fixed time after `until`: each { name, when (a function of the
-// output so far), delay (s), prefix } captures <prefix><delay>.png `delay` seconds after `when` first holds. With cues
+// output so far), delay (s), prefix } captures <prefix><delay>.png `delay` seconds after `when` first holds; P253: with
+// `times` (and `stop`) instead of `delay` a cue takes a burst (captureBurst). With cues
 // the run ends once `until` was seen and every cue's capture is done (or `cueMs` after `until`). The result's `cues` has
-// per cue its file (null if it did not fire or capture) and `doneAt`, the output length when its capture ended (a line
-// at a lower index was logged before the capture).
+// per cue its file (the last capture taken: for a burst with `stop` the accepted one; null if it did not fire or capture),
+// `files` (every capture taken) and `doneAt`, the output length when its capture ended (a line at a lower index was
+// logged before the capture). `stop` functions get (file, output so far).
 function runGame(userData, { headless, until, afterMs = 1500, shots = null, input = null, killMs = GAME_KILL_MS, pad = CARD_ROUTE, extraEnv = {}, cues = null, cueMs = 30000 }) {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -1976,22 +2010,19 @@ function runGame(userData, { headless, until, afterMs = 1500, shots = null, inpu
     const captured = [];
     const stop = () => { if (!done) { done = true; child.kill(); } };
     const timer = setTimeout(stop, killMs);
-    const cueState = (cues ?? []).map((c) => ({ name: c.name, fired: false, finished: false, file: null, doneAt: null }));
+    const cueState = (cues ?? []).map((c) => ({ name: c.name, fired: false, finished: false, file: null, files: [], doneAt: null }));
     const cuesDone = () => cueState.every((c) => c.finished);
     const fireCues = () => {
       for (const [i, c] of (cues ?? []).entries()) {
         const st = cueState[i];
         if (st.fired || !c.when(out)) continue;
         st.fired = true;
-        fs.mkdirSync(SHOTS, { recursive: true });
-        const file = path.join(SHOTS, `${c.prefix}${c.delay}.png`);
-        fs.rmSync(file, { force: true });
-        const cap = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'capture-window.ps1'),
-          '-Id', String(child.pid), '-Times', String(c.delay), '-Prefix', path.join(SHOTS, c.prefix)], { stdio: 'ignore', windowsHide: true });
-        cap.on('exit', () => {
+        captureBurst(child.pid, c.prefix, c.times ?? [c.delay], c.stop ? (f) => c.stop(f, out) : null, (taken) => {
           st.finished = true;
           st.doneAt = out.length;
-          if (fs.existsSync(file)) { st.file = file; captured.push(file); }
+          st.files = taken;
+          st.file = taken.at(-1) ?? null;
+          captured.push(...taken);
           if (seen && cuesDone()) stop();
         });
       }
@@ -2003,15 +2034,8 @@ function runGame(userData, { headless, until, afterMs = 1500, shots = null, inpu
       seen = true;
       if (cues) { if (cuesDone()) stop(); else setTimeout(stop, cueMs); return; }
       if (!shots) { setTimeout(stop, afterMs); return; }
-      fs.mkdirSync(SHOTS, { recursive: true });
-      for (const t of shots.times) fs.rmSync(path.join(SHOTS, `${shots.prefix}${t}.png`), { force: true });
-      const cap = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'capture-window.ps1'),
-        '-Id', String(child.pid), '-Times', shots.times.join(','), '-Prefix', path.join(SHOTS, shots.prefix)], { stdio: 'ignore', windowsHide: true });
-      cap.on('exit', () => {
-        for (const t of shots.times) {
-          const p = path.join(SHOTS, `${shots.prefix}${t}.png`);
-          if (fs.existsSync(p)) captured.push(p);
-        }
+      captureBurst(child.pid, shots.prefix, shots.times, shots.stop ? (f) => shots.stop(f, out) : null, (taken) => {
+        captured.push(...taken);
         stop();
       });
     };
@@ -7777,38 +7801,125 @@ const TPL_MENU_PAD = ['+0.3:DOWN:0.15', '+0.9:A:0.2', ...Array.from({ length: 16
   return `+${(t - 1.6).toFixed(1)}:B:0.15;+${t.toFixed(1)}:A:0.2`;
 })].join(';');
 const TPL_MENU_READ = /^\[mods\] oga2\.apf:\/buff\/char\/nam\/sp_nam\.pac from tpl-pictures$/m;
+// P253: every capture of tpl-pictures waits for the screen it shows. A run's pad route counts from the scene's start
+// (the direct entry's anchor) and a capture counted from the log line, so a fixed pair of times raced: the select
+// capture at 4 s against A at +4.3 s showed the costume list in some runs ("select red: 168 pixels"). Now each capture
+// is a burst (captureBurst) started by the log line of its screen and ended by the picture it waits for:
+//  - select (no pad input at all, so nothing moves the cursor off Nami): from the grid taking input (the mouse
+//    adapter's first "mouse: menu CellListView" line after the scene change) to the first capture with the red
+//    picture; without the mod TPL_QUIET_SHOTS captures of the game's screen;
+//  - costume list (A, DOWN, UP): from UP's release (the pad script's "PAD: script buttons" lines) to the first capture
+//    with the magenta picture; the A has to come after the grid took input;
+//  - versus: from the read of eng_nam_1p.pac (with the mod the "[mods] ... from tpl-pictures" line, without it the
+//    game's "[opga] dvd read" at the pack's offset) to the captures with the cyan portrait and the orange name, and
+//    never past the battle's music (the first "-> music (stream:" line after the read: the versus screen is gone);
+//  - Grand Battle menu: from 0.5 s after the first read of sp_nam.pac to the first capture with the green picture.
+// A capture of the runtime's startup screen (black while the boot shaders compile: mean brightness below
+// TPL_STARTUP_MEAN) is not a capture of the game's screen. This branch has no "[runtime] startup screen gone" line
+// (P245, on mod-p9-s16); after the merge the first burst of each run can wait for it too.
+const TPL_SELECT_TIMES = Array.from({ length: 40 }, (_, k) => Number((0.5 + 0.3 * k).toFixed(1)));
+const TPL_BURST_TIMES = Array.from({ length: 30 }, (_, k) => Number((0.3 + 0.3 * k).toFixed(1)));
+const TPL_VS_TIMES = Array.from({ length: 30 }, (_, k) => Number((0.2 + 0.2 * k).toFixed(1)));
+const TPL_MENU_TIMES = Array.from({ length: 15 }, (_, k) => Number((0.5 + 0.25 * k).toFixed(2)));
+const TPL_QUIET_SHOTS = 8;
+const TPL_STARTUP_MEAN = 12;
+const TPL_GRID_UP = /^\[hle\] mouse: menu CellListView /m;
+const TPL_LIST_PAD = '+4.3:A:0.2;+6:DOWN:0.15;+6.6:UP:0.15';
+const TPL_MUSIC = /-> music \(stream: /;
+// The mean of a capture's RGB channels (the startup screen is black with a line of text).
+function pictureMean(file) {
+  const pic = gxTool.readPng(fs.readFileSync(file));
+  let sum = 0;
+  for (let i = 0; i < pic.width * pic.height; i++) sum += pic.rgba[i * 4] + pic.rgba[i * 4 + 1] + pic.rgba[i * 4 + 2];
+  return sum / (pic.width * pic.height * 3);
+}
+// Where `re` first matches in `out` after index `from` (-1: nowhere).
+const lineAt = (out, re, from = 0) => { const m = out.slice(from).search(re); return m < 0 ? -1 : from + m; };
 
 gameTest('tpl-pictures: P244, pack.toml op = "pictures" re-encodes Nami\'s select standing picture, costume-list picture, versus picture and name and Grand Battle menu portrait from PNGs; the four packs are rebuilt with a pictures row each, and windowed captures show each picture (red / magenta / cyan and orange / green), none of them without the mod', async () => {
   const p = [];
   const root = makeGameRoot('tpl-pictures', 'tpl-pictures', ['tpl-pictures'], { skipLogos: true, skipMovie: true });
   writeTplPictures(root.mods);
   writeDirectConfig(root.userData, ['tpl-pictures']);
-  const shot = (res, prefix, t) => res.captured.find((f) => f.endsWith(`${prefix}${t}.png`));
-  // 1. The character select: the 1P cursor on Nami (4 s); A (4.3 s) opens her costume list, which keeps the grid picture
-  //    (dimmed) until the cursor moves over the list: DOWN to 5P and UP to 1P show char_sel_nam.tpl image 0 (8.5 s).
-  const selectOptions = (prefix) => ({ headless: false, until: DIRECT_SELECT, shots: { prefix, times: [4, 8.5] }, pad: '+4.3:A:0.2;+6:DOWN:0.15;+6.6:UP:0.15', killMs: 90000,
-    extraEnv: { OPGA_TEST_ENTER: 'fighter_select:p1=2' } });
-  const sel = await runGameTwice(root.userData, selectOptions('tplpic_select_'));
-  // 2. The versus screen (Nami against the CPU's Crocodile): the portrait at once, the name about 2.5 s after the pack's read.
-  const vs = await runGameTwice(root.userData, { headless: false, until: /^\[mods\] oga2\.apf:\/battle\/vs\/eng_nam_1p\.pac from tpl-pictures$/m,
-    shots: { prefix: 'tplpic_vs_', times: [2.6, 3.2] }, pad: '', killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'versus:p1=2' } });
-  // 3. The Grand Battle menu, captured 1.5 s after the first read of sp_nam.pac (the pictures pop in over about 0.5 s).
+  const listing = fsm.apfListing(path.join(DISC, 'files', 'oga2.apf'));
+  const vsOffset = listing.find((e) => e.path === 'battle/vs/eng_nam_1p.pac')?.offset;
+  const vsRead = new RegExp(`^\\[opga\\] dvd read #\\d+ /oga2\\.apf off=0x${(vsOffset ?? 0).toString(16).toUpperCase()} `, 'm');
+  const VS_MOD_READ = /^\[mods\] oga2\.apf:\/battle\/vs\/eng_nam_1p\.pac from tpl-pictures$/m;
+  // Each burst's captures as { file, mean, n (the colours' pixel counts), game (not the startup screen), late }.
+  const bursts = {};
+  const judged = (key, colours) => (file, out) => {
+    const mean = pictureMean(file);
+    const shot = { file, mean, game: mean >= TPL_STARTUP_MEAN, n: colours.map((c) => colourPixels(file, c)) };
+    (bursts[key] ??= []).push(shot);
+    return shot;
+  };
+  const gameShots = (key) => (bursts[key] ?? []).filter((s) => s.game && !s.late);
+  const RED = [255, 0, 0], MAGENTA = [255, 0, 255], CYAN = [0, 255, 255], ORANGE = [255, 128, 0], GREEN = [0, 255, 0];
+  // 1. The select: the 1P cursor on Nami (p1=2), no input.
+  const gridUp = Object.assign((out) => { const at = lineAt(out, DIRECT_SELECT); return at >= 0 && lineAt(out, TPL_GRID_UP, at) >= 0; },
+    { description: 'the select\'s grid taking input' });
+  const selectOptions = (key, on) => {
+    const judge = judged(key, [RED]);
+    return { headless: false, until: gridUp, pad: '', killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'fighter_select:p1=2' },
+      shots: { prefix: `tplpic_${key}_`, times: TPL_SELECT_TIMES, stop: (f, out) => {
+        const s = judge(f, out);
+        return on ? s.game && s.n[0] >= 50000 : gameShots(key).length >= TPL_QUIET_SHOTS;
+      } } };
+  };
+  // 2. The costume list: A (her costume list; it keeps the grid picture, dimmed, until the cursor moves over the list),
+  //    DOWN to 5P and UP to 1P: char_sel_nam.tpl image 0.
+  const upReleased = Object.assign((out) => { const up = lineAt(out, /PAD: script buttons 0x0008 at/); return up >= 0 && lineAt(out, /PAD: script buttons 0x0000 at/, up) >= 0; },
+    { description: 'UP released in the costume list' });
+  const listOptions = (key, on) => {
+    const judge = judged(key, [MAGENTA]);
+    return { headless: false, until: upReleased, pad: TPL_LIST_PAD, killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'fighter_select:p1=2' },
+      shots: { prefix: `tplpic_${key}_`, times: TPL_BURST_TIMES, stop: (f, out) => {
+        const s = judge(f, out);
+        return on ? s.game && s.n[0] >= 50000 : gameShots(key).length >= TPL_QUIET_SHOTS;
+      } } };
+  };
+  // 3. The versus screen (Nami against the CPU's Crocodile): the portrait at once, the name about 2.5 s after the read.
+  const vsOptions = (key, on) => {
+    const judge = judged(key, [CYAN, ORANGE]);
+    const read = on ? VS_MOD_READ : vsRead;
+    return { headless: false, until: read, pad: '', killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'versus:p1=2' },
+      shots: { prefix: `tplpic_${key}_`, times: TPL_VS_TIMES, stop: (f, out) => {
+        const s = judge(f, out);
+        if (lineAt(out, TPL_MUSIC, lineAt(out, read)) >= 0) { s.late = true; return true; }
+        const all = gameShots(key);
+        return on ? all.some((x) => x.n[0] >= 50000) && all.some((x) => x.n[1] >= 8000) : all.length >= TPL_QUIET_SHOTS;
+      } } };
+  };
+  const sel = await runGameTwice(root.userData, selectOptions('select', true));
+  const list = await runGameTwice(root.userData, listOptions('list', true));
+  const vs = await runGameTwice(root.userData, vsOptions('vs', true));
+  // 4. The Grand Battle menu, from 0.5 s after the first read of sp_nam.pac (the pictures pop in over about 0.5 s).
+  const menuJudge = judged('menu', [GREEN]);
   const menuOptions = { headless: false, until: /^\[test-entry\] captain_select: the main menu takes input/m, pad: TPL_MENU_PAD, killMs: 150000, cueMs: 140000,
-    cues: [{ name: 'menu', when: (out) => TPL_MENU_READ.test(out), delay: 1.5, prefix: 'tplpic_menu_' }], extraEnv: { OPGA_TEST_ENTER: 'captain_select' } };
+    cues: [{ name: 'menu', when: (out) => TPL_MENU_READ.test(out), times: TPL_MENU_TIMES, prefix: 'tplpic_menu_',
+      stop: (f, out) => { const s = menuJudge(f, out); return s.game && s.n[0] >= 15000; } }], extraEnv: { OPGA_TEST_ENTER: 'captain_select' } };
   let menu = await runGameTwice(root.userData, menuOptions);
   if (!menu.cues[0]?.file) {
     console.log(`      Nami was not among the menu's fighters in ${menu.seconds.toFixed(1)} s; once more`);
     const again = await runGame(root.userData, menuOptions);
     menu = { ...again, seconds: menu.seconds + again.seconds };
   }
-  // 4. Without the mod: the select under the cursor and the versus screen.
+  // 5. Without the mod: the select, the costume list and the versus screen.
   writeDirectConfig(root.userData, []);
-  const off = await runGameTwice(root.userData, selectOptions('tplpic_off_select_'));
-  const offVs = await runGameTwice(root.userData, { headless: false, until: /^\[test-entry\] versus: result/m, shots: { prefix: 'tplpic_off_vs_', times: [3.2, 3.8] }, pad: '',
-    killMs: 90000, extraEnv: { OPGA_TEST_ENTER: 'versus:p1=2' } });
-  for (const [label, res] of [['select', sel], ['versus', vs], ['menu', menu], ['no mod select', off], ['no mod versus', offVs]]) {
+  const off = await runGameTwice(root.userData, selectOptions('off_select', false));
+  const offList = await runGameTwice(root.userData, listOptions('off_list', false));
+  const offVs = await runGameTwice(root.userData, vsOptions('off_vs', false));
+  const runs = [['select', sel], ['costume list', list], ['versus', vs], ['menu', menu], ['no mod select', off], ['no mod costume list', offList], ['no mod versus', offVs]];
+  fs.mkdirSync(path.join(GAME_BASE, 'tpl-pictures'), { recursive: true });
+  for (const [label, res] of runs) {
+    fs.writeFileSync(path.join(GAME_BASE, 'tpl-pictures', `output-${label.replaceAll(' ', '-')}.txt`), res.output);
     gameCommon(res, p);
     if (!res.seen) p.push(`${label}: the run did not reach its point`);
+  }
+  if (!vsOffset) p.push('battle/vs/eng_nam_1p.pac is not in the disc\'s oga2.apf listing');
+  for (const [label, res] of [['costume list', list], ['no mod costume list', offList]]) {
+    const grid = lineAt(res.output, TPL_GRID_UP, Math.max(0, lineAt(res.output, DIRECT_SELECT))), a = lineAt(res.output, /PAD: script buttons 0x0100 at/);
+    if (grid < 0 || a < 0 || a < grid) p.push(`${label}: the A came before the select's grid took input (grid line at ${grid}, A at ${a})`);
   }
   // The rebuilt packs and the report's rows.
   for (const pack of Object.keys(TPL_PICTURES)) {
@@ -7827,33 +7938,35 @@ gameTest('tpl-pictures: P244, pack.toml op = "pictures" re-encodes Nami\'s selec
     if (!row) p.push(`the report has no pictures row for ${pack} (${detail})`);
   }
   if (!TPL_MENU_READ.test(menu.output)) p.push('the menu runs never read sp_nam.pac (Nami not drawn among the six fighters)');
-  // The captures.
+  // The captures: with the mod the best capture of the game's screen in each burst, without it every one.
   const counts = [];
-  const need = (file, label, colour, min, max = Infinity) => {
-    if (!file) { p.push(`${label}: no capture`); return 0; }
-    const n = colourPixels(file, colour);
-    counts.push(`${label} ${n}`);
-    if (n < min || n > max) p.push(`${label}: ${n} pixels of rgb(${colour.join(', ')}) in ${path.basename(file)} (${max === Infinity ? `at least ${min}` : `at most ${max}`} expected)`);
-    return n;
+  const best = (key, c, label, min) => {
+    const shots = gameShots(key);
+    const top = shots.reduce((b, s) => (!b || s.n[c] > b.n[c] ? s : b), null);
+    const startup = (bursts[key] ?? []).filter((s) => !s.game).length;
+    counts.push(`${label} ${top ? `${top.n[c]} (${path.basename(top.file)})` : '-'} of ${shots.length} capture(s)${startup ? `, ${startup} of the startup screen` : ''}`);
+    if (!top) p.push(`${label}: no capture of the game's screen (${startup} of the startup screen)`);
+    else if (top.n[c] < min) p.push(`${label}: at most ${top.n[c]} pixels in ${shots.length} capture(s) (at least ${min} expected in one)`);
   };
-  need(shot(sel, 'tplpic_select_', 4), 'select red', [255, 0, 0], 50000);
-  need(shot(sel, 'tplpic_select_', 8.5), 'costume list magenta', [255, 0, 255], 50000);
-  const vsFiles = [2.6, 3.2].map((t) => shot(vs, 'tplpic_vs_', t));
-  need(vsFiles[0] ?? vsFiles[1], 'versus cyan', [0, 255, 255], 50000);
-  const orange = vsFiles.filter(Boolean).map((f) => colourPixels(f, [255, 128, 0]));
-  counts.push(`versus orange ${orange.join(' / ')}`);
-  if (!orange.some((n) => n >= 8000)) p.push(`versus orange (the name): ${orange.join(' / ')} pixels (at least 8000 in one capture expected)`);
-  need(menu.cues[0]?.file, 'menu green', [0, 255, 0], 15000);
-  need(shot(off, 'tplpic_off_select_', 4), 'no mod select red', [255, 0, 0], 0, 2000);
-  need(shot(off, 'tplpic_off_select_', 8.5), 'no mod costume list magenta', [255, 0, 255], 0, 2000);
-  for (const t of [3.2, 3.8]) {
-    const f = shot(offVs, 'tplpic_off_vs_', t);
-    need(f, `no mod versus cyan ${t}`, [0, 255, 255], 0, 2000);
-    if (f) { const n = colourPixels(f, [255, 128, 0]); counts.push(`no mod versus orange ${t} ${n}`); if (n > 2000) p.push(`no mod versus: ${n} orange pixels`); }
-  }
+  const none = (key, c, label, max = 2000) => {
+    const shots = gameShots(key);
+    const worst = shots.reduce((b, s) => (!b || s.n[c] > b.n[c] ? s : b), null);
+    const startup = (bursts[key] ?? []).filter((s) => !s.game).length;
+    counts.push(`${label} at most ${worst ? `${worst.n[c]} (${path.basename(worst.file)})` : '-'} in ${shots.length} capture(s)${startup ? `, ${startup} of the startup screen` : ''}`);
+    if (shots.length < 2) p.push(`${label}: ${shots.length} capture(s) of the game's screen (2 or more expected)`);
+    else if (worst.n[c] > max) p.push(`${label}: ${worst.n[c]} pixels in ${path.basename(worst.file)} (at most ${max} expected)`);
+  };
+  best('select', 0, 'select red', 50000);
+  best('list', 0, 'costume list magenta', 50000);
+  best('vs', 0, 'versus cyan', 50000);
+  best('vs', 1, 'versus orange (the name)', 8000);
+  best('menu', 0, 'menu green', 15000);
+  none('off_select', 0, 'no mod select red');
+  none('off_list', 0, 'no mod costume list magenta');
+  none('off_vs', 0, 'no mod versus cyan');
+  none('off_vs', 1, 'no mod versus orange');
   console.log(`      pixels: ${counts.join('; ')}`);
-  console.log(`      captures: ${[...sel.captured, ...vs.captured, menu.cues[0]?.file].filter(Boolean).map((f) => path.basename(f)).join(', ')}`);
-  return [p, { ...sel, seconds: [sel, vs, menu, off, offVs].reduce((t, r) => t + r.seconds, 0) }];
+  return [p, { ...sel, seconds: runs.reduce((t, [, r]) => t + r.seconds, 0) }];
 });
 
 // ---- P249: replaced pictures of the pause menu's words (fixture tpl-pause, its PNGs written here) ----
@@ -7873,7 +7986,7 @@ function writeTplPause(mods) {
 const TPL_PAUSE_LEFT_OUT = /^\[mods\] text: the game's menu font read from 26 of 28 words of message group 0xB; left out, their pictures are not the game's \(a mod changed them\): 0x23 "Command Chart", 0x26 "Fighter Select"$/m;
 const TPL_PAUSE_VANILLA = /^\[mods\] text: the game's menu font read from 28 of 28 words of message group 0xB$/m;
 
-gameTest('tpl-pause: P249, pack.toml op = "pictures" replaces two words of the battle pause menu (eng_str_pausemenu.tpl image 0 at its size, image 3 at another); the pause menu opens without a crash and draws them (the green picture black, the magenta one red: the pause TEV), the text service leaves the two words out of the cheats font and the Cheats item is still made; off: all 28 words, the rows the game\'s', async () => {
+gameTest('tpl-pause: P249, pack.toml op = "pictures" replaces two words of the battle pause menu (eng_str_pausemenu.tpl image 0 at its size, image 3 at another); the pause menu opens without a crash and draws them (the green picture black in the cursor row, the magenta one red: the row tints), the text service leaves the two words out of the cheats font and the Cheats item is still made; off: all 28 words, the rows the game\'s', async () => {
   const p = [];
   const root = makeGameRoot('tpl-pause', 'tpl-pause', ['tpl-pause'], { skipLogos: true, skipMovie: true });
   writeTplPause(root.mods);
@@ -7900,10 +8013,12 @@ gameTest('tpl-pause: P249, pack.toml op = "pictures" replaces two words of the b
   if (!TPL_PAUSE_VANILLA.test(off.output)) p.push(`mod off: no "28 of 28 words" line (${off.output.match(/^\[mods\] text: the game's menu font.*$/m)?.[0] ?? 'none'})`);
   if (!/cheats_menu: 11 labels made from 28 words/.test(off.output)) p.push('mod off: the cheats labels were not made from 28 words');
   // The captures, in the boxes of the pause list's rows 0 and 1 of 4 (Command Chart with the cursor on it, Fighter
-  // Select). The pause draw's TEV turns the pictures' colours (seen in the first runs): the plain green picture is drawn
-  // black, the magenta one red (its white marker yellow), the game's own words yellow with a dark outline. With the mod
-  // most of row 0 is black and most of row 1 red (about 16,000 of 19,825 pixels each on a 1296 x 999 capture); without
-  // it about 2,300 black (the outline) and no red.
+  // Select). The Versus pause menu tints its words by row (seen in the runs): the cursor row's word red, the other rows'
+  // yellow (the game's own words with a dark outline). So a plain green picture draws black, but only in the cursor
+  // row; white and magenta draw red there; in another row magenta draws red and white yellow (row 1's marker). With
+  // the mod most of row 0 (green, the cursor's) is black and most of row 1 (magenta) red (about 16,000 of 19,825 pixels
+  // each on a 1296 x 999 capture); without it row 0 has about 2,300 black (the outline of the game's red word) and row 1
+  // no red (its word yellow).
   const counts = [];
   const boxPixels = (file, box, test) => {
     const pic = readPng(file);

@@ -653,8 +653,9 @@ headless case `characters` and the game cases `chara-files`, `chara-look` of `to
     too thin, a cut with no column right of it) and checks the boxes of the letters it synthesises, so no input reads
     past its rows; the cheats menu asks `text::EnsureFont()` (not the word count) whether the font was read, so a font
     with no word the game's ends its retries. Nothing is refused at the build: the row is applied and the game draws it.
-  - The pause draw tints the words (seen in the runs): a plain green picture is drawn black, magenta red, white yellow
-    (the game's own words are yellow with a dark outline).
+  - The Versus pause menu tints its words by row (seen in the runs; P253 corrected this line): the cursor row's word red,
+    the other rows' yellow (the game's own words, with a dark outline). A plain green picture draws black only in the
+    cursor row; white and magenta draw red there; in another row magenta draws red and white yellow.
   - Checks (2027-01-02, `programs/Recomp-verify-b` on `mod-tpl-writer`): unit `opga_text_service_tests` (new cases: 28
     different fingerprints; five pictures that are not their word - blank, one block, thin stripes, a marker, dots -
     left out by the builder with the cheats labels still drawn from the other words; a font of only such a picture or of
@@ -665,6 +666,37 @@ headless case `characters` and the game cases `chara-files`, `chara-look` of `to
     row black and 16,756 of the Fighter Select row red, the font line above and `cheats_menu: 11 labels made from 26
     words`; without the mod 28 of 28 words (the fingerprints are the RAM words'), about 2,100 black (the outline) and no
     red. Before the fix a headless run of the same mod crashed at the first pause menu.
+- **P253: tpl-pictures waits for each screen** (`tools/mods-check.mjs`; 2027-01-02). The case's select capture (4 s
+  after the scene line) raced its A press (+4.3 s from the entry's pad anchor, set at the same scene change): in some
+  windowed runs the costume list was already open ("select red: 168 pixels", the grid picture dimmed). Every capture of
+  the case is now a burst (`captureBurst`: `shots` and `cues` take a `stop` function called on each capture as it is
+  written; the burst ends at the capture it accepts) started by the log line of its screen and ended by the picture it
+  waits for, with the pixel thresholds unchanged:
+  - select: a run with no pad input (nothing moves the cursor off Nami); from the grid taking input (the mouse
+    adapter's first `mouse: menu CellListView` line after `[test-entry] scene (3, 0x8) queued`, about 1.2 s after it) to
+    the first capture with 50,000 red pixels; without the mod eight captures of the game's screen, each at most 2,000;
+  - costume list: a run of its own with A, DOWN, UP; from UP's release (`PAD: script buttons 0x0008` then `0x0000`) to
+    the first capture with 50,000 magenta; the case checks that the A came after the grid line;
+  - versus: from the read of `eng_nam_1p.pac` (with the mod the `[mods] ... from tpl-pictures` line; without it the
+    game's `[opga] dvd read #n /oga2.apf off=0x562800`, the pack's offset taken from the disc's listing) until both the
+    portrait (50,000 cyan) and the name (8,000 orange) were seen, never past the battle's music (the first
+    `-> music (stream:` line after the read: the versus screen has gone by then);
+  - Grand Battle menu: from 0.5 s after the first read of `sp_nam.pac` to the first capture with 15,000 green.
+  A capture of the runtime's startup screen (mean brightness below 12) does not count; the versus runs start under it
+  (3-6 captures of 0.2 s). This branch has no `[runtime] startup screen gone` line (P245, commit 3be81da on
+  `mod-p9-s16`, not taken here); after the merge the first burst of each run can wait for it too. The seven runs'
+  outputs are written to the case's root (`output-<run>.txt`, kept when the case fails).
+  - P253 also corrected the P249 tint line above (the Versus pause menu tints by row) and the tpl-pause comments.
+  - Checks (2027-01-02, `programs/Recomp-verify-b` on `mod-tpl-writer` from 9f1cbcb, windowed runs under the build
+    lock): `tpl-pictures` passed 4 of 4 without load (58-154 s; select red about 233,300 on the first capture, costume
+    list magenta about 217,300 on the first, versus cyan about 338,000 and orange 40,741, menu green 60,282-130,381;
+    every no-mod capture 0-1 pixels) and 5 of 6 beside a CPU burner (24 busy node workers on 24 logical CPUs; 149-199
+    s). The failing burner run had every capture in range; one of its seven game runs lacked the `[mods] user mods in`
+    summary in the captured output (not seen which run or why: presumably interleaved console lines, as in P155; its outputs were removed by the next
+    run's stale-root cleanup, not reproduced in the next four burner runs). A scratch defect (R and B swapped in
+    `PaletteEncode`, reverted) fails the case: select red 0 of 40 captures, versus cyan 10,397, orange 1. `tpl-pause`
+    passes (row 0 black 15,886, row 1 red 16,756; without the mod 2,110 black, 0 red; 41 s). check-tables 571 ok 1.1 s,
+    check-sites 406/406 0.8 s, ctest `^opga_` 57/57 4.3 s, `mods-check` headless 52/52 9.5 s, m1 gate FINISHED 0.9 s.
 
 ### Step 3: the costume registry and its list points
 
