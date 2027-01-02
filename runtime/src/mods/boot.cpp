@@ -52,8 +52,12 @@
 #include "mods/test_entry.h"
 #include "mods/status_probe.h"      // phase 9 step 1
 #include "mods/item_probe.h"        // phase 9 step 1
+#include "mods/item_effects.h"      // phase 9 step 5
 #include "mods/thunks.h"
 #include "mods/status_content.h"  // phase 9 step 2
+#include "mods/status_side.h"     // phase 9 step 4
+#include "mods/status_hud.h"      // phase 9 step 14
+#include "mods/points/hud.h"      // phase 9 step 14
 #include "mods/item_content.h"    // phase 9 step 2
 #include "fiber_manager.h"
 #include "memory.h"
@@ -212,9 +216,11 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
     // in load order against the vanilla registries before any id is handed out.
     std::vector<statuses::Declaration> statusDeclarations;
     std::vector<items::Declaration> itemDeclarations;
+    std::vector<status_hud::IconDecl> iconDeclarations;  // phase 9 step 14: look.icon (mods/status_hud.h)
     for (const PlannedMod* mod : result.Ordered()) {
         if (mod->kind != FoundMod::Kind::Folder) continue;
         for (statuses::Declaration& d : statuses::CollectContent(mod->path, mod->id, result.plan.report)) statusDeclarations.push_back(std::move(d));
+        for (status_hud::IconDecl& d : status_hud::CollectIcons(mod->path, mod->id, result.plan.report)) iconDeclarations.push_back(std::move(d));
         for (items::Declaration& d : items::CollectContent(mod->path, mod->id, result.plan.report)) itemDeclarations.push_back(std::move(d));
     }
     if (!statusDeclarations.empty() || !itemDeclarations.empty()) {
@@ -309,6 +315,11 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
     // Phase 9 step 2: the fields of every status, item effect, item and hazard over the live registries, and the
     // report's "Statuses and items" rows (the steps that run them read statuses::Live() / items::Live()).
     statuses::Live() = statuses::BuildPlan(registry::Live(), statusDeclarations, result.plan.report);
+    status_side::Plan(statuses::Live());  // phase 9 step 4: the side block's rules (mods/status_side.h)
+    // Phase 9 step 14 (mods/points/hud.h): the content icons of the runtime HUD layer, over the live plan.
+    points::hud::Configure(status_hud::PlanIcons(iconDeclarations, [](registry::Kind kind, const std::string& stringId) {
+        return statuses::Live().Find(kind, stringId) != nullptr;
+    }, result.plan.report));
     items::Live() = items::BuildPlan(registry::Live(), statuses::Live(), itemDeclarations, result.plan.report);
     result.statusItems = statuses::Rows(statuses::Live());
     for (StatusItemRow& row : items::Rows(items::Live())) result.statusItems.push_back(std::move(row));
@@ -706,6 +717,14 @@ void Boot(const BootOptions& options) {
     chara_esoteric::Attach();  // P192: Secret Attack scenes of extended fighters (mods/chara_esoteric.h)
     costume_picker::Attach();  // phase 6 step 5: the costume picker, random pick and Tournament roll (mods/costume_picker.h)
     chara_pages::Attach();     // phase 6 step 7: the character select's runtime pages (mods/chara_pages.h)
+    // Phase 9 step 5 (mods/item_effects.h): the item-effect side block on the six slot functions and CharaStateFx::Update
+    // (before the status probe arms, so its fighter.param_reset handler runs first).
+    item_effects::Attach();
+    // Phase 9 step 4 (mods/status_side.h): the status side block's six wraps and its fighter.param_reset subscriber,
+    // always (the plan comes after the freeze; with no live rule each wrap is the base body), before the status probe.
+    status_side::Attach();
+    // Phase 9 step 14 (mods/points/hud.h): the runtime HUD layer's reader on battle.tick (reads nothing without an icon).
+    points::hud::Attach();
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -768,6 +787,13 @@ void Boot(const BootOptions& options) {
 
     // Phase 4 step 7: the registries first, so the table patches name their entries.
     PlanRegistries(result, options);
+    // Phase 9 step 5 (mods/item_effects.h): the extended item effects the side block runs (none: the game's code alone).
+    item_effects::Configure(item_effects::FromPlan(statuses::Live()));
+    for (const item_effects::Definition& d : item_effects::Definitions()) {
+        const std::string frames = d.timed ? std::to_string(d.frames) + " frames" + (d.duration ? "" : " (default)") : "no timer";
+        std::fprintf(stderr, "[mods] item effect 0x%X %s: side slot, %s, acts as 0x%X, mirror 0x%X%s\n", d.id, d.stringId.c_str(),
+                     frames.c_str(), d.actsAs, d.mirror, d.group ? ", group item" : "");
+    }
     // Phase 5 step 2: the stage keys of the added stages (their music is a table patch row).
     PlanStages(result);
     PlanCharacters(result);  // phase 6 step 2: the fighters' keys (their stats are table patch rows)

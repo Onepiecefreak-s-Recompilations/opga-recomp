@@ -6,7 +6,9 @@
 // runs Tick once per tick from the fight anchor, before the knock-outs of the same tick.
 //
 //   status:<id>:p<n>[:<frames>]        CharaStatus::Set 800921F0(cp, id, frames), frames default 300; ids above 0x12 are
-//                                      refused with a line (Set takes 0x13, which writes over the order bytes +0x104)
+//                                      refused with a line (Set takes 0x13, which writes over the order bytes +0x104),
+//                                      except an added status (0x20-0xFF) of the side block (phase 9 step 4,
+//                                      mods/status_side.h), which goes through the side block's Set wrap
 //   hit:<hit type>:p<n>                CharaDamage::ApplyStatusEffect 8003B178(fighter, hit type): the path of an
 //                                      attack's word 2, with the stat scaling (GetDamageStatFactor(player, 6))
 //   item_effect:<slot>:p<n>[:<frames>] CharaParam::SetStatusForDuration 8009276C(cp, slot, frames); without frames

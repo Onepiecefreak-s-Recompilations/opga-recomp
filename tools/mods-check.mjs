@@ -446,6 +446,11 @@
 // Phase 9 step 1 (docs/mod-system-phase9.md; no fixture): force-status, force-effect, force-item (headless,
 // versus:p1=0,p2=0,p2cpu=0,stage=0xA with the OPGA_TEST_FORCE actions status: / hit: / item_effect: / item: / pickup: /
 // release: and the status and item probes), described where they are defined.
+// Phase 9 step 5 (docs/mod-system-phase9.md L3; fixture effect-add): effect-side and effect-identity (headless, the same
+// entry with item_effect: forces of the side slots and the status probe), described where they are defined.
+// Phase 9 step 14 (docs/mod-system-phase9.md L6; fixtures status-add, effect-add, hud-icons, whose PNGs this script
+// writes): the headless hud-icons case (the report's icon notes), the game cases status-icons-lines (headless,
+// OPGA_TEST_HUD_PROBE) and status-icons (windowed, captures of the icons), described where they are defined.
 //
 // OPGA_MODS_CHECK_ONLY=<case> (for example pack) runs only the game case of that name.
 //
@@ -1413,6 +1418,44 @@ test('registries-status (phase 9 step 2): statuses 0x20-0x22 with their hit type
   // Step 6 widens the item count (80126040); until then the words stay vanilla.
   if (/\| `0x80126040` \|/.test(res.report)) p.push('the item count 80126040 differs from the vanilla immediate');
   if (fs.existsSync(path.join(userData, 'USA'))) p.push('--mods-check wrote USA/ModSaves');
+  return [p, res];
+});
+
+// ---- phase 9 step 14: the runtime HUD layer's icons (mods/status_hud.h, mods/points/hud.h; fixture hud-icons) ----
+
+// The icons of the fixture hud-icons, written when it is copied (no picture in the repository): 32 x 32 solid colours
+// that a capture finds in the HUD (haste magenta, drop blue, poison yellow, sword green).
+const HUD_ICONS = { 'drop.png': [0, 90, 255, 255], 'haste.png': [255, 0, 255, 255], 'poison.png': [255, 230, 0, 255], 'sword.png': [0, 230, 60, 255] };
+function writeHudIcons(mods) {
+  const dir = path.join(mods, 'hud-icons', 'icons');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, rgba] of Object.entries(HUD_ICONS)) fs.writeFileSync(path.join(dir, name), solidPng(32, 32, rgba));
+}
+
+test('hud-icons (phase 9 step 14): look.icon of status-add:soaked, effect-add:haste, vanilla:poison and vanilla:sword (fixture hud-icons, its PNGs written here) planned with a note each and no error; without the PNGs each icon is refused with one error', () => {
+  const p = [];
+  const enabled = ['status-add', 'effect-add', 'hud-icons'];
+  const { userData, mods } = makeRoot('hud-icons', enabled, enabled);
+  writeHudIcons(mods);
+  const res = run(userData);
+  common(res, 0, p);
+  for (const id of enabled) expectRow(res.report, id, 'on', p);
+  for (const part of ['status icon status-add:soaked: icons/drop.png (look.icon, the runtime HUD layer, phase 9 step 14)',
+    'status icon vanilla:poison: icons/poison.png (look.icon', 'item_effect icon effect-add:haste: icons/haste.png (look.icon',
+    'item_effect icon vanilla:sword: icons/sword.png (look.icon']) {
+    if (!reportLine(res.report, 'note', 'hud-icons', part) && !res.report.includes(part)) p.push(`no note "${part}"`);
+  }
+  const bad = res.report.split('\n').filter((l) => /^- \*\*(error|warning)\*\* /.test(l));
+  if (bad.length) p.push(`errors or warnings: ${bad.join(' / ')}`);
+  // Without the PNGs: one error per icon, the mod still on.
+  const missing = makeRoot('hud-icons-missing', enabled, enabled);
+  const r2 = run(missing.userData);
+  common(r2, 0, p);
+  for (const sid of ['status-add:soaked', 'vanilla:poison', 'effect-add:haste', 'vanilla:sword']) {
+    if (!reportLine(r2.report, 'error', 'hud-icons', `look.icon of ${sid}: 'icons/`)) p.push(`missing PNGs: no error for ${sid}`);
+  }
+  expectRow(r2.report, 'hud-icons', 'on', p);
+  res.seconds += r2.seconds;
   return [p, res];
 });
 
@@ -4497,11 +4540,11 @@ gameTest('esoteric-identity: without a mod, vanilla Luffy\'s forced Secret Attac
 // No mod; two idle Luffys on arb_a. The probes read at the start of each battle.tick, before the forces of that tick, so
 // a force at fight frame N shows "at N + 1" (docs/test-entry.md).
 const FORCE_ENTER = 'versus:p1=0,p2=0,p2cpu=0,stage=0xA';
-async function forceRun(name, force, probes, fixture = null) {
+async function forceRun(name, force, probes, fixture = null, enter = FORCE_ENTER) {
   const enabled = fixture ? [fixture] : [];
   const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
   writeDirectConfig(userData, enabled);
-  const env = { OPGA_TEST_ENTER: FORCE_ENTER, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', ...probes };
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', ...probes };
   const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', killMs: 150000, extraEnv: env });
   fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
   console.log(`      ${name}: ${res.seconds.toFixed(1)} s`);
@@ -4541,7 +4584,7 @@ function forceCommon(label, res, p, expected = []) {
 // P224: refused entries of force-status (a status id above 0x12, a release mode above 6, conditions with text after the
 // number, which would otherwise knock P2 out at fight frame 60).
 const FORCE_STATUS_REFUSED = ['status:nomod:none:p2', 'status:0x13:p2', 'release:p1:7', 'ko:p2@frames=60:120', 'ko:p2@frames=60x'];
-gameTest('force-status: status:0:p2 and hit:2:p1 at fight frame 60 (versus:p1=0,p2=0,p2cpu=0,stage=0xA, no mod): P2 burns 300 frames for 0.5 % of max HP every 20 frames with mirror +0x22C 0x2000000, P1 poisoned for 600 frames (ITM 5 against 5); hit:vanilla:poison:p2 poisons P2 at 400; status ids above 0x12, release mode 7 and conditions with trailing text are refused; with status-add the string ids resolve (soaked: hit type 0x20, no status before step 4; status:status-add:soaked refused, 0x20 > 0x12)', async () => {
+gameTest('force-status: status:0:p2 and hit:2:p1 at fight frame 60 (versus:p1=0,p2=0,p2cpu=0,stage=0xA, no mod): P2 burns 300 frames for 0.5 % of max HP every 20 frames with mirror +0x22C 0x2000000, P1 poisoned for 600 frames (ITM 5 against 5); hit:vanilla:poison:p2 poisons P2 at 400; status ids above 0x12, release mode 7 and conditions with trailing text are refused; with status-add the string ids resolve (soaked: hit type 0x20, and since phase 9 step 4 both hit:status-add:soaked and status:status-add:soaked set its side slot)', async () => {
   const p = [];
   const res = await forceRun('force-status', 'status:nomod:none:p2@frames=30;status:0x13:p2@frames=30;release:p1:7@frames=30;ko:p2@frames=60:120;ko:p2@frames=60x;' +
     'status:0:p2@frames=60;hit:2:p1@frames=60;hit:vanilla:poison:p2@frames=400;release:p1:6@frames=650;ko:p2@frames=700', { OPGA_TEST_STATUS_PROBE: '120,300' });
@@ -4563,12 +4606,13 @@ gameTest('force-status: status:0:p2 and hit:2:p1 at fight frame 60 (versus:p1=0,
   // With status-add (soaked 0x20, venom 0x21, slow 0x22): the string ids resolve through the live plan.
   const mod = await forceRun('force-status-mod', 'hit:status-add:soaked:p2@frames=60;status:status-add:soaked:p2@frames=60;status:vanilla:poison:p1@frames=60;ko:p2@frames=200',
     { OPGA_TEST_STATUS_PROBE: '120' }, 'status-add');
-  forceCommon('force-status-mod', mod, p, ['status:status-add:soaked:p2']);
+  forceCommon('force-status-mod', mod, p);
   const mout = mod.output;
   if (!/^\[test-entry\] force: hit:status-add:soaked:p2: status-add:soaked hit type 0x20$/m.test(mout)) p.push('mod run: no "force: hit:status-add:soaked:p2: status-add:soaked hit type 0x20" line');
-  if (!/^\[test-entry\] force: hit:status-add:soaked:p2 P2 \(frames 60, fight frame 60, round 0\): ApplyStatusEffect\(0x[0-9A-F]+, 0x20\): statuses none -> none$/m.test(mout)) p.push('mod run: no "ApplyStatusEffect(..., 0x20): statuses none -> none" line (no status for an extended hit type before step 4)');
-  if (!/^\[test-entry\] force: status:status-add:soaked:p2: status 0x20 is above 0x12: the slots are 0-0x12 .*; skipped$/m.test(mout)) p.push('mod run: no "force: status:status-add:soaked:p2: status 0x20 is above 0x12 ... skipped" line');
-  if (/^\[test-entry\] force: status:status-add:soaked:p2 P2/m.test(mout)) p.push('mod run: status:status-add:soaked:p2 acted');
+  // Phase 9 step 4: the side block gives the extended hit type its status (order 2 on a fresh CHARAPARAM), and the
+  // status:<id> force of the same frame sets it again (order 3).
+  if (!/^\[test-entry\] force: hit:status-add:soaked:p2 P2 \(frames 60, fight frame 60, round 0\): ApplyStatusEffect\(0x[0-9A-F]+, 0x20\): statuses none -> status-add:soaked \(0x20\) dur 300 elapsed 0 order 2$/m.test(mout)) p.push('mod run: no "ApplyStatusEffect(..., 0x20): statuses none -> status-add:soaked (0x20) dur 300 elapsed 0 order 2" line');
+  if (!/^\[test-entry\] force: status:status-add:soaked:p2 P2 \(frames 60, fight frame 60, round 0\): CharaStatus::Set\(cp 0x[0-9A-F]+, 0x20, 300\): statuses status-add:soaked \(0x20\) dur 300 elapsed 0 order 3$/m.test(mout)) p.push('mod run: no "force: status:status-add:soaked:p2 ... CharaStatus::Set(..., 0x20, 300): statuses status-add:soaked (0x20) dur 300 elapsed 0 order 3" line');
   if (!/^\[test-entry\] force: status:vanilla:poison:p1 P1 \(frames 60, fight frame 60, round 0\): CharaStatus::Set\(cp 0x[0-9A-F]+, 0x1, 300\): statuses 0x1 dur 300 elapsed 0 order \d+$/m.test(mout)) p.push('mod run: no "force: status:vanilla:poison:p1 ... CharaStatus::Set(..., 0x1, 300)" line');
   res.seconds += mod.seconds;
   if (!/^\[test-entry\] force: status:0:p2 P2 \(frames 60, fight frame 60, round 0\): CharaStatus::Set\(cp 0x[0-9A-F]+, 0x0, 300\): statuses 0x0 dur 300 elapsed 0 order \d+$/m.test(out)) p.push('no "force: status:0:p2 ... statuses 0x0 dur 300 elapsed 0" line');
@@ -4595,6 +4639,109 @@ gameTest('force-status: status:0:p2 and hit:2:p1 at fight frame 60 (versus:p1=0,
   if (!near(bit.on[0], burn?.at) || !near(bit.off[0], burnEnd?.at)) p.push(`P2 mirror +0x22C 0x2000000 on ${bit.on.join(',') || '-'} off ${bit.off.join(',') || '-'} (with status 0 at ${burn?.at} / ${burnEnd?.at})`);
   console.log(`      P2 burning ${burn?.at}-${burnEnd?.at}, ${hp.length} ticks of ${tick} HP (max ${max}); P1 poison dur ${poison?.dur}; mirror ${bit.on}/${bit.off}`);
   return [p, res];
+});
+
+// Phase 9 step 4 (docs/mod-system-phase9.md L2, mods/status_side.h): the status side block with the fixture status-add.
+const SIDE_SET = /^\[status-probe\] status: (?<who>P\d) set (?<name>[^ ]+) \((?<id>0x[0-9A-F]+)\) dur (?<dur>-?\d+) order (?<order>\d+)(?<rest>[^\n]*) at (?<at>\d+)$/gm;
+const SIDE_END = /^\[status-probe\] status: (?<who>P\d) end (?<name>[^ ]+) \((?<id>0x[0-9A-F]+)\) dur (?<dur>-?\d+) elapsed (?<elapsed>-?\d+) at (?<at>\d+)$/gm;
+gameTest('status-side: with status-add, status:status-add:soaked:p2 and hit:status-add:venom:p1 at fight frame 60 (versus:p1=0,p2=0,p2cpu=0,stage=0xA): P2 soaked 300 frames from 61 with 1 % of max HP every 30 frames (flag 2), burning on P2 at 120 refused (blocks), P1 venom from hit type 0x21 for 240 frames (ITM 5 against 5) with 2 % every 20 frames through ChangeHp flag 0 and a battle.damage line per tick; with wins=2 the round 2 reset clears the side slot', async () => {
+  const p = [];
+  const res = await forceRun('status-side', 'status:status-add:soaked:p2@frames=60;hit:status-add:venom:p1@frames=60;status:0:p2@frames=120;ko:p2@frames=700',
+    { OPGA_TEST_STATUS_PROBE: '200' }, 'status-add');
+  forceCommon('status-side', res, p);
+  const out = res.output;
+  if (!/^\[mods\] status side block: 3 extended status\(es\): status-add:soaked 0x20 hit 0x20, status-add:venom 0x21 hit 0x21, status-add:slow 0x22 hit 0x22$/m.test(out)) p.push('no "[mods] status side block: 3 extended status(es): ..." line');
+  const sets = probeLines(out, SIDE_SET), ends = probeLines(out, SIDE_END);
+  const soaked = sets.find((s) => s.who === 'P2' && s.name === 'status-add:soaked');
+  const soakedEnd = ends.find((s) => s.who === 'P2' && s.name === 'status-add:soaked');
+  const venom = sets.find((s) => s.who === 'P1' && s.name === 'status-add:venom');
+  const venomEnd = ends.find((s) => s.who === 'P1' && s.name === 'status-add:venom');
+  if (!soaked || soaked.id !== '0x20' || soaked.dur !== '300' || soaked.order !== '2' || soaked.at !== 61) p.push(`P2 soaked: ${soaked ? `${soaked.id} dur ${soaked.dur} order ${soaked.order} at ${soaked.at}` : 'no set line'} (0x20 dur 300 order 2 at 61 expected)`);
+  if (!soakedEnd || soakedEnd.at !== 361 || soakedEnd.elapsed !== '300') p.push(`P2 soaked end: ${soakedEnd ? `at ${soakedEnd.at} elapsed ${soakedEnd.elapsed}` : 'no end line'} (at 361, elapsed 300 expected)`);
+  if (!venom || venom.id !== '0x21' || venom.dur !== '240' || venom.at !== 61) p.push(`P1 venom: ${venom ? `${venom.id} dur ${venom.dur} at ${venom.at}` : 'no set line'} (0x21 dur 240 at 61 expected)`);
+  if (!venomEnd || venomEnd.at !== 301 || venomEnd.elapsed !== '240') p.push(`P1 venom end: ${venomEnd ? `at ${venomEnd.at} elapsed ${venomEnd.elapsed}` : 'no end line'} (at 301, elapsed 240 expected)`);
+  if (!/^\[test-entry\] force: hit:status-add:venom:p1: status-add:venom hit type 0x21$/m.test(out)) p.push('no "force: hit:status-add:venom:p1: status-add:venom hit type 0x21" line');
+  // Burning at 120: blocked by soaked, so no set line for status 0 and the refusal on the probe.
+  if (probeLines(out, STATUS_SET).some((s) => s.who === 'P2' && s.id === '0')) p.push('P2 burning was set while soaked (blocks vanilla:burning)');
+  if (!/^\[status-probe\] status: P2 refused 0 \(blocked by status-add:soaked\) at 121$/m.test(out)) p.push('no "status: P2 refused 0 (blocked by status-add:soaked) at 121" line');
+  const maxOf = (who) => Number(probeLines(out, FIGHTER_LINE).find((f) => f.who === who)?.max ?? 0);
+  const max2 = maxOf('P2'), max1 = maxOf('P1');
+  const soakedTick = Math.trunc(max2 * 1.0) / 100 | 0, venomTick = Math.trunc(max1 * 2.0) / 100 | 0;
+  const hp2 = probeLines(out, HP_LINE).filter((h) => h.who === 'P2' && h.at > 61 && h.at <= 361);
+  if (hp2.length !== 10) p.push(`P2: ${hp2.length} HP lines while soaked (10 expected)`);
+  hp2.forEach((h, i) => {
+    if (Number(h.to) - Number(h.from) !== soakedTick) p.push(`P2 hp ${h.from} -> ${h.to} at ${h.at} (a ${soakedTick} HP tick expected)`);
+    if (h.at !== 90 + 30 * i) p.push(`P2 soaked tick ${i + 1} at ${h.at} (${90 + 30 * i} expected)`);
+  });
+  if (hp2.some((h) => Number(h.to) >= max2)) p.push('a soaked tick took the last HP');
+  const hp1 = probeLines(out, HP_LINE).filter((h) => h.who === 'P1' && h.at > 61 && h.at <= 301);
+  if (hp1.length !== 12) p.push(`P1: ${hp1.length} HP lines while venomed (12 expected)`);
+  hp1.forEach((h, i) => {
+    if (Number(h.to) - Number(h.from) !== venomTick) p.push(`P1 hp ${h.from} -> ${h.to} at ${h.at} (a ${venomTick} HP tick expected)`);
+    if (h.at !== 80 + 20 * i) p.push(`P1 venom tick ${i + 1} at ${h.at} (${80 + 20 * i} expected)`);
+  });
+  const damage1 = probeDamage(out).filter((d) => d.player === 1 && d.amount === -venomTick);
+  if (damage1.length !== 12) p.push(`P1: ${damage1.length} battle.damage lines of ${-venomTick} (12 venom ticks through ChangeHp expected)`);
+  const damage2 = probeDamage(out).filter((d) => d.player === 2 && d.amount === -soakedTick);
+  if (damage2.length !== 10) p.push(`P2: ${damage2.length} battle.damage lines of ${-soakedTick} (10 soaked ticks expected)`);
+  console.log(`      P2 soaked ${soaked?.at}-${soakedEnd?.at} ${hp2.length} ticks of ${soakedTick}; P1 venom ${venom?.at}-${venomEnd?.at} ${hp1.length} ticks of ${venomTick}, ${damage1.length} damage lines`);
+  // Run 2: two rounds; the round 2 reset (CharaParam::Reset from ResetForRound) clears the side slot set in round 1 (frames
+  // 0: no time limit, so it is still on when the round ends).
+  const two = await forceRun('status-side-rounds', 'status:status-add:soaked:p2:0@frames=60;ko:p2@frames=200',
+    { OPGA_TEST_STATUS_PROBE: '100', OPGA_TEST_ENTER: `${FORCE_ENTER},wins=2` }, 'status-add');
+  forceCommon('status-side-rounds', two, p);
+  const tout = two.output;
+  const cleared = tout.search(/^\[status-probe\] status: P2 side cleared by reset: status-add:soaked \(0x20\) at \d+$/m);
+  if (cleared < 0) p.push('rounds run: no "status: P2 side cleared by reset: status-add:soaked (0x20)" line');
+  if (probeLines(tout, SIDE_END).some((s) => s.who === 'P2')) p.push('rounds run: the soaked slot ended instead of being cleared by the reset');
+  const round2 = probeLines(tout.slice(Math.max(cleared, 0)), SIDE_SET).filter((s) => s.who === 'P2');
+  if (round2.some((s) => /again/.test(s.rest))) p.push('rounds run: a round 2 set of soaked reads as a re-set (the slot survived the reset)');
+  res.seconds += two.seconds;
+  return [p, res];
+});
+
+// The identity case of step 4: vanilla hit types with status-add loaded (and nothing of it used) and without a mod give
+// the same status probe lines (addresses aside). The mirror words are compared on their status bits only (vault
+// entities/status-effects "Storage"; +0x230 whole): the idle CPU's motion bits (+0x228 0x2, +0x22C 0x40 / 1 / 4) differ
+// from run to run with no mod at all (seen in the first runs of this case).
+const STATUS_MIRROR_MASKS = { '0x228': 0x1 | 0x4 | 0x10 | 0x40 | 0x80 | 0x100 | 0x2000 | 0x10000 | 0x20000 | 0x80000,
+  '0x22C': 0x2000000 | 0x2000, '0x230': 0xFFFFFFFF };
+function statusProbeIdentityLines(out) {
+  const hex = (v) => `0x${(v >>> 0).toString(16).toUpperCase()}`;
+  const lines = [];
+  for (const m of out.matchAll(/^\[status-probe\] (?!armed)(.*)$/gm)) {
+    let line = m[1];
+    const mirror = /^mirror: (P\d) \+(0x[0-9A-F]+) (0x[0-9A-F]+) -> (0x[0-9A-F]+) at (\d+)$/.exec(line);
+    if (mirror) {
+      const mask = STATUS_MIRROR_MASKS[mirror[2]] ?? 0xFFFFFFFF;
+      const a = parseInt(mirror[3], 16) & mask, b = parseInt(mirror[4], 16) & mask;
+      if (a === b) continue;
+      line = `mirror: ${mirror[1]} +${mirror[2]} ${hex(a)} -> ${hex(b)} at ${mirror[5]}`;
+    }
+    line = line.replace(/; mirror (0x[0-9A-F]+) (0x[0-9A-F]+) (0x[0-9A-F]+);/, (_, a, b, c) =>
+      `; mirror ${hex(parseInt(a, 16) & STATUS_MIRROR_MASKS['0x228'])} ${hex(parseInt(b, 16) & STATUS_MIRROR_MASKS['0x22C'])} ${c};`);
+    lines.push(line.replace(/0x[0-9A-F]{8}/g, '<addr>'));
+  }
+  return lines;
+}
+gameTest('status-identity: hit:1:p2, hit:2:p1 at 60 and hit:6:p2 at 400 (versus:p1=0,p2=0,p2cpu=0,stage=0xA) with status-add loaded and with no mod: equal status probe lines', async () => {
+  const p = [];
+  const force = 'hit:1:p2@frames=60;hit:2:p1@frames=60;hit:6:p2@frames=400;ko:p2@frames=1000';
+  const mod = await forceRun('status-identity-mod', force, { OPGA_TEST_STATUS_PROBE: '300,600' }, 'status-add');
+  const none = await forceRun('status-identity-none', force, { OPGA_TEST_STATUS_PROBE: '300,600' });
+  forceCommon('status-identity-mod', mod, p);
+  forceCommon('status-identity-none', none, p);
+  if (!/^\[mods\] status side block: 3 extended status/m.test(mod.output)) p.push('mod run: no side block line (status-add not loaded?)');
+  if (/^\[mods\] status side block/m.test(none.output)) p.push('no-mod run: a side block line');
+  const a = statusProbeIdentityLines(mod.output), b = statusProbeIdentityLines(none.output);
+  const first = a.findIndex((l, i) => l !== b[i]);
+  if (a.length !== b.length || first >= 0) p.push(`status probe lines differ (${a.length} with status-add, ${b.length} without; first at ${first}: '${a[first] ?? '-'}' / '${b[first] ?? '-'}')`);
+  if (a.some((l) => /side|status-add/.test(l))) p.push('mod run: a side slot on the probe');
+  const sets = probeLines(none.output, STATUS_SET);
+  for (const [who, id] of [['P2', '0'], ['P1', '1'], ['P2', '4']]) if (!sets.some((s) => s.who === who && s.id === id)) p.push(`no-mod run: no set line for ${who} status ${id}`);
+  console.log(`      ${a.length} / ${b.length} probe lines`);
+  mod.seconds += none.seconds;
+  return [p, mod];
 });
 
 gameTest('force-effect: item_effect:2:p1 (900 frames by default) and item_effect:0:p2:120 at fight frame 60 (no mod): the slots count down and end, mirror +0x230 bits 4 and 1 follow them', async () => {
@@ -4664,6 +4811,250 @@ gameTest('force-item: meat, sword and barrel spawned on P1 (no mod, items at the
   console.log(`      meat touch ${meatTouch?.via} at ${meatTouch?.at}, heal ${heal?.from}->${heal?.to}; sword touch ${swordTouch?.via} at ${swordTouch?.at}; ` +
     `barrel ${barrel?.obj} row ${barrel?.row}${barrel?.copy ?? ''}, held ${pick?.at}-${drop?.at}`);
   return [p, res];
+});
+
+// ---- phase 9 step 5: the item-effect side block, acts_as and mirror bits (mods/item_effects.h, fixture effect-add) ----
+
+const SIDE_EFFECT = /^\[status-probe\] effect: (?<who>P\d) (?<name>[\w-]+:[\w-]+) \((?<id>0x[0-9A-F]+)\) (?<what>on|off)(?: (?<left>-?\d+))?(?<again> \(again\))?[^\n]* at (?<at>\d+)$/gm;
+const SIDE_ACTS = /^\[status-probe\] acts: (?<who>P\d) (?<name>[\w-]+:[\w-]+) \((?<id>0x[0-9A-F]+)\) answers slot (?<slot>\d+) for (?<caller>\S+) \((?<lr>0x[0-9A-F]+)\) at (?<at>\d+)$/gm;
+gameTest('effect-side: effect-add\'s haste on P1 and edge on P2 at fight frame 60 (versus:p1=0,p2=0,p2cpu=0,stage=0xA): the side slots count 600 frames, haste\'s mirror bit 4 follows it and GetStatusValue(cp, 2) answers 1 while the vanilla slot 2 stays off; edge (group item, bit 1) is cleared when the shield (slot 1) is set at 200 and clears the shield when set again at 400; wall without duration gets 900 frames', async () => {
+  const p = [];
+  const force = 'item_effect:effect-add:haste:p1@frames=60;item_effect:effect-add:edge:p2@frames=60;item_effect:1:p2@frames=200;' +
+    'item_effect:effect-add:edge:p2@frames=400;item_effect:effect-add:wall:p1@frames=700;ko:p2@frames=800';
+  const res = await forceRun('effect-side', force, { OPGA_TEST_STATUS_PROBE: '300,500' }, 'effect-add');
+  forceCommon('effect-side', res, p);
+  const out = res.output;
+  for (const [id, text] of [['0x10 effect-add:haste', '600 frames, acts as 0x4, mirror 0x4'], ['0x11 effect-add:edge', '600 frames, acts as 0x1, mirror 0x1, group item'],
+    ['0x12 effect-add:wall', '900 frames (default), acts as 0x2, mirror 0x2']]) {
+    if (!out.split(/\r?\n/).includes(`[mods] item effect ${id}: side slot, ${text}`)) p.push(`no "[mods] item effect ${id}: side slot, ${text}" line`);
+  }
+  if (!/^\[test-entry\] force: item_effect:effect-add:haste:p1 P1 \(frames 60, fight frame 60, round 0\): SetStatusDefaultDuration\(cp 0x[0-9A-F]+, 0x10\): effects 0x10 effect-add:haste left 600$/m.test(out)) p.push('no "force: item_effect:effect-add:haste:p1 ... effects 0x10 effect-add:haste left 600" line');
+  const side = probeLines(out, SIDE_EFFECT), vanilla = probeLines(out, EFFECT_LINE), acts = probeLines(out, SIDE_ACTS);
+  const find = (list, who, key, what, from = 0) => list.find((l) => l.who === who && (l.name === key || l.slot === key) && l.what === what && l.at >= from);
+  // P1 haste: on 599 at 61, off at 660 (600 countdowns from fight frame 60), bit 4 with it, the vanilla slot 2 never on.
+  const hOn = find(side, 'P1', 'effect-add:haste', 'on'), hOff = find(side, 'P1', 'effect-add:haste', 'off');
+  if (!hOn || hOn.left !== '599' || hOn.at !== 61) p.push(`P1 haste: ${hOn ? `on ${hOn.left} at ${hOn.at}` : 'no on line'} (on 599 at 61 expected)`);
+  if (!hOff || !near(hOff.at, 660, 1)) p.push(`P1 haste: ${hOff ? `off at ${hOff.at}` : 'no off line'} (at 660 expected)`);
+  const b4 = mirrorBit(out, 'P1', '0x230', 4);
+  if (!near(b4.on[0], hOn?.at, 0) || !near(b4.off[0], hOff?.at, 0)) p.push(`P1 +0x230 bit 4 on ${b4.on.join(',') || '-'} off ${b4.off.join(',') || '-'} (with haste at ${hOn?.at} / ${hOff?.at})`);
+  if (vanilla.some((l) => l.who === 'P1' && l.slot === '2')) p.push('P1 vanilla slot 2 changed (haste only acts as it)');
+  // The idle P1 never moves, so the acts_as answers are read from a second run with P1 a level 4 CPU (it walks, dashes
+  // and jumps): GetStatusValue(cp, 2) answers 1 for the movement callers while haste is on, never for CharaStateFx::Update.
+  // The vanilla sword (slot 0) is set for the same 600 frames: a fighting fighter's CharaParam::Update does not run every
+  // frame (hit stop), and the side slot must end with the vanilla slot.
+  if (acts.some((a) => a.who === 'P1' && a.name === 'effect-add:haste' && a.caller === 'CharaStateFx::Update')) p.push('haste answered CharaStateFx::Update\'s loop');
+  const moving = await forceRun('effect-side-cpu', 'item_effect:effect-add:haste:p1@frames=60;item_effect:0:p1:600@frames=60;ko:p2@frames=700', { OPGA_TEST_STATUS_PROBE: '300' }, 'effect-add',
+    'versus:p1=0,p1cpu=4,p2=0,p2cpu=0,stage=0xA');
+  forceCommon('effect-side-cpu', moving, p);
+  res.seconds += moving.seconds;
+  const answered = probeLines(moving.output, SIDE_ACTS).filter((a) => a.who === 'P1' && a.name === 'effect-add:haste');
+  const MOVERS = ['GetMoveSpeedRate', 'JumpMain', 'AirJumpMain', 'DashMain'];
+  if (!answered.some((a) => a.slot === '2' && MOVERS.includes(a.caller))) p.push('cpu run: no "acts: P1 effect-add:haste (0x10) answers slot 2 for GetMoveSpeedRate / JumpMain / DashMain" line');
+  if (answered.some((a) => a.slot !== '2')) p.push(`cpu run: haste answered another slot (${answered.find((a) => a.slot !== '2').slot})`);
+  if (answered.some((a) => a.caller === 'CharaStateFx::Update')) p.push('cpu run: haste answered CharaStateFx::Update\'s loop');
+  const total = moving.output.match(/^\[status-probe\] acts: P1 effect-add:haste \(0x10\) answered (slot 2: [^\n]*) at (\d+)\r?$/m);
+  if (!total) p.push('cpu run: no "acts: P1 effect-add:haste (0x10) answered slot 2: ..." total at its end');
+  const mOff = probeLines(moving.output, SIDE_EFFECT).find((l) => l.who === 'P1' && l.name === 'effect-add:haste' && l.what === 'off');
+  const swordOff = probeLines(moving.output, EFFECT_LINE).find((l) => l.who === 'P1' && l.slot === '0' && l.what === 'off');
+  if (!mOff || !swordOff || mOff.at !== swordOff.at) p.push(`cpu run: haste ${mOff ? `off at ${mOff.at}` : 'no off line'}, the sword (slot 0, 600 frames) ${swordOff ? `off at ${swordOff.at}` : 'no off line'} (the same frame expected)`);
+  console.log(`      cpu run: haste off at ${mOff?.at}, sword off at ${swordOff?.at}`);
+  // P2 edge (group item): on at 61, off at 201 with the shield on 899, on again at 401 with the shield off.
+  const eOn = find(side, 'P2', 'effect-add:edge', 'on'), eOff = find(side, 'P2', 'effect-add:edge', 'off');
+  const eOn2 = find(side, 'P2', 'effect-add:edge', 'on', 300);
+  const sOn = find(vanilla, 'P2', '1', 'on'), sOff = find(vanilla, 'P2', '1', 'off');
+  if (!eOn || eOn.left !== '599' || eOn.at !== 61) p.push(`P2 edge: ${eOn ? `on ${eOn.left} at ${eOn.at}` : 'no on line'} (on 599 at 61 expected)`);
+  if (!eOff || eOff.at !== 201) p.push(`P2 edge: ${eOff ? `off at ${eOff.at}` : 'no off line'} (at 201, the shield's set, expected)`);
+  if (!sOn || sOn.left !== '899' || sOn.at !== 201) p.push(`P2 slot 1: ${sOn ? `on ${sOn.left} at ${sOn.at}` : 'no on line'} (on 899 at 201 expected)`);
+  if (!eOn2 || eOn2.left !== '599' || eOn2.at !== 401) p.push(`P2 edge again: ${eOn2 ? `on ${eOn2.left} at ${eOn2.at}` : 'no on line'} (on 599 at 401 expected)`);
+  if (!sOff || sOff.at !== 401) p.push(`P2 slot 1: ${sOff ? `off at ${sOff.at}` : 'no off line'} (at 401, edge's group clear, expected)`);
+  const b1 = mirrorBit(out, 'P2', '0x230', 1), b2 = mirrorBit(out, 'P2', '0x230', 2);
+  if (b1.on[0] !== 61 || b1.off[0] !== 201 || b1.on[1] !== 401) p.push(`P2 +0x230 bit 1 on ${b1.on.join(',') || '-'} off ${b1.off.join(',') || '-'} (on 61, off 201, on 401 expected)`);
+  if (b2.on[0] !== 201 || b2.off[0] !== 401) p.push(`P2 +0x230 bit 2 on ${b2.on.join(',') || '-'} off ${b2.off.join(',') || '-'} (the shield 201-401 expected)`);
+  // P1 wall: no duration, the 900-frame default.
+  const wOn = find(side, 'P1', 'effect-add:wall', 'on');
+  if (!wOn || wOn.left !== '899' || wOn.at !== 701) p.push(`P1 wall: ${wOn ? `on ${wOn.left} at ${wOn.at}` : 'no on line'} (on 899 at 701 expected)`);
+  const w2 = mirrorBit(out, 'P1', '0x230', 2);
+  if (w2.on[0] !== 701) p.push(`P1 +0x230 bit 2 on ${w2.on.join(',') || '-'} (701 expected)`);
+  if (!/^\[status-probe\] snapshot at 300: P1 [^\n]*; side effects 0x10 left 360/m.test(out)) p.push('no "snapshot at 300: P1 ... side effects 0x10 left 360" line');
+  console.log(`      P1 haste ${hOn?.at}-${hOff?.at} (bit 4 ${b4.on}/${b4.off}), answered ${[...new Set(answered.map((a) => a.caller))].join(', ') || '-'}; ${total?.[1] ?? ''}`);
+  console.log(`      P2 edge ${eOn?.at}-${eOff?.at}, ${eOn2?.at}-; shield ${sOn?.at}-${sOff?.at}; P1 wall ${wOn?.at} left ${wOn?.left}`);
+  return [p, res];
+});
+
+// The status probe's lines of what the item-effect routes touch: the effect lines, the +0x230 mirror lines and the
+// snapshots' effects and +0x230 word. The +0x228 / +0x22C words and HP carry other game state that two runs of the same
+// entry need not share (seen: +0x22C bit 4 of both idle fighters one frame apart, an unforced +0x228 event in one run).
+const identityLines = (out) => [...out.matchAll(/^\[status-probe\] (.*?)\r?$/gm)].map((m) => m[1]).flatMap((l) => {
+  if (/^(effect|acts): /.test(l) || /^mirror: P\d \+0x230 /.test(l)) return [l];
+  const snap = l.match(/^(snapshot at \d+: P\d) .*; (effects [^;]*); mirror \S+ \S+ (\S+);.*?((?:; side effects .*)?)$/);
+  return snap ? [`${snap[1]} ${snap[2]}; +0x230 ${snap[3]}${snap[4]}`] : [];
+});
+gameTest('effect-identity: item_effect:2:p1 and :0:p2 at fight frame 60, :3:p1 at 800 (versus:p1=0,p2=0,p2cpu=0,stage=0xA) with effect-add loaded and unused and without a mod: equal effect lines, +0x230 mirror lines and snapshot effects', async () => {
+  const p = [];
+  const force = 'item_effect:2:p1@frames=60;item_effect:0:p2@frames=60;item_effect:3:p1@frames=800;ko:p2@frames=1000';
+  const withMod = await forceRun('effect-identity-mod', force, { OPGA_TEST_STATUS_PROBE: '300,900' }, 'effect-add');
+  forceCommon('effect-identity (effect-add)', withMod, p);
+  const without = await forceRun('effect-identity', force, { OPGA_TEST_STATUS_PROBE: '300,900' });
+  forceCommon('effect-identity (no mod)', without, p);
+  if (!withMod.output.includes('[mods] item effect 0x10 effect-add:haste: side slot')) p.push('effect-add run: no "[mods] item effect 0x10" line (the mod was not loaded)');
+  const a = identityLines(withMod.output), b = identityLines(without.output);
+  if (a.length < 8) p.push(`only ${a.length} effect / +0x230 / snapshot lines`);
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    if (a[i] !== b[i]) {
+      p.push(`line ${i + 1} differs: with effect-add "${a[i] ?? '(none)'}", without "${b[i] ?? '(none)'}"`);
+      break;
+    }
+  }
+  if (/acts: |effect: P\d [\w-]+:/.test(a.join('\n'))) p.push('a side-slot line in the effect-add run');
+  console.log(`      ${a.length} / ${b.length} effect / +0x230 / snapshot lines${a.length === b.length && a.every((l, i) => l === b[i]) ? ', equal' : ''}`);
+  withMod.seconds += without.seconds;
+  return [p, withMod];
+});
+
+// ---- phase 9 step 14: the runtime HUD layer for icons (mods/points/hud.h; fixtures status-add, effect-add, hud-icons) ----
+
+// A direct Versus root with the three fixtures and the icons written.
+function hudRoot(name) {
+  const enabled = ['status-add', 'effect-add', 'hud-icons'];
+  const { userData, mods } = makeGameRoot(name, null, enabled, { skipLogos: true, skipMovie: true });
+  for (const f of enabled) fs.cpSync(path.join(FIXTURES, f), mods, { recursive: true });
+  writeHudIcons(mods);
+  writeDirectConfig(userData, enabled);
+  return { userData, mods };
+}
+const HUD_ICON_LINE = /^\[status-hud\] icon: (?<who>P\d) (?<name>[\w-]+:[\w-]+) \((?<id>0x[0-9A-F]+)\)(?: order (?<order>\d+))? at \((?<x>[0-9.]+), (?<y>[0-9.]+)\) size (?<size>[0-9.]+) picture (?<picture>\S+) at (?<at>\d+)$/gm;
+const HUD_NONE = /^\[status-hud\] icons: (?<who>P\d) none at (?<at>\d+)$/gm;
+const HUD_SHOWN = /^\[status-hud\] shown: (?<who>P\d) (?<from>\d+) -> (?<to>\d+) at (?<at>\d+)$/gm;
+
+gameTest('status-icons-lines: with status-add, effect-add and hud-icons (versus:p1=0,p2=0,p2cpu=0,stage=0xA, headless, OPGA_TEST_HUD_PROBE): soaked on P2 and haste on P1 at fight frame 30 are placed at (0.870, 0.205) and (0.130, 0.205); vanilla poison on P2 at 60 follows soaked by order (0.830); the vanilla sword on P1 at 90 comes before haste (by id); the pause slides the windows out (shown 1 -> 0, no icons) and back; the KO ends them', async () => {
+  const p = [];
+  const { userData } = hudRoot('status-icons-lines');
+  const force = 'status:status-add:soaked:p2@frames=30;item_effect:effect-add:haste:p1@frames=30;status:1:p2@frames=60;item_effect:0:p1:300@frames=90;ko:p2@frames=700';
+  const env = { OPGA_TEST_ENTER: FORCE_ENTER, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_HUD_PROBE: '1' };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '+3:START:0.2;+6:START:0.2', killMs: 150000, extraEnv: env });
+  fs.writeFileSync(path.join(GAME_BASE, 'status-icons-lines', 'output.txt'), res.output);
+  forceLinesCommon(res, p);
+  const out = res.output;
+  const icons = probeLines(out, HUD_ICON_LINE), none = probeLines(out, HUD_NONE), shown = probeLines(out, HUD_SHOWN);
+  for (const l of [...icons, ...none, ...shown].sort((a, b) => a.at - b.at)) console.log(`        ${l.who} ${l.name ?? (l.from !== undefined ? `shown ${l.from}->${l.to}` : 'none')} ${l.x ?? ''} ${l.picture ?? ''} at ${l.at}`);
+  const first = (who, name, from = 0) => icons.find((l) => l.who === who && l.name === name && l.at >= from);
+  const soaked = first('P2', 'status-add:soaked'), haste = first('P1', 'effect-add:haste');
+  if (!soaked || soaked.x !== '0.870' || soaked.y !== '0.205' || soaked.size !== '0.035' || soaked.picture !== 'icons/drop.png' || soaked.order !== '2' || !near(soaked.at, 31, 1)) {
+    p.push(`P2 soaked: ${soaked ? `order ${soaked.order} at (${soaked.x}, ${soaked.y}) size ${soaked.size} ${soaked.picture} at ${soaked.at}` : 'no icon line'} (order 2 at (0.870, 0.205) size 0.035 icons/drop.png at 31 expected)`);
+  }
+  if (!haste || haste.x !== '0.130' || haste.picture !== 'icons/haste.png' || haste.id !== '0x10' || !near(haste.at, 31, 1)) {
+    p.push(`P1 haste: ${haste ? `(${haste.x}, ${haste.y}) ${haste.picture} at ${haste.at}` : 'no icon line'} ((0.130, 0.205) icons/haste.png at 31 expected)`);
+  }
+  const poison = first('P2', 'vanilla:poison');
+  if (!poison || poison.x !== '0.830' || poison.order !== '3' || poison.picture !== 'icons/poison.png' || !near(poison.at, 61, 1)) {
+    p.push(`P2 poison: ${poison ? `order ${poison.order} at ${poison.x} at ${poison.at}` : 'no icon line'} (order 3 at 0.830 at 61: after soaked by order)`);
+  }
+  const sword = first('P1', 'vanilla:sword');
+  const haste2 = sword && icons.find((l) => l.who === 'P1' && l.name === 'effect-add:haste' && l.at === sword.at);
+  if (!sword || sword.x !== '0.130' || sword.picture !== 'icons/sword.png' || !near(sword.at, 91, 1) || !haste2 || haste2.x !== '0.170') {
+    p.push(`P1 sword / haste at the sword's set: ${sword ? `sword ${sword.x} at ${sword.at}, haste ${haste2?.x}` : 'no sword line'} (sword 0.130, haste 0.170 at 91 expected)`);
+  }
+  // Pause (START at +3 s) slides both windows out; the second START slides them back and the icons come back.
+  const out1 = shown.find((l) => l.who === 'P1' && l.from === '1' && l.to === '0'), out2 = shown.find((l) => l.who === 'P2' && l.from === '1' && l.to === '0');
+  if (!out1 || !out2) p.push('no "shown: P1 1 -> 0" / "shown: P2 1 -> 0" line (the pause)');
+  else {
+    const gone = none.find((l) => l.who === 'P1' && l.at >= out1.at);
+    if (!gone || gone.at !== out1.at) p.push(`P1 icons ${gone ? `gone at ${gone.at}` : 'not gone'} (with the window at ${out1.at})`);
+    const back = shown.find((l) => l.who === 'P1' && l.from === '0' && l.to === '1' && l.at >= out1.at);
+    const again = back && icons.find((l) => l.who === 'P1' && l.at >= back.at);
+    if (!back || !again) p.push(`P1 window ${back ? `back at ${back.at}` : 'not back'}, icons ${again ? `again at ${again.at}` : 'not again'}`);
+  }
+  // The KO: the windows slide out at the end of the round and no icon is left.
+  const lastNone = (who) => none.filter((l) => l.who === who).pop();
+  const lastIcon = (who) => icons.filter((l) => l.who === who).pop();
+  for (const who of ['P1', 'P2']) {
+    if (!lastNone(who) || (lastIcon(who) && lastIcon(who).at > lastNone(who).at)) p.push(`${who}: icons still placed at the end`);
+  }
+  if (/\[status-hud\] the icon .* does not load/.test(out)) p.push('an icon did not load');
+  return [p, res];
+});
+function forceLinesCommon(res, p) {
+  gameCommon(res, p);
+  if (!res.seen) p.push('no battle.end');
+  if (!/^\[status-hud\] armed: OPGA_TEST_HUD_PROBE=1$/m.test(res.output)) p.push('no "[status-hud] armed" line');
+  const refused = [...res.output.matchAll(/^\[test-entry\] (unknown action.*|force: .*(?:\(ignored\)|skipped))$/gm)].map((m) => m[1]);
+  if (refused.length) p.push(`a force was refused or skipped (${refused[0]})`);
+}
+
+// The icon boxes of the 1280 x 960 capture: the window's client area (the game's picture, 4:3, no bars) sits at the
+// bottom centre of the captured window rectangle (8 px side and bottom frame); centre and half side in pixels.
+function hudIconBox(file, fx, fy) {
+  const png = readPng(file);
+  const left = (png.width - 1280) / 2, top = png.height - 960 - left;
+  return { png, cx: Math.round(left + fx * 1280), cy: Math.round(top + fy * 960), half: 10 };
+}
+// Pixels near a colour in the inner box of an icon (each channel within 60).
+function hudIconCount(file, fx, fy, [r, g, b]) {
+  const { png, cx, cy, half } = hudIconBox(file, fx, fy);
+  let n = 0;
+  for (let y = cy - half; y <= cy + half; y++) {
+    for (let x = cx - half; x <= cx + half; x++) {
+      const i = (y * png.width + x) * png.channels;
+      if (Math.abs(png.pixels[i] - r) <= 60 && Math.abs(png.pixels[i + 1] - g) <= 60 && Math.abs(png.pixels[i + 2] - b) <= 60) n++;
+    }
+  }
+  return n;
+}
+// The mean channel difference of two captures in an icon box.
+function hudIconDiff(a, b, fx, fy) {
+  const A = hudIconBox(a, fx, fy), B = readPng(b);
+  if (A.png.width !== B.width || A.png.height !== B.height) return null;
+  let sum = 0, n = 0;
+  for (let y = A.cy - A.half; y <= A.cy + A.half; y++) {
+    for (let x = A.cx - A.half; x <= A.cx + A.half; x++) {
+      const i = (y * B.width + x) * B.channels;
+      for (let c = 0; c < 3; c++) { sum += Math.abs(A.png.pixels[i + c] - B.pixels[i + c]); n++; }
+    }
+  }
+  return sum / n;
+}
+
+gameTest('status-icons: soaked on P2 and haste on P1 at fight frame 30 (status-add, effect-add, hud-icons; versus:p1=0,p2=1,p2cpu=0,stage=0xA, windowed): 1.5 s after the round runs the blue drop is at (0.870, 0.205) and the magenta haste at (0.130, 0.205) on three runs that agree; a run without the forces has neither', async () => {
+  const p = [];
+  const { userData } = hudRoot('status-icons');
+  const enter = 'versus:p1=0,p2=1,p2cpu=0,stage=0xA';
+  const options = (prefix, force) => ({ headless: false, until: ROUND_RUNS, shots: { prefix, times: [1.5] }, pad: '', killMs: 120000,
+    extraEnv: { OPGA_TEST_ENTER: enter, OPGA_TEST_HUD_PROBE: '1', ...(force ? { OPGA_TEST_FORCE: force } : {}) } });
+  const force = 'status:status-add:soaked:p2@frames=30;item_effect:effect-add:haste:p1@frames=30';
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push([`run ${i + 1}`, await runGameTwice(userData, options(`status_icons_${i}_`, force)), `status_icons_${i}_`]);
+  runs.push(['no forces', await runGameTwice(userData, options('status_icons_base_', '')), 'status_icons_base_']);
+  const DROP = [0, 90, 255], HASTE = [255, 0, 255], SIDE = 21 * 21;
+  const files = [];
+  for (const [label, res, prefix] of runs) {
+    gameCommon(res, p);
+    const file = res.captured.find((f) => f.endsWith(`${prefix}1.5.png`));
+    files.push(file);
+    if (!res.seen || !file) { p.push(`${label}: no capture 1.5 s after the round runs`); continue; }
+    const drop = hudIconCount(file, 0.87, 0.205, DROP), haste = hudIconCount(file, 0.13, 0.205, HASTE);
+    console.log(`      ${label}: drop ${drop} / ${SIDE}, haste ${haste} / ${SIDE} pixels in the icon boxes; ${file}; ${res.seconds.toFixed(1)} s`);
+    if (label === 'no forces') {
+      if (drop > 20 || haste > 20) p.push(`no forces: ${drop} drop / ${haste} haste pixels in the icon boxes`);
+      if (/^\[status-hud\] icon: /m.test(res.output)) p.push('no forces: an icon line');
+    } else {
+      if (drop < 0.8 * SIDE) p.push(`${label}: only ${drop} drop pixels at (0.870, 0.205)`);
+      if (haste < 0.8 * SIDE) p.push(`${label}: only ${haste} haste pixels at (0.130, 0.205)`);
+      if (/\[status-hud\] the icon .* does not load/.test(res.output)) p.push(`${label}: an icon did not load`);
+    }
+  }
+  // The region compare: runs 2 and 3 against run 1 in both boxes.
+  if (files[0]) {
+    for (const k of [1, 2]) {
+      if (!files[k]) continue;
+      for (const [fx, what] of [[0.87, 'drop'], [0.13, 'haste']]) {
+        const d = hudIconDiff(files[0], files[k], fx, 0.205);
+        console.log(`      run ${k + 1} vs run 1, ${what} box: ${d?.toFixed(1)}`);
+        if (d === null || d > 12) p.push(`run ${k + 1} differs from run 1 in the ${what} box (${d?.toFixed(1)})`);
+      }
+    }
+  }
+  return [p, { ...runs[0][1], seconds: runs.reduce((t, r) => t + r[1].seconds, 0) }];
 });
 
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----

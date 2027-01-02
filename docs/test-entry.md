@@ -77,7 +77,7 @@ above; `test_entry.cpp` hands them to `mods/test_forces.cpp`, whose actions of a
 
 | Action | Call |
 |--|--|
-| `status:<id>:p<n>[:<frames>]` | `CharaStatus::Set` 800921F0(cp, id, frames), frames 300 by default; an id above 0x12 is refused with a line (P224: `Set` takes up to 0x13 at 80092200, but the slots are 0-0x12 and 0x13 writes over the order bytes at +0x104) |
+| `status:<id>:p<n>[:<frames>]` | `CharaStatus::Set` 800921F0(cp, id, frames), frames 300 by default (0: no time limit); an id above 0x12 is refused with a line (P224: `Set` takes up to 0x13 at 80092200, but the slots are 0-0x12 and 0x13 writes over the order bytes at +0x104), except an added status 0x20-0xFF of the side block (phase 9 step 4, `mods/status_side.h`), whose side slot the `Set` wrap sets |
 | `hit:<hit type>:p<n>` | `CharaDamage::ApplyStatusEffect` 8003B178(fighter, hit type): an attack's word 2 with its stat scaling (`GetDamageStatFactor`(player, 6)) |
 | `item_effect:<slot>:p<n>[:<frames>]` | `SetStatusForDuration` 8009276C(cp, slot, frames); without frames `SetStatusDefaultDuration` 80092824 (900) |
 | `item:<type>[:p<n>[:<dx>]]` | the `SpawnItem` 800BCD80 sequence (`StageObjDesc::Clear` 8010F318, `SetType` 8010F148(desc, type, -1, -1, -1), `SetPosition` 8010EE34, `GetRotationForWrite` 8010ED34 with yaw 0, `StageObj::Create` 800D1F70) at the fighter's body position (Chara +0x200 -> Hit +0x178) plus dx along x; P1 and dx 0 by default (on the fighter: a touch item is touched); the object is kept for the next two actions. A type with a record whose flags (+0x14) have 0x200000 is refused with a line (P224): `StageObj::Create` would keep the stack desc at obj +0x4D4 (800D29CC) and read it later; none of the 117 built-in records has it, a stage file's record can. The line ends with `flags +0x24 <obj +0x24> (record <record +0x14>)` |
@@ -89,8 +89,10 @@ The frames, dx and mode go before the `@`: `item_effect:0:p2:120@frames=60`. `<i
 status's string id: its planned hit type, an added status's own id or free vanilla value, or the vanilla entry's
 `hit_type` value; `hit:vanilla:poison:p2` is `ApplyStatusEffect`(fighter, 2)), resolved when the action first acts. A
 string id that is no entry logs `force: status:<id>:p2: '<id>' is no entry of the status registry; skipped` and the
-action never acts. An added status's hit type (0x20-0xFF) resolves, but `ApplyStatusEffect` gives no status for it until
-phase 9 step 4 (`cmplwi r28,0x12` at 8003B240 sends it to the "no status" exit). Each action logs one line, for example `[test-entry] force: status:0:p2 P2 (frames 60,
+action never acts. An added status's hit type (0x20-0xFF, or the free vanilla value it claimed) gives its status through
+the side block's `ApplyStatusEffect` wrap since phase 9 step 4 (the base body first, which sends it to the "no status" exit
+at 8003B240; then `CharaStatus::Set` with the status's duration, scaled when `scaled_by_stat`). The status lists of the
+action lines end with the side slots (`statuses none -> status-add:soaked (0x20) dur 300 elapsed 0 order 2`). Each action logs one line, for example `[test-entry] force: status:0:p2 P2 (frames 60,
 fight frame 60, round 0): CharaStatus::Set(cp 0x809E7060, 0x0, 300): statuses 0x0 dur 300 elapsed 0 order 2`, `force:
 item:0x1000:p1:1.5 P1 (...) at (x, y, z): object <obj> type 0x1000 category 0x2 hit <obj +0x194> hit row <obj +0x198>`,
 `force: pickup:p1 P1 (...): PickUpItem(...) object <obj> type 0x1000 = 1; held 0x0 -> <entry>`, `force: release:p1:1 P1
@@ -156,7 +158,21 @@ at 61`) and HP taken (`hp: P2 taken 0 -> 13 at 80`), a `snapshot at <n>: ...` li
 `reset: P<n> create|reset cp <cp>` for each `fighter.param_reset` (`CharaParam::Create` 800936B4 / `Reset` 8009333C). The
 probe reads at the start of each battle tick, before that tick's forces (`mods::Boot` arms it before the test entry): a
 force at fight frame N shows at N + 1, and the game has already run one frame of it (elapsed 1, an item effect's 900
-frames read as 899). `status_probe::AddExtra` lets phase 9 steps 4 and 5 add their side slots to the same lines.
+frames read as 899). `status_probe::AddExtra` lets phase 9 steps 4 and 5 add their side slots to the same lines. Step 4's
+side block adds `status: P2 set status-add:soaked (0x20) dur 300 order 2 elapsed 1 at 61` / `status: P2 end status-add:soaked
+(0x20) dur 300 elapsed 300 at 361`, `order: P2 side 20:2` (the active side orders), `status: P2 refused 0 (blocked by
+status-add:soaked) at 121` (or `(hidden)`), `status: P2 group cleared ...`, `status: P2 ends_on ended ...`, `status: P2
+side cleared by reset: ...` and `side status-add:soaked (0x20) dur 300 elapsed 239 order 2` on the snapshot (nothing when no
+side slot is on).
+
+Phase 9 step 5 (`mods/item_effects.h`) adds the extended item effects of the side block: `effect: P1 effect-add:haste
+(0x10) on 599 at 61`, `effect: P1 effect-add:haste (0x10) off at 660` (" (again)" for a re-set), an `acts: P1
+effect-add:haste (0x10) answers slot 2 for GetMoveSpeedRate (0x8002FFA4) at 93` line the first time an `acts_as` answer of
+`GetStatusValue` reaches a (slot, caller) since the slot was set, `acts: P1 effect-add:haste (0x10) answered slot 2:
+GetMoveSpeedRate 97, JumpMain 2 at 843` (the counts) before its off line, and `; side effects 0x10 left 360 (acts slot 2:
+GetMoveSpeedRate 66)` at the end of the snapshot line. The force line's `effects` text names the side slots too
+(`effects 0x10 effect-add:haste left 600`): `item_effect:<string id>` of an extended effect calls the same setters, which
+the side block answers.
 
 `OPGA_TEST_ITEM_PROBE=<frames>[,...]` (`mods/item_probe.h`) logs `[item-probe] ...` lines: at the anchor the type table
 (r13-0x7678, count r13-0x7674), the region words of the bounds 80126040 / 80124800 and the end site 801260A0, and the
@@ -167,6 +183,15 @@ at (x, y, z) object <obj> hit row <obj +0x198> (row 0 of item.hit_types) desc ty
 `CharaDamage::ApplyItemEffect` 8003BD20 (`touch: P1 type 0x1013 object <obj> via OnHitReceived at 301`; the caller from
 the return address: OnHitReceived 8003C4D4, OnAttackContact 8003E14C, TryAbsorbObject 8003D9C0). Steps 12 and 15 put the
 item points on the same two sites.
+
+`OPGA_TEST_HUD_PROBE=1` (`mods/points/hud.h`, phase 9 step 14) logs the runtime HUD layer's placements from its
+`battle.tick` reader (the game thread, so also headless; nothing is read while no icon is planned and no
+`status.icon` / `item_effect.icon` provider holds a key): `[status-hud] shown: P1 1 -> 0 at 184` when a fighter
+window's word (HUD block `*(0x803F8590) + 0x1F4 + 8 + 0x90 p` + 0x44, set by SlideBars 800B079C: 0 in pause and at the
+end of a round) changes, and `[status-hud] icon: P2 status-add:soaked (0x20) order 2 at (0.870, 0.205) size 0.035
+picture icons/drop.png at 31` (centre and side as fractions of the game's picture; a content icon named from its folder)
+or `[status-hud] icons: P2 none at 184` when a fighter's placed icons change. The frame count is the fight frames of
+the status probe (ticks with battle parameter +0x180 bit 0).
 
 ## What mods-check uses
 
@@ -197,7 +222,11 @@ item points on the same two sites.
 | chara-look | `versus:p1=chara-files:red,p2=1,p2cpu=0,stage=0xA` (three runs) and `versus:p1=0,...`, a capture 2 s after the round runs, windowed | (new in phase 6 step 2) | about 15 s a run |
 | chart-own | `versus:p1=chart-own:own,p2=1,p2cpu=0,stage=0xA` (three runs), then `p1=0`, `p1=chart-own:pack`, `p1=1`, with `DIRECT_CHART_PAD`, a capture 4.5 s after the pause opens, windowed | (new in phase 6 step 8) | about 20 s a run |
 | chart-base | `versus:p1=chart-own:plain,p2=1,p2cpu=0,stage=0xA` with `DIRECT_CHART_PAD` until the chart's first name lookup, headless | (new in phase 6 step 8) | about 21 s |
+| effect-side, effect-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with the fixture `effect-add`: `item_effect:effect-add:haste:p1@frames=60;item_effect:effect-add:edge:p2@frames=60;item_effect:1:p2@frames=200;item_effect:effect-add:edge:p2@frames=400;item_effect:effect-add:wall:p1@frames=700;ko:p2@frames=800`, and a second run `versus:p1=0,p1cpu=4,p2=0,p2cpu=0,stage=0xA` (`item_effect:effect-add:haste:p1@frames=60;item_effect:0:p1:600@frames=60;ko:p2@frames=700`) for the acts_as answers of a moving fighter; effect-identity `item_effect:2:p1@frames=60;item_effect:0:p2@frames=60;item_effect:3:p1@frames=800;ko:p2@frames=1000` with `effect-add` and without a mod; `OPGA_TEST_STATUS_PROBE`, headless | (new in phase 9 step 5) | about 38-43 s a run |
 | force-status, force-effect, force-item | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (no mod; force-status also with `status-add` for the string ids, and the P224 refusals `status:0x13`, `release:p1:7`, `frames=60:120`, `frames=60x`) with `status:0:p2@frames=60;hit:2:p1@frames=60`, `item_effect:2:p1@frames=60;item_effect:0:p2:120@frames=60` and the meat / sword / barrel spawns with `pickup:p1` and `release:p1:1`, `OPGA_TEST_STATUS_PROBE` (and `OPGA_TEST_ITEM_PROBE`), headless | (new in phase 9 step 1) | about 38-45 s a run |
+| status-side | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with `status-add`: `status:status-add:soaked:p2@frames=60;hit:status-add:venom:p1@frames=60;status:0:p2@frames=120;ko:p2@frames=700`, then `...,wins=2` with `status:status-add:soaked:p2:0@frames=60;ko:p2@frames=200`, `OPGA_TEST_STATUS_PROBE`, `OPGA_TEST_BATTLE_PROBE=1`, headless | (new in phase 9 step 4) | about 38 s and 44 s |
+| status-icons-lines, status-icons | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (status-icons `p2=1`) with the fixtures `status-add`, `effect-add` and `hud-icons` (its PNGs written by the check): `status:status-add:soaked:p2@frames=30;item_effect:effect-add:haste:p1@frames=30`, status-icons-lines also `status:1:p2@frames=60;item_effect:0:p1:300@frames=90;ko:p2@frames=700` with the pad script `+3:START:0.2;+6:START:0.2` (pause and back), `OPGA_TEST_HUD_PROBE=1`; status-icons-lines headless, status-icons windowed (three runs and one without forces, a capture 1.5 s after the round runs) | (new in phase 9 step 14) | about 39 s; about 15 s a run |
+| status-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA`, `hit:1:p2@frames=60;hit:2:p1@frames=60;hit:6:p2@frames=400;ko:p2@frames=1000` with `status-add` and with no mod, equal status probe lines (addresses aside, mirror words on their status bits), headless | (new in phase 9 step 4) | about 43 s a run |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, captures 1, 1.5 and 2 s after the round runs (before arb_a's tornado, which spawns 3-9 s into the round; P186), windowed | (new in phase 5) | about 17 s a run |
 | stage-random, stage-various, stage-training, stage-pool-identity | `versus:stage_mode=2` / `versus:stage_mode=3,wins=2` (fixture `stage-random`), `training` (fixture `stage-training`) and both without a mod, `ko:p2@frames=300` (Training: until the KO line), `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5 step 10) | 33 s, 46 s, 19 s, 50 s |

@@ -235,7 +235,7 @@ source    = "mods/points/fighter_param.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["runtime:status-probe"]
+users     = ["runtime:status", "runtime:status-probe"]
 vault     = "entities/status-effects"
 
 [[site]]
@@ -247,7 +247,168 @@ source    = "mods/points/fighter_param.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["runtime:status-probe"]
+users     = ["runtime:status", "runtime:status-probe"]
+vault     = "entities/status-effects"
+
+# Phase 9 step 4 (docs/mod-system-phase9.md L2): the status side block's runtime-tier wraps, internal status.route
+# (mods/status_side.h): the extended statuses' side slots through Set, Clear, GetActive, GetOrder, the tick after
+# UpdateTimedEffects and the extended hit types after ApplyStatusEffect. With no live status rule each is the base body.
+[[site]]
+address   = 0x8003B178
+name      = "game.CharaDamage::ApplyStatusEffect"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/status_side_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x80092048
+name      = "game.CharaStatus::GetOrder"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/status_side_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x8009215C
+name      = "game.CharaStatus::GetActive"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/status_side_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x800921D4
+name      = "game.CharaStatus::Clear"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/status_side_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x800921F0
+name      = "game.CharaStatus::Set"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/status_side_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x800922DC
+name      = "game.CharaParam::UpdateTimedEffects"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/status_side_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status"]
+vault     = "entities/status-effects"
+
+# Phase 9 step 5 (docs/mod-system-phase9.md L3): the item-effect side block, internal route item_effect.route
+# (mods/item_effects.h): the six slot functions of CharaParam and CharaStateFx::Update (mirror bits, status.fx_after).
+[[site]]
+address   = 0x80082BE4
+name      = "game.CharaStateFx::Update"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_effects_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-effects"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x80092708
+name      = "game.CharaParam::GetStatusTimer"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_effects_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-effects"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x80092728
+name      = "game.CharaParam::GetStatusValue"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_effects_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-effects"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x80092748
+name      = "game.CharaParam::ClearStatus"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_effects_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-effects"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x8009276C
+name      = "game.CharaParam::SetStatusForDuration"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_effects_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-effects"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x80092824
+name      = "game.CharaParam::SetStatusDefaultDuration"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_effects_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-effects"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x80093460
+name      = "game.CharaParam::Update"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/item_effects_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-effects"]
 vault     = "entities/status-effects"
 
 [[site]]

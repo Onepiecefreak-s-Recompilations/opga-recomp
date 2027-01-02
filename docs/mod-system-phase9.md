@@ -677,6 +677,70 @@ type; vanilla statuses run unchanged.
   - `battle`, `table-relocated-battle`.
 - Fast tier with translate; game cases `status-side`, `status-identity`, `battle`, `table-relocated-battle`.
 
+As built (2027-01-01, branch `mod-p9-s4`):
+
+- **Files.** `runtime/{include,src}/mods/status_side.*` (the rules of the live plan and the slot arithmetic over any
+  `tables::GuestMemory`), `mods/status_side_guest.cpp` (the wraps, mod RAM, guest calls, the probe's `Extra`); in
+  `mods/boot.cpp` `status_side::Attach()` after the phase 6 attaches and `status_side::Plan(statuses::Live())` right after
+  `statuses::BuildPlan`; `mods/test_forces.cpp` (`status:<id>` takes an added status the side block holds; the status
+  lists of the action lines end with the side slots); `projects/opga/sites.toml` (six rows, `users =
+  ["runtime:status"]`, and `runtime:status` added to the users of `CharaParam::Create` / `Reset`); the unit test
+  `opga_status_tests` (`runtime/tests/status_side_tests.cpp`); the game cases `status-side` and `status-identity` in
+  `tools/mods-check.mjs`. No `tables.toml` row: check-tables asked for none (482 / 482), so `status.route` keeps `no_mod`.
+- **Six wraps, not eight.** `CharaStatus::Set`, `Clear`, `GetActive`, `GetOrder`, `CharaParam::UpdateTimedEffects` and
+  `CharaDamage::ApplyStatusEffect` as runtime-tier handlers (`HookHub::AttachRuntime`, owner `runtime:status`); the
+  block's lifetime is a `fighter.param_reset` subscriber on the two step 1 sites. The plan is made after the freeze
+  (`PlanRegistries` runs after `HookHub::Freeze`), so the wraps are always attached and each is the base body alone
+  while `Rules::live` is false (no added status, no hidden vanilla status, no vanilla edit with `blocks`, `ends_on` or
+  `group`); `status-identity` and the unchanged `force-status`, `battle` and `table-relocated-battle` show that.
+- **Set** (`cp`, `id`, `frames`): ids 0-0x12 run `Refusal` (the entry hidden, or an active status whose `blocks` lists
+  it), the group clear (every active member of the entry's `group`: vanilla ones by their active halfword, as `Clear`),
+  the base body, then the vanilla byte is raised to 1 + the highest active side order (only while a side slot is on),
+  then `ends_on`; an added id does the same with its side slot instead of the base body; 0x13 and ids with no entry keep
+  the base body. A refusal returns without calling the base, so a hidden vanilla status's hit type, rule word and
+  contact all stop (they all reach `Set`).
+- **One order.** Read in Ghidra for this step: the base's loop starts its running max at **1** and zeroes the byte of
+  each inactive slot before reading it, so `order[id] = 1 + max(1, active bytes incl. its own)`, which is why the first
+  status on a fresh CHARAPARAM gets 2 (step 1's run). A side set uses the same rule over both arrays (inactive side
+  orders zeroed first); past 0xF0 every active order of both arrays is renumbered from 2 in its old sequence (ties:
+  vanilla first). With no side slot active nothing changes a vanilla byte (the base itself wraps a re-set status past
+  0xFF, as rule words 8 / 9 do every frame).
+- **Tick** (after the base body of `UpdateTimedEffects`): elapsed + 1, the end when a positive duration is passed (no
+  tick that pass), else a tick when `elapsed % interval == 0` (interval 20 when `tick` gives only `percent`), amount
+  `-(trunc(float(percent) x float(max HP)) / 100)` as the base's case 0 computes 0.5 %, through a guest call of
+  `ChangeHp(cp, amount, 2 or 0 with can_ko, 0, 1)` (the base's own arguments at 8009242C), so `battle.damage` sees each
+  tick. **ApplyStatusEffect** runs the base body for every type (its burning-contact, status 9 and oil parts run for
+  all types before the bound at 8003B240), then a hit type an added visible status owns sets it through a guest call of
+  `CharaStatus::Set` (this wrap) with `duration`, `x GetDamageStatFactor(fighter +8, 6)` read from f1 and truncated
+  (fctiwz) when `scaled_by_stat`. **GetActive** / **GetOrder** / **Clear** of an added id read / clear its side slot
+  (`Clear` leaves duration, elapsed and order, as the base; `GetOrder` answers 0 for an inactive slot, as the base).
+- **Side block.** 8 bytes per added status in registry order (`s16 active, s16 duration, s16 elapsed, u8 order, u8 0`),
+  one block per CHARAPARAM address in mod RAM (`modram::AllocateQuiet`, owner `runtime:status`), allocated on
+  `CharaParam::Create` (or on the first side set) and reused when the address recurs; `Create` and `Reset` zero it.
+- **Probe.** `status_probe::AddExtra`: `status: P2 set status-add:soaked (0x20) dur 300 order 2 elapsed 1 at 61`, `end`,
+  `(again, ...)`, `dur ...`, `order: P2 side 20:2`, the events `refused <id> (hidden | blocked by <string id>)`, `group
+  cleared`, `ends_on ended`, `side cleared by reset|create: ...`, and `side ...` on the snapshot; nothing when no side
+  slot is on (the identity case compares the lines).
+- **Not run in step 4:** a vanilla entry's edited `duration`, `scaled_by_stat` and `tick` (the base's constants at
+  `ApplyStatusEffect`'s cases and the cases of `UpdateTimedEffects` stay; `tick` of a vanilla status is step 7's L4), and
+  `ends_on = ["water"]` (step 10). The report still names them "(step 4)" for an edit.
+- **Seen in the runs** (`versus:p1=0,p2=0,p2cpu=0,stage=0xA`, `status-add`): soaked on P2 61-361 (end elapsed 300), ten
+  ticks of 26 HP (max 2600) at 90, 120, ..., 360, each a `battle.damage` line; burning forced at 120 refused (`refused 0
+  (blocked by status-add:soaked) at 121`, no set line); venom on P1 from hit type 0x21, 240 frames (ITM 5 against 5:
+  factor 1.0) 61-301, twelve ticks of 52 HP at 80, 100, ..., 300; both side sets got order 2 on a fresh CHARAPARAM, and
+  `hit:status-add:soaked` then `status:status-add:soaked` on the same frame gave orders 2 and 3. With `wins=2`, an
+  unlimited soaked (`status:status-add:soaked:p2:0`) was cleared by the round 2 `CharaParam::Reset` (`side cleared by
+  reset`, no end line) and the round 2 force set it again with order 2. The first `status-identity` run failed on the
+  mirror words alone: with no mod at all, the idle CPU's motion bits (+0x228 0x2, +0x22C 0x40 / 1 / 4, at about 484 and
+  951 / 952) differ from run to run; the case compares the mirror words on their status bits (+0x230 whole) and then
+  passes with 42 / 42 equal lines.
+- **Checks** (times of this worktree): translate 9.1 s (six new wraps); build 79.2 s; check-tables 482 / 482 (1.5 s);
+  check-sites 387 / 387 (0.9 s); m1 gate FINISHED (0.9 s); `ctest -R '^opga_'` 52 / 52 (5.7 s, `opga_status_tests` new,
+  0.06 s); `mods-check` headless 49 / 49 (9.7 s); game `status-side` (83.7 s: 38.5 s + 43.9 s), `status-identity` (86.6 s
+  after the mirror-mask fix; the first run 86.5 s failed as above), `force-status` (68.1 s; run 2's soaked assertions now
+  expect the side slot, since `status:status-add:soaked` no longer skips), `battle` (71.0 s), `table-relocated-battle`
+  (37.6 s). No `dotnet test` (no translator change), no windowed case.
+
 ### Step 5: the item-effect side block, `acts_as` and mirror bits
 
 Goal: an extended item effect is set, counts down and acts as the vanilla slots it names; vanilla item effects run
@@ -702,6 +766,74 @@ unchanged.
     800;ko:p2@frames=1000` with `effect-add` and without: equal lines;
   - `battle`, `force-effect`.
 - Fast tier with translate; game cases `effect-side`, `effect-identity`, `battle`, `force-effect`.
+
+As built (2027-01-01, branch `mod-p9-s5`):
+
+- **Files.** `runtime/include/mods/item_effects.h`, `runtime/src/mods/item_effects.cpp` (definitions, side blocks, the
+  operations; no hub, so the unit test links it alone) and `runtime/src/mods/item_effects_guest.cpp` (seven runtime-tier
+  handlers, `fighter.param_reset`, `status.fx_after`, the status probe's lines); seven `[[site]]` rows in their own block of
+  `projects/opga/sites.toml` (`users = ["runtime:item-effects"]`); `item_effects::Attach()` in `mods::Boot` before the
+  probes and `Configure(FromPlan(statuses::Live()))` right after `PlanRegistries` (`[mods] item effect 0x10
+  effect-add:haste: side slot, 600 frames, acts as 0x4, mirror 0x4`); `test_forces`' effects text appends the side
+  slots; `opga_item_effect_tests` (`runtime/tests/item_effect_tests.cpp`); game cases `effect-side`, `effect-identity`.
+  `tables.toml` is unchanged (the `item_effect.route` row's `no_mod` holds: slots 0-9 keep the base body).
+- **Handlers, not adapters.** The hub freezes before `PlanRegistries`, so the handlers are attached always
+  (`HookHub::AttachRuntime`) and run the game's code alone while the plan has no extended item effect
+  (`item_effects::Active()`); no side block is made then. An id is routed to the side block only when the plan has an
+  entry for it; every other id, 0x10-0x3F without an entry included, runs the game's code (its unbounded read stays).
+- **RQ (Ghidra opga, read-only, this step).** The setters' group clear zeroes both words of slots 0-3 and 9 (stw / sth at
+  800927A8-800927FC, 80092860-800928B4); slots 4-8 get active 1 and frames 0 and the frames argument is not read
+  (80092810, 800928CC); none of GetStatusTimer / GetStatusValue / ClearStatus bounds the slot. CharaParam::Update counts
+  the slots down at 8009356C-8009363C (frames 0 skipped; frames - 1, at <= 0 active 0), before UpdateTimedEffects; it runs
+  at 80035740 and CharaStateFx::Update(fighter = r3, `mr r31,r3` 80082C04) at 80035A9C of UpdatePreAction, so the
+  countdown comes first in a frame. CharaStateFx::Update ORs a slot's mask into +0x230 every frame while
+  GetStatusValue (return 80085184) is non-zero and runs the end path (ClearHitFlags 800855A4, SetItemEffectIcon, andc)
+  once, while the slot is 0 and the bit still set: the bit is its only "was active" state. The 27 callers of
+  GetStatusValue with their slots are `CallerName`'s table (GetMoveSpeedRate 8002FFA0 / 8002FFB4 / 8002FFF4 for 2 / 8 /
+  1, JumpMain 8002F5C0 / 8002F5D4, AirJumpMain 8002F258 / 8002F26C, DashMain 80031644 / 800316E4 / 800316F8, ...);
+  GetStatusTimer's only caller is 80085220. A scan of main.dol for loads and stores at the slot offsets found no inline
+  reader; the stores are the two setters, ClearStatus, the countdown and CharaParam::Reset 8009333C (MemClear of each
+  slot, 80093400-80093418).
+- **Decisions.** An item effect without `duration` (`effect-add:wall`) gets **900 frames** from SetStatusDefaultDuration,
+  the game's default of the timed slots (800928BC); `duration = 0` is an untimed effect, set with frames 0 by both
+  setters as slots 4-8 are; SetStatusForDuration gives a timed effect the call's frames. `acts_as` answers every caller
+  of GetStatusValue except CharaStateFx::Update's loop (return 80085184): the vanilla slot's particle, HUD icon, warning
+  and end path stay the vanilla slot's, and the extended effect's own bits come from `mirror` (the look is step 13's).
+  ClearStatus of a vanilla slot also clears the active extended slots that act as it (the KO, AttackExit, DamageMain
+  clears end what stands for the slot); a vanilla group set (0-3, 9) clears the extended group slots after the game's
+  code; an extended group set clears slots 0-3 and 9 as the game's own group clear does (direct stores of both words,
+  not ClearStatus calls, so the extended slots acting as them are not touched) and the other extended group slots.
+  Mirror bits: after the game's CharaStateFx::Update the active slots' bits are ORed in and the ones the game had not set
+  are remembered; just before the next call they are taken out, so the loop never runs its end path for a bit it did not
+  set (otherwise it would clear icons and hit flags every frame). A bit the game sets itself between the two calls
+  (AttackMain's 0x80 / 0x800) and that an extended `mirror` also names would be taken out once; no vanilla mask is 0x80
+  or 0x800. A side block is 0x30 x 8 bytes in mod RAM (`runtime:item-effects`), made on Create, zeroed on Reset, and the
+  block of a player's earlier CHARAPARAM is freed when Create makes a new one for that player.
+- **`status.fx_after`** is an `EventPoint` defined in `item_effects_guest.cpp`, fired from the CharaStateFx::Update
+  handler after the mirror bits when it has a subscriber (none in this step); steps 10 and 13 subscribe with a runtime
+  owner. It is not in `mods/points/points.h`'s catalogue (step 7's `mods/points/status.*` may move it there).
+- **Probe.** Side slots on the status probe's lines (docs/test-entry.md): `effect: P1 effect-add:haste (0x10) on 599 at
+  61`, `... off at 660`, `acts: P1 effect-add:haste (0x10) answers slot 2 for GetMoveSpeedRate (0x8002FFA4) at 93` once per
+  (slot, caller) and set, `acts: ... answered slot 2: GetMoveSpeedRate 97, JumpMain 2` before the off line, `; side effects
+  0x10 left 360 (acts ...)` on the snapshot.
+- **Seen in the runs** (`versus:p1=0,p2=0,p2cpu=0,stage=0xA`, `effect-add`): haste on 599 at 61, off at 660, +0x230 bit 4
+  61-660, the vanilla slot 2 never on; P2 edge 61-201 with bit 1, cleared at 201 when the shield is set (slot 1 on 899,
+  bit 2 201-401), set again at 401, which clears the shield (slot 1 off at 401); wall (no duration) on 899 at 701 with bit
+  2. An idle fighter asks GetStatusValue(cp, 0) from CheckCommand (80034664) once a frame (edge answered it 140 times in
+  140 frames) and never slot 2; with P1 a level 4 CPU, haste answered slot 2 for GetMoveSpeedRate (first at 93) and
+  JumpMain (at 304), never for CharaStateFx::Update. In that run the vanilla sword (slot 0, 600 frames) and haste, both
+  set at fight frame 60, ended together at 847, not 660: a fighting fighter's CharaParam::Update does not run on every
+  battle frame (inferred: hit stop). In the identity run the jewel (slot 3) set at 800 cleared the shoes (slot 2 off at
+  801, the group). Two runs of the same forced entry differ outside the item effects: both idle fighters' +0x22C bit 4
+  turned on at 348 in one run and 349 in the other, and one run had an unforced +0x228 0x2 / +0x22C 0x40 event on P2 at
+  782; so `effect-identity` compares the effect lines, the +0x230 mirror lines and the snapshots' effects and +0x230
+  word (13 lines, equal), not the whole probe.
+- **Checks** (2027-01-01, in `programs/Recomp-p9b`): translate 7.7 s (seven new wraps); build 43.6 s (the worktree's build
+  predated step 1) plus a relink of the unit test (1.5 s; it needed memory.cpp's link stubs as `registry_tests.cpp`);
+  check-tables 482/482 (1.1 s); check-sites 388/388 (0.9 s); m1 gate FINISHED (1.0 s); `ctest -R '^opga_'` 52/52 (4.9 s,
+  `opga_item_effect_tests` new, 0.1 s); `mods-check` headless 49/49 (9.1 s); game `effect-side` 78.2 s (two runs: 40.0
+  s and the CPU run 38.2 s), `effect-identity` 86.6 s (43.2 s with the mod, 43.4 s without), `force-effect` 44.8 s,
+  `battle` 69.7 s; all pass.
 
 ### Step 6: appended item and hazard types
 
@@ -960,6 +1092,76 @@ Goal: status and item-effect icons beside the fighter windows (L6).
   - headless `status-icons-lines`: the overlay's `icon: P2 status-look:glow at (x, y)` lines;
   - `pause-item` (the overlay and the pause menu), `stage-pages` (the shared overlay).
 - Fast tier, no translate; game cases `status-icons`, `status-icons-lines`, `pause-item`, `stage-pages`.
+
+As built (2027-01-02, branch `mod-p9-s14`, on step 5 with step 4 merged):
+
+- **RQ11 settled: the game draws no status and no item-effect icon.** Ghidra `opga` (read-only): `BtlWndChrMan::Draw`
+  `800AF9C4` reads the player's HUD block through work +0x1718 (800AFBE8; `BtlWndChrMan::Create` 800AFFBC stores the
+  block pointer `hud + 8 + 0x90 p` there, a pointer, not a copy), and its loop 800AFC0C-800AFC74 (`lha r5,0x3c(r30)`
+  800AFC6C, `cmpwi r5,0x1f` / `beq` skip 800AFC14, `SpriteDef::SetupFlat` group 0xC 800AFC4C) draws the **win marks**:
+  the list at block +0x3C that `BtlWndMan::SetWinMark` 800B05A8 fills with pictures 0x1F-0x26 (0x1F the empty slot, not
+  drawn; `Create` fills `GetWinsNeeded` slots with 0x1F), at X 0.4 + 0.03 i / 0.6 - 0.03 i, Y 0.15 (0x803FA2C4-
+  0x803FA2D4, tables: vanilla). `SetItemEffectIcon` 800B0520 writes block +0x34 + 2 slot (0x27-0x2A on, 0xFFFF off): the
+  four halfwords end right before the win marks and no BtlWnd function reads +0x24-+0x3B (the only halfword loads at
+  those offsets in 800AE000-800B3500 are 800AFC6C and SetItemEffectIcon's own 800B0590). The four "item anchors"
+  (sub-parts 14-17 of the chr work, anchor 1 at (40, 424) visible / (40, 464) hidden, 0x803FA230 / 0x803FA238, tables:
+  vanilla) move every frame but no draw uses their matrices. Seen in a windowed run (no mod,
+  `versus:p1=0,p2=1,p2cpu=0,stage=0xA`, `item_effect:0:p1`, `:2:p2` at fight frame 30, `:1:p1`, `:3:p2` at 150, captures
+  1.5 s and 3.5 s after the round runs, `build/logs/mods-check/rq11_items_*.png` against `rq11_none_*.png`): the
+  fighters show the item particles (the shield's green ring, the jewel's glow) and the HUD is pixel for pixel the run
+  without forces except the animated background dust; nothing new in the bottom band (42 of 54,400 sampled pixels differ
+  at 3.5 s, background). So L6's "keep the game's icons" case does not arise: the layer draws every icon a mod gives,
+  vanilla slots and statuses included, and the vault's contested note is settled for "draws none".
+- **Files.** `runtime/include/mods/status_hud.h`, `runtime/src/mods/status_hud.cpp` (pure: `look.icon` of the content
+  files, the icon plan, the layout; unit `opga_status_hud_tests`, `runtime/tests/status_hud_tests.cpp`, PNGs written by
+  the test), `runtime/src/mods/points/hud.{h,cpp}` (the providers `status.icon` / `item_effect.icon`, the battle.tick
+  reader owned by `runtime:status-hud`, the published frame, `OPGA_TEST_HUD_PROBE`),
+  `runtime/src/mods/status_hud_overlay.cpp` (the drawing), `mods::Boot` (collect the icons beside the status content,
+  `points::hud::Configure` after `statuses::BuildPlan`, `points::hud::Attach` before the freeze), `settings_overlay.cpp`
+  Draw (one call after the stage pages' indicator), `status_side::ActiveSide(cp)` (a read-only accessor in step 4's
+  files), fixture `hud-icons`, three mods-check cases, `docs/test-entry.md`, `runtime/tests/mods/README.md`. No site, no
+  table row, no translate.
+- **Content.** `look = { icon = "<png>" }` on a `[status]` / `[item_effect]` table (adds and edits; the path is relative
+  to the mod's folder and may not leave it; a missing file or a non-PNG is one report error and no icon; a later mod's
+  icon for the same entry wins, with a note). `status_hud.cpp` reads the key itself from the same files, so step 13's
+  parsing of the other `look` keys in `status_content.cpp` is untouched; the report's row still lists `look (step 13)`
+  and each icon adds a note `status icon status-add:soaked: icons/drop.png (look.icon, the runtime HUD layer, phase 9
+  step 14)`.
+- **Providers.** `status.icon` / `item_effect.icon` (`ProviderPoint<std::string, IconCtx, std::string>`, keyed by string
+  id, context player / id / string id, the answer a PNG path, empty for none; default the planned `look.icon`). They are
+  hub points for runtime and bundled owners; the Luau binding is not built (scripts cannot give icons yet; step 17 lists
+  it).
+- **Reader and visibility.** Each battle.tick, while the round runs (battle parameter +0x180 bit 0) and a fighter's
+  window shows (the word at HUD block + 0x44, HUD = `*(0x803F8590) + 0x1F4`: `SlideBars` 800B079C stores its argument at
+  hud + 0x4C / + 0xDC for P1 / P2, so it is 0 from the moment the bars start to slide out, in pause and at the end of a
+  round, and 1 from the moment they start back), the active statuses (vanilla slots with their order bytes, side slots)
+  and item effects (vanilla slots 0-9, extended side slots) with a picture are placed and published; the overlay draws
+  the last frame while it is at most 200 ms old and the F10 bar or a prompt is not open. The icons do not follow the 500
+  ms slide (they go and come at its start). With no icon planned and no provider key nothing is read.
+- **Layout.** A row under the skill gauges, right of the support portrait: centre y 0.205, x 0.13 + 0.04 i (P1) / 0.87 -
+  0.04 i (P2, the game mirrors P2's window), side 0.035 of the picture's height; statuses by order byte (L2, ties by
+  id), then item effects by id. RQ11's constants are the win marks' and are not used.
+- **Step 5's decision 2** (the HUD icon of a vanilla slot an extended effect acts as): not drawn. An extended effect
+  shows its own `look.icon`; the vanilla slot it acts as stays off in memory, so the layer shows no icon for it.
+- **TQ4.** A PNG becomes an ImGui texture through `aurora::gfx::png::load_png_file` and `aurora_imgui_add_texture` on
+  the drawing thread, made on first use and cached by path (a file that does not load as RGBA is said once and skipped);
+  drawn with `AddImage` into the foreground list over the present viewport, as `stage_pages_overlay.cpp` places its
+  indicator. Game-side sprites were not needed.
+- **Fixture.** `hud-icons` (instead of step 13's `status-look`, which is not on this branch): edits with only
+  `look.icon` of `status-add:soaked`, `vanilla:poison`, `effect-add:haste` and `vanilla:sword`; `tools/mods-check.mjs`
+  writes the four 32 x 32 PNGs (blue, yellow, magenta, green) when it copies the fixture.
+- **Seen in the runs** (`status-icons-lines`, headless, `versus:p1=0,p2=0,p2cpu=0,stage=0xA`): soaked on P2 at (0.870,
+  0.205) order 2 and haste on P1 at (0.130, 0.205) from 31; poison on P2 at 61 with order 3 at 0.830; the sword on P1 at
+  91 at 0.130 with haste moved to 0.170; START at +3 s: both windows `shown 1 -> 0` at 184 and no icons, back at 372
+  with the same four icons; soaked gone at 519 (poison moves to 0.870), P2's poison at 549, the sword at 578, the last
+  P1 icon with the round's end at 938. Windowed `status-icons`: the drop and haste boxes full (441 / 441 pixels) on
+  three runs, identical (mean difference 0.0), none in the run without forces.
+- **Checks** (2027-01-02, `programs/Recomp-p9b`): merge of step 4: translate 8.8 s, build 29.7 s, `status-side` 83.5 s,
+  `effect-side` 78.9 s (both pass); step 14: build 27.7 s (incremental 7-20 s), `ctest -R '^opga_'` 54 / 54 (4.6 s,
+  `opga_status_hud_tests` new), check-tables 482 / 482 (1.1 s), check-sites 394 / 394 (0.9 s), m1 gate FINISHED (0.9 s),
+  `mods-check` headless 50 / 50 (12.5 s, `hud-icons` new); game `status-icons-lines` 39.2 s, windowed `status-icons` 61
+  s (four runs of 15-16 s), windowed `pause-item` 74 s and `stage-pages` 52 s (both pass); the RQ11 runs 18.2 s and 17.6
+  s. No translate for step 14 (no site), no `dotnet test`.
 
 ### Step 15: spawning and appear lists
 

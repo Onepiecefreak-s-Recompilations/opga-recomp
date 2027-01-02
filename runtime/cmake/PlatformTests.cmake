@@ -348,6 +348,29 @@ endif()
 add_test(NAME opga_registry_tests COMMAND opga_registry_tests)
 set_tests_properties(opga_registry_tests PROPERTIES TIMEOUT 60)
 
+# The status side block (runtime/include/mods/status_side.h; docs/mod-system-phase9.md L2 and step 4) on a buffer for
+# guest RAM: the rules of a plan, the one order across both arrays (the base's floor, renumbering past 0xF0), blocks,
+# hidden entries, groups, ends_on, the reset and the tick arithmetic.
+add_executable(opga_status_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/status_side_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/status_side.cpp")
+target_include_directories(opga_status_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_status_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_status_tests PRIVATE cxx_std_20)
+add_test(NAME opga_status_tests COMMAND opga_status_tests)
+set_tests_properties(opga_status_tests PROPERTIES TIMEOUT 60)
+
+# The runtime HUD layer's pure part (runtime/include/mods/status_hud.h; docs/mod-system-phase9.md L6 and step 14): the
+# look.icon keys (adds, edits, the default name, refusals), the icon plan by string id and the layout of the icons.
+add_executable(opga_status_hud_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/status_hud_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/status_hud.cpp")
+target_include_directories(opga_status_hud_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_status_hud_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_status_hud_tests PRIVATE cxx_std_20)
+add_test(NAME opga_status_hud_tests COMMAND opga_status_hud_tests)
+set_tests_properties(opga_status_hud_tests PROPERTIES TIMEOUT 60)
+
 # Reskinned stages (runtime/src/mods/stage_content.cpp, docs/mod-system-phase5.md step 2): the vanilla stage file names
 # against main.dol (OPGA_TEST_DISC_DOL; skipped without it), the canonical names, every stage.toml key and its refusals,
 # the stage refusals of the registry (no base, db0-db7), the rows written into relocated copies on a buffer, the music
@@ -636,6 +659,26 @@ target_include_directories(opga_chara_special_tests PRIVATE
 target_compile_features(opga_chara_special_tests PRIVATE cxx_std_20)
 add_test(NAME opga_chara_special_tests COMMAND opga_chara_special_tests)
 set_tests_properties(opga_chara_special_tests PROPERTIES TIMEOUT 60)
+
+# The item-effect side block (runtime/src/mods/item_effects.cpp, docs/mod-system-phase9.md L3, step 5) on plain guest
+# memory with the real mod RAM arena: definitions, block lifetime, set / clear / countdown, the group "item", acts_as,
+# the mirror bits, the acts_as counters.
+add_executable(opga_item_effect_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/item_effect_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/item_effects.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/mod_ram_test.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/memory.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/hle/storage/gc_di_regs.cpp"
+    "${MKW_MEMORY_TEST_MAPPING_SOURCE}")
+target_include_directories(opga_item_effect_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_item_effect_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_item_effect_tests PRIVATE cxx_std_20)
+if(MKW_PLATFORM_WINDOWS)
+    target_link_libraries(opga_item_effect_tests PRIVATE dbghelp)
+endif()
+add_test(NAME opga_item_effect_tests COMMAND opga_item_effect_tests)
+set_tests_properties(opga_item_effect_tests PROPERTIES TIMEOUT 60)
 
 # The RANDOM / VARIOUS draw of stage.random_pool (runtime/src/mods/stage_pool.cpp, docs/mod-system-phase5.md step 10):
 # the game's bag rule bit for bit without extended stages, no repeat until both bags are empty, the weight of the two
