@@ -1065,6 +1065,66 @@ Goal: the behaviour fields of 12.8 item 3 that are not the tick.
 - Fast tier with translate; game cases `status-speed`, `status-input`, `status-ai`, `status-behaviour-identity`,
   `ai-identity`, `battle`.
 
+As built (2027-01-02, branch `mod-p9-s10`, on the merge of steps 4 / 7 and 5):
+
+- **Files.** `runtime/include/mods/status_behaviour.h`, `runtime/src/mods/status_behaviour.cpp` (the rules of the plan and
+  the arithmetic over `tables::GuestMemory`; the unit test links it alone), `runtime/src/mods/status_behaviour_guest.cpp`
+  (the wraps, handlers and probe lines); the five points in `mods/points/status.{h,cpp}` (C++ and script bindings);
+  `mods/status_content.*` reads `input = { rotate, shuffle }`, `contact`, `cleansed`, `ai = { mirror, mirror_22c }`;
+  `mods/item_effects.*` gain `status.fx_before` and `FxAfter::cleanseBefore` (fighter +0x64D8 when the game's code
+  began); `mods/boot.cpp` (`status_behaviour::Attach()` after `item_effects::Attach()`, `status_behaviour::Plan` after
+  `status_side::Plan`); two `[[site]]` rows (`GetMoveSpeedRate` 8002FE40, `RemapInput` 80034844) and
+  `runtime:status-behaviour` in the users of `ResolveHitResult`; `opga_status_behaviour_tests`; the fixture
+  `status-behaviour`; the game cases `status-speed`, `status-input`, `status-ai`, `status-behaviour-identity`.
+- **A fixture of its own.** `dizzy_spin`, `spark` and `spin_ai` are in the new fixture `status-behaviour` (ids 0x20-0x22
+  there), not in `status-add`: adding them to `status-add` would renumber nothing but would change the rows that
+  `registries-status`, `registry-probe` and `status-side` assert (three statuses, the ids.toml section).
+- **RemapInput begins at 80034844** (MAP.txt; 8003487C, the plan's and the vault's address, is inside it).
+- **RQ10a (Ghidra opga, read-only).** `RemapInput(fighter, &x, &z, &buttons)` does nothing while fighter +0x24 & 1 (the
+  CPU's mash frame); with +0x228 & 0x84 it turns (x, 0, z) by `RotY(+0x6060)`, with & 0x80 it maps the four face buttons
+  through +0x6064-+0x6070. So the mirror bit alone makes the base body act, but with whatever angle +0x6060 holds: its only
+  writers are in `CharaStateFx::Update` (status 2 8008398C, 0xE 80083A98 and the table 80083ABC-80083B84, 7 80084090), on
+  the frame the status's particle is created, `(rand 80226D54 & 0x7FFF) % 3` into the floats 0x803F9CF8 / 9CFC / 9D00.
+  The bits are set and cleared one by one (4: 80085398 / 800853BC; 0x80: 80083BB0 / 80083BEC) with no end path. So
+  `input.rotate` is bit 4 plus the angle, written by the runtime on the first frame the status is on while no vanilla 2 /
+  7 / 0xE is (a runtime counter picks -pi/2, +pi/2, pi in turn: the game's rand sequence stays untouched); `shuffle` is
+  bit 0x80 plus a table built as the game builds it (8 swaps, the fixed order when the first three stay).
+- **RQ10b.** `Stage::HasWater` 8005FE34() -> r3 (the stage pointer r13-0x77F0, the height at stage data +8 != -10000.0,
+  0x803F98F4), `Stage::GetWaterHeight` 8005FE00() -> f1; `UpdatePreAction` tests them at 80035060 / 8003506C with
+  `Hit::GetPosition` 8006C6C8(fighter +0x280) +4 as y (`fcmpo` 80035080) and clears burning at 80035094, steam
+  `CreateParticle(fighter +0x2F40, 0x65, 0x3A)` 800350CC. The runtime asks the same three functions.
+- **Where each field runs.** Speed: a runtime-tier handler of `GetMoveSpeedRate` (the product, then `status.speed`).
+  Input: the mirror bits on `status.fx_after`; `status.input` is an adapter of its own site (linked only with a
+  subscriber). Contact: the runtime-tier handler of `ResolveHitResult` (after the game's body and its `battle.hit_result`
+  adapter): results 0, 1, 5, 6 with class 9 / 10 from a fighter to a fighter pass each active `contact` status
+  (`CharaStatus::Set` with its duration on the defender, `Clear` on the attacker). Water, cleanse and ai: on
+  `status.fx_after` (inside `UpdatePreAction` at 80035A9C, after the game's water test), not a wrap of `UpdatePreAction`
+  as the plan said, which saves a site; the bits added there come out on `status.fx_before`, so the game never meets a
+  bit it did not set (as step 5's item-effect bits). Step 11 runs `item_effect.guard_break` in the same
+  `ResolveHitResult` handler (`SetHitAround`, one handler per site).
+- **Speed is a factor of the rate, not of the distance.** `speed` multiplies what `GetMoveSpeedRate` returns, as the
+  game's own factors do (the shoes' 1.5, the shield's 0.8), after the game's clamp to 0.75-1.5. The distance does not
+  follow the rate: `HitMove::IntegrateVelocity` 8006A4D8 drags the velocity and zeroes a small one. Seen (Luffy walking
+  away from an idle P2 on arb_a, the game's rate 0.9 there): a factor 0.8 gave 0.55 of the distance, 0.6 gave 0.10, 0.5
+  none. So `status-speed` checks the rate on every call (x 0.5 while the status is on) and that the slowed P1 covers
+  less than half the distance; the plan's 0.5 +- 0.05 of the distance cannot hold for a rate factor.
+- **The mash flag** (`status-ai`, seen): with AI +0xF0 bit 4 set the level 4 CPU's +0x140 went on 15 frames later (the
+  game's 15 + rand % ((8 - level) x 6)) and stayed on until the bit went off: after the first on `AiStatus::Update`
+  compares its counter with the off period +0x138 again (equal: on, counter 0), so its toggle branch is not reached. A
+  fighting CPU's status outlived 300 frames (bit 4 61-424 in one run, 61-361 in another): hit stop, as step 5 saw.
+- **Seen in the runs** (`versus:p1=0,p2=0,p2cpu=0,stage=0xA`): the keyboard reaches the game headless with
+  `OPGA_PAD_ISOLATE=0`; KEY_A (the stick's left) moves P1 to +x on arb_a's camera (3.0 to 9.3, the wall, in 85 frames);
+  the stick moves relative to the camera (`MoveByStick` 80040B38 turns it by `BattleCamera::GetViewYaw`). dizzy_spin
+  wrote -1.5708 and P1's first 30 frames turned by 100.6 degrees against the run without it; bit 4 on 61-361. The idle
+  P2 jumped by itself at 385 in one run and not in the other (no mod involved), so the identity case compares P1.
+- **Checks** (this worktree): translate 9.6 s (two new wraps); build 27-35 s; check-tables 482/482 (1.3 s); check-sites
+  396/396 (0.9 s); m1 gate FINISHED (1.0 s); `ctest -R '^opga_'` 54/54 (5.3 s, `opga_status_behaviour_tests` new, 0.12 s:
+  contact, water and cleanse have no direct entry); `mods-check` headless 49/49 (12.0 s); the merge confirmed with
+  `status-side` (84.1 s) and `effect-side` (78.7 s); game `status-speed` 70.0 s (its first run failed on the plan's
+  distance ratio, see above), `status-input` 67.5 s (the first form, "left after the status", failed: the camera had
+  turned), `status-ai` 35.1 s (the first form expected toggles and a 361 end), `status-behaviour-identity` 68.9 s (the
+  first form compared P2 too), `ai-identity` 73.6 s, `battle` 72.8 s. No `dotnet test`, no windowed run.
+
 ### Step 11: item-effect filters
 
 Goal: the A.10 `item_effect.*` rows for what `acts_as` cannot say.

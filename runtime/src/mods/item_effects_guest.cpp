@@ -28,6 +28,7 @@ OPGA_SITE(game_CharaStateFx__Update)                  // 80082BE4
 namespace mods::item_effects {
 
 EventPoint<FxAfter> fxAfter("status.fx_after");
+EventPoint<FxAfter> fxBefore("status.fx_before");
 
 namespace {
 
@@ -102,11 +103,16 @@ void UpdateEntry(CpuContext* cpu) {
 void StateFxEntry(CpuContext* cpu) {
     const uint32_t fighter = cpu->gpr[3];
     const bool active = Active() && fighter != 0 && Memory::Contains(fighter + kMirror, 4);
+    const bool around = (fxAfter.SubscriberCount() != 0 || fxBefore.SubscriberCount() != 0) && fighter != 0 &&
+                        Memory::Contains(fighter + 0x64D8, 2) && Memory::Contains(fighter + kCp, 4);
+    FxAfter ctx{cpu, fighter, around ? Memory::Read32(fighter + kCp) : 0u,
+                around ? static_cast<int16_t>(Memory::Read16(fighter + 0x64D8)) : int16_t{0}};
+    if (around && fxBefore.SubscriberCount() != 0) fxBefore.Fire(ctx);
     if (active) MirrorBefore(fighter);
     HookHub::Next(site::game_CharaStateFx__Update)(cpu);
     if (active) MirrorAfter(fighter);
-    if (fxAfter.SubscriberCount() != 0 && fighter != 0 && Memory::Contains(fighter + kCp, 4)) {
-        FxAfter ctx{cpu, fighter, Memory::Read32(fighter + kCp)};
+    if (around && fxAfter.SubscriberCount() != 0) {
+        ctx.cp = Memory::Read32(fighter + kCp);
         fxAfter.Fire(ctx);
     }
 }

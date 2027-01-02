@@ -504,7 +504,7 @@ source    = "mods/points/battle.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["bundled:cheats-menu"]
+users     = ["bundled:cheats-menu", "runtime:status-behaviour"]
 vault     = "references/moveset-files"
 
 [[site]]
@@ -5183,3 +5183,30 @@ effects   = "full"
 thread    = "game"
 users     = ["bundled:model-outline"]
 vault     = "entities/model-outline"
+
+# Phase 9 step 10 (docs/mod-system-phase9.md step 10, mods/status_behaviour.h): status behaviour. GetMoveSpeedRate (the
+# speed product, status.speed; a runtime-tier handler) and RemapInput (status.input; an adapter). The ResolveHitResult
+# row above carries runtime:status-behaviour (status.contact) in its users.
+[[site]]
+address   = 0x8002FE40
+name      = "game.CharaAction::GetMoveSpeedRate"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/status_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status-behaviour"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x80034844
+name      = "game.CharaAction::RemapInput"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/status_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status-behaviour"]
+vault     = "entities/status-effects"

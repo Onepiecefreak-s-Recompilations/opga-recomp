@@ -140,11 +140,15 @@ std::string SlotsText(uint32_t cp);
 void Attach();
 
 // status.fx_after: after CharaStateFx::Update's game code and the mirror bits, for each fighter (runtime tier).
+// status.fx_before (phase 9 step 10): before the game's code and before the item effects' mirror bits are taken out
+// (the status behaviour's own added bits come out there).
 struct FxAfter {
     CpuContext* cpu = nullptr;
     uint32_t fighter = 0;
     uint32_t cp = 0;
+    int16_t cleanseBefore = 0;  // step 10: fighter +0x64D8 when the game's code began (it counts down inside)
 };
-extern EventPoint<FxAfter> fxAfter;  // "status.fx_after"
+extern EventPoint<FxAfter> fxAfter;   // "status.fx_after"
+extern EventPoint<FxAfter> fxBefore;  // "status.fx_before"
 
 }  // namespace mods::item_effects

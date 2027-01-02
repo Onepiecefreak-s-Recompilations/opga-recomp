@@ -20,6 +20,11 @@ VetoPoint<Applying> applying("status.applying");
 EventPoint<Change> applied("status.applied");
 EventPoint<Change> ended("status.ended");
 ProviderPoint<std::string, Tick, int32_t> tick("status.tick");
+FilterPoint<Speed, float> speed("status.speed");
+PhasedFilterPoint<Input> input("status.input");
+PhasedFilterPoint<Contact> contact("status.contact");
+FilterPoint<Environment, bool> environment("status.environment");
+ListPoint<Cleanse, uint32_t> cleanse("status.cleanse");
 
 namespace {
 
@@ -74,6 +79,50 @@ void BindScripts() {
     });
     provider.check = b::IntegerRange(-32768, 32767, "an HP amount (-32768 to 32767)");
     b::Register(std::move(provider));
+    // Phase 9 step 10.
+    b::Register(b::Filter(speed, {
+        b::ReadOnly("player", &Speed::player),
+        b::ReadOnly("vanilla", &Speed::vanilla),
+        b::ReadOnly("factor", &Speed::factor),
+    }));
+    b::Register(b::Phased(input, {
+        b::ReadOnly("player", &Input::player),
+        b::Writable("x", &Input::x),
+        b::Writable("z", &Input::z),
+        b::Writable("buttons", &Input::buttons, 0, 0xFFFFFFFF),
+        b::ReadOnly("rotate", &Input::rotate),
+        b::ReadOnly("shuffle", &Input::shuffle),
+    }));
+    b::Register(b::Phased(contact, {
+        b::ReadOnly("attacker", &Contact::attacker),
+        b::ReadOnly("defender", &Contact::defender),
+        b::ReadOnly("status", &Contact::status),
+        b::ReadOnly("status_id", &Contact::statusId),
+        b::ReadOnly("attack_class", &Contact::attackClass),
+        b::ReadOnly("result", &Contact::result),
+        b::Writable("pass", &Contact::pass),
+    }));
+    b::Register(b::Filter(environment, {
+        b::ReadOnly("player", &Environment::player),
+        b::ReadOnly("status", &Environment::status),
+        b::ReadOnly("status_id", &Environment::statusId),
+        b::ReadOnly("kind", &Environment::kind),
+        b::ReadOnly("y", &Environment::y),
+        b::ReadOnly("level", &Environment::level),
+        b::ReadOnly("has_water", &Environment::hasWater),
+    }));
+    b::Register(b::List(cleanse, {
+        b::ReadOnly("player", &Cleanse::player),
+        b::ReadOnly("counter", &Cleanse::counter),
+    }, std::function<std::optional<uint32_t>(const b::Value&, std::string*)>([](const b::Value& value, std::string* why) -> std::optional<uint32_t> {
+        if (const auto* text = std::get_if<std::string>(&value)) {
+            if (const statuses::Entry* e = statuses::Live().Find(registry::Kind::Status, *text); e != nullptr && !e->readOnly) return e->id;
+            if (why) *why = "'" + *text + "' is no status with a slot";
+            return std::nullopt;
+        }
+        if (why) *why = "an entry is a status string id";
+        return std::nullopt;
+    })));
 }
 
 }  // namespace

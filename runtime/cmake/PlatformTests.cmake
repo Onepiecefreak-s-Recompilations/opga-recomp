@@ -360,6 +360,18 @@ target_compile_features(opga_status_tests PRIVATE cxx_std_20)
 add_test(NAME opga_status_tests COMMAND opga_status_tests)
 set_tests_properties(opga_status_tests PROPERTIES TIMEOUT 60)
 
+# Status behaviour (runtime/include/mods/status_behaviour.h; docs/mod-system-phase9.md step 10) on a buffer for guest RAM:
+# the rules of a plan, the speed product, contact passing, the water end, the cleanse list, the rotation angles, the
+# button shuffle and the added mirror bits (contact, water and the cleanse have no direct entry).
+add_executable(opga_status_behaviour_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/status_behaviour_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/mods/status_behaviour.cpp")
+target_include_directories(opga_status_behaviour_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
+target_include_directories(opga_status_behaviour_tests SYSTEM PRIVATE "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(opga_status_behaviour_tests PRIVATE cxx_std_20)
+add_test(NAME opga_status_behaviour_tests COMMAND opga_status_behaviour_tests)
+set_tests_properties(opga_status_behaviour_tests PROPERTIES TIMEOUT 60)
+
 # Reskinned stages (runtime/src/mods/stage_content.cpp, docs/mod-system-phase5.md step 2): the vanilla stage file names
 # against main.dol (OPGA_TEST_DISC_DOL; skipped without it), the canonical names, every stage.toml key and its refusals,
 # the stage refusals of the registry (no base, db0-db7), the rows written into relocated copies on a buffer, the music

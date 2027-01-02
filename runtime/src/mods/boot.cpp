@@ -54,6 +54,7 @@
 #include "mods/thunks.h"
 #include "mods/status_content.h"  // phase 9 step 2
 #include "mods/status_side.h"     // phase 9 step 4
+#include "mods/status_behaviour.h"  // phase 9 step 10
 #include "mods/points/status.h"   // phase 9 step 7
 #include "mods/item_content.h"    // phase 9 step 2
 #include "fiber_manager.h"
@@ -311,6 +312,7 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
     // report's "Statuses and items" rows (the steps that run them read statuses::Live() / items::Live()).
     statuses::Live() = statuses::BuildPlan(registry::Live(), statusDeclarations, result.plan.report);
     status_side::Plan(statuses::Live());  // phase 9 step 4: the side block's rules (mods/status_side.h)
+    status_behaviour::Plan(statuses::Live());  // phase 9 step 10: speed, input, contact, water, cleanse, ai (mods/status_behaviour.h)
     items::Live() = items::BuildPlan(registry::Live(), statuses::Live(), itemDeclarations, result.plan.report);
     result.statusItems = statuses::Rows(statuses::Live());
     for (StatusItemRow& row : items::Rows(items::Live())) result.statusItems.push_back(std::move(row));
@@ -710,6 +712,9 @@ void Boot(const BootOptions& options) {
     // Phase 9 step 5 (mods/item_effects.h): the item-effect side block on the six slot functions and CharaStateFx::Update
     // (before the status probe arms, so its fighter.param_reset handler runs first).
     item_effects::Attach();
+    // Phase 9 step 10 (mods/status_behaviour.h): GetMoveSpeedRate, RemapInput (status.input), the ResolveHitResult runtime
+    // handler (status.contact) and the status.fx_before / fx_after subscribers.
+    status_behaviour::Attach();
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
