@@ -492,6 +492,14 @@
 //     spd.py and `py` are there, spd.py's parse of the 56 entries and of the selftest's written files equals the port's
 //     (--dump JSON) and spd.py writes those files back byte for byte. Skipped without data/extract.
 //
+// Ledger P243 (docs/mod-system-design.md 12.2.2; tools/gmf.mjs, tools/gmf-compose.mjs, no fixture):
+//   - headless gmf-tool: gmf.mjs --check on the chara packs of the disc's oga2.apf (1,307 .gmf: parsed, written in the
+//     canonical layout, parsed again to the same content, a fixed point; every display list decoded with its indices in
+//     range, every skin group inside its limits and of at least two vertices) and --selftest; gmf-compose.mjs --check
+//     (the 24 vanilla fighter bodies decoded to the composer's input, composed, decoded again to the same nodes and
+//     triangle corners; the CMPR / RGB5A3 re-encode error bound) and --selftest (a synthetic rig: group splits, the
+//     two-largest weights, links and user lists, PNG and codecs; vanilla:nam's round trip). Skipped without data/extract.
+//
 // Phase 6 step 6 (docs/mod-system-phase6.md I10, step 6; fixture chara-select-list: select.characters hides vanilla:syn
 // and swaps vanilla:luf / vanilla:zor):
 //   - chara-select-list (windowed, three runs and one without the mod; fighter_select:p1=20, so both pages start the 1P
@@ -532,6 +540,8 @@ import { checkGci, readRecordFields, RECORD, CARD_COPY } from './gci-check.mjs';
 import * as hsdc from './hsdc.mjs';
 import * as charaStatus from './chara-status.mjs';
 import * as spdTool from './spd.mjs';
+import * as gmfTool from './gmf.mjs';
+import * as gmfCompose from './gmf-compose.mjs';
 import * as fsm from './fsm.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1874,6 +1884,25 @@ for f in sys.argv[3:]:
     out['files'][k] = s; out['same'][k] = spd.write(s) == d and spd.write(json.loads(json.dumps(s))) == d
 print(json.dumps(out))
 `;
+// ---- ledger P243: tools/gmf.mjs and tools/gmf-compose.mjs on the disc's fighter models ----
+test('gmf-tool (P243): gmf.mjs --check rebuilds the 1,307 .gmf of the chara packs in the canonical layout (same content, fixed point, display lists and skin groups valid); gmf-compose.mjs --check composes the 24 vanilla fighter bodies again to the same nodes and triangles; both --selftest pass', () => {
+  const p = [];
+  const apf = path.join(ROOT, 'data', 'extract', 'files', 'oga2.apf');
+  const started = Date.now();
+  if (!fs.existsSync(apf)) return [p, { r: { status: 0 }, seconds: 0, output: `no ${apf}: skipped` }];
+  const lines = [], log = (l) => lines.push(l);
+  const r = gmfTool.check(apf, false, log);
+  if (r.files !== 1307 || r.failed !== 0) p.push(`gmf --check: ${r.files} files, ${r.failed} failed (1307, 0 expected)`);
+  if (r.stats.gpl2_canonical_identical !== 1727 || r.stats.tpl2_canonical_differs !== 1) p.push(`gmf --check census: .gpl2 identical ${r.stats.gpl2_canonical_identical}, .tpl2 differing ${r.stats.tpl2_canonical_differs} (1727, 1 expected)`);
+  p.push(...gmfTool.selftest(apf, log).map((x) => `gmf --selftest: ${x}`));
+  const c = gmfCompose.check(apf, log);
+  if (c.files !== 24 || c.failed !== 0) p.push(`gmf-compose --check: ${c.files} bodies, ${c.failed} failed (24, 0 expected)`);
+  p.push(...gmfCompose.selftest({ apf, log }).map((x) => `gmf-compose --selftest: ${x}`));
+  for (const l of lines.filter((x) => /^FAIL/.test(x))) p.push(l);
+  console.log(`      ${lines.filter((l) => /^gmf/.test(l)).join('; ')}`);
+  return [p, { r: { status: 0 }, seconds: (Date.now() - started) / 1000, output: lines.join('\n') }];
+});
+
 test('spd-tool (phase 9 step 3): --check rebuilds the 56 .spd of the support packs byte for byte, also through the TOML form, with spd.py\'s line and the vault census; --selftest: every field edit changes exactly its bytes, added records and the layout limits; spd.py parses the same model', () => {
   const p = [];
   const apf = path.join(ROOT, 'data', 'extract', 'files', 'oga2.apf');
