@@ -1365,9 +1365,12 @@ cases `support-add` and `support-identity` of `tools/mods-check.mjs`):
   the cases no longer count random hits:
   - New force `contact:p<n>` (`mods/test_forces.cpp`): the next object a support spawns (an allocated hit type with attack
     records) is placed on fighter n's body through the item spawning's create observers (`item_appear::AddCreateObserver`,
-    was one observer): the Hit `*(obj +0x194) +0x10` +0x178 and obj +0xE0 (Ghidra: `StageObj::Update` 800CF630 reads the
-    Hit back into +0xE0 and takes +0xE0 only with obj +0 bit 2; `Support::SpawnActionObject` writes no position after
-    `Create`; the flight velocity from `StageObj::InitFlightMotion` 800C52C4 stays). Both cases use
+    was one observer): the Hit `*(obj +0x194) +0x10` +0x178 and obj +0xE0 (Ghidra: `StageObj::Update` 800CF630 copies the
+    Hit's position to obj +0x104 on each update, except while obj +0 mask 0x20000 is set or on the
+    `StageObjMotion::UpdateFlaggedBody` path, and back into +0xE0 only when obj +0x24 & 0x8000000; obj +0 mask 0x2 with
+    mask 0x1 clear pushes +0xE0 into the Hit once through `SetBodyTransform` / `Hit::WarpTo`, zeroing the velocity, and is
+    then cleared (P254); `Support::SpawnActionObject` writes no position after `Create`; the flight velocity from
+    `StageObj::InitFlightMotion` 800C52C4 stays). Both cases use
     `contact:p2@frames=300`: the first object of the burst at 303 hits P2 at 305 (spun by hotpearl, burned by Pearl).
   - The item probe prints `support rows:` (FNV-1a of support.entry rows 0-0x35, of the records the searches of
     support.object_type and support.enemy_health find for each vanilla id, of the support_actor bit table's set types

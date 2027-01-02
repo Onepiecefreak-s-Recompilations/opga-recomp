@@ -89,10 +89,13 @@ constexpr uint32_t kTypeTables[3][2] = {{0x803F8728, 0x803F872C}, {0x803F8720, 0
 // fighter n's body position (Hit +0x178 / +0x17C / +0x180), from the item spawning's StageObj::Create observer, so the
 // game's own hit test brings its attack record's hit type to that fighter. Ghidra opga (read-only, 2027-01-02): an
 // object with a hit block keeps its position in the Hit *(obj +0x194) +0x10 at +0x178 (Hit::SetPosition 8006C5EC writes
-// it and the model's SRT); StageObj::Update 800CF630 reads it back into obj +0xE0 and takes obj +0xE0 only with obj +0
-// bit 2, and Support::SpawnActionObject writes no position after Create (the flight's velocity, set by
-// StageObj::InitFlightMotion 800C52C4, stays: the fire flies on from P2's body). So the Hit's position is written, and
-// obj +0xE0 with it; the model follows at the next Update's sync.
+// it and keeps the velocity; Hit::WarpTo 8006C638 zeroes it). StageObj::Update 800CF630 (P254) copies the Hit's position
+// to obj +0x104 on each update, except while obj +0 mask 0x20000 is set or on the StageObjMotion::UpdateFlaggedBody
+// path, and back into obj +0xE0 only when obj +0x24 & 0x8000000; with obj +0 mask 0x2 set and mask 0x1 clear
+// (StageObj::SetPosition 800CBF94 sets it) it pushes obj +0xE0 into the Hit once, through SetBodyTransform and
+// Hit::WarpTo (zeroing the velocity), and clears the bit. Support::SpawnActionObject writes no position after Create
+// (the flight's velocity, set by StageObj::InitFlightMotion 800C52C4, stays: the fire flies on from P2's body). So the
+// Hit's position is written, which the hit test reads, and obj +0xE0 with it; mask 0x2 is not set, so the velocity stays.
 constexpr uint32_t kObjPosition = 0xE0, kObjHitBlock = 0x194, kHitBlockHit = 0x10, kHitPosition = 0x178;
 constexpr uint32_t kObjHitRow = 0x198, kRowAllocatedRecords = 0x80001000u, kRowRecords = 0x18;
 
