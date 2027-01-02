@@ -1,0 +1,13 @@
+[mod]
+id = "effect-script"
+name = "Effect script"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 11): item_effect.armor armours while effect-add:wall is on, item_effect.can_guard denies guarding and item_effect.free_skill frees the support call while effect-add:haste is on; opga.status.effect_get. Load with effect-add."
+
+[scripts]
+entry = "scripts/main.luau"
+
+[capabilities]
+scripts = true
+status = true

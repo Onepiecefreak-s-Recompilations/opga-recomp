@@ -1405,6 +1405,9 @@ test('registries-status (phase 9 step 2): statuses 0x20-0x22 with their hit type
     ['error', 'status-bad:nodur refused: an added status needs duration = <frames> (0: no time limit)'],
     ['error', 'status-bad:stolen refused: hit type 0x01 gives vanilla:burning'],
     ['error', "status-bad:noslot refused: acts_as 'vanilla:cape' is no vanilla item-effect slot"],
+    // P225: AttackMain's own +0x230 bits.
+    ['error', "status-bad:marker80 refused: mirror 0x80 names 0x80, AttackMain's own bits of fighter +0x230 (0x80 the jewel's move, 0x800 slot 9's; AttackExit clears them with slots 3 / 9 at 80032390 / 800323B0)"],
+    ['error', "status-bad:marker800 refused: mirror 0x804 names 0x800, AttackMain's own bits of fighter +0x230 (0x80 the jewel's move, 0x800 slot 9's; AttackExit clears them with slots 3 / 9 at 80032390 / 800323B0)"],
     ['error', "status-bad:helper refused: base 'vanilla:kjg' is a support entry, not a vanilla item or hazard"],
   ];
   for (const [level, part] of refusals) if (!reportLine(res.report, level, mod, part)) p.push(`no ${level} "${part}"`);
@@ -1413,7 +1416,7 @@ test('registries-status (phase 9 step 2): statuses 0x20-0x22 with their hit type
   if (badLines.length !== refusals.length) p.push(`status-bad has ${badLines.length} error / warning line(s), not ${refusals.length}: ${badLines.join(' / ')}`);
   const others = lines.filter((l) => /^- \*\*(error|warning)\*\* /.test(l) && !l.includes('`status-bad`'));
   if (others.length) p.push(`errors or warnings of the other mods: ${others.join(' / ')}`);
-  for (const sid of ['status-bad:nodur', 'status-bad:stolen', 'status-bad:noslot', 'status-bad:helper']) {
+  for (const sid of ['status-bad:nodur', 'status-bad:stolen', 'status-bad:noslot', 'status-bad:helper', 'status-bad:marker80', 'status-bad:marker800']) {
     if (statusItemRow(res.report, sid) || entryRow(res.report, sid)) p.push(`the refused ${sid} has a row`);
   }
   const ids = idRows(res.report)?.map((r) => r.join(' ')).join('; ');
@@ -5450,6 +5453,234 @@ gameTest('support-identity: p1support=0x1D (Pearl) called by support:p1, with su
   console.log(`      support-identity: P2 burned ${burns[0]} / ${burns[1]} time(s); updates at 120 ${c1} / ${c2}`);
   console.log(`      support-identity: ${a.length} probe lines without a mod, ${b.length} with support-add; ${first < 0 ? 'equal' : `first difference at ${first}`}`);
   return [p, { ...bare, seconds: bare.seconds + mod.seconds }];
+});
+
+// ---- phase 9 step 10: status behaviour (docs/mod-system-phase9.md step 10, mods/status_behaviour.h) ----
+
+// The forced entry of step 1 with a keyboard script (OPGA_INPUT_SCRIPT, "+seconds" from the round anchor; KEY_A is the
+// stick's left) let in (OPGA_PAD_ISOLATE=0), the fighter probe every 10 fight frames and the status probe.
+const BEHAVIOUR_FRAMES = Array.from({ length: 40 }, (_, i) => 20 + 10 * i).join(',');
+async function behaviourRun(name, force, input, fixture = null, { enter = FORCE_ENTER, probes = {} } = {}) {
+  const enabled = fixture ? [fixture] : [];
+  const { userData } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+  writeDirectConfig(userData, enabled);
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: force, OPGA_TEST_STATUS_PROBE: '300', OPGA_TEST_FIGHTER_PROBE: BEHAVIOUR_FRAMES,
+    OPGA_PAD_ISOLATE: '0', OPGA_TEST_BATTLE_PROBE: '1', ...probes };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', input, killMs: 150000, extraEnv: env });
+  fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
+  console.log(`      ${name}: ${res.seconds.toFixed(1)} s`);
+  return res;
+}
+// The fighter probe's positions: frame -> { p1: [x, y, z], p2: [...] }.
+function fighterPositions(out) {
+  const at = new Map();
+  for (const m of out.matchAll(/^\[stage-probe\] fighters at fight frame (\d+): P1 (\S+) (\S+) (\S+), P2 (\S+) (\S+) (\S+)$/gm)) {
+    at.set(Number(m[1]), { p1: [Number(m[2]), Number(m[3]), Number(m[4])], p2: [Number(m[5]), Number(m[6]), Number(m[7])] });
+  }
+  return at;
+}
+// P1's x and z displacement between two probed frames.
+function p1Move(out, from, to) {
+  const pos = fighterPositions(out);
+  const a = pos.get(from), b = pos.get(to);
+  return a && b ? { dx: b.p1[0] - a.p1[0], dz: b.p1[2] - a.p1[2] } : null;
+}
+const round3 = (v) => (v == null ? '-' : v.toFixed(3));
+
+// The factor multiplies GetMoveSpeedRate's rate, as the game's own factors do (shoes 1.5, shield 0.8). The distance is
+// not proportional to the rate: HitMove::IntegrateVelocity 8006A4D8 drags the run velocity and zeroes a small one, so
+// (seen with Luffy walking away from P2, the game's rate 0.9) a factor 0.8 gave 0.55 of the distance, 0.6 gave 0.10 and
+// 0.5 none. So the case checks the rate itself on every call and that the slowed P1 covers less than half the distance.
+gameTest('status-speed: with status-add, status:status-add:slow:p1 at fight frame 60 (speed 0.5) and the stick held left for 2 s from 2 s (versus:p1=0,p2=0,p2cpu=0,stage=0xA): GetMoveSpeedRate returns the game\'s rate x 0.5 while the status is on (status probe), and P1 covers less than half the distance of the same run without the status (the game\'s drag: a rate of 0.45 does not move)', async () => {
+  const p = [];
+  const input = '+2:KEY_A:2';
+  const slow = await behaviourRun('status-speed', 'status:status-add:slow:p1@frames=60;ko:p2@frames=400', input, 'status-add');
+  forceCommon('status-speed', slow, p);
+  const plain = await behaviourRun('status-speed-plain', 'ko:p2@frames=400', input, 'status-add');
+  forceCommon('status-speed (no status)', plain, p);
+  // Before P1 reaches the wall (x about 9.3 in the plain run).
+  const a = p1Move(slow.output, 120, 200), b = p1Move(plain.output, 120, 200);
+  if (!a || !b) p.push('no fighter probe lines at fight frames 120 / 200');
+  const ratio = a && b && b.dx !== 0 ? a.dx / b.dx : null;
+  if (b && !(Math.abs(b.dx) > 3)) p.push(`without the status P1 moved ${round3(b.dx)} in x (the stick held: a clear move expected)`);
+  if (ratio == null || !(Math.abs(ratio) < 0.5)) p.push(`distance ratio ${round3(ratio)} (below 0.5 expected; with ${round3(a?.dx)}, without ${round3(b?.dx)})`);
+  if (!/^\[mods\] status behaviour: .*status-add:slow speed 0\.5/m.test(slow.output)) p.push('no "[mods] status behaviour: ... status-add:slow speed 0.5" line');
+  const rates = [...slow.output.matchAll(/^\[status-probe\] speed: P1 rate ([\d.]+) -> ([\d.]+) \(factor ([\d.]+)\) at (\d+)$/gm)].map((m) => m.slice(1).map(Number));
+  if (!rates.length) p.push('no "speed: P1 rate ... (factor 0.5000)" line');
+  for (const [v, r, f, at] of rates) if (f !== 0.5 || Math.abs(r - v * 0.5) > 0.0005 || at < 61 || at > 661) p.push(`speed line at ${at}: rate ${v} -> ${r} factor ${f} (x 0.5 while slow is on expected)`);
+  if (/^\[status-probe\] speed: /m.test(plain.output)) p.push('a speed line in the run without the status');
+  console.log(`      P1 dx 120-200 with slow ${round3(a?.dx)}, without ${round3(b?.dx)}: ratio ${round3(ratio)}; rate lines ${rates.map(([v, r, , at]) => `${v}->${r}@${at}`).join(' ')}`);
+  slow.seconds += plain.seconds;
+  return [p, slow];
+});
+
+// The stick moves a fighter relative to the camera (CharaMove::MoveByStick 80040B38 turns it by BattleCamera::GetViewYaw),
+// so the case compares the first 30 frames of the move with a run without the status from the same place: the
+// directions differ by the angle the runtime wrote to +0x6060 (-90, +90 or 180 degrees).
+gameTest('status-input: with status-behaviour, status:status-behaviour:dizzy_spin:p1 at fight frame 60 (input.rotate, 300 frames) and the stick held from 2 s: fighter +0x228 bit 4 on for the status, the angle +0x6060 written (-pi/2, +pi/2 or pi), and P1 moves in a direction turned by at least 60 degrees against the same run without the status', async () => {
+  const p = [];
+  const input = '+2:KEY_A:2';
+  const res = await behaviourRun('status-input', 'status:status-behaviour:dizzy_spin:p1@frames=60;ko:p2@frames=420', input, 'status-behaviour');
+  forceCommon('status-input', res, p);
+  const plain = await behaviourRun('status-input-plain', 'ko:p2@frames=420', input, 'status-behaviour');
+  forceCommon('status-input (no status)', plain, p);
+  const out = res.output;
+  const angle = out.match(/^\[status-probe\] input: P1 status-behaviour:dizzy_spin rotates the stick by (-?[\d.]+) at (\d+)$/m);
+  if (!angle) p.push('no "input: P1 status-behaviour:dizzy_spin rotates the stick by <angle>" line');
+  else if (![-1.5708, 1.5708, 3.1416].some((v) => Math.abs(Number(angle[1]) - v) < 0.001)) p.push(`angle ${angle[1]} is not -pi/2, +pi/2 or pi`);
+  const bit = mirrorBit(out, 'P1', '0x228', 0x4);
+  if (!near(bit.on[0], 61, 2) || !near(bit.off[0], 361, 2)) p.push(`P1 +0x228 bit 4 on ${bit.on.join(',') || '-'} off ${bit.off.join(',') || '-'} (61 / 361 expected)`);
+  if (/^\[status-probe\] input: /m.test(plain.output)) p.push('an input line in the run without the status');
+  const r = p1Move(out, 120, 150), v = p1Move(plain.output, 120, 150);
+  if (!r || !v) p.push('no fighter probe lines at 120 / 150');
+  let turn = null;
+  if (r && v) {
+    const lr = Math.hypot(r.dx, r.dz), lv = Math.hypot(v.dx, v.dz);
+    if (lr < 0.5 || lv < 0.5) p.push(`P1 moved ${round3(lr)} with the status and ${round3(lv)} without in 30 frames (a clear move expected)`);
+    else turn = Math.acos(Math.max(-1, Math.min(1, (r.dx * v.dx + r.dz * v.dz) / (lr * lv)))) * 180 / Math.PI;
+    if (turn != null && turn < 60) p.push(`the move turned by ${turn.toFixed(1)} degrees (at least 60 expected)`);
+  }
+  console.log(`      angle ${angle?.[1] ?? '-'}; bit 4 ${bit.on}/${bit.off}; P1 120-150 with (${round3(r?.dx)}, ${round3(r?.dz)}), without (${round3(v?.dx)}, ${round3(v?.dz)}): turned ${turn?.toFixed(1) ?? '-'} degrees`);
+  res.seconds += plain.seconds;
+  return [p, res];
+});
+
+// The CPU's view (AiStatus::Update 800073B4): the status probe's "ai:" lines give AI block +0xF0 bit 4 and the mash flag
+// +0x140 as they change (mods/status_behaviour_guest.cpp).
+gameTest('status-ai: with status-behaviour, p2cpu=4 and status:status-behaviour:spin_ai:p2 at fight frame 60 (ai.mirror = 4, 300 frames): fighter +0x228 bit 4 and the AI block +0xF0 carry it, the CPU\'s mash flag +0x140 goes on 15-39 frames later (level 4) while it is on and is 0 after', async () => {
+  const p = [];
+  const res = await behaviourRun('status-ai', 'status:status-behaviour:spin_ai:p2@frames=60;ko:p2@frames=460', null, 'status-behaviour',
+    { enter: 'versus:p1=0,p2=0,p2cpu=4,stage=0xA' });
+  forceCommon('status-ai', res, p);
+  const out = res.output;
+  const bit = mirrorBit(out, 'P2', '0x228', 0x4);
+  // A fighting CPU's status time stretches (hit stop), so the bit is compared with the side slot's own end line.
+  const end = probeLines(out, SIDE_END).find((s) => s.who === 'P2' && s.name === 'status-behaviour:spin_ai');
+  if (!end) p.push('no "status: P2 end status-behaviour:spin_ai" line');
+  if (!near(bit.on[0], 61, 2) || !near(bit.off[0], end?.at, 2)) p.push(`P2 +0x228 bit 4 on ${bit.on.join(',') || '-'} off ${bit.off.join(',') || '-'} (61 / the end at ${end?.at ?? '-'} expected)`);
+  const ai = [...out.matchAll(/^\[status-probe\] ai: P2 \+0xF0 (0x[0-9A-F]+) \+0x140 (\d+) at (\d+)$/gm)].map((m) => ({ f0: parseInt(m[1], 16), mash: Number(m[2]), at: Number(m[3]) }));
+  const on = ai.filter((a) => a.at > 62 && a.at < (end?.at ?? 360));
+  if (!on.some((a) => (a.f0 & 4) !== 0)) p.push('no "ai: P2 +0xF0 ..." line with bit 4 while spin_ai is on');
+  const mashes = on.map((a) => a.mash);
+  const toggles = mashes.filter((m, i) => i > 0 && m !== mashes[i - 1]).length;
+  // Seen (2027-01-02): the flag goes on once, 15 + rand % ((8 - level) x 6) frames after the bit (level 4: at 77 for a set at
+  // 61), and stays on while the bit does: after the first on AiStatus::Update compares its counter with the off period
+  // +0x138 again (equal: on again, the counter 0), so its toggle branch is not reached.
+  const firstOn = on.find((a) => a.mash !== 0);
+  if (!firstOn || firstOn.at - 61 < 15 || firstOn.at - 61 > 15 + 24) p.push(`the mash flag +0x140 went on at ${firstOn?.at ?? '-'} (15-39 frames after the set at 61 expected, level 4)`);
+  const last = ai.filter((a) => a.at > (end?.at ?? 360) + 3).at(-1) ?? ai.at(-1);
+  if (!last || (last.f0 & 4) !== 0 || last.mash !== 0) p.push(`after the status: ${last ? `+0xF0 0x${last.f0.toString(16)} +0x140 ${last.mash}` : 'no ai line'} (bit 4 off, mash 0 expected)`);
+  console.log(`      P2 bit 4 ${bit.on}/${bit.off}; ${ai.length} ai lines, ${toggles} mash toggles while on`);
+  return [p, res];
+});
+
+gameTest('status-behaviour-identity: item_effect:2:p1 at fight frame 60 with the stick held left (versus:p1=0,p2=0,p2cpu=0,stage=0xA) with status-behaviour loaded and unused and with no mod: equal positions of P1 (within two frames of walking: the keyboard script runs on the host clock) and no behaviour line', async () => {
+  const p = [];
+  const force = 'item_effect:2:p1@frames=60;ko:p2@frames=400';
+  const input = '+2:KEY_A:2';
+  const withMod = await behaviourRun('status-behaviour-identity-mod', force, input, 'status-behaviour');
+  forceCommon('status-behaviour-identity (status-behaviour)', withMod, p);
+  const without = await behaviourRun('status-behaviour-identity', force, input);
+  forceCommon('status-behaviour-identity (no mod)', without, p);
+  if (!/^\[mods\] status behaviour: /m.test(withMod.output)) p.push('status-behaviour run: no "[mods] status behaviour:" line (the mod was not loaded)');
+  const a = fighterPositions(withMod.output), b = fighterPositions(without.output);
+  const frames = [...a.keys()].filter((f) => b.has(f));
+  if (frames.length < 30) p.push(`only ${frames.length} probed frames in both runs`);
+  // A frame of walking with the shoes (the largest step between two probes / 10).
+  let step = 0;
+  for (const f of frames) if (a.has(f + 10)) step = Math.max(step, Math.abs(a.get(f + 10).p1[0] - a.get(f).p1[0]) / 10);
+  let worst = 0, at = null;
+  for (const f of frames) {
+    // P1 only: the idle P2 (p2cpu=0) jumps by itself at a different frame from run to run with no mod at all (seen: a
+    // +0x228 0x2 / +0x22C 0x40 event at 385 in one run and none in the other; phase 9 steps 4 and 5 saw the same).
+    const d = Math.max(...[0, 1, 2].map((i) => Math.abs(a.get(f).p1[i] - b.get(f).p1[i])));
+    if (d > worst) { worst = d; at = f; }
+  }
+  if (worst > 2 * step + 1e-3) p.push(`positions differ by ${round3(worst)} at fight frame ${at} (two frames of walking: ${round3(2 * step)})`);
+  if (/^\[status-probe\] (speed|input|contact|water|cleanse|ai): /m.test(withMod.output)) p.push('a behaviour line in the status-behaviour run');
+  const end = Math.max(...frames);
+  console.log(`      ${frames.length} frames; largest difference ${round3(worst)} at ${at} (a walking frame ${round3(step)}); P1 x at ${end}: ${round3(a.get(end)?.p1[0])} / ${round3(b.get(end)?.p1[0])}`);
+  withMod.seconds += without.seconds;
+  return [p, withMod];
+});
+
+// ---- phase 9 step 11: item-effect filters (docs/mod-system-phase9.md step 11, mods/points/item_effect.h) ----
+
+// A forced run with several fixture folders (the first through makeGameRoot, the others copied beside it) and an
+// optional OPGA_PAD_SCRIPT (the guard held).
+async function filterRun(name, force, fixtures, enabled, { enter = FORCE_ENTER, input = null } = {}) {
+  const { userData, mods } = makeGameRoot(name, fixtures[0] ?? null, enabled, { skipLogos: true, skipMovie: true });
+  for (const f of fixtures.slice(1)) fs.cpSync(path.join(FIXTURES, f), mods, { recursive: true });
+  writeDirectConfig(userData, enabled);
+  const env = { OPGA_TEST_ENTER: enter, OPGA_TEST_FORCE: force, OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_STATUS_PROBE: '300',
+    ...(input ? { OPGA_PAD_ISOLATE: '0' } : {}) };
+  const res = await runGameTwice(userData, { headless: true, until: BATTLE_OVER, afterMs: 1500, pad: '', input, killMs: 150000, extraEnv: env });
+  fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
+  console.log(`      ${name}: ${res.seconds.toFixed(1)} s`);
+  return res;
+}
+const filterLines = (out, re) => [...out.matchAll(re)].map((m) => ({ ...m.groups, at: Number(m.groups.at) }));
+const ARMOR_LINE = /^\[status-probe\] armor: (?<who>P\d) absorbed \(class (?<cls>0x[0-9A-F]+)[^)]*\) at (?<at>\d+)$/gm;
+const GUARD_LINE = /^\[status-probe\] guard: (?<who>P\d) in GuardMain at (?<at>\d+)$/gm;
+const DENY_LINE = /^\[status-probe\] can_guard: (?<who>P\d) denied \((?<where>command|guard)\) at (?<at>\d+)$/gm;
+// The guard held: the keyboard's E (the pad's R with the analog trigger at 255, input_mapping.cpp) from 2 s for 6 s after
+// the round anchor. OPGA_PAD_SCRIPT's R sets only the digital bit, with which CheckCommand(0x25) never answered 1 (seen):
+// the guard reads the analog trigger (the game's input bit 0x20, 'analog R past 8').
+const GUARD_INPUT = '+2:KEY_E:6';
+
+gameTest('effect-filters: with effect-add and effect-script: effect-add:wall on P1 for 900 frames against a level 4 CPU (versus:p1=0,p2=0,p2cpu=4,stage=0xA): item_effect.armor armours P1 and the CPU\'s hits are absorbed (armor lines, no reaction); effect-add:haste on P1 with the guard held: item_effect.can_guard denies it (denied lines) and P1 never enters GuardMain, where the pass-through effect-vanilla run with the same input guards', async () => {
+  const p = [];
+  const one = await filterRun('effect-filters', 'item_effect:effect-add:wall:p1:900@frames=60;ko:p2@frames=1000', ['effect-add', 'effect-script'],
+    ['effect-add', 'effect-script'], { enter: 'versus:p1=0,p2=0,p2cpu=4,stage=0xA' });
+  forceCommon('effect-filters (armor)', one, p);
+  if (!/^\[mod:effect-script\] loaded: item_effect\.armor true, item_effect\.can_guard true, status\.effect_get true$/m.test(one.output)) p.push('no load line of effect-script');
+  const armors = filterLines(one.output, ARMOR_LINE).filter((a) => a.who === 'P1' && a.at > 61 && a.at <= 961);
+  if (!armors.length) p.push('no "armor: P1 absorbed" line while effect-add:wall was on (the CPU\'s hits)');
+  const count = one.output.match(/^\[mod:effect-script\] battle\.end: armor (\d+) armoured, (\d+) absorbed; can_guard (\d+) denied; free_skill (\d+) freed$/m);
+  if (!count || Number(count[1]) < 1 || Number(count[2]) < 1) p.push(`effect-script counts: ${count ? count[0] : 'no battle.end line'} (armoured and absorbed at least once expected)`);
+  // Run 2: haste on P1, the guard held; the veto denies.
+  const force2 = 'item_effect:effect-add:haste:p1:900@frames=60;ko:p2@frames=600';
+  const two = await filterRun('effect-filters-guard', force2, ['effect-add', 'effect-script'], ['effect-add', 'effect-script'], { input: GUARD_INPUT });
+  forceCommon('effect-filters (can_guard)', two, p);
+  const denied = filterLines(two.output, DENY_LINE).filter((d) => d.who === 'P1');
+  const guards = filterLines(two.output, GUARD_LINE).filter((g) => g.who === 'P1' && g.at > 61 && g.at < 600);
+  if (!denied.length) p.push('no "can_guard: P1 denied" line with the guard held while effect-add:haste was on');
+  if (guards.length) p.push(`P1 entered GuardMain at ${guards.map((g) => g.at).join(', ')} while can_guard denied it`);
+  const count2 = two.output.match(/^\[mod:effect-script\] battle\.end: armor \d+ armoured, \d+ absorbed; can_guard (\d+) denied; free_skill \d+ freed$/m);
+  if (!count2 || Number(count2[1]) < 1) p.push(`effect-script guard run: ${count2 ? count2[0] : 'no battle.end line'} (denied at least once expected)`);
+  // Run 3: the same input with the pass-through fixture: P1 guards.
+  const three = await filterRun('effect-filters-control', force2, ['effect-add', 'effect-script'], ['effect-add', 'effect-vanilla'], { input: GUARD_INPUT });
+  forceCommon('effect-filters (control)', three, p);
+  const guards3 = filterLines(three.output, GUARD_LINE).filter((g) => g.who === 'P1');
+  if (!guards3.length) p.push('control run (effect-vanilla): P1 never entered GuardMain with the guard held');
+  if (filterLines(three.output, DENY_LINE).length) p.push('control run: a can_guard denied line');
+  console.log(`      armor lines P1 ${armors.length} (${armors.slice(0, 4).map((a) => `${a.cls}@${a.at}`).join(' ')}); ${count?.[0]?.replace('[mod:effect-script] ', '') ?? '-'}; guard run: ${denied.length} denied lines, ${guards.length} GuardMain; control: ${guards3.length} GuardMain (first at ${guards3[0]?.at ?? '-'})`);
+  one.seconds += two.seconds + three.seconds;
+  return [p, one];
+});
+
+gameTest('effect-filters-identity: item_effect:1:p1 and item_effect:0:p2 at fight frame 60 (versus:p1=0,p2=0,p2cpu=0,stage=0xA) with effect-vanilla (every item_effect filter passing through) and without a mod: equal effect lines, +0x230 mirror lines and snapshot effects', async () => {
+  const p = [];
+  const force = 'item_effect:1:p1@frames=60;item_effect:0:p2@frames=60;ko:p2@frames=1000';
+  const withMod = await filterRun('effect-filters-identity-mod', force, ['effect-script'], ['effect-vanilla']);
+  forceCommon('effect-filters-identity (effect-vanilla)', withMod, p);
+  const without = await filterRun('effect-filters-identity', force, [], []);
+  forceCommon('effect-filters-identity (no mod)', without, p);
+  const calls = withMod.output.match(/^\[mod:effect-vanilla\] battle\.end: (\d+) pass-through calls$/m);
+  if (!calls || Number(calls[1]) < 1) p.push(`effect-vanilla: ${calls ? calls[0] : 'no battle.end line'} (the filters were asked)`);
+  const lines = (out) => identityLines(out).concat([...out.matchAll(/^\[status-probe\] ((?:armor|guard|can_guard|guard_break|free_skill): .*)$/gm)].map((m) => m[1]));
+  const a = lines(withMod.output), b = lines(without.output);
+  if (a.length < 4) p.push(`only ${a.length} effect / +0x230 / snapshot lines`);
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    if (a[i] !== b[i]) {
+      p.push(`line ${i + 1} differs: with effect-vanilla "${a[i] ?? '(none)'}", without "${b[i] ?? '(none)'}"`);
+      break;
+    }
+  }
+  console.log(`      ${a.length} / ${b.length} lines${a.length === b.length && a.every((l, i) => l === b[i]) ? ', equal' : ''}; ${calls?.[0]?.replace('[mod:effect-vanilla] ', '') ?? '-'}`);
+  withMod.seconds += without.seconds;
+  return [p, withMod];
 });
 
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----

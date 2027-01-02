@@ -157,8 +157,36 @@ std::optional<Declaration> ParseTable(const TomlValue& head, const std::string& 
         } else if (key == "mirror") {
             if (!value.is_integer() || value.as_integer() < 0 || value.as_integer() > 0xFFFFFFFFll) bad("a 32-bit mask");
             else d.mirror = static_cast<uint32_t>(value.as_integer());
+        } else if (key == "contact" || key == "cleansed") {
+            if (!value.is_boolean()) bad("true or false");
+            else (key == "contact" ? d.contact : d.cleansed) = value.as_boolean();
+        } else if (key == "input") {
+            if (!value.is_table()) {
+                bad("a table { rotate, shuffle }");
+            } else {
+                for (const auto& [part, field] : value.as_table()) {
+                    const int at = ValueLine(field);
+                    if ((part == "rotate" || part == "shuffle") && field.is_boolean()) (part == "rotate" ? d.rotate : d.shuffle) = field.as_boolean();
+                    else if (part == "rotate" || part == "shuffle") error(at, "input." + part + " must be true or false (ignored)");
+                    else warn(at, "'input." + part + "' is not a key of input (rotate, shuffle; ignored)");
+                }
+                ok = d.rotate.has_value() || d.shuffle.has_value();
+            }
+        } else if (key == "ai") {
+            if (!value.is_table()) {
+                bad("a table { mirror, mirror_22c }");
+            } else {
+                for (const auto& [part, field] : value.as_table()) {
+                    const int at = ValueLine(field);
+                    const bool mask = field.is_integer() && field.as_integer() >= 0 && field.as_integer() <= 0xFFFFFFFFll;
+                    if ((part == "mirror" || part == "mirror_22c") && mask) (part == "mirror" ? d.aiMirror : d.aiMirror22c) = static_cast<uint32_t>(field.as_integer());
+                    else if (part == "mirror" || part == "mirror_22c") error(at, "ai." + part + " must be a 32-bit mask (ignored)");
+                    else warn(at, "'ai." + part + "' is not a key of ai (mirror, mirror_22c; ignored)");
+                }
+                ok = d.aiMirror.has_value() || d.aiMirror22c.has_value();
+            }
         }
-        // input, contact, cleansed, ai, look, sound: kept for their steps.
+        // look, sound: kept for their steps.
         if (ok) d.given.push_back(key);
     }
     if (!d.edit.empty()) {
@@ -334,6 +362,11 @@ std::vector<Declaration> Screen(std::vector<Declaration> declarations, const reg
                 claimed[hit] = d.StringId();
             }
         }
+        if (d.kind == Kind::ItemEffect && d.edit.empty() && d.mirror && (*d.mirror & kAttackMirrorBits) != 0) {
+            refuse("mirror " + Hex(*d.mirror) + " names " + Hex(*d.mirror & kAttackMirrorBits) + ", AttackMain's own bits of fighter "
+                   "+0x230 (0x80 the jewel's move, 0x800 slot 9's; AttackExit clears them with slots 3 / 9 at 80032390 / 800323B0)");
+            continue;
+        }
         if (d.kind == Kind::ItemEffect) {
             std::string wrong;
             for (const std::string& name : d.actsAs) {
@@ -420,6 +453,12 @@ Plan BuildPlan(const registry::Set& set, const std::vector<Declaration>& declara
         if (d.speed) e.speed = d.speed;
         if (!d.group.empty()) e.group = d.group;
         if (d.mirror) e.mirror = *d.mirror;
+        if (d.rotate) e.rotate = *d.rotate;
+        if (d.shuffle) e.shuffle = *d.shuffle;
+        if (d.contact) e.contact = *d.contact;
+        if (d.cleansed) e.cleansed = *d.cleansed;
+        if (d.aiMirror) e.aiMirror = *d.aiMirror;
+        if (d.aiMirror22c) e.aiMirror22c = *d.aiMirror22c;
         if (e.kind == Kind::ItemEffect && d.duration) e.timed = *d.duration != 0;
         const auto statuses = [&](const std::vector<std::string>& names, std::vector<uint32_t>& ids, const char* key,
                                   std::vector<std::string>* words) {
@@ -515,6 +554,10 @@ std::string FieldsText(const Plan& plan, const Entry& e) {
         } else if (key == "group") text += " " + e.group;
         else if (key == "acts_as") text += " " + names(e.actsAs, Kind::ItemEffect);
         else if (key == "mirror") text += " " + Hex(e.mirror);
+        else if (key == "input") text += std::string(e.rotate ? " rotate" : "") + (e.shuffle ? " shuffle" : "");
+        else if (key == "contact") text += e.contact ? " true" : " false";
+        else if (key == "cleansed") text += e.cleansed ? " true" : " false";
+        else if (key == "ai") text += " mirror " + Hex(e.aiMirror) + (e.aiMirror22c ? " mirror_22c " + Hex(e.aiMirror22c) : "");
         const int step = StepOf(e.kind, key);
         if (step > 0) text += " (step " + std::to_string(step) + ")";
         parts.push_back(text);

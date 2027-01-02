@@ -44,6 +44,26 @@
 //                                      provider or a data tick is hidden across the base body (its case and elapsed do
 //                                      not run there); nothing vanilla is touched while no provider or edit names it.
 //
+// Phase 9 step 10 (mods/status_behaviour.h): the behaviour points, fired by the status behaviour's wraps and handlers
+// (owner runtime:status-behaviour), each whether or not a mod gives a behaviour field:
+//
+//   status.speed       filter          CharaAction::GetMoveSpeedRate 8002FE40(fighter) -> f1: the rate after the
+//                                      game's body and the product of the active statuses' and extended item effects'
+//                                      speed; the value is the rate (a float), ctx the vanilla rate and the factor.
+//   status.input       filter (phased) CharaAction::RemapInput 80034844(fighter, &x, &z, &buttons), the pad callback: a
+//                                      before half may write x, z and buttons (the game then rotates / shuffles them
+//                                      when fighter +0x228 & 0x84 / 0x80), an after half sees and may write the result.
+//                                      rotate / shuffle: what the game will do (+0x228 bits, +0x24 bit 1 clear).
+//   status.contact     filter (phased) after HitContMan::ResolveHitResult 800543A0, one call per active contact status
+//                                      of the attacker: pass (writable in a before half; default: result 0, 1, 5 or 6
+//                                      and attack class 9 / 10) moves the status to the defender (its duration) and
+//                                      clears it on the attacker; an after half sees what was done.
+//   status.environment filter          per active status with ends_on = ["water"], each frame (status.fx_after):
+//                                      whether it ends now (default: Stage::HasWater and y <= the water height).
+//   status.cleanse     list            while the cleanse counter (fighter +0x64D8) runs: the statuses it clears, ids
+//                                      by string id ("vanilla:poison"); the game's six first (it has cleared them
+//                                      itself, so removing one of them does not keep it), then cleansed = true.
+//
 // Queries and actions (design 10.4; C++ here, Luau in mods/script_status.cpp): Get, Set, Clear take a player 0-1 and a
 // status id. Set / Clear call the game's CharaStatus::Set / Clear through the wraps (refusals, vetoes, groups, order,
 // events) at once, on the caller's guest context: from a hook handler of a battle (the game fiber), false outside a
@@ -104,6 +124,49 @@ extern VetoPoint<Applying> applying;                        // "status.applying"
 extern EventPoint<Change> applied;                          // "status.applied"
 extern EventPoint<Change> ended;                            // "status.ended"
 extern ProviderPoint<std::string, Tick, int32_t> tick;      // "status.tick"
+
+// Phase 9 step 10.
+struct Speed {
+    uint32_t fighter = 0;
+    uint32_t player = 0;
+    float vanilla = 1.0f;      // the game's rate
+    float factor = 1.0f;       // the product of the speed fields
+};
+struct Input {
+    CpuContext* cpu;
+    uint32_t fighter = 0;
+    uint32_t player = 0;
+    float x = 0.0f, z = 0.0f;  // the stick vector (writable)
+    uint32_t buttons = 0;      // the pad's button word (writable)
+    bool rotate = false, shuffle = false;
+};
+struct Contact {
+    uint32_t attacker = 0;     // players
+    uint32_t defender = 0;
+    uint32_t status = 0;
+    std::string statusId;
+    uint32_t attackClass = 0;  // attack word 0
+    uint32_t result = 0;       // defender hit object +0x80
+    bool pass = false;         // writable in a before half
+};
+struct Environment {
+    uint32_t player = 0;
+    uint32_t status = 0;
+    std::string statusId;
+    std::string kind;          // "water"
+    float y = 0.0f;            // the fighter's y (Hit::GetPosition(fighter +0x280) +4)
+    float level = 0.0f;        // Stage::GetWaterHeight
+    bool hasWater = false;
+};
+struct Cleanse {
+    uint32_t player = 0;
+    int32_t counter = 0;       // fighter +0x64D8 before the game's count-down
+};
+extern FilterPoint<Speed, float> speed;                     // "status.speed"
+extern PhasedFilterPoint<Input> input;                      // "status.input"
+extern PhasedFilterPoint<Contact> contact;                  // "status.contact"
+extern FilterPoint<Environment, bool> environment;          // "status.environment"
+extern ListPoint<Cleanse, uint32_t> cleanse;                // "status.cleanse"
 
 // Whether any of the five has a subscriber (after the freeze).
 bool AnySubscribed();

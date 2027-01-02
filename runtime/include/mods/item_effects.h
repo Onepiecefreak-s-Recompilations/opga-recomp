@@ -117,8 +117,17 @@ void AfterVanillaSet(uint32_t cp, uint32_t slot);
 void AfterVanillaClear(uint32_t cp, uint32_t slot);
 // The first active extended slot that acts as vanilla `slot` (0: none).
 uint32_t ActingFor(uint32_t cp, uint32_t slot);
-// The mirror bits of the active extended slots.
+// The mirror bits of the active extended slots (through the mirror filter when one is set).
 uint32_t MirrorBits(uint32_t cp);
+// Phase 9 step 11 (item_effect.mirror): a filter of one active extended slot's bits (none: its mirror field).
+using MirrorFilter = uint32_t (*)(uint32_t cp, const Definition& d, uint32_t bits);
+void SetMirrorFilter(MirrorFilter filter);
+// Phase 9 step 11 (item_effect.armor / can_guard): for the duration of one game call, GetStatusValue(cp, slot) answers 1
+// (Force) or 0 (Hide, acts_as included) for that vanilla slot; -1: none. Used by mods/points/item_effect.cpp.
+void ForceValue(int32_t slot);
+void HideValue(int32_t slot);
+int32_t ForcedValue();
+int32_t HiddenValue();
 // CharaStateFx::Update around the game's code: Before takes the bits the runtime added out of fighter +0x230, After ORs
 // the active slots' bits in and keeps the ones it added.
 void MirrorBefore(uint32_t fighter);
@@ -140,11 +149,15 @@ std::string SlotsText(uint32_t cp);
 void Attach();
 
 // status.fx_after: after CharaStateFx::Update's game code and the mirror bits, for each fighter (runtime tier).
+// status.fx_before (phase 9 step 10): before the game's code and before the item effects' mirror bits are taken out
+// (the status behaviour's own added bits come out there).
 struct FxAfter {
     CpuContext* cpu = nullptr;
     uint32_t fighter = 0;
     uint32_t cp = 0;
+    int16_t cleanseBefore = 0;  // step 10: fighter +0x64D8 when the game's code began (it counts down inside)
 };
-extern EventPoint<FxAfter> fxAfter;  // "status.fx_after"
+extern EventPoint<FxAfter> fxAfter;   // "status.fx_after"
+extern EventPoint<FxAfter> fxBefore;  // "status.fx_before"
 
 }  // namespace mods::item_effects

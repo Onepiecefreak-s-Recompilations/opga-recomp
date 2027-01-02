@@ -1,0 +1,19 @@
+# Three added statuses (docs/mod-system-phase9.md step 10; a fixture of their own, so status-add keeps its ids 0x20-0x22):
+# dizzy_spin 0x20, spark 0x21, spin_ai 0x22 (hit types = ids, L1).
+
+[[status]]
+id = "dizzy_spin"
+duration = 300
+input = { rotate = true }
+
+[[status]]
+id = "spark"
+duration = 300
+contact = true
+ends_on = ["water"]
+cleansed = true
+
+[[status]]
+id = "spin_ai"
+duration = 300
+ai = { mirror = 4 }

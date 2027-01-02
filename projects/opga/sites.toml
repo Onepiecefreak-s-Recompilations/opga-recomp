@@ -504,7 +504,7 @@ source    = "mods/points/battle.cpp"
 signature = "raw"
 effects   = "full"
 thread    = "game"
-users     = ["bundled:cheats-menu"]
+users     = ["bundled:cheats-menu", "runtime:status-behaviour"]
 vault     = "references/moveset-files"
 
 [[site]]
@@ -5337,3 +5337,92 @@ effects   = "full"
 thread    = "game"
 users     = ["bundled:model-outline"]
 vault     = "entities/model-outline"
+
+# Phase 9 step 10 (docs/mod-system-phase9.md step 10, mods/status_behaviour.h): status behaviour. GetMoveSpeedRate (the
+# speed product, status.speed; a runtime-tier handler) and RemapInput (status.input; an adapter). The ResolveHitResult
+# row above carries runtime:status-behaviour (status.contact) in its users.
+[[site]]
+address   = 0x8002FE40
+name      = "game.CharaAction::GetMoveSpeedRate"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/status_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status-behaviour"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x80034844
+name      = "game.CharaAction::RemapInput"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/status_behaviour_guest.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:status-behaviour"]
+vault     = "entities/status-effects"
+
+# Phase 9 step 11 (docs/mod-system-phase9.md step 11, mods/points/item_effect.h): item-effect filters, runtime-tier
+# handlers of item_effect.armor, free_skill and can_guard (guard_break runs in the ResolveHitResult handler of step 10).
+[[site]]
+address   = 0x8003E220
+name      = "game.CharaDamage::TryArmorAbsorb"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/item_effect.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-effect-filters"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x80033CAC
+name      = "game.CharaAction::AttackCheck"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/item_effect.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-effect-filters"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x80032278
+name      = "game.CharaAction::AttackExit"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/item_effect.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-effect-filters"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x800343DC
+name      = "game.CharaAction::CheckCommand"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/item_effect.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-effect-filters"]
+vault     = "entities/status-effects"
+
+[[site]]
+address   = 0x80031C20
+name      = "game.CharaAction::GuardMain"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/points/item_effect.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:item-effect-filters"]
+vault     = "entities/status-effects"

@@ -58,7 +58,9 @@
 #include "mods/status_side.h"     // phase 9 step 4
 #include "mods/status_hud.h"      // phase 9 step 14
 #include "mods/points/hud.h"      // phase 9 step 14
+#include "mods/status_behaviour.h"  // phase 9 step 10
 #include "mods/points/status.h"   // phase 9 step 7
+#include "mods/points/item_effect.h"  // phase 9 step 11
 #include "mods/item_content.h"    // phase 9 step 2
 #include "mods/item_types.h"      // phase 9 step 6
 #include "mods/object_remap.h"    // phase 9 step 8
@@ -314,6 +316,7 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
     points::hud::Configure(status_hud::PlanIcons(iconDeclarations, [](registry::Kind kind, const std::string& stringId) {
         return statuses::Live().Find(kind, stringId) != nullptr;
     }, result.plan.report));
+    status_behaviour::Plan(statuses::Live());  // phase 9 step 10: speed, input, contact, water, cleanse, ai (mods/status_behaviour.h)
     items::Live() = items::BuildPlan(registry::Live(), statuses::Live(), itemDeclarations, result.plan.report);
     result.statusItems = statuses::Rows(statuses::Live());
     for (StatusItemRow& row : items::Rows(items::Live())) result.statusItems.push_back(std::move(row));
@@ -753,6 +756,10 @@ void Boot(const BootOptions& options) {
     points::hud::Attach();
     points::BindStatus();  // phase 9 step 7: status.from_hit / applying / applied / ended / tick (mods/points/status.h)
     item_types::Attach();      // phase 9 step 6: item.find_hit_type on FindInfo (mods/item_types.h; base body without items)
+    // Phase 9 step 10 (mods/status_behaviour.h): GetMoveSpeedRate, RemapInput (status.input), the ResolveHitResult runtime
+    // handler (status.contact) and the status.fx_before / fx_after subscribers.
+    status_behaviour::Attach();
+    points::BindItemEffect();  // phase 9 step 11: item_effect.* (mods/points/item_effect.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);

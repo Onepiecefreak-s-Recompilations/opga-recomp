@@ -1,0 +1,6 @@
+[mod]
+id = "status-behaviour"
+name = "Status behaviour"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 10): three added statuses with behaviour fields: dizzy_spin turns the stick (input.rotate), spark is passed on by melee contact, put out by water and cleansed, spin_ai sets the CPU's mirror bit 4 (ai.mirror)."

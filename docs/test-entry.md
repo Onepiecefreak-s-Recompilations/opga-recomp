@@ -176,6 +176,19 @@ GetMoveSpeedRate 66)` at the end of the snapshot line. The force line's `effects
 (`effects 0x10 effect-add:haste left 600`): `item_effect:<string id>` of an extended effect calls the same setters, which
 the side block answers.
 
+Phase 9 step 10 (`mods/status_behaviour.h`) adds the behaviour lines: `speed: P1 rate 1.0000 -> 0.5000 (factor 0.5000) at 124`
+(when the factor GetMoveSpeedRate's rate gets changes; `speed: P1 rate vanilla again` when it is gone), `input: P1
+status-behaviour:dizzy_spin rotates the stick by -1.5708 at 61` (the angle written to fighter +0x6060) and `input: ...
+shuffles the buttons: 0x20000 ...`, `contact: P1 passed <id> to P2 (class 0x9 result 0)`, `water: P1 ended <id> (y ..., water
+...)`, `cleanse: P1 cleared <id> (counter n)`, and, from the first frame a status with `input` / `ai` bits is on for a
+fighter, `ai: P2 +0xF0 0xC04 +0x140 1 at 77` as the fighter's AI block (*(fighter +0x1D8)) changes.
+
+Phase 9 step 11 (`mods/points/item_effect.h`) adds `armor: P1 absorbed (class 0xC reaction 0x0) at 218` (each hit
+`TryArmorAbsorb` takes; ", armour from item_effect.armor" when the point gave it), `guard: P1 in GuardMain at 125` (the
+first frame of each guard), `can_guard: P1 denied (command|guard)`, `guard_break: P2 on P1 breaks yes shielded no result 1`
+(when the point changed either), `free_skill: P1 moves 0x15-0x15 free (move ...)` and `free_skill: P1 kept the slot after
+move ...`.
+
 `OPGA_TEST_ITEM_PROBE=<frames>[,...]` (`mods/item_probe.h`) logs `[item-probe] ...` lines: at the anchor the type table
 (r13-0x7678, count r13-0x7674), the region words of the bounds 80126040 / 80124800 and the end site 801260A0, and the
 relocated copies `item.type_records` / `item.hit_types`; each tick the held object of each fighter (`held: P1 object
@@ -242,6 +255,8 @@ the status probe (ticks with battle parameter +0x180 bit 0).
 | item-based | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with `item-add` + `status-add`: `status:0:p1@frames=1` (P1 burns), `item:item-add:tonic:p1@frames=300` (touched: the meat case through the remap), `item:item-add:tonic:p1:-2@frames=320` and `item:0x1013:p1:-3.5@frames=320` (untouched: the meat's pick-up timer), `ko:p2@frames=1500`, `OPGA_TEST_STATUS_PROBE=600`, `OPGA_TEST_ITEM_PROBE=1300` (the destroy lines); headless | (new in phase 9 step 8) | 52 s |
 | status-side | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with `status-add`: `status:status-add:soaked:p2@frames=60;hit:status-add:venom:p1@frames=60;status:0:p2@frames=120;ko:p2@frames=700`, then `...,wins=2` with `status:status-add:soaked:p2:0@frames=60;ko:p2@frames=200`, `OPGA_TEST_STATUS_PROBE`, `OPGA_TEST_BATTLE_PROBE=1`, headless | (new in phase 9 step 4) | about 38 s and 44 s |
 | status-icons-lines, status-icons | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (status-icons `p2=1`) with the fixtures `status-add`, `effect-add` and `hud-icons` (its PNGs written by the check): `status:status-add:soaked:p2@frames=30;item_effect:effect-add:haste:p1@frames=30`, status-icons-lines also `status:1:p2@frames=60;item_effect:0:p1:300@frames=90;ko:p2@frames=700` with the pad script `+3:START:0.2;+6:START:0.2` (pause and back), `OPGA_TEST_HUD_PROBE=1`; status-icons-lines headless, status-icons windowed (three runs and one without forces, a capture 1.5 s after the round runs) | (new in phase 9 step 14) | about 39 s; about 15 s a run |
+| status-speed, status-input, status-ai, status-behaviour-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (status-ai `p2cpu=4`) with `status-add` (status-speed: `status:status-add:slow:p1@frames=60;ko:p2@frames=400`) or `status-behaviour` (`status:status-behaviour:dizzy_spin:p1@frames=60`, `status:status-behaviour:spin_ai:p2@frames=60`), status-speed and status-input each against a run without the status, status-behaviour-identity `item_effect:2:p1@frames=60` with `status-behaviour` and without a mod; `OPGA_INPUT_SCRIPT=+2:KEY_A:2` (the stick's left for 2 s from the round anchor) with `OPGA_PAD_ISOLATE=0`, `OPGA_TEST_FIGHTER_PROBE` every 10 fight frames, `OPGA_TEST_STATUS_PROBE`, headless | (new in phase 9 step 10) | about 33-35 s a run |
+| effect-filters, effect-filters-identity | `versus:p1=0,p2=0,p2cpu=4,stage=0xA` with `effect-add` and `effect-script`: `item_effect:effect-add:wall:p1:900@frames=60;ko:p2@frames=1000`; then `p2cpu=0` with `item_effect:effect-add:haste:p1:900@frames=60;ko:p2@frames=600` and `OPGA_INPUT_SCRIPT=+2:KEY_E:6` (the guard: the analog R; `OPGA_PAD_SCRIPT`'s R does not guard) with `effect-script` and with `effect-vanilla`; effect-filters-identity `item_effect:1:p1@frames=60;item_effect:0:p2@frames=60;ko:p2@frames=1000` (`p2cpu=0`) with `effect-vanilla` and without a mod; `OPGA_TEST_STATUS_PROBE`, headless | (new in phase 9 step 11) | about 37-44 s a run |
 | status-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA`, `hit:1:p2@frames=60;hit:2:p1@frames=60;hit:6:p2@frames=400;ko:p2@frames=1000` with `status-add` and with no mod, equal status probe lines (addresses aside, mirror words on their status bits), headless | (new in phase 9 step 4) | about 43 s a run |
 | support-add, support-identity | `versus:p1=0,p2=0,p2cpu=1,stage=0xA` with `p1support=support-add:hotpearl` (fixture `support-add`, hotpearl.spd written by `tools/spd.mjs` at test time) or `p1support=0x1D` (with `support-add` and without a mod), `support:p1@frames=60;ko:p2@frames=1800`, `OPGA_TEST_STATUS_PROBE=300,600`, `OPGA_TEST_ITEM_PROBE=120,300,600`, headless; the CPU P2 walks into the support's fire (support-add runs once more when it did not) | (new in phase 9 step 9) | about 55 s a run |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |

@@ -9,6 +9,7 @@
 #include "memory.h"
 #include "mods/hook_hub.h"
 #include "mods/points/fighter_param.h"
+#include "mods/points/item_effect.h"
 #include "mods/sites.h"
 #include "mods/status_probe.h"
 
@@ -28,31 +29,61 @@ OPGA_SITE(game_CharaStateFx__Update)                  // 80082BE4
 namespace mods::item_effects {
 
 EventPoint<FxAfter> fxAfter("status.fx_after");
+EventPoint<FxAfter> fxBefore("status.fx_before");
 
 namespace {
 
 bool Routed(uint32_t id) { return Active() && Find(id) != nullptr; }
 
+namespace ip = ::mods::points::item_effect;
+
+// Phase 9 step 11: item_effect.applying around a setter of a slot with an entry (vanilla 0-9, extended). frames is
+// the call's (SetStatusForDuration) or the default (-1 for SetStatusDefaultDuration: the game's 900 / 0, or the
+// extended entry's frames). set(frames, changed) runs the set (not called when denied).
+template <typename SetFn>
+void WithApplying(CpuContext* cpu, uint32_t cp, uint32_t id, int32_t frames, bool byDefault, SetFn&& set) {
+    if (!ip::applying.HasSubscribers() || cp == 0 || !Memory::Contains(cp + 0x132, 2) || !ip::HasSlot(id)) return set(frames, false);
+    ip::Applying ctx{cp, Memory::Read16(cp + 0x132), id, ip::StringIdOf(id), frames, byDefault, true};
+    ip::applying.Run(ctx, [&](ip::Applying& c) {
+        if (!c.allow) return;
+        set(c.frames, c.frames != frames);
+    });
+    (void)cpu;
+}
+
+int32_t DefaultFrames(uint32_t id) {
+    if (const Definition* d = Find(id)) return d->timed ? d->frames : 0;
+    return (id <= 3 || id == 9) ? kDefaultFrames : 0;
+}
+
 // SetStatusForDuration(cp, slot, s16 frames).
 void SetForEntry(CpuContext* cpu) {
     const uint32_t cp = cpu->gpr[3], id = cpu->gpr[4];
-    if (Routed(id)) {
-        SetFor(cp, id, static_cast<int16_t>(cpu->gpr[5] & 0xFFFFu));
-        return;
-    }
-    HookHub::Next(site::game_CharaParam__SetStatusForDuration)(cpu);
-    if (Active()) AfterVanillaSet(cp, id);
+    WithApplying(cpu, cp, id, static_cast<int16_t>(cpu->gpr[5] & 0xFFFFu), false, [&](int32_t frames, bool) {
+        cpu->gpr[5] = static_cast<uint32_t>(static_cast<uint16_t>(static_cast<int16_t>(frames)));
+        if (Routed(id)) {
+            SetFor(cp, id, static_cast<int16_t>(frames));
+            return;
+        }
+        HookHub::Next(site::game_CharaParam__SetStatusForDuration)(cpu);
+        if (Active()) AfterVanillaSet(cp, id);
+    });
 }
 
 // SetStatusDefaultDuration(cp, slot).
 void SetDefaultEntry(CpuContext* cpu) {
     const uint32_t cp = cpu->gpr[3], id = cpu->gpr[4];
-    if (Routed(id)) {
-        SetDefault(cp, id);
-        return;
-    }
-    HookHub::Next(site::game_CharaParam__SetStatusDefaultDuration)(cpu);
-    if (Active()) AfterVanillaSet(cp, id);
+    WithApplying(cpu, cp, id, DefaultFrames(id), true, [&](int32_t frames, bool changed) {
+        if (Routed(id)) {
+            if (changed) SetFor(cp, id, static_cast<int16_t>(frames));
+            else SetDefault(cp, id);
+            return;
+        }
+        HookHub::Next(site::game_CharaParam__SetStatusDefaultDuration)(cpu);
+        // A changed duration of a timed vanilla slot (0-3, 9): its frames word, as SetStatusForDuration would write it.
+        if (changed && id < kVanillaSlots && (id <= 3 || id == 9)) Memory::Write16(cp + kSlots + 8 * id + 4, static_cast<uint16_t>(static_cast<int16_t>(frames)));
+        if (Active()) AfterVanillaSet(cp, id);
+    });
 }
 
 // ClearStatus(cp, slot).
@@ -74,6 +105,15 @@ void ValueEntry(CpuContext* cpu) {
         return;
     }
     HookHub::Next(site::game_CharaParam__GetStatusValue)(cpu);
+    // Phase 9 step 11: a forced or hidden answer for one call of the game (item_effect.armor / can_guard).
+    if (static_cast<int32_t>(id) == HiddenValue() && lr != kFxLoopCall) {
+        cpu->gpr[3] = 0;
+        return;
+    }
+    if (static_cast<int32_t>(id) == ForcedValue() && lr != kFxLoopCall) {
+        cpu->gpr[3] = 1;
+        return;
+    }
     if (!Active() || cpu->gpr[3] != 0 || cp == 0 || id >= kVanillaSlots || lr == kFxLoopCall) return;
     if (const uint32_t acting = ActingFor(cp, id)) {
         cpu->gpr[3] = 1;
@@ -102,11 +142,16 @@ void UpdateEntry(CpuContext* cpu) {
 void StateFxEntry(CpuContext* cpu) {
     const uint32_t fighter = cpu->gpr[3];
     const bool active = Active() && fighter != 0 && Memory::Contains(fighter + kMirror, 4);
+    const bool around = (fxAfter.SubscriberCount() != 0 || fxBefore.SubscriberCount() != 0) && fighter != 0 &&
+                        Memory::Contains(fighter + 0x64D8, 2) && Memory::Contains(fighter + kCp, 4);
+    FxAfter ctx{cpu, fighter, around ? Memory::Read32(fighter + kCp) : 0u,
+                around ? static_cast<int16_t>(Memory::Read16(fighter + 0x64D8)) : int16_t{0}};
+    if (around && fxBefore.SubscriberCount() != 0) fxBefore.Fire(ctx);
     if (active) MirrorBefore(fighter);
     HookHub::Next(site::game_CharaStateFx__Update)(cpu);
     if (active) MirrorAfter(fighter);
-    if (fxAfter.SubscriberCount() != 0 && fighter != 0 && Memory::Contains(fighter + kCp, 4)) {
-        FxAfter ctx{cpu, fighter, Memory::Read32(fighter + kCp)};
+    if (around && fxAfter.SubscriberCount() != 0) {
+        ctx.cp = Memory::Read32(fighter + kCp);
         fxAfter.Fire(ctx);
     }
 }
