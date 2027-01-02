@@ -146,6 +146,9 @@ bool g_bootShaderNotice = false;
 Clock::time_point g_bootShaderWaitStart{};
 constexpr uint32_t kBootShaderNoticeThreshold = 100;
 constexpr auto kBootShaderWaitLimit = std::chrono::minutes(3);
+// P245: the startup screen's end is logged once ("[runtime] startup screen gone ..."), so a windowed check can time
+// its captures from the first frame the game shows (on a loaded machine the boot shaders compile past a scene change).
+bool g_startupGoneLogged = false;
 
 constexpr std::array<ResolutionItem, 8> kResolutions = {{
     {"Auto (window size)", 0.0f}, {"Native (1x)", 1.0f}, {"1.5x", 1.5f}, {"2x", 2.0f},
@@ -1164,6 +1167,7 @@ void InitializeRuntimeSettings() noexcept {
     g_bootShadersReady.store(false, std::memory_order_relaxed);
     g_bootShaderNotice = false;
     g_bootShaderWaitStart = {};
+    g_startupGoneLogged = false;
     InputBindings::SetInputBlocked(false);
 }
 
@@ -1250,6 +1254,11 @@ void Draw() noexcept {
     UpdateCursorAutoHide();
     UpdateBootShaderState();
     if (!StartupScreenVisible()) {
+        if (!g_startupGoneLogged) {
+            g_startupGoneLogged = true;
+            std::fprintf(stderr, "[runtime] startup screen gone (presented frame %llu)\n",
+                         static_cast<unsigned long long>(g_presentedFrame));
+        }
         DrawShaderCompilationStatus();
     }
     DrawFpsOverlay();

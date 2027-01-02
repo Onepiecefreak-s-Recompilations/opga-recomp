@@ -2099,6 +2099,43 @@ case `support-pages` and the game cases `support-select-list`, `support-select-p
   `chara-select-pick` 46 s, `chart-base` 21 s (headless); windowed under the build lock `support-select-list` 56 s (three runs
   and one without the mod), `support-names` 40 s (three runs), `chara-select-list` 35 s, `chara-pages` 63 s. No `dotnet test`
   (the translator did not change).
+- **P245 (2027-01-02): the pixel half of `support-names`, the capture of `chara-select-list`.**
+  - `support-names`: row 0 of the own list is the cursor's line, whose tint 7F,00,00 turns the white icon and the
+    magenta face alike into a solid red block, so "0 magenta" held with the P223 defect too (the own-list name index
+    rewrite in `BuildOwnSupportItemsEntry` commented out: 4,420 of 4,830 pixels red, 0 magenta) and only the log line
+    caught it. The case now follows the red block of row 0 (`redBlob`: the largest 4-connected block of R >= 230, G and
+    B <= 30 with a pixel in the row-0 box, within 0-0.35 x 0.35-0.65 of the picture) and measures its long / short axes
+    from its second moments (the list is drawn tilted; the cannon covers the block's lower edge in both builds): the
+    fixed build's icon is a bar of 127 x 56 px (aspect 2.28, short axis 0.056 of the picture's height, 7,070 px), the
+    defect's face 0xD5 a square of 119 x 98 px (aspect 1.21, short axis 0.098, 11,641 px). A block under aspect 1.8 or
+    over 0.075 of the height fails. The scratch defect failed the pixel half on its own (three "red block is not the
+    icon's thin bar" problems beside the three "keyed name sprite did not draw the icon" ones, 41 s), reverted
+    afterwards.
+  - `chara-select-list`: the P215 verifier's failure (cells 1 / 7 / 9 / 15 off the no-mod page, 20.1 on cell 15) is the
+    1P cursor on cell 8 (Vivi, `p1=20`): its crossed bones turn about 1.5 s, then rest about 0.6 s in the same pose
+    (rest to rest about 2.1 s), and turning they sweep over the cores of its four neighbours 1, 7, 9 and 15 (up to 43
+    over a core between captures 0.5-0.8 s apart, up to 89 over a tenth of it); the page never settles. The one capture
+    4 s after the scene change agreed across runs only while every run drew the same frame then. Also seen: with another
+    process busy on 24 threads, the boot shaders compile past the scene change and the startup screen ("Compiling
+    shaders, please hold on: 1841 remaining") covered the select until 12-16 s after it (8 threads: gone by 4 s; once,
+    in three of four runs, also past 6 s without a burner while other work ran on the machine); the game runs on below
+    it. With another worker's 24-thread burner and four headless games running as well, the queue drained at about 8
+    pipelines a second and the screen stayed for minutes. The case now takes a burst of 24 captures 0.15 s apart from 4
+    to 7.45 s (a whole rest falls in it) and compares, per run, the first capture of its quietest pair of successive
+    captures (every face within 2 of the next: the cursor at rest; seen 0.6-0.7, the rest pose equal across runs, 0.48
+    at most), leaves out captures of the startup screen (face cores' mean under 12: 0.6 on the screen, 69-70 on the
+    page) and starts the burst once the select is queued and the runtime's new line `[runtime] startup screen gone
+    (presented frame N)` (`settings_overlay::Draw`, once per boot) is out; a run waits up to 150 s for both (90 s
+    before), else the case reports that it "did not reach the select queued and the startup screen gone". Thresholds
+    unchanged: at rest, run 1 against the page without the mod 66.2 / 11.5 / 59.4 at cells 2 / 7 / 9, 0.5 at most
+    elsewhere.
+  - Checks (2027-01-02, `programs/Recomp-p5c` on `mod-p9-s16` from 5a18127; the runtime gained one log line): translate
+    17 s; build 21 s; check-tables 571/571 (1 s); check-sites 410/410 (1 s); ctest `^opga_` 57/57 (7 s); `mods-check`
+    headless 52/52 (10 s, 22 s again at the end); m1 gate FINISHED (1 s). Windowed under the build lock: `support-names`
+    5/5 (40-42 s each; row 0 a 127 x 56 px bar, aspect 2.27-2.28, in all 15 runs); `chara-select-list` 5/5 (251 s and 85
+    s on a loaded machine, another worker's 24-thread burner seen during the second, 74 s beside this worker's 16-thread
+    burner, 41 s and 41 s; the pages chosen between 4.6 and 7.3 s, the three runs within 1.3 of each other, against the
+    page without the mod 66.1-66.5 / 11.5 / 59.4 at cells 2 / 7 / 9 and at most 1.3 elsewhere).
 
 ### Step 17: docs
 
