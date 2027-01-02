@@ -5337,3 +5337,54 @@ effects   = "full"
 thread    = "game"
 users     = ["bundled:model-outline"]
 vault     = "entities/model-outline"
+
+# ---------------------------------------------------------------- phase 9 step 16: the support lists of the character
+# select (mods/support_pages.h): the own list's extended rows, the All Support list's runtime lists (Z) and their names.
+
+[[site]]
+address   = 0x801B8208
+name      = "game.KSCharSelectCursor::UpdateAllSupportList"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/support_pages.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:support-pages"]
+vault     = "entities/character-select"
+
+[[site]]
+address   = 0x801BB834
+name      = "game.KSSupportList::BuildTypePages"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/support_pages.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:support-pages"]
+vault     = "entities/character-select"
+
+[[site]]
+address   = 0x801BBAD0
+name      = "game.KSCharSelect::BuildOwnSupportItems"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/support_pages.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:support-pages"]
+vault     = "entities/character-select"
+
+[[site]]
+address   = 0x801BBF20
+name      = "game.KSSupportList::Init"
+kind      = "wrap"
+provider  = "hub"
+source    = "mods/support_pages.cpp"
+signature = "raw"
+effects   = "full"
+thread    = "game"
+users     = ["runtime:support-pages"]
+vault     = "entities/character-select"

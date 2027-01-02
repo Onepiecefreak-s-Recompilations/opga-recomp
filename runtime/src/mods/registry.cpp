@@ -507,6 +507,8 @@ Declaration ParseDeclaration(std::string_view text, const std::string& shown, co
             if (!folderFile) warn(ValueLine(value), "[voices] is read only in a new fighter's character.toml (ignored)");
             continue;
         }
+        // Phase 9 step 16: [unlock] of a new support (mods/support_content.h, the extended record's support rows).
+        if (kind == Kind::Support && key == "unlock" && folderFile) continue;
         if (character && (key == "files" || key == "stats" || key == "unlock")) {
             if (key == "files" && value.is_table()) {
                 for (const char* role : {"a", "b", "c"}) {
@@ -549,7 +551,7 @@ Declaration ParseDeclaration(std::string_view text, const std::string& shown, co
             continue;
         }
         if (character && (key == "name" || key == "code" || key == "supports")) continue;  // phase 6 step 2
-        if (kind == Kind::Support && (key == "code" || key == "files")) continue;  // phase 9 step 9 (mods/support_content.h)
+        if (kind == Kind::Support && (key == "code" || key == "files" || key == "icon")) continue;  // phase 9 steps 9, 16 (mods/support_content.h)
         warn(ValueLine(value), stage ? "'" + key + "' is not a key of [stage] (ignored)"
                                      : std::string("'") + key + "' is read by " + info.phase + " (ignored in phase 4)");
     }
@@ -754,8 +756,10 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
         // select pages show it), and a character's since phase 6 step 7 (the character select's runtime pages,
         // mods/chara_pages.h); the other kinds stay hidden until their phase. Phase 9 step 2: a status, item effect,
         // item or hazard is visible (its module gives it no visible key; `hidden` is an edit's).
+        // Phase 9 step 16: a support's visible = true too (the character select's support pages, mods/support_pages.h).
         entry.visible = info.ownContent ||
-                        ((declaration.kind == Kind::Stage || declaration.kind == Kind::Character) && declaration.visible.value_or(false));
+                        ((declaration.kind == Kind::Stage || declaration.kind == Kind::Character ||
+                          declaration.kind == Kind::Support) && declaration.visible.value_or(false));
         // Phase 5 step 2 (docs/mod-system-phase5.md H1): a stage plays as its base, one of the 34 stages with a hook
         // record (ids 0-0x21); db0-db7 have neither a record nor files.
         if (declaration.kind == Kind::Stage && declaration.base.empty()) {
@@ -810,7 +814,8 @@ BuildResult Build(const std::vector<tables::EmbeddedFile>& files, const std::vec
                 entry.saveFallback = fallback->id;
             }
         }
-        if (declaration.visible.value_or(false) && declaration.kind != Kind::Stage && declaration.kind != Kind::Character) {
+        if (declaration.visible.value_or(false) && declaration.kind != Kind::Stage && declaration.kind != Kind::Character &&
+            declaration.kind != Kind::Support) {
             result.report.push_back({ReportLine::Level::Note, declaration.mod,
                                      where + ": " + stringId + " stays hidden (visible = false) until " + info.phase +
                                          " makes added " + info.name + " entries playable"});

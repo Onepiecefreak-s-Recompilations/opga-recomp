@@ -255,10 +255,47 @@ Plan BuildPlan(const registry::Set& set, const std::vector<std::pair<std::string
                 }
                 if (ok) support.files = spec;
             }
+            // Phase 9 step 16 (mods/support_pages.h): the name picture and the unlock default.
+            if (head.contains("icon")) {
+                const TomlValue& value = head.at("icon");
+                std::string why;
+                const auto host = value.is_string() ? InsideMod(support.folder, folder->second, value.as_string(), why) : std::nullopt;
+                if (!value.is_string()) error(ValueLine(value), "icon must be the path of a PNG (ignored; the base's name is shown)");
+                else if (!host) error(ValueLine(value), "icon: " + why + " (ignored; the base's name is shown)");
+                else if (!fs::is_regular_file(*host)) error(ValueLine(value), "icon: '" + value.as_string() + "' is missing (ignored; the base's name is shown)");
+                else {
+                    support.icon = *host;
+                    support.iconWritten = value.as_string();
+                }
+            }
+            if (doc.contains("unlock")) {
+                const TomlValue& unlock = doc.at("unlock");
+                if (!unlock.is_table()) {
+                    error(ValueLine(unlock), "[unlock] must be a table (ignored)");
+                } else {
+                    for (const auto& [name, value] : unlock.as_table()) {
+                        if (name != "default") {
+                            warn(ValueLine(value), "[unlock] " + name + " is not read (ignored)");
+                            continue;
+                        }
+                        const std::string state = value.is_string() ? value.as_string() : std::string();
+                        if (state == "open") support.unlockDefault = 0;
+                        else if (state == "locked") support.unlockDefault = 2;
+                        else if (state == "hidden") support.unlockDefault = 3;
+                        if (support.unlockDefault) support.unlockWritten = state;
+                        else error(ValueLine(value), "[unlock] default must be \"open\", \"locked\" or \"hidden\" (ignored)");
+                    }
+                }
+            }
         }
         plan.supports.push_back(std::move(support));
     }
     return plan;
+}
+
+std::optional<uint32_t> DefaultState(uint32_t id) {
+    const Support* support = Live().Find(id);
+    return support != nullptr ? support->unlockDefault : std::nullopt;
 }
 
 std::vector<std::string> WriteRows(Plan& plan, const tables::Layout& layout, tables::GuestMemory& memory,

@@ -1616,6 +1616,93 @@ Goal: a visible extended support is picked in the character select and shown in 
 - Fast tier with translate; game cases `support-select-list`, `support-select-pick`, `chart-support-icon`,
   `chara-select-list`, `chara-select-pick`, `chart-base`.
 
+As built (2027-01-02, branch `mod-p9-s16`, with P223; `runtime/include/mods/support_pages.h`, `runtime/src/mods/support_pages.cpp`
+(four runtime-tier handlers, a module of the `TexMan::Get` runtime tier and the provider `support.icon`, owner
+`runtime:support-pages`), `runtime/src/mods/support_pages_layout.cpp` (the runtime lists: pure), `runtime/src/mods/support_pages_overlay.cpp`
+(the indicator) and its call in `settings_overlay.cpp`; `texman_runtime::CurrentCpu` (the register file of the lookup a module
+answers); `[support]` `icon` and `[unlock] default` in `mods/support_content.*`; a support's `visible = true` honoured in
+`mods/registry.cpp`; the support rows of the extended record from `[unlock] default` (`extended_record.cpp`,
+`extended_record_sites.cpp`); `mods::Boot`; four `wrap` rows in `projects/opga/sites.toml`; `opga_support_pages_tests` (new),
+`opga_support_tests` (icon, unlock); fixture `support-add` (visible, icon, open) and the new fixture `support-names`; the headless
+case `support-pages` and the game cases `support-select-list`, `support-select-pick`, `chart-support-icon`, `support-names` of
+`tools/mods-check.mjs`; `docs/test-entry.md`, `runtime/tests/mods/README.md`):
+
+- **RQ16a** (Ghidra `opga`, read-only, 2027-01-02, through the ghidra-mcp agent; all read from code). Sprite k of the select is
+  work +0x228 + 0xB4 k (word 0 bit 0 hides it; `KSSprite::Draw` draws a picture only when +8 == 1).
+  - **The own list** (state 3): `BuildOwnSupportItems` 801BBAD0(work, side, fighter) reads `GetOwnSupports` 800737CC (rows of
+    0x20 at 0x802EF140), lists an id when `KSRecordQuery::GetSupportOwnerState` 80193844 (record +0x11EC + 0x10 id) is open
+    (`IsStateOpen` 80076F0C: 0 or 1) and writes per row s of side p: item +0 value (work +0x32C5C + 0x948 p + 0x2C s; +8 = 1;
+    0x36 the "All Support" row, whose name is 0xBC), the portrait sprite k = 0x52 + 0x36 p + s (group 7, +0x10 = id, 801BBC34),
+    the type label k = 0xBE + 0x36 p + s (group 5, `GetSupportGroup` 80073758 + 0x71) and the name k = 0x131 + 0x36 p + s (group
+    5, id + 0x85, 801BBC38 / 801BBC40). The state-3 decide writes the settings block side +0xC at 801B670C with no record query.
+    The eight loops to 0x36 over 0xB4-byte sprites (801B4904 ...) walk these rows by slot, not by id. Group 7 is read only at a
+    support id (0-0x32) and 0; no code reads its indexes above 0x32.
+  - **The All Support list** (state 4): KSSupportList L = work +0x33EEC + 0x22F4 p: +0 its KSMenuCursor (data +0x14; +0xC & 8 the
+    cursor moves), +8 the page (0-5 = the type; written only by `ScrollToPage` 801BAD60, at 801BB028), +0xC / +0x10 the five-line
+    window, +0x14 + 4 g the counts, cells +0x2C + 0x4D0 g + 0x2C i (28 a page: +0 id, 0x37 closed; +8 1 open / 3 closed;
+    +0x1C / +0x20 the cursor point), names k = 0x2ED + 0xA8 p + 0x1C g + i (index 0x85 + id, 0xBB "????"), type icons k = 0x19D
+    + 0xA8 p + 0x1C g + i (0x78 + g), tabs 0x449 / 0x43D + 6 p + g. `KSSupportList::Init` 801BBF20 is called by HandleDecide case
+    3 at 801B6540 on every open with r3 L, r4-r7 the tab, second tab, name and icon sprite bases, r8 5, r9 0x7E, r10 0x71 and on
+    the caller's stack 0x85, 0x78, 0xBB, side, fighter; it allocates nothing, never touches L+0, L+8 or the tween handles, runs
+    `BuildTypePages` 801BB834(L, side, fighter) (ids 0-0x32 by `GetSupportGroup`, open first, closed as 0x37; 0x23 / 0x1E / 0x14
+    / 0x22 only for fighters 0x11 / 0xE / 0xA / 0x10) and sets up the sprites of each page's cells. Then `OpenPage`
+    801BB404(work, side, -1, 0) and the cursor's state function `WaitListTransition` 801B7C4C, which hands the page's cells to the
+    cursor. `UpdateAllSupportList` 801B8208(cursor): left / right `ScrollToPage` (sound 0x29), A (trigger 0x8000) on a cell with
+    +8 == 1 writes settings +0xC = the cell's id (801B8728) and commits the entrant, else sound 6; B back to state 3. The pad is
+    port 0 with one human picker, else the side; Z (0x80000) is read by no code of the select (801B0000-801C9000). The selected
+    line's name is tinted 7F,00,00, the others 7F,60,00 (flag 0x20 modulates the picture); no code hides the lines past +0x10.
+  - **The chart's support row**: `CommandList::DrawRow` 8016202C, row type 0x1F, support = `GetPlayerSupport` 8005A43C(this
+    +0x18) = *(*(0x803F85A0) + 0x6C + 4 player); `addi r0,r3,0x86` / `cmpwi r0,0xBD` (80162A38 / 80162A3C): an id from 0x37 draws
+    TexMan::Get(0xB, 0xBC) at 80162A4C (return 80162A50), otherwise (0xB, id + 0x86) at 80162A68; `cmpwi r3,0x36` at 80162A58
+    only skips the "All Support" id. `KSSprite::DrawPicture` 801C8488 keeps the sprite in r29 (801C84B0) and reads +0xC / +0x10
+    right before TexMan::Get at 801C84C4 (return 801C84C8). `GetSupportGroup` reads support.entry +4 through its table site
+    80073760, so an extended id gets its base's type.
+- **P223: no group 5 index is taken.** The runtime writes the base's picture indexes into an extended row's sprites (the own
+  list's portrait = the base's id, name = 0x85 + base; a runtime list's names = 0x85 + base) and keys the name sprite: the
+  pictures module answers a `DrawPicture` lookup (return 801C84C8) of a keyed sprite (r29) whose +0x10 is still the written
+  index with the support's icon, a record of its PNG fitted to the base's name picture (group 5, 0x85 + base), else the base's
+  name shows. An id of 0x40-0x4F no longer draws a Tournament face (0xC5-0xD4), one from 0x50 no longer a character page face
+  (0xD5-0xEE), and the chara pages, the costume picker's labels and the Tournament faces keep their indexes. Keys are dropped
+  when the row or list is built again and answered only while the select's state function is KSCharSelect code.
+- **Runtime lists** (the I10 pattern on the game's own pages): the visible extended supports (`visible = true`, honoured for
+  supports now) fill the six typed pages of a runtime list (their base's type; open ones first, closed ones as 0x37 "????";
+  list k holds the supports (k - 1) x 28 .. of each type; `ListCount` = the most of one type over 28, rounded up). Z while the
+  list rests (its state function runs and the cursor's move flag is clear) steps the side's ring (vanilla, 1 .. n): Init again
+  with 801B6540's arguments, `OpenPage`(work, side, -1, 0), cursor +0x18 = 4, +0x108 = `WaitListTransition`, sound 0x29; the
+  wrap of BuildTypePages writes the runtime list's cells and counts after the game's body (and moves L+8 to the first filled
+  page); the wrap of Init keys the names after its body. The game's own Init (every open from the own list) resets the side to
+  the vanilla list. A on a runtime cell is the game's pick. The open state is the extended record's row word +8 (the All
+  Support word, record +0x11F0) of the current record (*(0x803F85F0)); a new `[unlock] default = "open" | "locked" | "hidden"`
+  writes both state words (+4 the own list, +8 All Support) of a visible support's default row (0, 2, 3), as a fighter's does.
+  Indicator "Z  Supports k / n" above the side's list (0.02-0.30 or 0.70-0.98 x 0.150-0.190 of the picture) while the list took
+  input in the last 0.2 s.
+- **`support.icon`** (`ProviderPoint<std::string, IconCtx, std::string>`, keyed by the support's string id, context player / id /
+  stringId, the answer a PNG path, empty for none, default `[support] icon`; a hub point for runtime and bundled owners, no Luau
+  binding): used for the select's names and the chart's support row. The chart module answers TexMan::Get(0xB, 0xBC) from
+  80162A50 when the row's player (r30 +0x18) has an extended support, with the PNG at the size of the "Cannot be called."
+  picture (seen: 136 x 23). Logged once per answer: `[mods] support.icon: P1 support-add:hotpearl (0x40): icon.png (chart row,
+  group 0xB index 0xBC from 0x80162A50; record 0x8194A420)`.
+- **Seen in the runs.** Support-select-list: the All Support list opens on page 0 (Dash Type, every vanilla line "????" on a
+  fresh card); Z gives `P1 list 1 of 1: page 1; 1:0x40/1` and the Gun Type page with hotpearl's white icon as a solid red block
+  on line 0 (the cursor's line; 3,914 of 4,264 pixels of the box red, 334 without the mod), the same on three runs (difference
+  0.0); without the fixture Z does nothing and the list equals the fixture's before Z (0.0). Support-select-pick: `A on page 1
+  line 0 (0x40 support-add:hotpearl, state 1)`, `P1 picks support-add:hotpearl (0x40) on runtime list 1`, the battle's
+  `support:p1` force calls support 0x40 and the object of type 0x203F is created at fight frame 60, `support/s40.pac` read.
+  Support-names (P223): `own list row 0: support-names:far (0x50) as vanilla:prl's pictures (name 0xD5 -> 0xA2, portrait 0x50
+  -> 0x1D)`; the own list shows Pearl's portrait and the icon as a red block (4,733 of 4,830 pixels red, 0 magenta), cell 0's
+  magenta face is unchanged by the open list (5,102 of 5,112 magenta before and with it, difference 0.0), three runs.
+- **Not built / not reached:** the mouse-menus view of the support lists (Z has no pointer item); a support portrait of its own
+  (group 7: the base's); the Luau binding of `support.icon`; a second human picker's list (side 1) and the Tournament (OpenPage
+  forces sel -1 there) were not run; after B from a runtime list the next open starts on the vanilla list; the Treasure and
+  adventure pictures stay deferred (phases 7 / 8).
+- **Checks** (2027-01-02, `programs/Recomp-p5c` on `mod-p9-s16` from f35e077): translate 22.6 s (the translator rebuilt, stale)
+  and 7.6 s (the four wrap rows); build 105 s (first) / 13-22 s; check-tables 571/571, 0 open runtime literals (1.2 s);
+  check-sites 410/410 (0.8 s); m1 gate FINISHED (0.9 s); ctest `^opga_` 57/57 (4.6 s; `opga_support_pages_tests` new);
+  `mods-check` headless 52/52 (9.6 s; `support-pages` new); game `chart-support-icon` 20 s, `support-select-pick` 51 s,
+  `chara-select-pick` 46 s, `chart-base` 21 s (headless); windowed under the build lock `support-select-list` 56 s (three runs
+  and one without the mod), `support-names` 40 s (three runs), `chara-select-list` 35 s, `chara-pages` 63 s. No `dotnet test`
+  (the translator did not change).
+
 ### Step 17: docs
 
 - `docs/mod-system-design.md`:

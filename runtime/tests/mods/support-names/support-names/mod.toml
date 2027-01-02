@@ -1,0 +1,6 @@
+[mod]
+id = "support-names"
+name = "Support names"
+version = "1.0.0"
+api = "1"
+description = "Check (phase 9 step 16, P223): an extended support with id 0x50 in the own support list of a visible extended fighter; its name is its icon, not the runtime page's face at group 5 index 0x85 + 0x50 = 0xD5."

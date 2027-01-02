@@ -114,15 +114,19 @@ void TestContent() {
     fs::remove_all(root);
     const fs::path mod = root / "m";
     WriteText(mod / "content/supports/hot/support.toml",
-              "[support]\nbase = \"vanilla:prl\"\ncode = \"hotpearl\"\nfiles = { from = \"vanilla:prl\", edits = \"hot.pack.toml\" }\n");
+              "[support]\nbase = \"vanilla:prl\"\ncode = \"hotpearl\"\nfiles = { from = \"vanilla:prl\", edits = \"hot.pack.toml\" }\n"
+              "icon = \"icon.png\"\n\n[unlock]\ndefault = \"open\"\n");
+    WriteText(mod / "content/supports/hot/icon.png", "png");  // phase 9 step 16: read as a path here, drawn in the game
     WriteText(mod / "content/supports/hot/hot.pack.toml", "[[entry]]\nname = \"prl.spd\"\nop = \"replace\"\nfile = \"hot.spd\"\n");
     WriteText(mod / "content/supports/kj/support.toml", "[support]\nbase = \"vanilla:kjg\"\n");
+    WriteText(mod / "content/supports/whole/support.toml.unused", "");
     WriteText(mod / "content/supports/nob/support.toml", "[support]\n");
     std::string pack(0x40, '\0');
     std::memcpy(pack.data() + 8, "FSM_v1.2", 8);
     WriteText(mod / "content/supports/whole/whole.pac", pack);
     WriteText(mod / "content/supports/whole/support.toml", "[support]\nbase = \"vanilla:prl\"\nfiles = \"whole.pac\"\n");
-    WriteText(mod / "content/supports/bad/support.toml", "[support]\nbase = \"vanilla:prl\"\nfiles = \"missing.pac\"\n");
+    WriteText(mod / "content/supports/bad/support.toml",
+              "[support]\nbase = \"vanilla:prl\"\nfiles = \"missing.pac\"\nicon = \"none.png\"\n\n[unlock]\ndefault = \"maybe\"\n");
     BuildOptions options;
     const BuildResult built = Build(EmbeddedRegistryFiles(),
                                     {AddSupport("hot", "vanilla:prl"), AddSupport("kj", "vanilla:kjg"), AddSupport("nob", ""),
@@ -138,6 +142,10 @@ void TestContent() {
     Check(hot != nullptr && hot->files.kind == supports::FileSpec::Kind::Derived && hot->files.fromArchive == "support/prl.pac" &&
               hot->files.editsHost.filename() == "hot.pack.toml",
           "plan: hot is derived from support/prl.pac with hot.pack.toml");
+    // Phase 9 step 16 (mods/support_pages.h): the icon and the unlock default.
+    Check(hot != nullptr && hot->icon.filename() == "icon.png" && hot->iconWritten == "icon.png" && hot->unlockDefault == 0u &&
+              hot->unlockWritten == "open",
+          "plan: hot's icon icon.png and [unlock] default open" + Dump(report));
     const supports::Support* kj = plan.Find(0x41);
     Check(kj != nullptr && !kj->usable && Has(report, "vanilla:kjg has two bodies"), "plan: a kjg base is refused" + Dump(report));
     const supports::Support* nob = plan.Find(0x42);
@@ -147,6 +155,9 @@ void TestContent() {
     const supports::Support* bad = plan.Find(0x44);
     Check(bad != nullptr && bad->usable && bad->files.kind == supports::FileSpec::Kind::Copy && Has(report, "'missing.pac' is missing"),
           "plan: a missing pack is an error and a copy of the base's pack" + Dump(report));
+    Check(bad != nullptr && bad->icon.empty() && !bad->unlockDefault && Has(report, "icon: 'none.png' is missing") &&
+              Has(report, "[unlock] default must be"),
+          "plan: a missing icon and a bad unlock default are errors" + Dump(report));
 
     // The archive files: usable supports only, each retyped.
     const auto files = supports::ArchiveFiles(plan);

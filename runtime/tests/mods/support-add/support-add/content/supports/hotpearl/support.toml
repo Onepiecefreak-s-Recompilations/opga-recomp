@@ -7,3 +7,12 @@
 base = "vanilla:prl"
 code = "hotpearl"
 files = { from = "vanilla:prl", edits = "hotpearl.pack.toml" }
+
+# Phase 9 step 16 (mods/support_pages.h): offered on the All Support list's runtime list (Z), open in a new record, its
+# name drawn from icon.png (a solid white 128 x 24 picture tools/mods-check.mjs writes at test time; the select tints
+# it, the chart's support row draws it).
+visible = true
+icon = "icon.png"
+
+[unlock]
+default = "open"

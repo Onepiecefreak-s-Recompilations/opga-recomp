@@ -63,6 +63,7 @@
 #include "mods/item_types.h"      // phase 9 step 6
 #include "mods/object_remap.h"    // phase 9 step 8
 #include "mods/support_content.h" // phase 9 step 9
+#include "mods/support_pages.h"   // phase 9 step 16
 #include "fiber_manager.h"
 #include "memory.h"
 #include "runtime_config.h"
@@ -753,6 +754,8 @@ void Boot(const BootOptions& options) {
     points::hud::Attach();
     points::BindStatus();  // phase 9 step 7: status.from_hit / applying / applied / ended / tick (mods/points/status.h)
     item_types::Attach();      // phase 9 step 6: item.find_hit_type on FindInfo (mods/item_types.h; base body without items)
+    // Phase 9 step 16 (mods/support_pages.h): the support lists of the character select and the chart's support row.
+    support_pages::Attach();
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -826,6 +829,8 @@ void Boot(const BootOptions& options) {
     PlanStages(result);
     PlanCharacters(result);  // phase 6 step 2: the fighters' keys (their stats are table patch rows)
     PlanSupports(result);    // phase 9 step 9: the extended supports' code, type and pack
+    // Phase 9 step 16 (mods/support_pages.h): the visible extended supports on the All Support list's runtime lists.
+    if (const std::string note = support_pages::Configure(); !note.empty()) result.plan.report.push_back({ReportLine::Level::Note, "", note});
     // Phase 6 step 3: the costume registry over the live character registry (before the extended record's defaults).
     PlanCostumes(result);
     // Phase 6 step 10 (I8, I11): the AI points route a fighter by the live character registry: its own provider key,

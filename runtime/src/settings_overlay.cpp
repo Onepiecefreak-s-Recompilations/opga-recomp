@@ -13,6 +13,7 @@
 #include "mods/chara_pages.h"
 #include "mods/stage_pages.h"
 #include "mods/points/hud.h"  // phase 9 step 14: the status and item-effect icons
+#include "mods/support_pages.h"  // phase 9 step 16: the All Support list's runtime lists
 #include "audio_categories.h"
 #include "hle/audio/ax_dsp.h"
 #include "runtime_config.h"
@@ -1242,6 +1243,8 @@ void Draw() noexcept {
                                      StartupScreenVisible());  // phase 6 step 7 (mods/chara_pages.h)
     mods::points::hud::DrawOverlay(g_topBarVisible || g_exitPromptOpen || controller_mapping_wizard::IsActive() ||
                                    StartupScreenVisible());
+    mods::support_pages::DrawIndicator(g_topBarVisible || g_exitPromptOpen || controller_mapping_wizard::IsActive() ||
+                                       StartupScreenVisible());  // phase 9 step 16 (mods/support_pages.h)
     MousePointer::Draw(g_topBarVisible || g_exitPromptOpen || controller_mapping_wizard::IsActive() ||
                        StartupScreenVisible());
     UpdateCursorAutoHide();

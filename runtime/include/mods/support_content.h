@@ -44,6 +44,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -93,6 +94,13 @@ struct Support {
     std::string path;                 // "support/s40.pac"
     std::string state = "planned";   // "composed (<n> bytes)", "not composed: ...; the base's code and type"
     bool codeWritten = false;
+    // Phase 9 step 16 (mods/support_pages.h): [support] icon (a PNG: the support's name picture in the character select's
+    // lists and the Command Chart's support row) and [unlock] default ("open" 0, "locked" 2, "hidden" 3: the support
+    // rows of the extended record while the support is visible).
+    std::filesystem::path icon;
+    std::string iconWritten;
+    std::optional<uint32_t> unlockDefault;
+    std::string unlockWritten;
 };
 
 struct Plan {
@@ -115,6 +123,9 @@ std::string FillActorFlags(const tables::Words& words, const tables::Flags* flag
 
 // What the composed oga2.apf adds for each mod: the support packs under their canonical names (supportType set).
 std::vector<std::pair<std::string, std::vector<ApfStageFile>>> ArchiveFiles(const Plan& plan);
+
+// Phase 9 step 16: [unlock] default of an added support of the live plan (the extended record's support rows).
+std::optional<uint32_t> DefaultState(uint32_t id);
 
 // After the composition (DVDInit): the file states; a support whose pack was not served gets its base's code and type
 // back. Returns the log lines.
