@@ -10,14 +10,21 @@
 //   opga.item.release(player, mode) CharaAction::ReleaseHeldItem 8002E2DC(fighter, mode 0-6) through its wrap (so
 //                                  item.release sees it), at once on the caller's guest context; true when the game
 //                                  returned 1. Needs capabilities.item
+//   opga.item.spawn(type, x, y, z[, yaw])  phase 9 step 15 (item.spawn, mods/points/item_spawn.h): an item or hazard
+//                                  object of `type` (a number 0x1000-0x1FFF or a string id of the item / hazard
+//                                  registries) at (x, y, z) through RQ7's create path; the object address, or nil (a
+//                                  line says why). Needs capabilities.item
+//   opga.item.spawn_hazard(type, x, y, z)  phase 9 step 15 (hazard.spawn): the same for a hazard; the vanilla fire patch
+//                                  0x1107 through StageObjFirePatch::Spawn 80103724 (Y = the surface under x, z)
 //
-// player: 0 or 1 (fighter +8). None of the three works at top level (F7: no battle exists while loading).
+// player: 0 or 1 (fighter +8). None of them works at top level (F7: no battle exists while loading).
 #include "mods/script_api.h"
 
 #include "guest_abi/cpu_context.h"
 #include "hle/opga/guest_call.h"
 #include "memory.h"
 #include "mods/item_behaviour.h"
+#include "mods/points/item_spawn.h"  // phase 9 step 15
 
 #include "lua.h"
 #include "lualib.h"
@@ -119,6 +126,48 @@ int ItRelease(lua_State* L) {
     return 1;
 }
 
+// Phase 9 step 15: a type argument, a number or a string id of an item / hazard entry.
+uint32_t ItType(lua_State* L, int index, const char* api) {
+    if (lua_type(L, index) == LUA_TSTRING) {
+        size_t n = 0;
+        const char* text = lua_tolstring(L, index, &n);
+        const item_behaviour::TypeInfo* info = item_behaviour::Live().Find(std::string(text, n));
+        if (info == nullptr) luaL_error(L, "%s: '%s' is no item or hazard", api, text);
+        return info->id;
+    }
+    const double d = luaL_checknumber(L, index);
+    if (d != std::floor(d) || d < 0x1000 || d > 0x1FFF) luaL_error(L, "%s: %g is no item or hazard type (0x1000-0x1FFF)", api, d);
+    return static_cast<uint32_t>(d);
+}
+
+int ItSpawnWith(lua_State* L, const char* api, bool hazard) {
+    Vm& vm = Vm::Of(L);
+    Vm::RequireCapability(L, Capability::Item);
+    Vm::RequireRunning(L, api);
+    const uint32_t type = ItType(L, 1, api);
+    const float x = static_cast<float>(luaL_checknumber(L, 2)), y = static_cast<float>(luaL_checknumber(L, 3)),
+                z = static_cast<float>(luaL_checknumber(L, 4));
+    const float yaw = hazard ? 0.0f : static_cast<float>(luaL_optnumber(L, 5, 0.0));
+    CpuContext* cpu = TryGetCpuContext();
+    if (cpu == nullptr) {
+        std::fprintf(stderr, "[mods] %s from %s: no guest context\n", api, vm.Mod().c_str());
+        lua_pushnil(L);
+        return 1;
+    }
+    std::string why;
+    const uint32_t obj = hazard ? points::item_spawn::SpawnHazard(*cpu, type, x, y, z, &why)
+                                : points::item_spawn::Spawn(*cpu, type, x, y, z, yaw, &why);
+    if (obj == 0) {
+        std::fprintf(stderr, "[mods] %s from %s: 0x%X not spawned: %s\n", api, vm.Mod().c_str(), type, why.c_str());
+        lua_pushnil(L);
+    } else {
+        lua_pushnumber(L, obj);
+    }
+    return 1;
+}
+int ItSpawn(lua_State* L) { return ItSpawnWith(L, "opga.item.spawn", false); }
+int ItSpawnHazard(lua_State* L) { return ItSpawnWith(L, "opga.item.spawn_hazard", true); }
+
 void ItInstall(lua_State* L, Vm&) {
     lua_newtable(L);
     lua_pushcfunction(L, ItGet, "opga.item.get");
@@ -127,6 +176,10 @@ void ItInstall(lua_State* L, Vm&) {
     lua_setfield(L, -2, "held");
     lua_pushcfunction(L, ItRelease, "opga.item.release");
     lua_setfield(L, -2, "release");
+    lua_pushcfunction(L, ItSpawn, "opga.item.spawn");
+    lua_setfield(L, -2, "spawn");
+    lua_pushcfunction(L, ItSpawnHazard, "opga.item.spawn_hazard");
+    lua_setfield(L, -2, "spawn_hazard");
     lua_setfield(L, -2, "item");
 }
 

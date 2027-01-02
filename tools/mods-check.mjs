@@ -4830,6 +4830,147 @@ gameTest('item-behaviour-identity: force-item\'s spawns (meat, sword, barrel on 
   return [p, mod];
 });
 
+// ---- phase 9 step 15: appear lists, the spawner and spawning (fixtures item-appear, item-appear-none; docs/mod-system-phase9.md step 15) ----
+
+// "[item-probe] appear: entry 0 A 0x1300 1.00" (the anchor's dump of the loaded stage table, mods/item_appear.h).
+const APPEAR_LIST = /^\[item-probe\] appear: entry (?<entry>\d) (?<list>[ABC]) (?<pairs>none|[^\r\n]+?)\r?$/gm;
+const APPEAR_HEAD = /^\[item-probe\] appear: table (?<table>0x[0-9A-F]+) stage (?<stage>\S+) entries (?<entries>\d+) index (?<index>-?\d+)\r?$/m;
+const SPAWNER_DROP = /^\[item-probe\] spawner: drop (?<type>0x[0-9A-F]+)[^\r\n]* at \((?<pos>[^)]*)\) point (?<point>-?\d+) pair (?<pair>-?\d+) (?<what>denied \(item\.spawning\)|object (?<obj>0x[0-9A-F]+)) = (?<r>\d)\r?$/gm;
+const DROP_LEVEL = /^\[item-probe\] drop level: battle type (?<type>-?\d+) setting (?<setting>-?\d+) entry (?<entry>-?\d+)(?: -> (?<want>-?\d+))?[^\r\n]*\r?$/gm;
+const appearLists = (out) => [...out.matchAll(APPEAR_LIST)].map((m) => ({ ...m.groups, types: m.groups.pairs === 'none' ? [] : m.groups.pairs.split(' ').filter((_, i) => i % 2 === 0) }));
+const appearOf = (lists, entry, list) => lists.find((l) => l.entry === String(entry) && l.list === list);
+const spawnerDrops = (out) => [...out.matchAll(SPAWNER_DROP)].map((m) => ({ ...m.groups }));
+
+gameTest('item-appear: on Eden Rock day (0xC, no tornado) with Item Drop Lots for 1200 frames and fixtures item-add + item-appear: entries 0 and 1 hold A = crate 0x1300 1.0 and B = tonic 0x1301 1.0, no toadstool 0x1019 in entries 0-2, every spawner drop is a crate; a crate swung at P2 breaks into a tonic (list B); the spawning points and opga.item.spawn / spawn_hazard run from the script', async () => {
+  const p = [];
+  const enter = 'versus:p1=0,p2=0,p1cpu=0,p2cpu=0,stage=0xC,items=1';
+  const force = 'item:item-add:crate:p1:1.5@frames=300;pickup:p1@frames=320;release:p1:3@frames=360;ko:p2@frames=1200';
+  const res = await forceRun('item-appear', force, { OPGA_TEST_STATUS_PROBE: '600', OPGA_TEST_ITEM_PROBE: '1100' }, 'item-add',
+    { fixtures: ['item-appear', 'status-add'], prepare: writeItemAddModel, enter });
+  forceCommon('item-appear', res, p);
+  const out = res.output;
+  const head = out.match(APPEAR_HEAD)?.groups;
+  if (!head || head.stage !== 'vanilla:mrj_a' || head.index !== '0') p.push(`appear head: ${head ? JSON.stringify(head) : 'none'} (stage vanilla:mrj_a, index 0 expected)`);
+  const lists = appearLists(out);
+  for (const entry of [0, 1]) {
+    const a = appearOf(lists, entry, 'A'), b = appearOf(lists, entry, 'B');
+    if (a?.pairs !== '0x1300 1.00') p.push(`entry ${entry} A: ${a?.pairs ?? 'no line'} (0x1300 1.00 expected)`);
+    if (b?.pairs !== '0x1301 1.00') p.push(`entry ${entry} B: ${b?.pairs ?? 'no line'} (0x1301 1.00 expected)`);
+  }
+  for (const l of lists) if (Number(l.entry) <= 2 && l.types.includes('0x1019')) p.push(`entry ${l.entry} ${l.list} still holds the toadstool: ${l.pairs}`);
+  if (lists.length !== 12) p.push(`${lists.length} appear list lines (12 expected: entries 0-3, lists A-C)`);
+  for (const [what, re] of [['crate into A', /^\[mods\] appear: item-add:crate 0x1300 into list A weight 1\.00 on every stage \(item-appear\)\r?$/m],
+    ['tonic into B', /^\[mods\] appear: item-add:tonic 0x1301 into list B weight 1\.00 on every stage \(item-appear\)\r?$/m],
+    ['toadstool out', /^\[mods\] appear: vanilla:toadstool 0x1019 out of every list on every stage \(appear\.toml of item-appear\)\r?$/m],
+    ['training entry', /^\[mods\] appear: Training uses entry 0 \(item-appear\)\r?$/m],
+    ['the table edit', /^\[item-probe\] appear: edit stage vanilla:mrj_a entry 0 A: [^\r\n]* -> 0x1300 1\.00\r?$/m]]) {
+    if (!re.test(out)) p.push(`no line of the ${what}`);
+  }
+  const drops = spawnerDrops(out);
+  if (!drops.length) p.push('no spawner drop line');
+  for (const d of drops) if (d.type !== '0x1300' || d.r !== '1') p.push(`spawner drop ${d.type} at (${d.pos}) = ${d.r} (only crates 0x1300, created, expected)`);
+  // The crate P1 swings at P2 breaks into its contents: the tonic, the only pair of list B (history ring B).
+  const creates = probeLines(out, ITEM_CREATE);
+  const crate = creates.find((c) => c.type === '0x1300' && c.at === 300);
+  const gone = crate ? probeLines(out, ITEM_DESTROY).find((d) => d.obj === crate.obj && d.at > 360) : undefined;
+  const contents = gone ? creates.filter((c) => c.at !== 'setup' && near(c.at, gone.at, 1) && c.type !== '0x1300' && c.type !== '0x101F' && c.type !== '0x1020') : [];
+  if (!crate || !gone) p.push(`P1's crate: ${crate ? `${crate.obj}, no destroy after the release` : 'no create of 0x1300 at 300'}`);
+  else if (!contents.length || contents.some((c) => c.type !== '0x1301')) p.push(`the crate's contents at ${gone.at}: ${contents.map((c) => c.type).join(', ') || 'none'} (the tonic 0x1301 expected)`);
+  // The script: the points ran, the two spawn actions made objects.
+  for (const [what, re] of [['item.appear', /^\[mod:item-appear\] appear: stage vanilla:mrj_a entry 0 list A: item-add:crate\r?$/m],
+    ['item.drop_level', /^\[mod:item-appear\] drop level: battle type 1 setting 1 vanilla 0 -> 0 limit \d+\r?$/m],
+    ['item.odds_blend', /^\[mod:item-appear\] odds blend: battle type 1 wait (?:45|90)\.0 blend 45\.0\r?$/m],
+    ['item.spawned', /^\[mod:item-appear\] spawned: item-add:crate type 0x1300 point \d+ object 0x[0-9A-F]+\r?$/m],
+    ['the spawn actions', /^\[mod:item-appear\] spawn actions: fire patch 0x[0-9A-F]+ tonic 0x[0-9A-F]+\r?$/m],
+    ['item.contents', /^\[mod:item-appear\] contents: item-add:crate 0x1300 flags \d+ -> 0x1301\r?$/m],
+    ['item.can_spawn', /^\[mod:item-appear\] can spawn: item-add:tonic 0x1301 list B\r?$/m]]) {
+    if (!re.test(out)) p.push(`no script line of ${what}`);
+  }
+  const fire = creates.find((c) => c.type === '0x1107'), tonic = creates.find((c) => c.type === '0x1301' && c.at !== 'setup' && (!gone || c.at < gone.at - 1));
+  if (!fire) p.push('no create of the fire patch 0x1107 (opga.item.spawn_hazard)');
+  if (!tonic) p.push('no create of a tonic 0x1301 before the crate broke (opga.item.spawn)');
+  console.log(`      ${head ? `table ${head.table} stage ${head.stage} entries ${head.entries} index ${head.index}` : 'no head'}; ` +
+    `${lists.filter((l) => Number(l.entry) <= 1).map((l) => `${l.entry}${l.list} ${l.pairs}`).join('; ')}`);
+  console.log(`      spawner drops: ${drops.map((d) => `${d.type}@p${d.point}`).join(' ') || 'none'}; crate ${crate?.obj} broke at ${gone?.at ?? '-'} into ${contents.map((c) => c.type).join(', ') || 'nothing'}; fire patch ${fire?.obj ?? '-'} tonic ${tonic?.obj ?? '-'}`);
+  for (const m of out.matchAll(/^\[item-probe\] ((?:drop level|odds blend|can spawn|contents|spawn): [^\r\n]*)\r?$/gm)) console.log(`        ${m[1]}`);
+  return [p, res];
+});
+
+gameTest('item-training: the training entry (Eden Rock, 0xC) with item-appear\'s [training] items = "entry0" drops from appear entry 0 (a crate); without a mod the game selects entry 2 (SetDropLevel; Eden Rock\'s table has 3 entries) and drops only types of its list A', async () => {
+  const p = [];
+  const run = async (name, fixture, fixtures) => {
+    const enabled = fixture ? [fixture, ...fixtures] : [];
+    const { userData, mods } = makeGameRoot(name, fixture, enabled, { skipLogos: true, skipMovie: true });
+    for (const more of fixtures) fs.cpSync(path.join(FIXTURES, more), mods, { recursive: true });
+    if (fixture) writeItemAddModel(mods);
+    writeDirectConfig(userData, enabled);
+    const env = { OPGA_TEST_ENTER: 'training', OPGA_TEST_FORCE: 'ko:p2@frames=900', OPGA_TEST_BATTLE_PROBE: '1', OPGA_TEST_STATUS_PROBE: '600', OPGA_TEST_ITEM_PROBE: '800' };
+    const res = await runGameTwice(userData, { headless: true, until: TRAINING_KO, afterMs: 1500, pad: '', killMs: 150000, extraEnv: env });
+    fs.writeFileSync(path.join(GAME_BASE, name, 'output.txt'), res.output);
+    console.log(`      ${name}: ${res.seconds.toFixed(1)} s`);
+    return res;
+  };
+  const mod = await run('item-training', 'item-add', ['item-appear', 'status-add']);
+  const none = await run('item-training-none', null, []);
+  for (const [label, res] of [['item-appear', mod], ['no mod', none]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: no forced KO of P2 at 900`);
+  }
+  const level = (out) => [...out.matchAll(DROP_LEVEL)].map((m) => ({ ...m.groups }));
+  const lm = level(mod.output), ln = level(none.output);
+  if (!lm.length || lm[0].type !== '0' || lm[0].entry !== '2' || lm[0].want !== '0') p.push(`item-appear drop level: ${JSON.stringify(lm[0])} (battle type 0, entry 2 -> 0 expected)`);
+  if (!/^\[item-probe\] drop level: [^\r\n]*\(\[training\] items of item-appear\) \(index now 0\)/m.test(mod.output)) p.push('no "drop level: ... ([training] items of item-appear) (index now 0)" line');
+  const dm = spawnerDrops(mod.output);
+  if (!dm.length || dm.some((d) => d.type !== '0x1300')) p.push(`item-appear spawner drops: ${dm.map((d) => d.type).join(', ') || 'none'} (crates 0x1300, at least one, expected)`);
+  const headNone = none.output.match(APPEAR_HEAD)?.groups;
+  // Without a mod SetDropLevel selects entry 2 in Training (battle type 0): the drop-level line reads the index after it
+  // (the anchor's head comes before the round start, index 0 from StageTable::Reset). Eden Rock's table has 3 entries,
+  // so SetAppearIndex keeps 2, and every drop is a type of entry 2's list A.
+  if (!ln.length || ln[0].type !== '0' || ln[0].entry !== '2') p.push(`no-mod drop level: ${JSON.stringify(ln[0])} (battle type 0, entry 2 expected)`);
+  if (!headNone || headNone.entries !== '3') p.push(`no-mod appear head: ${JSON.stringify(headNone)} (3 entries expected)`);
+  const dn = spawnerDrops(none.output);
+  const listsNone = appearLists(none.output);
+  const aNone = ln.length ? appearOf(listsNone, ln[0].entry, 'A') : undefined;
+  if (!dn.length) p.push('no-mod: no spawner drop in Training');
+  for (const d of dn) if (!aNone || !aNone.types.includes(d.type)) p.push(`no-mod drop ${d.type} is not in list A of entry ${ln[0]?.entry} (${aNone?.pairs ?? 'no line'})`);
+  console.log(`      item-appear: ${lm.map((l) => `type ${l.type} entry ${l.entry} -> ${l.want}`).join('; ')}; drops ${dm.map((d) => d.type).join(' ') || 'none'}`);
+  console.log(`      no mod: ${ln.map((l) => `type ${l.type} entry ${l.entry}`).join('; ')}; head ${headNone ? `entries ${headNone.entries} index ${headNone.index}` : 'none'}; ` +
+    `entry 2 A ${appearOf(listsNone, 2, 'A')?.pairs ?? '-'}; drops ${dn.map((d) => `${d.type}@p${d.point}`).join(' ') || 'none'}`);
+  mod.seconds += none.seconds;
+  return [p, mod];
+});
+
+gameTest('item-appear-identity: item-types-identity\'s inputs (versus, both fighters idle, items at the default, 1500 frames on stage 0xA) with item-appear-none (an appear.toml with no rows) and without a mod: equal appear dumps, drop-level lines and setup create lines; every spawner drop a type of list A of entry 0 (drops are random between runs, so they are compared by kind, not by count)', async () => {
+  const p = [];
+  const enter = 'versus:p1=0,p2=0,p1cpu=0,p2cpu=0,stage=0xA';
+  const probes = { OPGA_TEST_ITEM_PROBE: '1500' };
+  const none = await forceRun('item-appear-identity-off', 'ko:p2@frames=1500', probes, null, { enter });
+  const mod = await forceRun('item-appear-identity-on', 'ko:p2@frames=1500', probes, 'item-appear-none', { enter });
+  for (const [label, res] of [['off', none], ['on', mod]]) {
+    gameCommon(res, p);
+    if (!res.seen) p.push(`${label}: no battle.end`);
+    if (/^\[item-probe\] appear: edit /m.test(res.output)) p.push(`${label}: an appear table edit`);
+  }
+  const dump = (out) => [...out.matchAll(APPEAR_LIST)].map((m) => m[0].trim());
+  const da = dump(none.output), db = dump(mod.output);
+  if (da.length !== 12 || da.join('\n') !== db.join('\n')) p.push(`appear dumps differ or are incomplete (${da.length} / ${db.length} lines)`);
+  const ha = none.output.match(APPEAR_HEAD)?.groups, hb = mod.output.match(APPEAR_HEAD)?.groups;
+  if (!ha || !hb || ha.stage !== hb.stage || ha.entries !== hb.entries || ha.index !== hb.index) p.push(`appear heads ${JSON.stringify(ha)} / ${JSON.stringify(hb)}`);
+  const levels = (out) => [...out.matchAll(DROP_LEVEL)].map((m) => m[0].trim());
+  if (levels(none.output).join('\n') !== levels(mod.output).join('\n') || !levels(none.output).length) p.push('drop-level lines differ or are missing');
+  const setup = (out) => [...out.matchAll(ITEM_CREATE)].map((m) => m.groups).filter((c) => c.at === 'setup').map((c) => `${c.type} ${c.cat} ${c.pos} row ${c.rowIndex ?? c.row}`);
+  if (!setup(none.output).length || setup(none.output).join('\n') !== setup(mod.output).join('\n')) p.push('setup create lines differ or are missing');
+  const listA = (out) => appearOf(appearLists(out), 0, 'A')?.types ?? [];
+  for (const [label, res] of [['off', none], ['on', mod]]) {
+    const drops = spawnerDrops(res.output);
+    if (!drops.length) p.push(`${label}: no spawner drop`);
+    for (const d of drops) if (!listA(res.output).includes(d.type)) p.push(`${label}: spawner drop ${d.type} not in entry 0 list A (${listA(res.output).join(' ')})`);
+  }
+  console.log(`      dumps equal: ${da.join('\n') === db.join('\n')} (${da.length} lines); drops off ${spawnerDrops(none.output).map((d) => d.type).join(' ')}; on ${spawnerDrops(mod.output).map((d) => d.type).join(' ')}`);
+  none.seconds += mod.seconds;
+  return [p, none];
+});
+
 // ---- phase 6 step 6: select.characters on the vanilla page (fixture chara-select-list) ----
 
 // The page line of the adapter (mods/points/menu.cpp) and the cells it lists ("2:0x1", "7:-").

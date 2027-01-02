@@ -176,7 +176,17 @@ switch the item behaviour wraps add `behaviour: ...` lines (`touch P1 item-add:t
 status 0x20 300 frames (item.touch); extra gauge 100 coins 0`, `pickup P2 item-add:crate object <obj> denied
 (item.pickup)`, `release P1 item-add:crate mode 3 -> 3 speed 2.000000 (1 velocity vector(s) scaled) = 1`, `break
 item-add:crate object <obj> mode 0 kind 1 no_contents false contents -1`, `damage ...`, `ai ...`), each only when its point
-has a subscriber or the entry has data.
+has a subscriber or the entry has data. Phase 9 step 15 (`mods/item_appear_guest.cpp`): `StageObj::Create` is the
+always-attached wrap of `item.spawning` and its observer prints the `create:` line; at the anchor, after the item types, the
+loaded stage appear table (`appear: table <addr> stage vanilla:mrj_a entries 3 index 0`, then `appear: entry 0 A 0x101A
+0.30 0x1007 0.35 0x1000 0.35` for entries 0-3, lists A, B, C; the index is read before the round start, so it is still
+StageTable::Reset's 0); and with the switch `appear: edit stage <id> entry <e> <L>: <before> -> <after>` (the content's
+rows at `StageTable::SetData`), `drop level: battle type 0 setting 0 entry 2 -> 0 ([training] items of item-appear) (index
+now 0) limit 3 -> 3 interval 5.000` (each round start; without a mod or subscriber `drop level: battle type 1 setting 0
+entry 0 limit 3 interval 5.000`), `odds blend: battle type 1 wait 45.000 blend 45.000`, `spawner: drop 0x1300 item-add:crate
+at (x, y, z) point 2 pair -1 object <obj> = 1` (every `StageItemDrop::SpawnItem`; `denied (item.spawning)`, or `spawner:
+no drop (pair -1) = 0`), `contents: ...`, `can spawn: ...` (a denial) and `spawn: ...` (the actions `item.spawn` /
+`hazard.spawn`).
 
 ## What mods-check uses
 
@@ -206,6 +216,7 @@ has a subscriber or the entry has data.
 | force-status, force-effect, force-item | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` (no mod; force-status also with `status-add` for the string ids, and the P224 refusals `status:0x13`, `release:p1:7`, `frames=60:120`, `frames=60x`) with `status:0:p2@frames=60;hit:2:p1@frames=60`, `item_effect:2:p1@frames=60;item_effect:0:p2:120@frames=60` and the meat / sword / barrel spawns with `pickup:p1` and `release:p1:1`, `OPGA_TEST_STATUS_PROBE` (and `OPGA_TEST_ITEM_PROBE`), headless | (new in phase 9 step 1) | about 38-45 s a run |
 | item-type, item-types-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with the fixtures `item-add` + `status-add` (the firepot model written from the disc): `item:item-add:crate:p1:1.5`, `pickup:p1`, `release:p1:3`, the same for `item-add:firepot`, `ko:p2@frames=900`, `OPGA_TEST_STATUS_PROBE=600`, `OPGA_TEST_ITEM_PROBE=100,340`; identity: `versus:p1=0,p2=0,p1cpu=0,p2cpu=0,stage=0xA`, `ko:p2@frames=1500`, with `item-add` and without; headless | (new in phase 9 step 6) | 42 s; 52 s a run |
 | item-behaviour, item-behaviour-identity | `versus:p1=0,p2=0,p2cpu=0,stage=0xC` (Eden Rock day: no tornado; P211) with `item-add` + `item-script` + `status-add`: `hp:p1:600@frames=250`, `item:item-add:tonic:p1@frames=280` (touched: its data and the script's gauge), `item:item-add:crate:p2:1.5@frames=200;pickup:p2@frames=220` (denied), `item:item-add:crate:p1:1.5@frames=300;pickup:p1@frames=320;release:p1:3@frames=360` (double speed, the break), `item:item-add:firepot:p2:-2@frames=400` (its update and events through the thunks), `item:vanilla:bomb:p2:-4@frames=700` with `handler:remove:0xB:0x801009AC`, `handler:set:7:0:1`, `handler:dispatch:0xB` (the kept handlers follow the game's edits), `ko:p2@frames=900`; identity: force-item's spawns after `hp:p1:600@frames=250` on 0xC with `item-vanilla` and without, compared object by object; both probes, headless | (new in phase 9 step 12) | 42 s; 41 s a run |
+| item-appear, item-training, item-appear-identity | `versus:p1=0,p2=0,p1cpu=0,p2cpu=0,stage=0xC,items=1` (Eden Rock day, Item Drop Lots) with `item-add` + `item-appear` + `status-add`: `item:item-add:crate:p1:1.5@frames=300;pickup:p1@frames=320;release:p1:3@frames=360` (the crate breaks into its list-B contents), `ko:p2@frames=1200`, both probes; `training` with the same fixtures and without a mod, `ko:p2@frames=900` (until the KO line); identity: item-types-identity's entry (`stage=0xA`, `ko:p2@frames=1500`, `OPGA_TEST_ITEM_PROBE=1500`) with `item-appear-none` and without; headless | (new in phase 9 step 15) | 47 s; 27 s a run; 52 s a run |
 | item-based | `versus:p1=0,p2=0,p2cpu=0,stage=0xA` with `item-add` + `status-add`: `status:0:p1@frames=1` (P1 burns), `item:item-add:tonic:p1@frames=300` (touched: the meat case through the remap), `item:item-add:tonic:p1:-2@frames=320` and `item:0x1013:p1:-3.5@frames=320` (untouched: the meat's pick-up timer), `ko:p2@frames=1500`, `OPGA_TEST_STATUS_PROBE=600`, `OPGA_TEST_ITEM_PROBE=1300` (the destroy lines); headless | (new in phase 9 step 8) | 52 s |
 | stage-reskin | `versus:stage=stage-reskin:docks`, `ko:p2@frames=600`, `OPGA_TEST_STAGE_PROBE=180`, headless | (new in phase 5) | about 38 s |
 | stage-reskin-look | `versus:stage=stage-reskin:docks,p2cpu=0` (three runs) and `versus:stage=0xA,p2cpu=0`, captures 1, 1.5 and 2 s after the round runs (before arb_a's tornado, which spawns 3-9 s into the round; P186), windowed | (new in phase 5) | about 17 s a run |

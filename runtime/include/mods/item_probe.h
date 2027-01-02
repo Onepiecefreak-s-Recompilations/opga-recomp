@@ -20,8 +20,11 @@
 //                                                              object's hit-container entry (PickUpItem 8002EEA8 stores
 //                                                              it at 8002EF14); the object is entry +0x60;
 //       "coins: P1 <old> -> <new> at <n>"                       fighter +0x64B8 (s32).
+//     At the fight anchor, after the item types (phase 9 step 15, mods/item_appear.h): "appear: table <addr> stage <id>
+//       entries <n> index <i>" and "appear: entry <e> <A|B|C> <type> <weight> ..." (or "none") for entries 0-3.
 //     Events of the runtime-tier wraps ("runtime:item-probe"; ApplyItemEffect through the observer of item behaviour's
-//     always-attached wrap, mods/item_behaviour.h, since phase 9 step 12):
+//     always-attached wrap, mods/item_behaviour.h, since phase 9 step 12; StageObj::Create through the observer of item
+//     spawning's always-attached wrap, mods/item_appear.h, since phase 9 step 15):
 //       StageObj::Create 800D1F70(desc): "create: type <obj +0x18> category <obj +0x1C> at (x, y, z) object <obj> hit
 //         row <obj +0x198>[ (row <k> of item.hit_types)] desc type <desc +0> at <n|setup>", position desc +0xA0;
 //         "create: desc type <t> failed at <n>" when Create returned 0;

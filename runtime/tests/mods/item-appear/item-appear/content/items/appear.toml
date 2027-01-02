@@ -1,0 +1,63 @@
+# The vanilla types out of lists A and B (so the crate and the tonic are all the spawner drops and the boxes hold), the
+# toadstool out of every list, and Training on appear entry 0 (docs/mod-system-phase9.md step 15, L10).
+
+[[remove]]
+item = "vanilla:treasure"
+list = "A"
+
+[[remove]]
+item = "vanilla:box"
+list = "A"
+
+[[remove]]
+item = "vanilla:barrel"
+list = "A"
+
+[[remove]]
+item = "vanilla:kagari"
+
+[[remove]]
+item = "vanilla:toadstool"
+
+[[remove]]
+item = "vanilla:bomb"
+list = "B"
+
+[[remove]]
+item = "vanilla:beehive"
+list = "B"
+
+[[remove]]
+item = "vanilla:oil"
+list = "B"
+
+[[remove]]
+item = "vanilla:gaimon"
+list = "B"
+
+[[remove]]
+item = "vanilla:bat"
+list = "B"
+
+[[remove]]
+item = "vanilla:bblade"
+list = "B"
+
+[[remove]]
+item = "vanilla:goldi_env"
+list = "B"
+
+[[remove]]
+item = "vanilla:mdial"
+list = "B"
+
+[[remove]]
+item = "vanilla:etp"
+list = "B"
+
+[[remove]]
+item = "vanilla:jewel"
+list = "B"
+
+[training]
+items = "entry0"

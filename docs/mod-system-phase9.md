@@ -1331,6 +1331,77 @@ scripts (A.11 spawning rows).
 - Fast tier with translate; game cases `item-appear`, `item-training`, `item-appear-identity`, `stage-random`,
   `stage-training`, `stage-hazard`.
 
+As built (2027-01-02, branch `mod-p9-s15`, on step 12 `55686a9`):
+
+- **Files.** `runtime/{include,src}/mods/item_appear.{h,cpp}` (pure: the plan over `items::Live()` and the stage
+  registry, `appear.toml`, the table edit on a byte buffer; in `opga_registry_tests`, `TestItemAppear`),
+  `runtime/src/mods/item_appear_guest.cpp` (six always-attached runtime wraps, `runtime:item-spawn`, the actions, the
+  probe's dump), `runtime/src/mods/points/item_spawn.{h,cpp}` (the points, `points::BindItemSpawn`); `item_content` reads
+  `appear` (`AppearRow`, kept per entry with every mod's rows) and skips `content/items/appear.toml`; `opga.item.spawn` /
+  `opga.item.spawn_hazard` in `script_item.cpp` (capability `item`); `item_behaviour::SetContentsHook` (its SpawnContents
+  wrap calls it first); `mods/boot.cpp` (plan after item behaviour, `Attach` + `BindItemSpawn` before the freeze, the
+  report sink); `sites.toml` 5 new wrap rows (check-sites 396 -> 401) and `StageObj::Create` moved from the item probe to
+  item spawning (the probe observes it through `item_appear::SetCreateObserver`, as step 12 did for ApplyItemEffect);
+  fixtures `item-appear`, `item-appear-none`; game cases `item-appear`, `item-training`, `item-appear-identity`.
+- **RQ15a** (Ghidra, read-only): `StageTable::SetData` 80129AA8 is `stw r3,-0x7660(r13); blr`; its only call is at
+  8005FC3C in `Stage::RelocateObjectRecords` (r3 = .obj_reg + 0x120), from `UnpackStageSetupData` 8012B224, once per stage
+  load; `StageTable::Reset` 80129A94 (ChangeStage 80064180, Stage Init 8006453C) zeroes r13-0x7660 / -0x7664 / -0x7668.
+  The index r13-0x7664 is written only by `SetAppearIndex` 80129A44 (all five calls inside `SetDropLevel`: 800BC4BC,
+  800BC4C8, 800BC504 index 2, 800BC4F8, 800BC510 index 0), `SelectAppearIndex3` 80129A24 (from UpdateItemOdds 800BC1B4) and
+  Reset. `StageItemDrop::Update` 800BD348's round-start block (work +4 bit 1, armed by 800BC0FC from ResetForNextRound
+  8005E2DC / ResetItemSpawner 8005D99C) runs SetDropLevel (800BD390), `RollContents(0x1000, 0)` / `(0x101A, 0)` (800BD39C /
+  800BD3A8), clears bit 8 and drops min(limit, points) items; `UpdateItemOdds` is called every frame (800BD7AC) and returns
+  at once outside battle types 1-4. So the first blend is at least 45 s after the round start, long after SetData.
+- **The loader thread** (seen in a run): `SetData` runs on the stage loader's guest thread, not the game fiber; the first
+  build ran `item.appear` there and the script host stopped the game ("item.appear was called off the game fiber"). So
+  the content's rows are applied in the SetData wrap (data only, no script), and `item.appear` and the report lines of
+  that load run once at the next `SetDropLevel` (the first round start, game fiber, before RollContents and the drops).
+- **L10 as built.** Removes (`[[remove]] item`, optional `list`, `stages`; every hidden item entry) from entries 0-2;
+  adds into entries 0 and 1 (a type already there gets the weight; a full list a report error "stage <id> entry <n> list
+  <L> is full (<cap> pairs): <item> (<mod>) not added"); `item.appear` per entry 0-2 and list; in an edited list of entry
+  1 the types also in entry 0 first (UpdateItemOdds writes its matches at entry 1's slot index: a hole otherwise) and the
+  slots past the count zeroed (the blend reads entry 1 to the capacity, not the count). The edit is idempotent (a second
+  SetData of the same table changes nothing). Stages are stage string ids (`"vanilla:arb_a"` or `"arb_a"`, extended ones
+  by id), matched against battle parameter +0x10. `[training] items = "entry0" | "entry1" | "entry2"` is a key of
+  `appear.toml` (the plan's "content key"; the last mod's wins, with a warning).
+- **Points as built** (`mods/points/item_spawn.h`): `item.appear` (list, entries = weights, adds by item string id);
+  `item.drop_level` (filter, the entry 0-2 after SetDropLevel's base, writable `limit` +0x10 and `interval` +0x84; a
+  changed entry goes through `SetAppearIndex` so its bound check holds); `item.odds_blend` (filter on the blend length
+  +0x90, writable `wait` +0x88, on the first UpdateItemOdds call after each SetDropLevel); `item.spawning` (veto) and
+  `item.spawned` (event) at the `StageObj::Create` inside `SpawnItem` (the rolled type and position; a denial creates
+  nothing and SpawnItem returns 0, whose own `li r3,1` at 800BCEE0 ignores Create's result); `item.contents` (filter: the
+  queued type in the container's history ring, rewritten before the base; a chest, or a type based on it, ring A at Stage
+  +0x8AC / +0x8B0, any other ring B +0x8A0 / +0x8A4; Stage = *(0x803F85B0); Get(-1) = data[(index + 1) & 1]);
+  `item.can_spawn` (veto per pair of a `PickWeightedDrop` roll: a denied pair's type reads as the `previous` argument for
+  the call, which the game disables, and a denied result becomes 0xFFFF; the spawner's list-A roll in SpawnItem has no
+  CanSpawn step, so `item.spawning` is its veto). `item.spawn` / `hazard.spawn` are C++ functions (`Spawn`, `SpawnHazard`)
+  and Luau `opga.item.spawn(type, x, y, z[, yaw])` / `opga.item.spawn_hazard(type, x, y, z)` (type a number or a string
+  id): RQ7's desc sequence on a scratch stack below the caller's r1, a type whose record keeps its desc (flags 0x200000,
+  P224) refused; the vanilla fire patch 0x1107 through `StageObjFirePatch::Spawn` 80103724(pos).
+- **Checks changed from the plan.** `item-appear` runs on Eden Rock day (0xC) instead of 0xA (step 12's reason: 0xA's
+  tornado throws and breaks items) with `items=1` (Lots); "list C toadstool removed" became the toadstool out of every list
+  (it is a list-B type; the case asserts no 0x1019 in entries 0-2); list A / B "only" the crate / tonic are `[[remove]]`
+  rows of the vanilla types. `item-training` also runs Training without a mod and asserts the game's entry 2. The identity
+  case compares the appear dumps, drop-level lines and setup creates and the kind of each drop (drops are random).
+- **Seen in the runs.** `item-appear` (mrj_a, 3 entries): entries 0 and 1 A `0x1300 1.00`, B `0x1301 1.00`, C vanilla
+  (entry 0 meat 0.30, sword 0.30, shoes 0.15, shield 0.15, Den Den Mushi 0.10; entry 1 0.10 / 0.50 / 0.20 / 0.10 / 0.10);
+  Lots: `drop level: battle type 1 setting 1 entry 0 -> 0 limit 4 interval 3.333`, four crates at fight frame 1 at points
+  0-3, `odds blend: battle type 1 wait 45.000 blend 45.000`; P1's crate broke at 371 into a tonic 0x1301 (`contents: ...
+  flags 0x1 queued 0x1301`); the script's fire patch (through StageObjFirePatch::Spawn) and tonic were created.
+  `item-training`: without a mod Training selects entry 2 (`drop level: battle type 0 setting 0 entry 2`; mrj_a's entry 2
+  A = chest 0.60, box 0.20, barrel 0.20, so items do drop in vanilla Training on Eden Rock: chest, box, barrel seen), with
+  `[training] items = "entry0"` entry 2 -> 0 and crates. The anchor's dump comes before the round start (index still 0).
+- **Checks** (2027-01-02, worktree `programs/Recomp-verify`, translator already at step 8's remap; all game cases headless,
+  no build lock): translate 7.9 s (5 new sites); build 105 s (the branch's first in this worktree) / 26 s (the fiber fix);
+  check-tables 571 / 571 (1.1 s); check-sites 401 / 401 (0.9 s); `ctest -R '^opga_'` 51 / 51 (4.5 s); `mods-check` headless
+  49 / 49 (9.2 s); m1 gate FINISHED (0.9 s); game `item-appear` 47.5 s and 46.7 s (the first run, before the fiber fix,
+  stopped at the off-fiber `item.appear` in 3.5 s), `item-training` 53.9 s / 53.6 s (two runs each), `item-appear-identity`
+  103.0 s (two runs), `stage-random` 34.7 s, `stage-training` 20.8 s, `stage-hazard` 69.8 s. No `dotnet test` (no
+  translator change).
+- **Not built**: adds into entry 2 (the special-game entry, phase 8; Training's entry 2 stays vanilla unless a mod moves
+  Training to entry 0 or 1); the appear lists of a stage file loaded without `SetData` (none found); `item.appear` for a
+  table loaded between two round starts of one battle (the hook runs at the first round start after each load).
+
 ### Step 16: support pages and the chart icon
 
 Goal: a visible extended support is picked in the character select and shown in the Command Chart.

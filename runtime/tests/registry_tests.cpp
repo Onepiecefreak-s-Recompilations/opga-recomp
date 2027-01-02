@@ -12,6 +12,7 @@
 #include "mods/item_types.h"
 #include "mods/object_remap.h"
 #include "mods/item_behaviour.h"  // phase 9 step 12
+#include "mods/item_appear.h"     // phase 9 step 15
 #include "mods/registry.h"
 #include "mods/status_content.h"
 #include "mods/tables.h"
@@ -1391,10 +1392,111 @@ void TestPhase9Content() {
           "phase 9 step 12: the tonic gives soaked 0x20 for its 300 frames and heals 0.2");
 }
 
+// Phase 9 step 15 (mods/item_appear.h L10): appear rows of items, appear.toml, the plan and the table edit on a buffer.
+void TestItemAppear() {
+    const fs::path root = test::RunTempDir("opga_registry_tests") / "appear";
+    test::RemoveTree(root);
+    WriteText(root / "appear-a/content/items/items.toml",
+              "[[item]]\nid = \"crate\"\nbase = \"vanilla:box\"\nappear = [{ list = \"A\", weight = 1.0 }]\n\n"
+              "[[item]]\nid = \"tonic\"\ncategory = \"touch\"\nappear = [{ list = \"B\", stages = [\"vanilla:arb_a\", \"mrj_a\", \"vanilla:nowhere\"], weight = 0.5 },"
+              " { list = \"D\", weight = 0.5 }, { list = \"C\", weight = 2.0 }, { list = \"C\" }]\n\n"
+              "[[item]]\nedit = \"vanilla:meat\"\nappear = [{ list = \"C\", weight = 0.25 }]\n\n"
+              "[[item]]\nedit = \"vanilla:bat\"\nhidden = true\n");
+    WriteText(root / "appear-a/content/items/appear.toml",
+              "[[remove]]\nitem = \"vanilla:toadstool\"\n\n[[remove]]\nitem = \"vanilla:box\"\nlist = \"A\"\nstages = [\"vanilla:arb_a\"]\n\n"
+              "[[remove]]\nitem = \"vanilla:unknown\"\n\n[[remove]]\nlist = \"B\"\n\n[training]\nitems = \"entry0\"\n\n[other]\nx = 1\n");
+    const Phase9 run = RunPhase9(root, {"appear-a"});
+    const items::Entry* crate = run.itemPlan.Find(Kind::Item, "appear-a:crate");
+    const items::Entry* tonic = run.itemPlan.Find(Kind::Item, "appear-a:tonic");
+    Check(crate != nullptr && crate->appear.size() == 1 && crate->appear[0].list == 'A' && crate->appear[0].allStages &&
+              crate->appear[0].weight == 1.0,
+          "phase 9 step 15: the crate's appear row (list A, every stage, 1.0)" + Dump(run.report));
+    Check(tonic != nullptr && tonic->appear.size() == 1 && tonic->appear[0].list == 'B' && !tonic->appear[0].allStages &&
+              tonic->appear[0].stages.size() == 3,
+          "phase 9 step 15: the tonic keeps its one good row (the list D, weight 2 and weightless rows refused)");
+    const auto has = [&](const std::vector<ReportLine>& report, const std::string& part) {
+        return std::any_of(report.begin(), report.end(), [&](const ReportLine& l) { return l.text.find(part) != std::string::npos; });
+    };
+    Check(has(run.report, "appear.list must be \"A\", \"B\" or \"C\"") && has(run.report, "appear.weight must be a number above 0") &&
+              has(run.report, "an appear row needs list and weight") && !has(run.report, "appear.toml"),
+          "phase 9 step 15: the row refusals, and appear.toml is not read as an item file" + Dump(run.report));
+    std::vector<ReportLine> report;
+    const item_appear::AppearFile file = item_appear::CollectFile(root / "appear-a", "appear-a", report);
+    Check(file.present && file.removes.size() == 3 && file.trainingEntry == 0u && file.removes[1].list == 0 &&
+              !file.removes[1].allStages && has(report, "a [[remove]] row needs item") && has(report, "'other' is not read in appear.toml"),
+          "phase 9 step 15: appear.toml: three removals, [training] entry0, the refusals" + Dump(report));
+    const item_appear::Plan plan = item_appear::BuildPlan(run.itemPlan, run.built.set, {file}, report);
+    const auto addOf = [&](const std::string& item) -> const item_appear::Add* {
+        for (const item_appear::Add& a : plan.adds) {
+            if (a.item == item) return &a;
+        }
+        return nullptr;
+    };
+    const item_appear::Add* tonicAdd = addOf("appear-a:tonic");
+    Check(plan.adds.size() == 3 && addOf("appear-a:crate") && addOf("appear-a:crate")->type == 0x1300 && tonicAdd &&
+              tonicAdd->stages == std::vector<int32_t>{0xA, 0xC} && addOf("vanilla:meat") && addOf("vanilla:meat")->list == 2 &&
+              has(report, "names no stage 'vanilla:nowhere'"),
+          "phase 9 step 15: the plan's adds (stages resolved, an unknown stage a warning)" + Dump(report));
+    bool batOut = false, toadOut = false;
+    for (const item_appear::Remove& r : plan.removes) {
+        batOut = batOut || (r.item == "vanilla:bat" && r.why.rfind("hidden", 0) == 0);
+        toadOut = toadOut || (r.item == "vanilla:toadstool" && r.list < 0 && r.allStages);
+    }
+    Check(batOut && toadOut && plan.removes.size() == 3 && plan.trainingEntry == 0u && has(report, "[[remove]] item 'vanilla:unknown' names no item"),
+          "phase 9 step 15: removals (toadstool, box on arb_a, the hidden bat) and the Training entry");
+
+    // The table edit on a buffer: entry 0 A chest / box / barrel, B bomb / toadstool / bat; entry 1 A barrel / box / chest
+    // (another order), B toadstool / bomb; entry count 2.
+    std::vector<uint8_t> table(item_appear::kTableBytes, 0);
+    table[item_appear::kEntryCountAt + 1] = 2;
+    const auto put = [&](uint32_t entry, uint32_t list, std::vector<item_appear::Pair> pairs) { item_appear::WriteList(table.data(), entry, list, pairs); };
+    put(0, 0, {{0x101A, 0.3f}, {0x1007, 0.35f}, {0x1000, 0.35f}});
+    put(0, 1, {{0x1006, 0.1f}, {0x1019, 0.4f}, {0x1021, 0.1f}});
+    put(1, 0, {{0x1000, 0.3f}, {0x1007, 0.3f}, {0x101A, 0.4f}});
+    put(1, 1, {{0x1019, 0.3f}, {0x1006, 0.1f}});
+    std::vector<uint8_t> vanilla = table;
+    const item_appear::ApplyResult none = item_appear::Apply(item_appear::Plan{}, 0xA, "vanilla:arb_a", table.data());
+    Check(!none.changed && table == vanilla && none.changes.empty(), "phase 9 step 15: an empty plan leaves the table as it is");
+    const item_appear::ApplyResult onArb = item_appear::Apply(plan, 0xA, "vanilla:arb_a", table.data());
+    const auto list = [&](uint32_t entry, uint32_t l) { return item_appear::ListText(table.data(), entry, l); };
+    Check(onArb.changed && list(0, 0) == "entry 0 A 0x101A 0.30 0x1000 0.35 0x1300 1.00" &&
+              list(1, 0) == "entry 1 A 0x1000 0.30 0x101A 0.40 0x1300 1.00" && list(0, 1) == "entry 0 B 0x1006 0.10 0x1301 0.50" &&
+              list(1, 1) == "entry 1 B 0x1006 0.10 0x1301 0.50" && list(0, 2) == "entry 0 C 0x1013 0.25" && list(1, 2) == "entry 1 C 0x1013 0.25" &&
+              list(2, 0) == "entry 2 A none" && list(3, 0) == "entry 3 A none",
+          "phase 9 step 15: arb_a: the box out of A, the toadstool and the hidden bat out, the crate, tonic and meat into entries 0 and 1 (" +
+              list(0, 0) + "; " + list(1, 0) + "; " + list(0, 1) + "; " + list(1, 1) + ")");
+    // Past the count the slots are zeroed (UpdateItemOdds reads entry 1 to the capacity).
+    const uint32_t bSlot2 = item_appear::kEntryBase + item_appear::kPairsAt[1] + 2 * item_appear::kPairBytes;  // entry 0 B: the bat was here
+    Check(table[bSlot2 + 2] == 0 && table[bSlot2 + 3] == 0 && table[bSlot2 + 4] == 0, "phase 9 step 15: the slots past a list's count are zeroed");
+    const item_appear::ApplyResult again = item_appear::Apply(plan, 0xA, "vanilla:arb_a", table.data());
+    Check(!again.changed, "phase 9 step 15: the edit is idempotent (a second SetData of the same table changes nothing)");
+    // Stage 0 (fsm_a, not named by the tonic or the box removal): the tonic is not added, the box stays.
+    table = vanilla;
+    item_appear::Apply(plan, 0, "vanilla:fsm_a", table.data());
+    Check(list(0, 0) == "entry 0 A 0x101A 0.30 0x1007 0.35 0x1000 0.35 0x1300 1.00" && list(0, 1) == "entry 0 B 0x1006 0.10",
+          "phase 9 step 15: fsm_a: the crate into a full-to-four A, no tonic (" + list(0, 0) + "; " + list(0, 1) + ")");
+    // A full list refuses the add; the item.appear hook sees the result and may change it; entry 1 is ordered by entry 0.
+    item_appear::Plan more = plan;
+    item_appear::Add extra{0x1022, "vanilla:bblade", 0, true, {}, 0.5f, "appear-a"};
+    more.adds.push_back(extra);
+    table = vanilla;
+    int hooked = 0;
+    const item_appear::ApplyResult full = item_appear::Apply(more, 0, "vanilla:fsm_a", table.data(),
+                                                             [&](uint32_t entry, uint32_t l, std::vector<item_appear::Pair>& pairs) {
+                                                                 ++hooked;
+                                                                 if (entry == 1 && l == 1) pairs.insert(pairs.begin(), {0x1005, 0.2f});
+                                                             });
+    Check(full.refusals.size() == 2 && full.refusals[0] == "stage vanilla:fsm_a entry 0 list A is full (4 pairs): vanilla:bblade (appear-a) not added" &&
+              hooked == 9 && list(1, 1) == "entry 1 B 0x1006 0.10 0x1005 0.20",
+          "phase 9 step 15: a full list refuses the add (entries 0 and 1), the hook runs for 3 x 3 lists, entry 1's types of entry 0 first (" +
+              (full.refusals.empty() ? std::string("no refusal") : full.refusals[0]) + "; " + list(1, 1) + ")");
+}
+
 int main() {
     try {
         TestVanilla();
         TestPhase9Content();
+        TestItemAppear();  // phase 9 step 15
         TestAgainstDol();
         TestContentFiles();
         TestAddAndEdit();

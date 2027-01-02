@@ -57,6 +57,8 @@
 #include "mods/object_remap.h"    // phase 9 step 8
 #include "mods/item_behaviour.h"  // phase 9 step 12
 #include "mods/points/item.h"     // phase 9 step 12
+#include "mods/item_appear.h"      // phase 9 step 15
+#include "mods/points/item_spawn.h"  // phase 9 step 15
 #include "fiber_manager.h"
 #include "memory.h"
 #include "runtime_config.h"
@@ -314,6 +316,25 @@ void PlanRegistries(BootResult& result, const BootOptions& options) {
     result.itemTypes = item_types::Rows(item_types::Live());
     // Phase 9 step 12 (mods/item_behaviour.h): the touch and ai data and the string ids the item points key on.
     item_behaviour::Live() = item_behaviour::BuildPlan(items::Live(), statuses::Live());
+    // Phase 9 step 15 (mods/item_appear.h L10): the items' appear rows, content/items/appear.toml (removals, [training]).
+    {
+        std::vector<item_appear::AppearFile> files;
+        for (const PlannedMod* mod : result.Ordered()) {
+            if (mod->kind == FoundMod::Kind::Folder) files.push_back(item_appear::CollectFile(mod->path, mod->id, result.plan.report));
+        }
+        item_appear::Live() = item_appear::BuildPlan(items::Live(), registry::Live(), files, result.plan.report);
+        const item_appear::Plan& appear = item_appear::Live();
+        for (const item_appear::Add& a : appear.adds) {
+            std::fprintf(stderr, "[mods] appear: %s 0x%X into list %c weight %.2f on %s (%s)\n", a.item.c_str(), a.type,
+                         item_appear::ListName(a.list), a.weight, a.allStages ? "every stage" : (std::to_string(a.stages.size()) + " stage(s)").c_str(), a.mod.c_str());
+        }
+        for (const item_appear::Remove& r : appear.removes) {
+            std::fprintf(stderr, "[mods] appear: %s 0x%X out of %s on %s (%s)\n", r.item.c_str(), r.type,
+                         r.list < 0 ? "every list" : (std::string("list ") + item_appear::ListName(static_cast<uint32_t>(r.list))).c_str(),
+                         r.allStages ? "every stage" : (std::to_string(r.stages.size()) + " stage(s)").c_str(), r.why.c_str());
+        }
+        if (appear.trainingEntry) std::fprintf(stderr, "[mods] appear: Training uses entry %u (%s)\n", *appear.trainingEntry, appear.trainingMod.c_str());
+    }
     // Phase 4 step 4 (G7): the words the bounds of tables.toml read, as the runtime will write them (FillTableCopies);
     // phase 9 step 6: with the item count space (the hit-type rows are counted when FillTableCopies appends them).
     result.boundWords.clear();
@@ -714,6 +735,10 @@ void Boot(const BootOptions& options) {
     // data and no subscriber each is the base body), before the item probe, which observes the ApplyItemEffect wrap.
     item_behaviour::Attach();
     points::BindItem();        // the item.* script bindings (mods/points/item.h)
+    // Phase 9 step 15 (mods/item_appear.h): appear lists, the spawner and spawning, always (with no plan and no subscriber
+    // each wrap is the base body); the item probe observes its StageObj::Create wrap.
+    item_appear::Attach();
+    points::BindItemSpawn();   // item.appear ... item.can_spawn (mods/points/item_spawn.h)
 
     std::vector<std::string> bundledIds;
     for (const BundledMod* mod : bundled::All()) bundledIds.emplace_back(mod->id);
@@ -763,6 +788,7 @@ void Boot(const BootOptions& options) {
     chara_special::ArmKoLine();  // with OPGA_TEST_CHARA_PROBE: the special slot counts at battle.ko (phase 6 step 11)
     stage_gimmicks::ArmProbe();  // OPGA_TEST_GIMMICK_PROBE (tests only, mods/stage_gimmicks.h)
     stage_gimmicks::SetReportSink([](ReportLine line) { RecordRuntimeLine(std::move(line)); });
+    item_appear::SetReportSink([](ReportLine line) { RecordRuntimeLine(std::move(line)); });  // phase 9 step 15
     // Phase 3 step 7: a menu list whose subscribers (scripts) leave no entry to show is a report warning.
     points::menu::SetWarningSink([](const std::string& text) { RecordRuntimeLine({ReportLine::Level::Warning, "", text}); });
     thunks::test::Arm();

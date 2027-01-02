@@ -230,8 +230,68 @@ std::optional<Declaration> ParseTable(const TomlValue& head, const std::string& 
                 }
                 ok = d.ai.Set();
             }
+        } else if (key == "appear") {
+            // Phase 9 step 15 (mods/item_appear.h): [{ list = "A" | "B" | "C", stages = "all" | [...], weight = 0-1 }].
+            if (!value.is_array()) {
+                bad("an array of { list, stages, weight }");
+            } else {
+                for (const TomlValue& row : value.as_array()) {
+                    const int at = ValueLine(row);
+                    if (!row.is_table()) {
+                        error(at, "appear holds tables { list, stages, weight } (row ignored)");
+                        continue;
+                    }
+                    AppearRow a;
+                    a.mod = mod;
+                    a.file = shown;
+                    a.line = at;
+                    bool rowOk = true, hasList = false, hasWeight = false;
+                    for (const auto& [part, field] : row.as_table()) {
+                        const int pat = ValueLine(field);
+                        if (part == "list") {
+                            const std::string l = field.is_string() ? field.as_string() : std::string();
+                            if (l == "A" || l == "B" || l == "C") {
+                                a.list = l[0];
+                                hasList = true;
+                            } else {
+                                error(pat, "appear.list must be \"A\", \"B\" or \"C\" (row ignored)");
+                                rowOk = false;
+                            }
+                        } else if (part == "weight") {
+                            if (IsNumber(field) && AsNumber(field) > 0.0 && AsNumber(field) <= 1.0) {
+                                a.weight = AsNumber(field);
+                                hasWeight = true;
+                            } else {
+                                error(pat, "appear.weight must be a number above 0 and at most 1 (row ignored)");
+                                rowOk = false;
+                            }
+                        } else if (part == "stages") {
+                            if (field.is_string() && field.as_string() == "all") {
+                                a.allStages = true;
+                            } else if (field.is_array()) {
+                                a.allStages = false;
+                                for (const TomlValue& stage : field.as_array()) {
+                                    if (stage.is_string()) a.stages.push_back(stage.as_string());
+                                    else error(ValueLine(stage), "appear.stages holds stage string ids (ignored)");
+                                }
+                            } else {
+                                error(pat, "appear.stages must be \"all\" or an array of stage string ids (row ignored)");
+                                rowOk = false;
+                            }
+                        } else {
+                            warn(pat, "'appear." + part + "' is not a key of appear (list, stages, weight; ignored)");
+                        }
+                    }
+                    if (rowOk && (!hasList || !hasWeight)) {
+                        error(at, "an appear row needs list and weight (row ignored)");
+                        rowOk = false;
+                    }
+                    if (rowOk) d.appear.push_back(std::move(a));
+                }
+                ok = !d.appear.empty();
+            }
         }
-        // use, life, uses, contents (no reader yet), appear, look: kept for their steps.
+        // use, life, uses, contents (no reader yet), look: kept for their steps.
         if (ok) d.given.push_back(key);
     }
     if (!d.edit.empty()) {
@@ -368,6 +428,8 @@ std::vector<Declaration> CollectContent(const fs::path& modFolder, const std::st
         for (const fs::path& file : files) {
             const std::string leaf = Utf8(file.filename());
             if (fs::is_directory(file, ec)) continue;   // models/ and other data folders beside the files
+            // Phase 9 step 15: content/items/appear.toml holds the appear lists' removals (mods/item_appear.h).
+            if (kind == Kind::Item && leaf == "appear.toml") continue;
             if (file.extension() != ".toml") {
                 report.push_back({ReportLine::Level::Warning, mod, shownFolder + leaf + ": not a .toml file (ignored)"});
                 continue;
@@ -500,6 +562,7 @@ Plan BuildPlan(const registry::Set& set, const statuses::Plan& statusPlan, const
             }
         }
         if (d.ai.Set()) e.ai = d.ai;  // phase 9 step 12
+        for (const AppearRow& row : d.appear) e.appear.push_back(row);  // phase 9 step 15: every mod's rows
         if (d.touch.Set()) {
             e.touch = d.touch;
             e.touchStatus.reset();
@@ -597,6 +660,15 @@ std::string FieldsText(const Entry& e) {
             if (e.touch.support) add(*e.touch.support ? "support" : "no support");
             if (e.touch.coins) add("coins " + std::to_string(*e.touch.coins));
             text += " " + touch;
+        } else if (key == "appear") {
+            for (const AppearRow& row : e.appear) {
+                std::string stages = "all";
+                if (!row.allStages) {
+                    stages.clear();
+                    for (const std::string& stage : row.stages) stages += (stages.empty() ? "" : ",") + stage;
+                }
+                text += std::string(" ") + row.list + " " + Number(row.weight) + " " + stages;
+            }
         } else if (key == "ai") {
             if (e.ai.kind) text += " kind " + std::to_string(*e.ai.kind);
             if (e.ai.flags) text += " flags " + Hex(static_cast<uint32_t>(*e.ai.flags));
