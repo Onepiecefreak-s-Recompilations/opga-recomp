@@ -4617,9 +4617,34 @@ gameTest('item-type: item-add:crate (a container on the box) and item-add:firepo
   return [p, res];
 });
 
-// The drops of a fight are random between runs (two no-mod runs spawned a barrel and a box, then a chest and a box, at
-// different spawn points), so the fight-time creates are compared by count, type range and hit row, not by type and place.
-gameTest('item-types-identity: versus with both fighters idle and items at the default for 1500 frames, with item-add loaded (nothing of it spawned) and without: equal setup create lines (types, positions, hit rows), as many fight-time creates, all of vanilla types with the vanilla hit row of their type, and the type-table words but for the widened counts', async () => {
+// The vanilla hit row of each type id in main.dol: the first of the 225 hit-type records 0x80340120 (0x8C bytes, +0 the id)
+// with that id, or row 224 when none has it (FindInfo 801248EC's miss). An object created by the game gets that row:
+// StageObj::Setup passes n = desc u16 +0x90 to CreateHit (lhz r4,0x90(r28) 800D186C, bl 800D1874), StageObjDesc::Clear
+// 8010F318 leaves it 0 and the drop code (SpawnItem) does not write it (Ghidra opga, read-only, 2027-01-02).
+let vanillaHitRows = null;
+function vanillaHitRow(type) {
+  if (!vanillaHitRows) {
+    const dol = fs.readFileSync(path.join(DISC, 'sys', 'main.dol'));
+    const start = 0x80340120, size = 225 * 0x8C;
+    let table = null;
+    for (let i = 0; i < 18 && !table; i++) {
+      const off = dol.readUInt32BE(i * 4), at = dol.readUInt32BE(0x48 + i * 4), len = dol.readUInt32BE(0x90 + i * 4);
+      if (start >= at && start + size <= at + len) table = dol.subarray(off + start - at, off + start - at + size);
+    }
+    if (!table) throw new Error('main.dol: the hit-type records 0x80340120 are in no section');
+    vanillaHitRows = new Map();
+    for (let r = 224; r >= 0; r--) vanillaHitRows.set(table.readUInt32BE(r * 0x8C), r);
+  }
+  return vanillaHitRows.get(type) ?? 224;
+}
+
+// The drops of a fight are random between runs, with or without a mod: two no-mod runs spawned a barrel and a box, then a
+// chest and a box, at different spawn points, and in some runs a container breaks during the idle fight (P227: a chest at
+// fight frame 1277, 9 fight-time creates against 2; inferred: the tornado of stage 0xA, StageArb::ThrowVictim 800B4DA4,
+// throws it and it breaks where it lands, StageObj::UpdateMain 80118FC0). So the fight-time creates are not compared by
+// count, type or place: each one, in both runs, must be of a vanilla type and hold the vanilla hit row of that type
+// (vanillaHitRow, from main.dol), the row it gets without the mod.
+gameTest('item-types-identity: versus with both fighters idle and items at the default for 1500 frames, with item-add loaded (nothing of it spawned) and without: equal setup create lines (types, positions, hit rows), fight-time creates in both runs all of vanilla types with the vanilla hit row of their type (the first hit-type record of the id in main.dol), and the type-table words but for the widened counts', async () => {
   const p = [];
   const enter = 'versus:p1=0,p2=0,p1cpu=0,p2cpu=0,stage=0xA';
   const probes = { OPGA_TEST_ITEM_PROBE: '1500' };
@@ -4639,14 +4664,15 @@ gameTest('item-types-identity: versus with both fighters idle and items at the d
     p.push(`setup create lines differ (${a.length} / ${b.length}), first at ${i}: "${a[i]}" / "${b[i]}"`);
   }
   const fa = ca.filter((c) => c.at !== 'setup'), fb = cb.filter((c) => c.at !== 'setup');
-  if (fa.length === 0 || fa.length !== fb.length) p.push(`fight-time creates: ${fa.length} / ${fb.length} (as many, at least one, expected)`);
-  const rowOf = {};
+  // At least the drops of the fight start (frame 1) in each run; the counts may differ (random breaks).
+  if (fa.length === 0 || fb.length === 0) p.push(`fight-time creates: ${fa.length} / ${fb.length} (at least one in each run expected)`);
   for (const [label, list] of [['off', fa], ['on', fb]]) {
     for (const c of list) {
-      if (parseInt(c.type, 16) >= 0x1300) p.push(`${label}: a create of the mod's type ${c.type}`);
-      if (c.rowIndex == null || Number(c.rowIndex) >= 225) p.push(`${label}: ${c.type} got hit row ${c.rowIndex ?? c.row} (a vanilla row below 225 expected)`);
-      if (rowOf[c.type] != null && rowOf[c.type] !== c.rowIndex) p.push(`${label}: ${c.type} got row ${c.rowIndex}, the other create row ${rowOf[c.type]}`);
-      rowOf[c.type] = c.rowIndex;
+      const type = parseInt(c.type, 16);
+      if (type >= 0x1300) p.push(`${label}: a create of the mod's type ${c.type} at ${c.at}`);
+      else if (c.rowIndex == null || Number(c.rowIndex) !== vanillaHitRow(type)) {
+        p.push(`${label}: ${c.type} at ${c.at} got hit row ${c.rowIndex ?? c.row} (its vanilla row ${vanillaHitRow(type)} expected)`);
+      }
     }
   }
   const wa = vanilla.output.match(ITEM_WORDS)?.groups, wb = modded.output.match(ITEM_WORDS)?.groups;
@@ -4655,7 +4681,7 @@ gameTest('item-types-identity: versus with both fighters idle and items at the d
   const table = (out) => out.match(/^\[item-probe\] type table (0x[0-9A-F]+) count (\d+)/m);
   const ta = table(vanilla.output), tb = table(modded.output);
   if (!ta || !tb || Number(tb[2]) !== Number(ta[2]) + 3) p.push(`type table counts ${ta?.[2]} / ${tb?.[2]} (the mod's 3 more expected)`);
-  console.log(`      ${a.length} setup create line(s) each; fight-time off: ${fa.map(text).join('; ')}; on: ${fb.map(text).join('; ')}; type table ${ta?.[2]} / ${tb?.[2]}`);
+  console.log(`      ${a.length} setup create line(s) each; fight-time ${fa.length} / ${fb.length}, off: ${fa.map(text).join('; ')}; on: ${fb.map(text).join('; ')}; type table ${ta?.[2]} / ${tb?.[2]}`);
   vanilla.seconds += modded.seconds;
   return [p, vanilla];
 });
