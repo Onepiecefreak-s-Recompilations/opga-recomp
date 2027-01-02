@@ -78,8 +78,7 @@ void InstallTestApi() {
 fs::path TempRoot() {
     static const fs::path root = [] {
         const fs::path path = test::RunTempDir("opga_script_host_tests");
-        std::error_code ec;
-        fs::remove_all(path, ec);
+        test::RemoveTree(path);
         fs::create_directories(path);
         return path;
     }();
@@ -95,8 +94,7 @@ void WriteFile(const fs::path& file, const std::string& text) {
 scripts::ModSpec TempMod(const std::string& id, const std::string& main,
                          const std::map<std::string, std::string>& more = {}, bool memoryRaw = false) {
     const fs::path folder = TempRoot() / id;
-    std::error_code ec;
-    fs::remove_all(folder, ec);
+    test::RemoveTree(folder);
     WriteFile(folder / "scripts" / "main.luau", main);
     for (const auto& [path, text] : more) WriteFile(folder / path, text);
     scripts::ModSpec spec{id, folder, "scripts/main.luau", {}};

@@ -970,7 +970,7 @@ int main() {
 
     std::error_code ec;
     g_base = test::RunTempDir("opga_mod_loader_tests");
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
     fs::create_directories(g_base, ec);
     if (ec) {
         std::fprintf(stderr, "FAIL: cannot create %s: %s\n", g_base.string().c_str(), ec.message().c_str());
@@ -1005,7 +1005,7 @@ int main() {
     ReportModRam();
     ReportScripts();
     FileLayers();
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
 
     if (g_failures != 0) {
         std::fprintf(stderr, "%d mod loader check(s) failed\n", g_failures);

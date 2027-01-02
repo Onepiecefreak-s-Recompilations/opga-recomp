@@ -390,8 +390,7 @@ void StoreRoundTrip() {
     reader.join();
     Check(seen == 20000, "threads: every read saw an odd level");
 
-    std::error_code ec;
-    fs::remove_all(dir, ec);
+    test::RemoveTree(dir);
 }
 
 void ReportSection() {
@@ -420,8 +419,7 @@ void CollectFromFolder() {
     }
     const opt::ModOptions found = opt::CollectOptions(dir, "m", report);
     Check(found.options.size() == 1 && found.mod == "m" && report.empty(), "collect: options.toml read");
-    std::error_code ec;
-    fs::remove_all(dir, ec);
+    test::RemoveTree(dir);
 }
 
 }  // namespace

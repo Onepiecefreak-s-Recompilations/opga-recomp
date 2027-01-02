@@ -503,6 +503,9 @@ const EXE = path.resolve(ARGS.find((a) => !MODES.includes(a)) ??
   path.join(ROOT, 'build', ...(MODE === 'guard' ? ['guard', 'native'] : ['native']), 'opga-recomp.exe'));
 const FIXTURES = path.join(ROOT, 'runtime', 'tests', 'mods');
 const BASE = fs.mkdtempSync(path.join(os.tmpdir(), 'opga-mods-check-'));
+// Tree removal with retries (P246): a file that a scanner still holds open makes one rmSync fail (EBUSY, EPERM,
+// ENOTEMPTY) and leave an opga-mods-check-* folder in %TEMP%. Node waits 20 ms longer on each of the 10 tries.
+const RM_TREE = { recursive: true, force: true, maxRetries: 10, retryDelay: 20 };
 const FORBID = [/Structured exception/, /crash artifacts written/, /DUMPING CPU STATE/, /terminate called/,
   /graphics backend:/, /\[aurora/, /SystemBridge/];
 const HASH = /^[0-9a-f]{16}$/;
@@ -665,7 +668,7 @@ test('gci-check (phase 4 step 6): a synthetic save passes; each damaged copy fai
   if (a.status !== 0 || !/gci-check: 17\/17 pass/.test(a.stdout)) p.push(`CLI on the good file: exit ${a.status}, ${a.stdout.split('\n').at(-2)}`);
   if (b.status !== 1 || !/FAIL  field adventure\.crew: row 0 \[2\] = 0x25/.test(b.stdout)) p.push(`CLI on the bad file: exit ${b.status}`);
   if (JSON.stringify(fs.readdirSync(dir).map((n) => [n, fs.statSync(path.join(dir, n)).mtimeMs])) !== before) p.push('the CLI changed the folder');
-  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(dir, RM_TREE);
   return [p, { r: { status: a.status }, seconds: 0, output: a.stdout }];
 });
 
@@ -1765,7 +1768,7 @@ const gameTest = (name, fn, page = false) => GAME_CASES.push({ name, fn, page })
 // A game root: <root>/UserData/Config.toml, <root>/mods with the fixture case copied, the shader caches.
 function makeGameRoot(name, fixture, enabled, quickStart) {
   const root = path.join(GAME_BASE, name);
-  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(root, RM_TREE);
   const userData = path.join(root, 'UserData');
   const mods = path.join(root, 'mods');
   fs.mkdirSync(path.join(userData, 'Cache'), { recursive: true });
@@ -3541,7 +3544,7 @@ gameTest('registry-probe: a hidden character and stage get 0x20 / 0x40 through U
     if (!registryLine(kind, id, sid, state).test(two.output)) p.push(`run 2: no "[mods] registry ${kind} ${id} = ${sid} (${state}" line`);
   }
   // Run 3: registry-probe removed, registry-third added: the probe's ids stay reserved, the new entry gets 0x22.
-  fs.rmSync(path.join(mods, 'registry-probe'), { recursive: true, force: true });
+  fs.rmSync(path.join(mods, 'registry-probe'), RM_TREE);
   fs.cpSync(path.join(FIXTURES, 'registry-third'), mods, { recursive: true });
   const three = await short('run 3', ['registry-other', 'registry-third']);
   gameCommon(three, p);
@@ -6944,7 +6947,7 @@ if (games.length) {
     console.error(`mods-check: the game cases need the extracted disc at ${DISC}`);
     process.exit(2);
   }
-  fs.rmSync(GAME_BASE, { recursive: true, force: true });
+  fs.rmSync(GAME_BASE, RM_TREE);
   const before = snapshot(DEV_USER_DATA);
   for (const c of games) {
     let problems, res;
@@ -6960,10 +6963,10 @@ if (games.length) {
   const devCase = { name: `the game cases left ${DEV_USER_DATA} alone` };
   report(devCase, changed.length ? [`changed: ${changed.slice(0, 8).join(', ')}`] : [], { r: { status: '-' }, seconds: 0, output: '' });
   if (failed) console.log(`mods-check: game roots kept in ${GAME_BASE}`);
-  else fs.rmSync(GAME_BASE, { recursive: true, force: true });
+  else fs.rmSync(GAME_BASE, RM_TREE);
 }
 const total = cases.length + (games.length ? games.length + 1 : 0);
 if (failed) console.log(`mods-check: temp roots kept in ${BASE}`);
-else fs.rmSync(BASE, { recursive: true, force: true });
+else fs.rmSync(BASE, RM_TREE);
 console.log(`mods-check: ${total - failed}/${total} pass`);
 process.exit(failed ? 1 : 0);

@@ -128,8 +128,7 @@ std::string Notes() {
 fs::path TempRoot() {
     static const fs::path root = [] {
         const fs::path path = test::RunTempDir("opga_script_api_tests");
-        std::error_code ec;
-        fs::remove_all(path, ec);
+        test::RemoveTree(path);
         fs::create_directories(path);
         return path;
     }();

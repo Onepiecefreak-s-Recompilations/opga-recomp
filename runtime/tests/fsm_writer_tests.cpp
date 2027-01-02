@@ -68,8 +68,7 @@ std::vector<uint8_t> ReadComposed(const ComposedFile& file, uint64_t offset, uin
 
 fs::path NewRoot(const std::string& name) {
     const fs::path root = g_base / name;
-    std::error_code ec;
-    fs::remove_all(root, ec);
+    test::RemoveTree(root);
     fs::create_directories(root);
     return root;
 }
@@ -504,8 +503,15 @@ void ComposeSynthetic() {
     Check(ComposeApf(input).head == ApfComposeResult::Head::Written, "compose: another stamp rebuilds the head");
     WriteFile(root / "cache" / kApfHeadFile, "broken");
     Check(ComposeApf(input).head == ApfComposeResult::Head::Written, "compose: a changed head file is rebuilt");
-    { std::error_code ignored; fs::remove(root / "cache" / kApfHeadFile, ignored); }
-    Check(ComposeApf(input).head == ApfComposeResult::Head::Written, "compose: a missing head is rebuilt");
+    // A missing head: a second cache folder with the stamp and no head. Removing the head and at once writing the same
+    // name can meet the delete-pending entry a scanner keeps while it holds the just-deleted file open (P246).
+    ApfComposeInput headless = input;
+    headless.cacheDirectory = root / "cache-headless";
+    fs::create_directories(headless.cacheDirectory);
+    fs::copy_file(root / "cache" / kApfStampFile, headless.cacheDirectory / kApfStampFile);
+    Check(ComposeApf(headless).head == ApfComposeResult::Head::Written &&
+              fs::exists(headless.cacheDirectory / kApfHeadFile),
+          "compose: a missing head is rebuilt");
     ApfComposeInput memory = input;
     memory.cacheDirectory.clear();
     const ApfComposeResult inMemory = ComposeApf(memory);
@@ -685,7 +691,7 @@ void Disc() {
 int main() {
     std::error_code ec;
     g_base = test::RunTempDir("opga_fsm_writer_tests");
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
     fs::create_directories(g_base, ec);
     Method3();
     Synthetic();
@@ -693,7 +699,7 @@ int main() {
     ComposeSynthetic();
     Limits();
     Disc();
-    fs::remove_all(g_base, ec);
+    test::RemoveTree(g_base);
     if (g_failures != 0) {
         std::fprintf(stderr, "%d fsm writer check(s) failed\n", g_failures);
         return 1;

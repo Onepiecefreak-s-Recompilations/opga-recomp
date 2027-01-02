@@ -9,7 +9,9 @@
 // or the search indexer scanning what a test just wrote) is only marked for deletion, and until that handle closes
 // remove_all of its folder fails with "directory not empty"; the throwing overload then ends the test (P188: 7 of 3,200
 // runs of opga_extended_record_tests 16 at a time). RemoveTree retries for up to about a second and then leaves the
-// rest to RunTempDir's cleanup at exit.
+// rest to RunTempDir's cleanup at exit, which retries the same way for up to about five seconds a folder (P246: one
+// remove_all at exit left opga_script_api_tests-<pid>-<clock> with its main.luau files in %TEMP% under load). Tests
+// remove their own folders with RemoveTree too, never with a single remove_all.
 //
 // TestFolder is one test's own folder, RunTempDir(stem) / test: private to the process and to the test, so neither
 // parallel ctest runs nor two tests of one binary share files (P246: a test that defaulted to temp_directory_path()
@@ -36,14 +38,20 @@
 
 namespace test {
 
+inline void RemoveTree(const std::filesystem::path& path, int attempts = 100) {
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+        if (!ec) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
 inline std::filesystem::path RunTempDir(const std::string& stem) {
     struct Cleanup {
         std::vector<std::filesystem::path> paths;
         ~Cleanup() {
-            for (const auto& path : paths) {
-                std::error_code ec;
-                std::filesystem::remove_all(path, ec);
-            }
+            for (const auto& path : paths) RemoveTree(path, 500);
         }
     };
     static Cleanup cleanup;
@@ -57,15 +65,6 @@ inline std::filesystem::path RunTempDir(const std::string& stem) {
     const std::filesystem::path path = std::filesystem::temp_directory_path() / (stem + "-" + suffix);
     if (std::find(cleanup.paths.begin(), cleanup.paths.end(), path) == cleanup.paths.end()) cleanup.paths.push_back(path);
     return path;
-}
-
-inline void RemoveTree(const std::filesystem::path& path) {
-    for (int attempt = 0; attempt < 100; ++attempt) {
-        std::error_code ec;
-        std::filesystem::remove_all(path, ec);
-        if (!ec) return;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
 }
 
 inline bool Gone(const std::filesystem::path& path) {

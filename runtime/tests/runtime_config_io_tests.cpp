@@ -112,8 +112,7 @@ int main() {
         test::RemoveTree(root);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
-        std::error_code ignored;
-        if (claimed) std::filesystem::remove_all(root, ignored);
+        if (claimed) test::RemoveTree(root);
         return 1;
     }
     return 0;
